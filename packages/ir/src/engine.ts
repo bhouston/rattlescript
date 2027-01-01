@@ -5140,6 +5140,10 @@ class Execution {
             });
           return { sort: 'boolean', z: test };
         }
+        if (this.bounds.length && e.method === 'quote') {
+          const text = this.ctx.String.sort();
+          return { sort: 'string', z: this.ctx.Function.declare('#quotedText', text, text).call(args[0]!.z) as Seq };
+        }
         // The body of a quantifier or a callback must stay free of assumptions.
         const lemma = (fact: Bool) => {
           if (!this.quantifierDepth) this.queries.push({ assume: fact });
@@ -5366,6 +5370,15 @@ class Execution {
         const test = predicate(body, e.body.loc);
         if (e.method === 'every') return bool(this.forAll(index, range, array.length.le(0), test));
         if (e.method === 'some') return bool(this.ctx.Exists([index], range.and(test)));
+        // The first match may differ at each enclosing index. Do not assume
+        // facts about a free bound variable outside the callback.
+        if (this.bounds.length && e.method.endsWith('Index')) {
+          const int = this.ctx.Int.sort();
+          const z = this.ctx.Function.declare('#nestedIndex' + this.fresh++, ...this.bounds.map(() => int), int).call(
+            ...this.bounds,
+          ) as Arith;
+          return { sort: 'number', z };
+        }
         const found = this.ctx.Int.const('found' + this.fresh++);
         const last = e.method.startsWith('findLast');
         this.queries.push({ assume: firstMatch(this.ctx, { array, index, range }, test, found, last) });
