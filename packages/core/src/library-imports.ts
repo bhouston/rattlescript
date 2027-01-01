@@ -230,7 +230,8 @@ function contractBody(node: ts.FunctionDeclaration, edits: Edit[]): string | und
   const head = (node.pos ? ';' : '') + text.slice(node.pos, at) + '{';
   const chunk = head + '}' + text.slice(node.end, end);
   if (!contractWord.test(chunk)) return;
-  const parsed = annotate('library.ts', chunk);
+  // Preserve declaration-file semantics for promise results despite the temporary body.
+  const parsed = annotate('library.d.ts', chunk);
   if (!parsed) return;
   if ('message' in parsed) throw new Error(parsed.message);
   const added = parsed.text.lastIndexOf('\nimport { ') - chunk.length;

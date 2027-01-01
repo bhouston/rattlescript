@@ -499,7 +499,7 @@ function insertClauses(
         if (fn && isGenerator(fn)) resultType = (written && yielded(written)?.getText()) ?? 'any';
         else if (method ? isAsync(node) : fn && givesPromise(fn)) resultType = 'Awaited<' + resultType + '>';
         text +=
-          projected === 'flow' || typescriptFile.test(file)
+          projected === 'flow' || typescriptFile.test(file) || node.getSourceFile().isDeclarationFile
             ? '(result: ' + resultType + ') => '
             : '/** @param {' + resultType + '} result */ (result) => ';
       }
