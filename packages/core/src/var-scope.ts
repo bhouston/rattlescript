@@ -644,3 +644,60 @@ export function snapshotReads(local: ts.Identifier, body: ts.Node, checker: ts.T
   }
   return true;
 }
+
+/** A module boolean or string. Like moduleRecord, accept a direct store from a required setter parameter. */
+export function moduleScalar(d: ts.Node, checker: ts.TypeChecker) {
+  if (
+    !ts.isVariableDeclaration(d) ||
+    !ts.isIdentifier(d.name) ||
+    !ts.isVariableStatement(d.parent.parent) ||
+    !ts.isSourceFile(d.parent.parent.parent) ||
+    (d.parent.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Let ||
+    !d.initializer ||
+    !emitted(d)
+  )
+    return;
+  const file = d.getSourceFile();
+  if (
+    file.isDeclarationFile ||
+    !isModule(file, checker) ||
+    isNative(file) ||
+    javascriptFile.test(file.fileName) ||
+    namesOf(file).has('eval')
+  )
+    return;
+  const literal = (e: ts.Expression) =>
+    ts.isStringLiteralLike(e)
+      ? 'string'
+      : e.kind === ts.SyntaxKind.TrueKeyword || e.kind === ts.SyntaxKind.FalseKeyword
+        ? 'boolean'
+        : undefined;
+  const sort = literal(unwrap(d.initializer));
+  const kind = sort === 'boolean' ? ts.SyntaxKind.BooleanKeyword : ts.SyntaxKind.StringKeyword;
+  if (!sort || (d.type && d.type.kind !== kind)) return;
+  for (const use of writesOf(d.name)) {
+    const store = storeOf(use);
+    if (!store || !ts.isBinaryExpression(store) || store.operatorToken.kind !== ts.SyntaxKind.EqualsToken) return;
+    if (literal(unwrap(store.right)) === sort) continue;
+    if (!ts.isIdentifier(store.right) || !ts.isExpressionStatement(store.parent)) return;
+    const block = store.parent.parent;
+    if (
+      !ts.isBlock(block) ||
+      block.statements.length !== 1 ||
+      !ts.isFunctionDeclaration(block.parent) ||
+      block.parent.parent !== file ||
+      block.parent.parameters.length !== 1
+    )
+      return;
+    const param = block.parent.parameters[0]!;
+    if (
+      param.type?.kind !== kind ||
+      param.initializer ||
+      param.questionToken ||
+      param.dotDotDotToken ||
+      checker.getSymbolAtLocation(store.right)?.valueDeclaration !== param
+    )
+      return;
+  }
+  return sort;
+}

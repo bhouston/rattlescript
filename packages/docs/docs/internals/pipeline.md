@@ -476,6 +476,8 @@ For an empty array default, `functionCall` supplies an empty array of the parame
 
 A default can call a checked scalar helper on earlier parameters. `lowerBody` checks the call on a separate path at entry so that a throwing default cannot remove executions with an explicit argument. At a call, `defaultOf` lowers the helper on the supplied values only for a missing or undefined argument.
 
+For a TypeScript module `let` initialized with a boolean or string literal, `moduleScalar` checks every write in the defining file. It accepts literals of the same kind and direct assignments from a single required parameter in a typed setter. Each local or named imported read gets an independent unknown value of that kind. This relies on callers respecting the setter parameter type.
+
 A string parameter can default to a module `let` initialized and reassigned only with string literals. `var-scope.ts` checks every write. The body sees the bound parameter and an omitted argument gets an independent arbitrary string at the call.
 
 A checked empty `new Map()` default supplies empty key and value columns. A destructured string array field can supply its own literal elements. A numeric literal asserted as a type parameter constrained to `number` retains its numeric value. When a numeric default replaces `undefined` in an `any` parameter, `lowerBody` adds a requirement excluding `undefined` from the bound value.

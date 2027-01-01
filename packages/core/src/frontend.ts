@@ -403,7 +403,7 @@ import type { LibraryImport, LibraryImports, LibraryUse } from './library-import
 import { predicateClaims } from './type-predicates.js';
 import { inTypeQuery, literalDeclaration, topLevel, type Untrusted } from './untrusted.js';
 import type { browserArguments, BuiltinWrite } from './wrong-stores.js';
-import { checkVars, isModule, moduleRecord, numberVariable, stringDefault } from './var-scope.js';
+import { checkVars, isModule, moduleRecord, moduleScalar, numberVariable, stringDefault } from './var-scope.js';
 import { providerCall, providerSetter } from './module-provider.js';
 import {
   isParse,
@@ -4030,6 +4030,7 @@ export function lower(
         !constants.has(d) &&
         numberVariable(d, checker) !== undefined &&
         !stringDefault(node, checker) &&
+        (projected || !moduleScalar(d, checker)) &&
         (projected || !moduleRecord(d, checker))
       )
         if (
@@ -4131,7 +4132,14 @@ export function lower(
     stableArrow(node, declaration);
     if (!name)
       // `typeof limit` as a type only reads the type.
-      return declaration && (constants.has(declaration) || inTypeQuery(node) || parse)
+      return declaration &&
+        (constants.has(declaration) ||
+          inTypeQuery(node) ||
+          parse ||
+          (!projected &&
+            use.node === node &&
+            sources.includes(declaration.getSourceFile()) &&
+            moduleScalar(declaration, checker)))
         ? undefined
         : fail(
             use.node,
