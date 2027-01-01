@@ -1010,6 +1010,8 @@ For a TypeScript field or method result written as `Array<D>`, `numericArray` in
 
 For a class field with a numeric inline record type, `checkRecordRange` in `methods.ts` checks the literal initializers and possible stores to each narrow numeric property before the method can rely on its range. The check uses property names across files because a plain record may have aliases.
 
+**Inline record fields.** In `method-lowering.ts`, `assign` saves the receiver before creating an object for a literal. It writes each required boolean or numeric member in source order, then replaces the field. An initializer can still read the previous object. A method whose only statement returns `{}` as `Object` gives a fresh identity with no readable data fields.
+
 **Methods returning fresh records.** For a TypeScript method returning object literals on every path, `freshResult` in `ts-classes.ts` resolves the alias before removing imports. It uses `jsdocFields` to recognize required scalar fields in a local type literal and writes their original types in the JSDoc result. For imported aliases it asks TypeScript for the required scalar fields. This includes a shape inferred from a schema and gives no facts about schema validation or parsing. A method that can return an existing object keeps its named result type so the verifier can track identity.
 
 `dataName` in `records.ts` accepts quoted property names in record types and literals, including hyphenated headers. It excludes `__proto__` and quoted names containing dots, which separate fields in a nested path.

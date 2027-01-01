@@ -219,7 +219,7 @@ function booleanStore(value: Stored) {
   return value !== 'unseen' && (value.kind === ts.SyntaxKind.TrueKeyword || value.kind === ts.SyntaxKind.FalseKeyword);
 }
 
-// Inline numeric record types describe stable storage, not class instances.
+// Inline scalar record types describe stable storage, not class instances.
 export function fieldType(type: ts.TypeNode | undefined, nested = false): ClassRef | string | undefined {
   // A declared boolean is a scalar field with its own sort, never a number.
   if (type?.kind === ts.SyntaxKind.BooleanKeyword) return 'boolean';
@@ -233,6 +233,7 @@ export function fieldType(type: ts.TypeNode | undefined, nested = false): ClassR
       field.modifiers?.length ||
       !field.type ||
       (field.type.kind !== ts.SyntaxKind.NumberKeyword &&
+        !(nested && field.type.kind === ts.SyntaxKind.BooleanKeyword) &&
         !(nested && nullableDomain(field.type)?.numeric === 'number') &&
         (nested ? !jsdocNumericName(field.type) : jsdocNumericName(field.type) !== 'float64')) ||
       record.has(field.name.text) ||
@@ -2408,7 +2409,13 @@ export class Methods {
               ts.isSpreadAssignment(p) ||
               ts.isShorthandPropertyAssignment(p) ||
               (ts.isPropertyAssignment(p)
-                ? memberKey(p.name) !== '__proto__' && !(memberKey(p.name) === key && notNumber(p.initializer))
+                ? memberKey(p.name) !== '__proto__' &&
+                  !(
+                    memberKey(p.name) === key &&
+                    (expected?.kind === ts.SyntaxKind.BooleanKeyword
+                      ? !booleanStore(p.initializer)
+                      : notNumber(p.initializer))
+                  )
                 : (memberKey(p.name) ?? key) !== key),
           )
         : type
