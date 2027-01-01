@@ -3002,11 +3002,27 @@ export class Methods {
       reassigned(name)
     )
       return false;
+    // A plain write of a numeric literal into a dictionary field cannot
+    // install a replacement predicate. Even if another receiver supplies
+    // Array itself, calling the number would throw before reaching the store.
+    const numericEntry = (target: ts.Expression) => {
+      if (!ts.isPropertyAccessExpression(target) || target.expression.kind !== ts.SyntaxKind.ThisKeyword) return false;
+      const entry = target.parent;
+      const write = entry.parent;
+      return (
+        ts.isElementAccessExpression(entry) &&
+        entry.expression === target &&
+        ts.isBinaryExpression(write) &&
+        write.left === entry &&
+        write.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+        ts.isNumericLiteral(write.right)
+      );
+    };
     for (const file of this.filesOf(cls)) {
       const writes = moduleWrites(file);
       if (
         writes.properties.has('isArray') ||
-        writes.computed.length ||
+        writes.computed.some((target) => !numericEntry(target)) ||
         writes.bindings.has('Array') ||
         writes.globals.has('Array')
       )
