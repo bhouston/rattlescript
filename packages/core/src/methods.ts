@@ -31,6 +31,7 @@ import {
   memberKey,
   moduleWrites,
   constantValue,
+  accessKey,
   isAccess,
   literalKey,
   dataDescriptor,
@@ -106,6 +107,8 @@ export type ClassRef = {
   generic?: boolean;
   field?: { owner: ClassRef; key: string };
   made?: boolean;
+  /** Set if TypeScript also lets a scalar have the type, as a string has `{ length: number }`. */
+  scalar?: 'number' | 'other';
 };
 
 /** Whether an object is found through a field without a declared type. */
@@ -560,6 +563,67 @@ function arms(node: ts.Expression): ts.Expression[] | undefined {
   const operator = node.operatorToken.getText();
   if (['=', ','].includes(operator)) return [node.right];
   if (['??', '||', '&&'].includes(operator)) return [node.left, node.right];
+}
+
+/** Whether a node runs no code but what it contains: no call, conversion or iteration, and no read of another field. */
+const runsNothing = (node: ts.Node, field: string) =>
+  ts.isToken(node) ||
+  node.getText() === field ||
+  ts.isParenthesizedExpression(node) ||
+  ts.isTypeOfExpression(node) ||
+  ts.isConditionalExpression(node) ||
+  (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken) ||
+  (ts.isBinaryExpression(node) && /^(?:[!=]==|&&|\|\||=)$/.test(node.operatorToken.getText())) ||
+  ts.isExpressionStatement(node) ||
+  ts.isReturnStatement(node) ||
+  ts.isIfStatement(node) ||
+  ts.isBlock(node);
+
+/**
+ * Whether no code can undo a test of a value before its use. Whether there is a test is left to the type that TypeScript
+ * gives the value. A variable that nothing assigns keeps its value, unless it got that value under an older test. Only
+ * nodes for which `runsNothing` holds can stand between the test of a field and its use, and no loop can contain both.
+ */
+function keepsTest(given: ts.Expression): boolean {
+  const value = unwrapped(given);
+  if (ts.isIdentifier(value)) {
+    const name = bindingOf(value);
+    if (!name || !(ts.isVariableDeclaration(name.parent) || ts.isParameter(name.parent))) return false;
+    const assigned = namesOf(name.getSourceFile())
+      .get(name.text)!
+      .some((n) => n !== name && changed(n) && bindingOf(n) === name);
+    const { initializer } = name.parent;
+    const isKept = (v: ts.Expression) => (isAccess(v) ? !firstUse(v) : !ts.isIdentifier(v)) || keepsTest(v);
+    return !assigned && (!initializer || results(initializer).every(isKept));
+  }
+  const first = ts.isPropertyAccessExpression(value) && firstUse(value);
+  if (!first) return false;
+  const visit = (node: ts.Node): boolean => {
+    if (node.end <= first.pos || node.pos >= value.end) return true;
+    if (node.pos <= first.pos && node.end >= value.end && ts.isIterationStatement(node, false)) return false;
+    const { parent } = node;
+    // The store evaluates the object of its target before the value.
+    const isTarget =
+      ts.isPropertyAccessExpression(node) &&
+      assigns(parent) &&
+      parent.left === node &&
+      parent.end >= value.end &&
+      ts.isToken(node.expression);
+    return isTarget || (runsNothing(node, value.getText()) && !ts.forEachChild(node, (n) => !visit(n)));
+  };
+  return !ts.forEachChild(ts.findAncestor(value, ts.isFunctionLike)!, (n) => !visit(n));
+}
+
+/** The first use of the same field before a read of it in the same function. A calculated key can name it, too. */
+function firstUse(read: ts.PropertyAccessExpression | ts.ElementAccessExpression) {
+  const key = accessKey(read)?.text;
+  const visit = (node: ts.Node): ts.Node | undefined => {
+    if (node.pos >= read.pos) return;
+    const other = isAccess(node) && node.end <= read.pos ? (accessKey(node)?.text ?? key) : undefined;
+    return ts.forEachChild(node, visit) ?? (isAccess(node) && (!key || other === key) ? node : undefined);
+  };
+  const body = ts.findAncestor(read, ts.isFunctionLike);
+  return body && visit(body);
 }
 
 const syntax = ts.SyntaxKind;
@@ -2699,7 +2763,27 @@ export class Methods {
       const unsafe = [...own, ...held].find(fromAny);
       if (unsafe) throw new Error(`Cannot infer a number for field ${key} from ${unsafe.getText()}. Declare its type`);
     }
-    const value = [...own, ...held].find((v) => (!node && notNumber(v)) || this.origins(v).some(wrong));
+    const absent = (t: Member) => ['null', 'undefined'].includes(this.kindOf(t) as string);
+    /** Whether a value can only be wrong by being null. */
+    const canMiss = (v: ts.Expression) =>
+      this.origins(v)
+        .filter(wrong)
+        .every(({ types }) => types?.every((t) => absent(t) || typeParameter(t) || this.numeric(t)));
+    /** Whether a test also excludes null. `misfit` compares the type that TypeScript gives the value after the test. */
+    const isTested = (v: ts.Expression) => {
+      if (!this.origins(v).some(wrong)) return true;
+      // A getter can give another value after the test.
+      if (isAccess(v)) this.checkRecordField(accessKey(v)?.text ?? key);
+      return canMiss(v) && keepsTest(v);
+    };
+    const value = [...own, ...held].find((v) =>
+      node ? this.origins(v).some(wrong) && !results(v).every(isTested) : notNumber(v) || this.origins(v).some(wrong),
+    );
+    if (value && node && canMiss(value))
+      throw new Error(
+        `Field ${key} is declared as ${node.getText()} but holds ${value.getText()}, which can be null or undefined there. ` +
+          'Copy it to a constant, test the constant and store that',
+      );
     if (value)
       throw new Error(
         node

@@ -16,7 +16,7 @@ sidebar_label: Common rejections
 | `Array index out of bounds`                            | A test or a `@requires` that proves the index valid, or a [fallback](arrays.md#element-reads).                                      |
 | `Array parameter xs is changed here`                   | [A new array](arrays.md) that the function builds and returns.                                                                      |
 | `x can be null` or `x can be undefined`                | [A comparison first](values.md#values-that-can-be-null-or-undefined), such as `x !== null`, or `??`.                                |
-| `Compare it with null or undefined first`              | The same: [test the value](values.md#values-that-can-be-null-or-undefined) before arithmetic or a template.                         |
+| `Compare it with null or undefined first`              | The same: [test the value](values.md#values-that-can-be-null-or-undefined) before arithmetic.                                       |
 | `... is unsupported on a value of type unknown or any` | [A test of the type](values.md#values-of-any-type) first, as in `typeof x === 'number'`.                                            |
 | `Division by zero` on a `bigint`                       | Proof that the divisor is not zero, such as `@requires people > 0n`.                                                                |
 | `x ** 2`, `10 ** -2`                                   | [`x * x`, `0.01`](statements.md#powers-of-constants)                                                                                |

@@ -77,6 +77,7 @@ const texts = new Set<string>([
   'String',
   'radixText',
   'fromCharCode',
+  'fromCodePoint',
   'decodeURIComponent',
   'encodeURIComponent',
   'quote',
@@ -466,6 +467,8 @@ class Validator {
         return 'bigint';
       case 'string':
         all(e.args);
+        if (e.spread) this.expr(e.spread, scope);
+        if (e.method === 'codePointAt') return 'number|undefined';
         if (numbers.has(e.method)) return 'number';
         return tests.has(e.method) ? 'boolean' : texts.has(e.method) ? 'string' : undefined;
       case 'call':
@@ -564,7 +567,7 @@ class Validator {
       case 'parts':
         this.expect(e.operand, 'string', scope, 'a text');
         this.expect(e.separator, 'string', scope, 'a separator');
-        if (e.limit) this.expect(e.limit, 'number', scope, 'a limit');
+        if (e.limit && this.expr(e.limit, scope) !== 'float64') this.expect(e.limit, 'number', scope, 'a limit');
         return 'string[]';
       case 'keys':
         all(e.checks);

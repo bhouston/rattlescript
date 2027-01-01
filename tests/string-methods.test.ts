@@ -53,6 +53,10 @@ test.each([
   ['s.concat()', 'result === s'],
   ["'text above'.charAt(0).toUpperCase() + 'text above'.slice(1)", "result === 'Text above'"],
   ["'straße'.slice(4).toUpperCase()", "result === 'SSE'"],
+  ["s.padStart(6, 'ab')", "implies(s === 'x', result === 'ababax')"],
+  ["s.padEnd(3, '')", 'result === s'],
+  ["s.padEnd(3, '😀')", "implies(s === '', result === '😀\\ud83d')"],
+  ['s.padEnd(3, s)', "result === '' || (result.length >= 3 && result.startsWith(s))"],
   ["s.padStart(8, '0')", 'implies(/^[0-9]*$/.test(s), /^[0-9]*$/.test(result))'],
 ])('proves for every string: %s, %s', async (body, ensures) => {
   expect(await one(body, ensures)).toMatchObject({ verified: ['f'], messages: [] });
@@ -83,6 +87,7 @@ test.each([
   ["s.split('ab')[0]", "result !== ''"],
   ["s.split('ab')[0].charAt(2)", 'result === s.charAt(2)'],
   ["s.padStart(3, '0')", 'result.length === 3'],
+  ["s.padStart(3, 'ab')", "s !== '' || result === 'abb'"],
   ['s.padEnd(3)', 'result === s'],
   ["s.concat('a')", 'result === s'],
   ["s.padEnd(3, 'x')", "result.endsWith('x')"],
@@ -124,10 +129,6 @@ test.each([
   ['s.split(/,|;/)[1]', 's.split(/,|;/)[1] can be undefined'],
   ["s.split('')[0]", "s.split('')[0] can be undefined"],
   ["s.split(',')[1]", "s.split(',')[1] can be undefined"],
-  ["s.padStart(3, 'ab')", 'String method padStart needs a string literal of one code unit to pad with'],
-  ["s.padEnd(3, '')", 'String method padEnd needs a string literal of one code unit to pad with'],
-  ["s.padEnd(3, '😀')", 'String method padEnd needs a string literal of one code unit to pad with'],
-  ['s.padEnd(3, s)', 'String method padEnd needs a string literal of one code unit to pad with'],
   ['s.padEnd(0.5)', 'Conversion to int requires a safe integer'],
   ['s.toLocaleLowerCase(s)', 'Expected a language as a string literal'],
   ["s.toLocaleLowerCase('e')", 'This call throws a RangeError: '],
@@ -619,6 +620,41 @@ export function component(id: string): string {
   expect(report.messages[0]).toContain('Postcondition failed');
   expect((await one('s', 'encodeURIComponent(s) === result')).messages[0]).toContain('can throw');
 });
+
+test('a callback can encode and decode each element', async () => {
+  const map = (name: string) => `return xs.map((x) => ${name}(x));`;
+  const [encode, decode] = [map('encodeURIComponent'), map('decodeURIComponent')];
+  const cases: [name: string, type: string, claim: string, body: string][] = [
+    [
+      'joined',
+      'string',
+      "s !== '' || result === ''",
+      "return s.split('/').map((x) => encodeURIComponent(x)).join('/');",
+    ],
+    ['safe', 'readonly string[]', "result.length === xs.length && result.every((x) => !x.includes('/'))", encode],
+    ['plain', 'readonly string[]', "xs.length === 0 || xs[0] !== 'a-b' || result[0] === 'a-b'", encode],
+    ['decoded', 'readonly string[]', "xs.length === 0 || xs[0].includes('%') || result[0] === xs[0]", decode],
+    ['wrongEncoded', 'readonly string[]', "xs.length === 0 || xs[0] !== 'a b' || result[0] === 'a b'", encode],
+    ['wrongLength', 'readonly string[]', 'xs.length === 0 || result[0] === xs[0]', decode],
+    // A callback that throws ends the call of map.
+    [
+      'wrongCatch',
+      'boolean',
+      'result',
+      'try { const ys = xs.map((x) => decodeURIComponent(x)); return ys.length >= 0; } catch { return false; }',
+    ],
+  ];
+  const source = cases.map(
+    ([name, type, claim, body]) =>
+      `/** @ensures ${claim} */\nexport function ${name}(s: string, xs: readonly string[]): ${type} { ${body} }`,
+  );
+  const report = await check(source.join('\n'));
+  expect(report.verified).toEqual(cases.map(([name]) => name).filter((name) => !name.startsWith('wrong')));
+  expect(report.messages).toEqual(['Postcondition failed', 'Postcondition failed', 'Postcondition failed']);
+  const contract = `/** @ensures xs.every((x) => encodeURIComponent(x) !== '/') */
+export function f(xs: readonly string[]): number { return 0; }`;
+  expect((await check(contract)).messages[0]).toContain('can throw');
+}, 120_000);
 
 // The helpers of startsWith and endsWith in Lodash, with the contracts that the study gives them.
 const positions = `/**

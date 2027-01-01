@@ -112,7 +112,7 @@ export function convert(
   conversions.set(node, sort);
   return { kind: 'convert', target: sort, operand: value.expr, loc: value.expr.loc };
 }
-const compareFirst = 'Compare it with null or undefined first';
+export const compareFirst = 'Compare it with null or undefined first';
 /** Some operators run code of an object, and the others depend on the type. */
 export const untested = (operation: string) =>
   `${operation} is unsupported on a value of type unknown or any, or of a union such as string | number. ${testFirst}`;
@@ -135,6 +135,13 @@ export function either(a: Sort, b: Sort, node: ts.Node, fail: (node: ts.Node, me
   const kinds = x && y && kindOf(x) !== kindOf(y);
   return kinds && ![x, y].some((base) => base === 'object' || isGeneric(base)) ? 'unknown' : common(a, b, node, fail);
 }
+/** The types of an object that can also be a scalar for TypeScript. */
+const scalarTypes = (object?: ObjectType) => [object?.type, ...(object?.union ?? [])].filter((type) => type?.scalar);
+export const canBeNaN = (object?: ObjectType) => scalarTypes(object).some((type) => type?.scalar === 'number');
+export const canBeFalseScalar =
+  "TypeScript accepts values such as '' and 0 for the type of this object, which are false here. Compare it with null or undefined instead";
+export const notItself =
+  'TypeScript accepts NaN for the type of this object, and NaN does not equal itself. Give the type a required field that no number has';
 /** Whether a value is true where JavaScript only tests it. False are '', 0, -0, NaN, 0n, null, undefined and false. */
 export function truth(
   { sort, expr, object }: Typed,
@@ -142,6 +149,7 @@ export function truth(
   fail: (node: ts.Node, message: string) => never,
 ): Expr {
   if (sort === 'boolean') return expr;
+  if (scalarTypes(object).length) fail(node, canBeFalseScalar);
   if (object?.known)
     return { kind: 'binary', op: '!==', left: expr, right: { kind: 'null', loc: expr.loc }, loc: expr.loc };
   if (sort === 'object') fail(node, 'An object is unsupported as a condition. Compare it with null or undefined');
@@ -325,33 +333,27 @@ export function compoundOperator(kind: ts.SyntaxKind): string | undefined {
   return compoundOperators[kind as keyof typeof compoundOperators];
 }
 
-/**
- * ToString of a string, boolean, safe integer or bigint. Integers print as exact
- * decimal, so binary64 values must be proved safe integers. Fractions,
- * exponents, NaN and infinities are not modeled.
- */
+/** ToString of a primitive value. Where the engine does not know the digits of a number, it knows only their form. */
 export function toText(value: Typed, node: ts.Node, fail: (node: ts.Node, message: string) => never): Expr {
   if (value.sort === 'string') return value.expr;
   if (value.sort === 'object') fail(node, references);
   if (value.sort === 'unknown' && !value.kinds) return convertAny(value.expr, 'string');
   if (value.sort === 'unknown' || (isNullable(value.sort) && value.kinds)) return anyText(value.expr, value.kinds!);
   if (isGeneric(value.sort)) fail(node, opaque('Conversion to string', value.sort));
-  if (isNullable(value.sort)) fail(node, `Conversion of ${value.sort} to string is unsupported. ${compareFirst}`);
   const { loc } = value.expr;
   const literal = (text: string): Expr => ({ loc, kind: 'literal', value: text });
+  if (isNullable(value.sort)) {
+    const { base, ...nil } = sortParts(value.sort);
+    if (base === 'object') fail(node, references);
+    if (isGeneric(base)) fail(node, opaque('Conversion to string', base!));
+    return anyText(value.expr, [
+      ...(base ? [base as Kind] : []),
+      ...(['null', 'undefined'] as const).filter((kind) => nil[kind]),
+    ]);
+  }
   if (value.sort === 'boolean')
     return { loc, kind: 'conditional', test: value.expr, yes: literal('true'), else: literal('false') };
-  const operand: Expr =
-    value.sort === 'number' || value.sort === 'bigint'
-      ? value.expr
-      : {
-          loc,
-          kind: 'convert',
-          target: 'number',
-          operand: value.expr,
-          message: 'Number to string conversion requires a safe integer',
-        };
-  return { loc, kind: 'string', method: 'String', args: [operand] };
+  return { loc, kind: 'string', method: 'String', args: [value.expr] };
 }
 
 /** The text of a value that has one of these kinds. */
@@ -405,7 +407,7 @@ export function convertAny(operand: Expr, to: 'float64' | 'string', primitive = 
           [is('string'), as('string').expr],
           [is('boolean'), text('boolean')],
           [is('bigint'), text('bigint')],
-          [{ kind: 'math', method: 'isSafeInteger', args: [value], loc }, text('float64')],
+          [is('number'), text('float64')],
           [isNil(null), { kind: 'literal', value: 'null', loc }],
           [isNil(undefined), { kind: 'literal', value: 'undefined', loc }],
         ]
@@ -618,6 +620,8 @@ export function binary(
         `The verifier cannot establish that ${name} is an object type`,
     );
   }
+  if ([a, b].some(({ object }) => canBeNaN(object)) && ![a, b].some(({ expr }) => expr.kind === 'null'))
+    fail(node, notItself);
   if (sort === 'string' && !['+', '===', '!==', '<', '<=', '>', '>='].includes(op))
     fail(node, `Unsupported string operator ${op}`);
   if (op !== '===' && op !== '!==' && (op === '&&' || op === '||') !== (sort === 'boolean')) {

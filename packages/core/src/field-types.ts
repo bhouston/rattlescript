@@ -251,7 +251,12 @@ export function argumentsFor(name: ts.Identifier, checksUses = false): ts.Expres
     (!checksUses && reassigned(name))
   )
     return;
-  const code = parameter.parent;
+  const at = parameter.parent.parameters.indexOf(parameter);
+  return callsOf(parameter.parent)?.flatMap((call) => call.arguments[at] ?? []);
+}
+
+/** The calls of a function, or undefined if other code can call it, too. */
+export function callsOf(code: ts.SignatureDeclaration): ts.CallExpression[] | undefined {
   // A function expression can call itself by a name of its own.
   if (ts.isFunctionExpression(code) && code.name) return;
   let place: ts.Node = code;
@@ -261,8 +266,7 @@ export function argumentsFor(name: ts.Identifier, checksUses = false): ts.Expres
   const source = owner.getSourceFile();
   const isExported = ts.getCombinedModifierFlags(owner) & ts.ModifierFlags.Export;
   if (!owner.name || !ts.isIdentifier(owner.name) || isExported || !ts.isExternalModule(source)) return;
-  const at = code.parameters.indexOf(parameter);
-  const found: ts.Expression[] = [];
+  const found: ts.CallExpression[] = [];
   for (const use of namesOf(source).get(owner.name.text) ?? []) {
     const call = use.parent;
     // The name of a member, as in `this.put()`, is no use of the function. That in `{ put }` is one.
@@ -270,7 +274,7 @@ export function argumentsFor(name: ts.Identifier, checksUses = false): ts.Expres
     if (ts.isExportSpecifier(call)) return;
     if (isMember || bindingOf(use) !== owner.name) continue;
     if (!ts.isCallExpression(call) || call.expression !== use || call.arguments.some(ts.isSpreadElement)) return;
-    if (call.arguments[at]) found.push(call.arguments[at]);
+    found.push(call);
   }
   return found;
 }

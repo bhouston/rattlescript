@@ -36,13 +36,16 @@ String parameters, locals, results and literals work in TypeScript, JSDoc and `.
 | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `===`, `!==`, `<`, `<=`, `>`, `>=`                       | Equality and code-unit order, so `"a" < "B"` is false. `==` and `!=` between two strings mean `===` and `!==`.                                                                        |
 | `a + b`, `s += t`, `` `x${s}` ``                         | Concatenation. A number, bigint or boolean operand or template part is converted with `String(x)`.                                                                                    |
-| `String.fromCharCode(n)`                                 | One UTF-16 code unit with value `n` modulo 65536 for an integer argument.                                                                                                             |
-| `String(x)`, `x.toString()`                              | Exact decimal for a safe integer or bigint, or `true`/`false`. See [conversion](#convert-integers-to-strings).                                                                        |
+| `String.fromCharCode(m, n)`                              | One UTF-16 code unit for each argument, with its integer part modulo 65536.                                                                                                           |
+| `String.fromCharCode(...codes)`                          | One code unit for each number of the array, in executable code.                                                                                                                       |
+| `String.fromCodePoint(m, n)`                             | One or two code units for each argument. You must prove that each one is a whole number in `0..0x10ffff`.                                                                             |
+| `String(x)`, `x.toString()`                              | Exact decimal for a safe integer or bigint, or `true`/`false`. See [conversion](#convert-numbers-to-strings).                                                                         |
 | `x.constructor.name`                                     | `'String'`, `'Number'`, `'BigInt'` or `'Boolean'` if `x` names a value of that one type. Any other value is an error.                                                                 |
 | `s.length`                                               | The number of UTF-16 code units. `"😀".length` is 2.                                                                                                                                  |
 | `s[i]`                                                   | The code unit at `i`. You must prove `0 <= i && i < s.length`, since JavaScript returns `undefined` otherwise.                                                                        |
 | `s.charAt(i)`                                            | The code unit at `i`, or `""` out of range.                                                                                                                                           |
-| `s.charCodeAt(i)`                                        | A code unit in `0..65535`. You must prove `i` in range, since JavaScript returns `NaN` otherwise.                                                                                     |
+| `s.codePointAt(i)`                                       | A code point in `0..0x10ffff`, or `undefined` out of range.                                                                                                                           |
+| `s.charCodeAt(i)`                                        | A code unit in `0..65535`, or `NaN` out of range. Where the result has to be an `int`, you must prove `i` in range.                                                                   |
 | `s.indexOf(t)`, `s.indexOf(t, from)`                     | The first match at or after `from`, clamped to `0..s.length`. `"abc".indexOf("", 10)` is `3`.                                                                                         |
 | `s.lastIndexOf(t)`, `s.lastIndexOf(t, from)`             | The last match at or before `from`, clamped to `0..s.length`. An empty `t` gives `from`, or `s.length`.                                                                               |
 | `s.at(i)`                                                | The code unit at `i`, counted from the end if `i` is negative. `undefined` outside the string.                                                                                        |
@@ -62,7 +65,7 @@ String parameters, locals, results and literals work in TypeScript, JSDoc and `.
 | `a.localeCompare(b, "en", { numeric: true })`            | A whole number that is 0 for equal strings. See [languages](#languages).                                                                                                              |
 | `s.concat(a, b)`                                         | The same as `s + a + b`, where each argument is a string.                                                                                                                             |
 | `s.normalize("NFC")`                                     | Known facts for all strings, exact for ASCII. See [normal forms](#normal-forms).                                                                                                      |
-| `s.padStart(n, "c")`, `s.padEnd(n, "c")`                 | Pads to `n` code units with one code unit, a space by default. A longer string is unchanged.                                                                                          |
+| `s.padStart(n, t)`, `s.padEnd(n, t)`                     | Pads to `n` code units with copies of `t`, a space by default. A longer string is unchanged. The result is exact if `t` is constant.                                                  |
 | `/pattern/.test(s)`                                      | Membership in a regular language. No `g` or `y` flag. See [regular expressions](#regular-expressions).                                                                                |
 | `s.replace(/pattern/, "literal")`                        | The first match changes. Single-unit alternatives such as `(y\|e)` work with literal replacements without `$`. See [replace and split](#replace-and-split-with-a-regular-expression). |
 | `s.split(/pattern/)[k]`                                  | Read like a split with a string. See [the patterns](#split-with-a-regular-expression).                                                                                                |
@@ -74,10 +77,10 @@ String parameters, locals, results and literals work in TypeScript, JSDoc and `.
 
 **Details**
 
-- Numeric arguments must be safe integers. A helper can calculate one in a `number` parameter or result, such as a position limited to `0..s.length`. Its contract must say when it returns its argument, for example `implies(low <= x && x <= high, result === x)`, and the caller must require `Number.isSafeInteger(x)`.
-- The separator of `split` is any string or a [regular expression](#split-with-a-regular-expression). The filler of `padStart` and `padEnd` must be a string literal of one code unit. A top-level `const` whose text VerifyScript can calculate, such as `'-' + '-'`, counts as a literal.
+- The index of `charAt`, `charCodeAt` and `codePointAt` can be any number. JavaScript drops its fraction and takes `NaN` as 0. Other numeric arguments must be safe integers. A helper can calculate one in a `number` parameter or result, such as a position limited to `0..s.length`. Its contract must say when it returns its argument, for example `implies(low <= x && x <= high, result === x)`, and the caller must require `Number.isSafeInteger(x)`.
+- The separator of `split` is any string or a [regular expression](#split-with-a-regular-expression). A top-level `const` whose text VerifyScript can calculate, such as `'-' + '-'`, counts as a literal.
 - Iterate with an index `while` loop or a [counted `for` loop](vts/loops.md#loop-with-for-and-forof). Scans bounded by `s.length` get the same [inferred bounds](vts/loops.md#infer-bounds-and-progress-for-an-integer-scan) as arrays. `for...of` [visits code points](#visit-each-character) instead of code units.
-- Other string methods report `String method X is unsupported`. These include `codePointAt` and `isWellFormed`. `x?.toString()` is rejected too.
+- Other string methods report `String method X is unsupported`. One of these is `isWellFormed`. `x?.toString()` is rejected too.
 - Inside a quantifier or an array callback, these report `String method X is unsupported in a quantifier or an array callback`: `trim`, `trimStart`, `trimEnd`, `toLowerCase`, `toUpperCase`, `toLocaleLowerCase`, `toLocaleUpperCase`, `localeCompare`, `normalize`, `padStart`, `padEnd`, `repeat` with a count that is not a literal, and `replace`, `split` and `search` with a character class or quantifier in a regular expression.
 - A quantifier or an array callback can read only `s.split("text")[k]` from a split, with a string literal as the separator, a literal index and no limit.
 - Checked exports guard string parameters with `typeof x === "string"` and evaluate string preconditions at runtime.
@@ -166,7 +169,7 @@ export function fileName(path: string): string {
 - After `const p = s.split(',')`, a guard such as `p.length > 3` proves that `p[3]` exists.
 - `const [name, value = ''] = line.split('=')` reads the parts one by one. A name without a default can be `undefined`, except the first one. The pattern takes no `...rest`. Use `slice` for that.
 - An empty separator gives the code units, so `''.split('')` has no parts. A separator that is a parameter can be empty, so `s.split(separator)[0]` can be `undefined` unless the contract says `separator !== ''`.
-- `s.split(',', n)` keeps the first `n` parts. The limit is an integer, and JavaScript takes it modulo 2<sup>32</sup>, so 0 gives no parts and -1 gives all of them.
+- `s.split(',', n)` keeps the first `n` parts. The limit is any number. JavaScript drops its fraction and takes it modulo 2<sup>32</sup>, so 0, 0.5, `NaN` and `Infinity` give no parts and -1 gives all of them. For a limit that is not a safe integer, VerifyScript knows only that there are at most `n` parts if `n` is not negative.
 
 ### Use the whole array
 
@@ -238,7 +241,7 @@ export function dirname(path: string): string {
 Leave out the test for `'/'`, as in `result === path.slice(0, path.lastIndexOf('/'))`, and the checker reports a path without one.
 
 This works without a `slice`, and for `slice(from, to)` with literal positions: `from` is 0 to 8, and `to` is 0 to 8 or -1. With -1, matches of the separator must not be able to overlap.
-`join` with another separator replaces each match, so `s.split('/').join('-')` is the same as `s.replaceAll('/', '-')`. The separator of the split must be a string literal that is not empty, and the array must be the whole split. The other separator can be any string, and a `$` in it has no special meaning. After `slice`, `map` or `filter`, or for a split with a limit or a regular expression, only the facts about [`join` of any array](vts/collections.md#search-copy-and-join-arrays) are known.
+`join` with another separator replaces each match, so `s.split('/').join('-')` is the same as `s.replaceAll('/', '-')`. The separator of the split must be a string literal that is not empty, and the array must be the whole split. The other separator can be any string, and a `$` in it has no special meaning. After `slice`, `map` or `filter`, or for a split with a limit or a regular expression, only the facts about [`join` of any array](vts/collections.md#search-copy-and-join-arrays) are known. After `slice` and `filter`, the text is also known to be no longer than the string if the other separator is not longer than each match of the first one.
 
 ### Limits of a split
 
@@ -704,9 +707,9 @@ VerifyScript knows these facts about a result `r`:
 
 The Unicode tables of the engine decide everything else. A normal form can be shorter or longer than `s`, and a string that is not ASCII can have an ASCII one.
 
-## Convert integers to strings
+## Convert numbers to strings
 
-`String(n)`, `n.toString()`, `` `${n}` ``, `s + n` and `n + s` are exact when `n` is a safe integer or a bigint.
+`String(n)`, `n.toString()`, `` `${n}` ``, `s + n` and `n + s` take every number. They are exact when `n` is a safe integer or a bigint.
 
 ```ts
 export function label(n: int): string {
@@ -718,17 +721,18 @@ export function label(n: int): string {
 
 - The result is the decimal digits with a leading `-` for negatives. `-0` prints as `"0"`, and a bigint has no `n` suffix.
 - `String(s)` of a string is `s`. A boolean converts to `"true"` or `"false"`.
-- A plain `number` may hold `0.5`, `1e21` or `NaN`, which print with fractions, exponents or letters. `String(n)` of such a number gives nonempty text that agrees across calls on the same value. Implicit conversion and `n.toString()` report `Number to string conversion requires a safe integer` unless the checker proves `Number.isSafeInteger(n)`, for example from a precondition, or the number comes directly from `Number(s)`.
-- On an `int`, or a number that the program tests with `Number.isSafeInteger(n)`, `n.toString(radix)` prints exact digits in the given base. The radix must be a literal from 2 to 36. Letters are lowercase. For example, `(-31).toString(16)` is `"-1f"`. Different integers have different texts in the same base. NaN, the infinities and the minus sign are exact too. JavaScript leaves the digits of a fraction and of a number beyond the safe integers to the engine. So for any other number, the checker knows only that they are not empty, and the text of each safe integer that the program compares the number with. So a contract can say that `Math.random().toString(36)` is not empty.
-- `toString()` on an object or on a value that can be `null` or `undefined` is unsupported. Check for null and undefined first.
+- `String(x)` and a template take a value that can be `null` or `undefined`, which has the text `"null"` or `"undefined"`.
+- A plain `number` may hold `0.5`, `1e21` or `NaN`, which print with fractions, exponents or letters. The text is exact for `NaN`, the infinities and a number that the program compares `n` with, as in `n === 1.5`. The text of any other number has 1 to 25 characters and agrees across calls on the same value. It starts with `-` exactly when the number is negative. Its first part in `String(n).split('.')` is a whole number with an exponent or without one, and `Number(String(n))` is `n`, or 0 for `-0`.
+- On an `int`, or a number that the program tests with `Number.isSafeInteger(n)`, `n.toString(radix)` prints exact digits in the given base. The radix must be a literal from 2 to 36. The same holds for a `bigint` within the safe integers, and a larger one has digits of the base that are not known. Letters are lowercase. For example, `(-31).toString(16)` is `"-1f"`. Different integers have different texts in the same base. NaN, the infinities and the minus sign are exact too. JavaScript leaves the digits of a fraction and of a number beyond the safe integers to the engine. So for any other number, the checker knows only that they are not empty, and the text of each safe integer that the program compares the number with. So a contract can say that `Math.random().toString(36)` is not empty.
+- `toString()` on an object or on a value that can be `null` or `undefined` is unsupported, because `null` and `undefined` have no methods. Check for them first.
 - `n.toFixed()` and `n.toFixed(digits)` produce a nonempty string, even for NaN or infinity. For constant inputs and precision the checker uses the host’s binary64 formatting, so it can prove `(1.25).toFixed(1) === "1.3"`. The text is also exact where the number and the precision each equal a constant. The constants come from the choices that a value has, as in `x.toFixed(short ? 0 : 1)`, and from comparisons with `===`, `!==`, `Object.is` or `switch` in the code and the contracts, as in `@requires x === 1.25`. The checker uses at most 8 constants for each. For other values, and inside quantifiers and array callbacks, the digits remain unspecified. The checker verifies that the precision is from 0 to 100 after truncating toward zero. An omitted precision or NaN means zero.
-- `n.toExponential(digits)` and `n.toPrecision(digits)` work in the same way. The digits must be from 0 to 100 for `toExponential` and from 1 to 100 for `toPrecision`, so NaN is out of range for `toPrecision`. You can omit them. For NaN and the infinities the text is exact, and JavaScript does not look at the digits.
-- `Number(s)`, also written `+s`, is 0 if `s` is empty or has only white space. For a string that the function or its contract names, with at most 20 digits, it is the number that JavaScript reads. Any other string gives an unknown number, which can be NaN.
-- `Number(s).toString()` and `String(Number(s))` print a number that JavaScript read from a string `s`. The text is exact for NaN, the infinities, zero and a constant `s` with at most 20 digits, and nonempty for every other number. So a contract can say that `Number(n.toPrecision(4)).toString()` is not empty.
+- `n.toExponential(digits)` and `n.toPrecision(digits)` work in the same way. For a finite number, `toExponential` gives exactly one `e`, with a sign and digits after it, and a `-` in front exactly when the number is negative. The digits must be from 0 to 100 for `toExponential` and from 1 to 100 for `toPrecision`, so NaN is out of range for `toPrecision`. You can omit them. For NaN and the infinities the text is exact, and JavaScript does not look at the digits.
+- `Number(s)`, also written `+s`, is 0 if `s` is empty or has only white space. For a string that the function or its contract names, with at most 20 digits, it is the number that JavaScript reads. Any other string gives an unknown number, which can be NaN. Equal strings give the same number, and a string with the form of a decimal number does not give NaN.
+- `Number(s).toString()` and `String(Number(s))` print a number that JavaScript read from a string `s`. The text is exact for a constant `s` with at most 20 digits. For example, a contract can say that `Number(n.toPrecision(4)).toString()` is not empty.
 
 ## Decode a URI component
 
-`decodeURIComponent(value)` keeps text without a percent sign unchanged. Other inputs may throw a `URIError`. A normal return has at most the input length. The verifier leaves the decoded characters unspecified when an escape occurs. Use the call in executable code outside callbacks.
+`decodeURIComponent(value)` keeps text without a percent sign unchanged. Other inputs may throw a `URIError`. A normal return has at most the input length. The verifier leaves the decoded characters unspecified when an escape occurs. Use the call in executable code. It can be in a callback, as in `parts.map((part) => decodeURIComponent(part))`.
 
 ## Encode a URI component
 
@@ -745,7 +749,7 @@ export function encode(value) {
 }
 ```
 
-For any other input the percent escapes are not computed. An unpaired surrogate can throw a `URIError`, so these guarantees apply on normal return. Calls inside contracts and callbacks are unsupported.
+For any other input the percent escapes are not computed. An unpaired surrogate can throw a `URIError`, so these guarantees apply on normal return. The callback of an array method can call it, as in `path.split('/').map((part) => encodeURIComponent(part)).join('/')`. There the verifier does not know that the result is at least as long as the input, nor the escape of a single character. Calls inside contracts are unsupported.
 
 ## Turn a value into JSON
 

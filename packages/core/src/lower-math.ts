@@ -165,6 +165,47 @@ export function aliasCall(lowering: Lowering, node: ts.CallExpression, scope: Sc
   return { sort: call.spec.sort as Sort, expr: call };
 }
 
+const wholeCodes = 'String.fromCodePoint throws a RangeError unless each argument is a whole number from 0 to 0x10FFFF';
+
+/** `String.fromCharCode(...)` and `String.fromCodePoint(...)`. */
+export function codeText(lowering: Lowering, call: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+  if (!ts.isCallExpression(call) || !ts.isPropertyAccessExpression(call.expression)) return;
+  const { checker } = lowering;
+  const { name, expression: owner } = call.expression;
+  const method = name.text;
+  if (
+    (method !== 'fromCharCode' && method !== 'fromCodePoint') ||
+    !ts.isIdentifier(owner) ||
+    owner.text !== 'String' ||
+    !builtIn(checker.getSymbolAtLocation(owner)?.valueDeclaration) ||
+    !checker.getSymbolAtLocation(name)?.declarations?.every(builtIn)
+  )
+    return;
+  const loc = location(call);
+  if (ts.isOptionalChain(call) || call.typeArguments || !call.arguments.length)
+    return fail(call, `Expected String.${method}(code) with one or more numbers`);
+  const codes = call.arguments.flatMap((arg): readonly ts.Expression[] => {
+    const list = ts.isSpreadElement(arg) && unwrap(arg.expression);
+    return list && ts.isArrayLiteralExpression(list) ? list.elements : [arg];
+  });
+  if (codes.some(ts.isSpreadElement)) {
+    const [first, ...others] = codes;
+    if (method === 'fromCodePoint' || others.length || !first || !ts.isSpreadElement(first))
+      return fail(call, 'Only String.fromCharCode(...codes) takes a spread array, without other arguments');
+    if (lowering.proofContext(mode))
+      return fail(first, 'Spread arguments to String.fromCharCode are unsupported in a contract');
+    const array = arrayValue(lowering, first.expression, scope, mode, undefined, true);
+    if (!array || (array.sort !== 'number[]' && array.sort !== 'float64[]'))
+      return fail(first, 'The spread in String.fromCharCode needs a number[]');
+    return { sort: 'string', expr: { kind: 'string', loc, method, args: [], spread: array.expr } };
+  }
+  const args = codes.map((arg) => {
+    const code = lowering.expected(arg, scope, mode, 'number');
+    return method === 'fromCodePoint' && code.kind === 'convert' ? { ...code, message: wholeCodes } : code;
+  });
+  return { sort: 'string', expr: { kind: 'string', loc, method, args } };
+}
+
 const roundingMethods = ['floor', 'ceil', 'trunc', 'round'];
 
 /** The type suggests branches. A proof obligation checks the actual key before the argument runs. */

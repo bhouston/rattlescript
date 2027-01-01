@@ -1,6 +1,16 @@
 import { written as writtenUse } from './array-reads.js';
 import ts from 'typescript';
-import { allKinds, anything, canBeFalse, isAny, nilOf, onlyNil, scalarUnion, takesScalar } from './declared-sorts.js';
+import {
+  allKinds,
+  anything,
+  canBeFalse,
+  isAny,
+  nilOf,
+  onlyNil,
+  scalarIn,
+  scalarUnion,
+  takesScalar,
+} from './declared-sorts.js';
 import {
   arrayOf,
   collectionParts,
@@ -110,7 +120,7 @@ const isLength = (node: ts.Expression) => ts.isPropertyAccessExpression(node) &&
 
 const otherLength = 'This array needs the length that its type has here';
 
-const pairUses =
+export const pairUses =
   'An array with a fixed length supports only a read by a literal index, as in p[0], a pattern such as const [a, b] = p, length, and calls that take a value of the same type';
 
 export const unsupportedCall = (method: string) =>
@@ -2641,6 +2651,29 @@ export function arraysFor(
 }
 
 /**
+ * Whether a value is certainly an object. TypeScript lets a string have a type such as `{ length: number }`, and then
+ * the type `object` too. For a constant, the value that it gets can show more than its own type.
+ */
+function excludesScalars(given: ts.Expression, checker: ts.TypeChecker): boolean {
+  let node = strip(given);
+  while (ts.isNonNullExpression(node) || ts.isAssertionExpression(node) || ts.isSatisfiesExpression(node))
+    node = strip(node.expression);
+  if (ts.isObjectLiteralExpression(node) || ts.isArrayLiteralExpression(node) || ts.isNewExpression(node)) return true;
+  const type = checker.getNonNullableType(checker.getTypeAtLocation(node));
+  const held = checker.getBaseConstraintOfType(type) ?? type;
+  if (!(held.flags & ts.TypeFlags.NonPrimitive) && !scalarIn(held, checker)) return true;
+  const d = ts.isIdentifier(node) && checker.getSymbolAtLocation(node)?.valueDeclaration;
+  return (
+    !!d &&
+    ts.isVariableDeclaration(d) &&
+    ts.isIdentifier(d.name) &&
+    !!d.initializer &&
+    !!(ts.getCombinedNodeFlags(d) & ts.NodeFlags.Const) &&
+    excludesScalars(d.initializer, checker)
+  );
+}
+
+/**
  * What a call passes for a parameter that can be any value if the argument is a new object or array, or the name of one.
  * The value is only known to be an object. It gets no fact that another object could contradict, so nothing says that a
  * new object differs from the others, or that a name stands for the same object in two calls.
@@ -2702,7 +2735,7 @@ export function objectValue(lowering: Lowering, arg: ts.Expression, scope: Scope
     : path && !path.array
       ? hasObject(lowering, node, scope, mode)
       : undefined;
-  const yes = object([some]);
+  const yes = object(list || excludesScalars(node, checker) ? [some] : []);
   // Nothing is known of the value if there is no object, so the call proves that there is one or takes any value.
   return { sort: 'unknown', expr: there ? { kind: 'conditional', test: there, yes, else: object([]), loc } : yes };
 }

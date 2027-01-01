@@ -2,7 +2,17 @@ import { fillLoop } from './refused-features.js';
 import { checkArrayBinding } from './var-scope.js';
 import ts from 'typescript';
 import { builtIn } from './extensions.js';
-import { aliased, allKinds, arraySort, arrayType, isList, nilOf, scalarSort, type Policy } from './declared-sorts.js';
+import {
+  aliased,
+  allKinds,
+  arraySort,
+  arrayType,
+  isList,
+  nilOf,
+  scalarIn,
+  scalarSort,
+  type Policy,
+} from './declared-sorts.js';
 import { canRunFirst } from './evaluation-order.js';
 import { isAccess, returnsOnly } from './module-writes.js';
 import { changedParameter } from './field-types.js';
@@ -119,7 +129,7 @@ import {
   type Declared,
 } from './record-storage.js';
 import { arrayKeys, givesElement, givesArrays } from './read-keys.js';
-import { numeric, type Typed } from './scalar.js';
+import { notItself, numeric, type Typed } from './scalar.js';
 import { parameterType, resultType } from './signature-types.js';
 import { canBe, elementsShape, taggedShape, withUnions } from './tagged-unions.js';
 import { primitive } from './class-types.js';
@@ -2533,6 +2543,8 @@ export function samePaths(lowering: Lowering, a: RecordPath, b: RecordPath, node
   const left = node;
   if (lowering.isMap(a) || lowering.isMap(b))
     fail(node.parent, 'Each read of an entry of a Map gives a new array. Compare the keys or the values');
+  const type = lowering.checker.getNonNullableType(lowering.checker.getTypeAtLocation(node));
+  if (scalarIn(type, lowering.checker) === 'number') fail(node, notItself);
   const loc = location(left.parent);
   const join = (op: '&&' | '===' | 'is', x: Expr, y: Expr): Expr => ({ kind: 'binary', op, left: x, right: y, loc });
   return withIndex(lowering, a, (i) =>

@@ -25,6 +25,7 @@ import {
   decodedComponent,
   encodedComponent,
   expandedMatch,
+  filled,
   firstMatch,
   lastPart,
   literalPattern,
@@ -50,7 +51,7 @@ import { safe, slicePosition, stringLiteral } from './terms.js';
 export type StringTerm = { sort: 'string'; z: Seq; decimalInteger?: Arith };
 /** The most copies that `repeat` writes out, for a string that is not constant. */
 export const maxRepeat = 100;
-type Operand = StringTerm | { sort: 'number'; z: Arith };
+type Operand = StringTerm | { sort: 'number' | 'bigint'; z: Arith };
 type Result = Operand | { sort: 'boolean'; z: Bool };
 
 /** A JS string literal, with non-printable code units and surrogates as \uXXXX. */
@@ -166,9 +167,27 @@ function unknownText(
   return output;
 }
 
+/** The digits of a radix from `from` on, as in a character class. The letters are lowercase, or both with `both`. */
+export function digitSet(radix: number, from = 0, both = false): string {
+  const digits = `${from}-${Math.min(radix, 10) - 1}`;
+  if (radix <= 10) return digits;
+  const last = (radix - 1).toString(36);
+  return digits + `a-${last}` + (both ? `A-${last.toUpperCase()}` : '');
+}
+
 /** Signed decimal digits. SMT str.from_int returns an empty string for a negative argument. */
 export function decimal(ctx: Context, x: Arith): Seq {
   return ctx.If(x.lt(0), ctx.String.val('-').concat(ctx.String.fromInt(x.neg())), ctx.String.fromInt(x));
+}
+
+/** The length of {@link decimal} for a safe integer. Z3 needs long to find it. */
+export function decimalLength(ctx: Context, x: Arith): Arith {
+  const size = ctx.If(x.lt(0), x.neg(), x);
+  const digits = Array.from({ length: 15 }, (_, n) => 15 - n).reduceRight<Arith>(
+    (rest, n) => ctx.If(size.ge(10 ** n), ctx.Int.val(n + 1), rest),
+    ctx.Int.val(1),
+  );
+  return ctx.If(x.lt(0), digits.add(1), digits);
 }
 
 const num = (z: Arith): Result => ({ sort: 'number', z });
@@ -219,6 +238,11 @@ function replaceTemplates(ctx: Context, source: Seq, regex: string, replacement:
   };
   return visit(source);
 }
+
+/** Whether a term is its first argument after a trim, or a slice of it. */
+const isPart = (ctx: Context, z: Seq) =>
+  ctx.isApp(z) &&
+  (z.decl().kind() === Op.Z3_OP_SEQ_EXTRACT || /^#string\.trim(?:Start|End)?$/.test(String(z.decl().name())));
 
 /** §22.1.3.20: every match of a pattern that is not empty changes, and `value` is put there as it is. */
 function replacedAll(ctx: Context, s: Seq, pattern: Seq, value: Seq, lemma: (fact: Bool) => void): Seq {
@@ -354,12 +378,41 @@ export function stringOperation(
     }
     const result = ctx.If(x.lt(0), ctx.String.val('-').concat(text), text);
     lemma(result.length().eq(ctx.If(x.lt(0), digits.add(1), digits)));
+    if (args[0]!.sort === 'bigint') {
+      // The digits of a larger bigint are not known, but its text has the same form.
+      const digits = (from: number) =>
+        args.length === 3 ? digitSet(radix, from).toUpperCase() : digitSet(radix, from);
+      const name = `#digits${radix}${alphabet[10]}`;
+      // oxlint-disable-next-line unicorn/no-array-sort
+      const any = ctx.Function.declare(name, ctx.Int.sort(), ctx.String.sort()).call(x) as Seq;
+      lemma(ctx.InRe(any, regexTerm(ctx, parseRegex(`/^-?(?:0|[${digits(1)}][${digits(0)}]*)$/`))));
+      lemma(any.length().ge(1));
+      lemma(ctx.String.val('-').prefixOf(any).eq(x.lt(0)));
+      lemma(safe(x).implies(any.eq(result)));
+      return str(any);
+    }
     // Different safe integers have different texts, so a function of the text gives the integer.
     const inverse = ctx.Function.declare(`#radix${radix}${alphabet[10]}`, ctx.String.sort(), ctx.Int.sort());
     lemma(safe(x).implies((inverse.call(result) as Arith).eq(x)));
     return str(result);
   }
-  if (method === 'fromCharCode') return str(ctx.String.fromCode(int(0).mod(65536)));
+  const joinUnits = (parts: Seq[]) => str(parts.reduce((all, part) => all.concat(part), ctx.String.val('')));
+  if (method === 'fromCharCode') return joinUnits(args.map((_, k) => ctx.String.fromCode(int(k).mod(65536))));
+  if (method === 'fromCodePoint')
+    // §22.1.2.2. A code point above U+FFFF has two code units.
+    return joinUnits(
+      args.map((_, k) => {
+        const code = int(k);
+        const message =
+          'String.fromCodePoint throws a RangeError unless each argument is a whole number from 0 to 0x10FFFF';
+        obligation(message, code.lt(0).or(code.gt(0x10ffff)));
+        const above = code.sub(0x10000);
+        const pair = ctx.String.fromCode(above.div(1024).add(0xd800)).concat(
+          ctx.String.fromCode(above.mod(1024).add(0xdc00)),
+        );
+        return ctx.If(code.lt(0x10000), ctx.String.fromCode(code), pair);
+      }),
+    );
   if (method === 'String') return { sort: 'string', z: decimal(ctx, int(0)), decimalInteger: int(0) };
   const fold = foldedText(method, args);
   if (fold !== undefined) return str(stringLiteral(ctx, fold));
@@ -417,6 +470,14 @@ export function stringOperation(
       obligation('String index out of bounds in charCodeAt (the result would be NaN)', i.lt(0).or(i.ge(n)));
       return num(charAt(ctx, s, i).toCode());
     }
+    case 'codePointAt': {
+      // §22.1.3.4. A high surrogate forms a code point with a low one after it.
+      const i = int(1);
+      obligation('the string has no code unit at this index (the result is undefined)', i.lt(0).or(i.ge(n)));
+      const [code, next] = [charAt(ctx, s, i).toCode(), charAt(ctx, s, i.add(1)).toCode()];
+      const pair = code.ge(0xd800).and(code.le(0xdbff)).and(next.ge(0xdc00)).and(next.le(0xdfff));
+      return num(ctx.If(pair, code.sub(0xd800).mul(1024).add(next.sub(0xdc00)).add(0x10000), code));
+    }
     case 'indexOf': {
       // §22.1.3.9: the start clamps to [0, length]; an empty needle matches there.
       const from = optional(2);
@@ -462,6 +523,12 @@ export function stringOperation(
       // when a helper's contract hides the position of the whole match.
       if (ctx.isApp(needle) && needle.decl().kind() === Op.Z3_OP_SEQ_CONCAT) {
         for (const part of needle.children() as Seq[]) lemma(found.implies(s.contains(part)));
+      }
+      // A string that contains a text contains the trimmed text too, and each slice of it.
+      for (let part = needle; isPart(ctx, part);) {
+        const whole = part.children()[0] as Seq;
+        if (!whole.eqIdentity(s)) lemma(s.contains(whole).implies(s.contains(part)));
+        part = whole;
       }
       return { sort: 'boolean', z: found };
     }
@@ -651,8 +718,8 @@ export function stringOperation(
     }
     case 'padStart':
     case 'padEnd': {
-      // §22.1.3.17. The frontend admits only a filler of one code unit.
-      const pad = padding(ctx, args.length > 2 ? text(2) : ctx.String.val(' '), int(1).sub(n), define);
+      const filler = args.length > 2 ? text(2) : ctx.String.val(' ');
+      const pad = filled(ctx, filler, constant(filler), int(1).sub(n), define);
       return str(method === 'padStart' ? pad.concat(s) : s.concat(pad));
     }
     case 'reverseCodePoints': {
@@ -726,7 +793,11 @@ export function splitParts(
 ): ArrayValue {
   const separator = constant(text);
   const unit = (index: Arith) => charAt(ctx, s, index);
-  const own = { sort: 'string', ...(!regex && { parts: { of: s, separator: text, from: 0 } }) } as const;
+  const own = {
+    sort: 'string',
+    ...(!regex && { parts: { of: s, separator: text, from: 0 } }),
+    within: { of: s, apart: regex ? ctx.Int.val(matchFacts(regex).min) : text.length() },
+  } as const;
   const array = (length: Arith, read: (index: Arith) => Seq): ArrayValue => ({
     ...own,
     length,
@@ -839,7 +910,7 @@ export function joinedText(
   define: (fact: Bool) => void,
   lemma: (fact: Bool) => void,
 ): { z: Seq; exact: boolean } {
-  const { length, parts } = array;
+  const { length, parts, within } = array;
   const text = constant(separator);
   if (parts) {
     const from = constant(parts.separator);
@@ -864,6 +935,7 @@ export function joinedText(
   define(more.implies(all.eq(at(0).concat(separator).concat(rest))));
   define(more.implies(separator.concat(at(length.sub(1))).suffixOf(all)));
   if (text) define(more.implies(all.length().ge(length.sub(1).mul(text.length))));
+  if (within) define(separator.length().le(within.apart).implies(all.length().le(within.of.length())));
   const k = ctx.Int.const('#joined');
   const inside = k.ge(0).and(k.lt(length));
   define(ctx.ForAll([k], inside.implies(all.contains(at(k)).and(at(k).length().le(all.length())))));

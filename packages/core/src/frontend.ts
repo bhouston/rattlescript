@@ -285,7 +285,7 @@ import {
 import { doLoop, forLoop, forEachLoop, forOf, measure, whileLoop } from './lower-loops.js';
 import { functionCall, isSnapshot, rangedParameters, taggedCall, unlikeEntry } from './lower-calls.js';
 import { tableRead, wholeTable } from './lower-tables.js';
-import { conversion, indexedRounding, mathCall, moduleVariable, numberConstant } from './lower-math.js';
+import { codeText, conversion, indexedRounding, mathCall, moduleVariable, numberConstant } from './lower-math.js';
 import { switchStatement } from './lower-switch.js';
 import { dateArgument, dateUse, dateUpdate, dateValue, isResult, madeDate, refuseShared } from './lower-dates.js';
 import {
@@ -1279,6 +1279,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   if (simple?.sort === 'unknown' && ts.isBinaryExpression(node) && node.operatorToken.getText() === '||')
     return narrowed(lowering, node, simple, mode);
   if (simple) return simple;
+  const codes = codeText(lowering, node, scope, mode);
+  if (codes) return codes;
   const encoded = utf8(lowering, node, scope, mode);
   if (encoded) return encoded;
   const string = text(
