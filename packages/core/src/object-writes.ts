@@ -13,6 +13,7 @@ import {
   elementSort,
   isArray,
   isCollection,
+  isGeneric,
   isNullable,
   isPair,
   sortParts,
@@ -200,6 +201,46 @@ export function written(node: ts.Node): ts.Expression | undefined {
   }
   if (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node))
     return compoundOperator(node.operator) ? unwrap(node.operand) : undefined;
+}
+
+// Both the value and the cell must use exactly the same unconstrained T.
+// Keep this heap local to a direct write rather than instantiating it for an
+// arbitrary caller which might also know the concrete element type.
+function genericArrayWriter(fn: Callable, checker: ts.TypeChecker): boolean {
+  const generic = fn.typeParameters?.length === 1 && fn.typeParameters[0];
+  const [array, value] = fn.parameters;
+  if (!generic || generic.constraint || isAsync(fn) || fn.parameters.length !== 2 || !array || !value) return false;
+  const type = checker.getTypeAtLocation(generic);
+  const signature = checker.getSignatureFromDeclaration(fn);
+  if (
+    !signature ||
+    !(checker.getReturnTypeOfSignature(signature).flags & ts.TypeFlags.Void) ||
+    !checker.isArrayType(checker.getTypeAtLocation(array)) ||
+    checker.getIndexTypeOfType(checker.getTypeAtLocation(array), ts.IndexKind.Number) !== type ||
+    checker.getTypeAtLocation(value) !== type
+  )
+    return false;
+  const body = fn.body.statements.filter(
+    (s) =>
+      !(
+        ts.isExpressionStatement(s) &&
+        ts.isCallExpression(s.expression) &&
+        marker(checker, s.expression) &&
+        generated(s.expression)
+      ),
+  );
+  const statement = body[0];
+  if (body.length !== 1 || !statement || !ts.isExpressionStatement(statement)) return false;
+  const store = statement.expression;
+  return (
+    ts.isBinaryExpression(store) &&
+    store.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+    ts.isElementAccessExpression(store.left) &&
+    ts.isIdentifier(store.left.expression) &&
+    checker.getSymbolAtLocation(store.left.expression)?.valueDeclaration === array &&
+    ts.isIdentifier(store.right) &&
+    checker.getSymbolAtLocation(store.right)?.valueDeclaration === value
+  );
 }
 
 /** A void writer can use the storage described by a direct record constraint.
@@ -410,6 +451,7 @@ function storesInto(
   const annotation = arrayType(parameterType(param, checker), checker);
   if (!annotation || annotation.readonly || numericAnnotationName(annotation.element, checker)) return false;
   const element = checker.getIndexTypeOfType(type, ts.IndexKind.Number);
+  if (element && element.flags & ts.TypeFlags.TypeParameter) return genericArrayWriter(fn, checker);
   return (
     checker.isArrayType(type) &&
     !!element &&
@@ -599,7 +641,8 @@ export class ObjectWrites {
   private declare(node: Callable, name: string, policy: Policy, expanded: boolean): Signature {
     const { checker } = this;
     const writer = writerConstraint(node, checker);
-    if (node.typeParameters && !writer)
+    const genericWrite = !expanded && genericArrayWriter(node, checker);
+    if (node.typeParameters && !writer && !genericWrite)
       fail(
         node,
         'A function that takes an object which can change cannot have type parameters. Declare a separate function for each concrete type',
@@ -703,7 +746,8 @@ export class ObjectWrites {
       } catch {
         sort = 'unknown';
       }
-      if (isCollection(sort) ? !collection : !scalars.has(isArray(sort) ? elementSort(sort) : sortParts(sort).base!))
+      const allowed = (part: Sort) => scalars.has(part) || (genericWrite && isGeneric(part));
+      if (isCollection(sort) ? !collection : !allowed(isArray(sort) ? elementSort(sort) : sortParts(sort).base!))
         fail(
           param,
           `In a function that takes an object which can change, a parameter is a number, bigint, boolean or string, an array of those, a ReadonlyMap or ReadonlySet of those, or an object. Pass the values of ${id} that the function needs`,

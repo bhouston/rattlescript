@@ -2,7 +2,7 @@
 // Length is a field of the array, so aliases share it. The elements form a map
 // keyed by array identity and integer index. Only in-bounds keys can be read.
 import ts from 'typescript';
-import type { Expr, HeapField, Shape, Sort, Stmt } from '@verifyscript/ir';
+import { isGeneric, type Expr, type HeapField, type Shape, type Sort, type Stmt } from '@verifyscript/ir';
 import type { Scope } from './loop-inference.js';
 import type { Lowering, Mode } from './lowering.js';
 import type { Typed } from './scalar.js';
@@ -32,7 +32,7 @@ const inside = (index: Expr, length: Expr) => op('&&', op('>=', index, number(0,
 
 /** Arrays can alias even across different parameter names and object paths. */
 export function declareArray(at: ts.Node, heap: HeapField[], sort: Sort, refined = false) {
-  if (refined || !['bigint', 'string', 'boolean', 'float64'].includes(sort))
+  if (refined || (!isGeneric(sort) && !['bigint', 'string', 'boolean', 'float64'].includes(sort)))
     fail(
       at,
       'Use an array of bigint, string, boolean or number without a refinement in a function that changes an array',

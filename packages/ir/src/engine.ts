@@ -1097,10 +1097,10 @@ class Execution {
         ctx: this.ctx,
         symbol: (sort, name) => {
           if (sort === 'float32') return fp.singleInput(this.ctx, name);
-          if (!isNullable(sort) && sort !== 'unknown') return this.symbol(this.termSort(sort), name);
+          if (!isMixed(sort)) return this.symbol(this.termSort(sort), name);
           const { term, domain } = this.arbitrary(sort, name);
           this.queries.push({ assume: domain });
-          return term as NullableTerm | UnknownTerm;
+          return term as NullableTerm | UnknownTerm | GenericTerm;
         },
         same: (a, b) => {
           // Only values that `arbitrary` made are compared, which have every part. One object gives one of each.

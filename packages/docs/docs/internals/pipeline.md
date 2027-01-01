@@ -213,6 +213,8 @@ For an unannotated empty local array in JavaScript or TypeScript, `pushedSort` i
 
 A function can change one field while leaving a nullable scalar array in another field untouched. `arrayFields` in `object-array-writes.ts` still checks the element type because the array, when present, can alias another array. `ObjectWrites.field` refuses a read or write of the nullable field itself.
 
+For a synchronous void writer with a direct store from `value: T` to `xs: T[]`, `genericArrayWriter` checks that both use the same unconstrained type parameter. The engine gives heap cells the same opaque generic terms as ordinary inputs. The call expansion path refuses to reuse that heap with a concrete type.
+
 For indexed writes and appends to a scalar array parameter, `indexedStore` routes the function and callers through the object heap. This keeps old values and aliasing visible when two indices coincide. In isolated functions a write inside a nested callback alone leaves the function with the read-only array parameter checker, which rejects the write at its source. A tuple result selects mixed mode for its fixed positions. A returned array reference retains its identity. `writeArray` checks the length limit for an append and checks that an index computed from the length before evaluating the right side still equals the length.
 
 For a chain such as `a.child.x = b.y = f()`, `store` in `object-writes.ts` saves each owner from left to right before the call. It writes the scalar result from right to left. Each assignment passes its saved value along the chain even if the call replaced `a.child`.
