@@ -580,7 +580,7 @@ export class P {
     ['src?: string | Src | boolean', { strictNullChecks: false }, false],
   ])('from a parameter that gets %s, with the options %o (#3108)', async (src, options, safe) => {
     const code = `interface Src { src?: string; data?: any }
-interface Step { action: string; data: any[] }
+interface Step { action: string; data: number[] }
 const toList = <T>(input: T | T[]): T[] => Array.isArray(input) ? input : [input];
 export class Loader {
   add(item: { ${src} }): void {

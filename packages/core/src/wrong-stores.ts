@@ -1529,6 +1529,13 @@ export function wrongStores(
               const index = part.getStringIndexType();
               const given =
                 typeOf(part, key, from) ?? (index && !omitsKey(call, from, key, checker) ? index : undefined);
+              if (
+                given &&
+                given === index &&
+                given.flags & ts.TypeFlags.Any &&
+                !(target.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown))
+              )
+                found.push({ node: call, object, message: `${from.getText()} has values of the type any` });
               for (const one of given?.isUnion() ? given.types : [given ?? []].flat())
                 if (!known || !(one.flags & ts.TypeFlags.Undefined)) add(call, object, one);
               const symbol = checker.getPropertyOfType(part, key);
@@ -2547,7 +2554,7 @@ export function wrongStores(
         ...one,
       }));
     });
-    const { copied } = flows();
+    const { copied, uncheckedElement, hasAnyElements } = flows();
     const fields = new Map<string, ts.Symbol[]>();
     for (const cls of sources.flatMap(({ statements }) => statements.filter(ts.isClassDeclaration))) {
       const ctor = cls.name && checker.getSymbolAtLocation(cls.name);
@@ -2555,6 +2562,20 @@ export function wrongStores(
         for (const field of checker.getPropertiesOfType(type))
           fields.set(field.name, [...(fields.get(field.name) ?? []), field]);
     }
+    const open = ts.TypeFlags.Any | ts.TypeFlags.Unknown;
+    /** TypeScript accepts an element of a list of the type any[] in every field, and the list for a list of each type. */
+    const fromAny = (store: ts.Node, value: ts.Expression, from: readonly string[], isElement?: boolean) => {
+      const place = ts.isObjectLiteralElementLike(store) ? undefined : checker.getTypeAtLocation(store);
+      if (place && place.flags & open) return;
+      const item = place && memberType(checker.getNonNullableType(place), undefined);
+      const isList = !from.length && !!item && !(item.flags & open) && hasAnyElements(checker.getTypeAtLocation(value));
+      // In `[p.x] = xs`, the field gets an element of the value.
+      const isPart = ts.isArrayLiteralExpression(store.parent) && isPattern(store.parent);
+      const read = uncheckedElement(value, from, !!isElement || isList || isPart);
+      return read
+        ? `The value comes from elements of the type any in ${read.getText()} ${whereOf(read)}. Read each one into a constant and check its type before storing it`
+        : undefined;
+    };
     return () => {
       let isNew: boolean;
       do {
@@ -2625,7 +2646,9 @@ export function wrongStores(
                   ...context,
                   wrong: isElement ? (field, path) => wrong(field, path?.length ? path : [element]) : wrong,
                   passed: names,
-                })) ?? (objects.has(store) && !member ? undefined : copy(value, from, isElement));
+                })) ??
+            (objects.has(store) && !member ? undefined : copy(value, from, isElement)) ??
+            fromAny(store, value, from, isElement);
           if (!message) continue;
           copies.set(store, [...all, { member, message }]);
           isNew = true;
