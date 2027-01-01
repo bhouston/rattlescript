@@ -567,9 +567,11 @@ export function binary(
     if (!numeric(b.sort)) fail(rightNode, wordOperands);
     return word({ loc, kind: 'binary', op, left: a.expr, right: b.expr }, float64 && !mixed);
   }
-  if (/^[<>]=?$/.test(op) && a.sort === 'boolean' && b.sort === 'boolean') {
-    // true counts as 1 and false as 0. JavaScript evaluates both sides, so this is no && or ||.
+  if (/^[<>]=?$/.test(op) && a.sort === 'boolean' && b.sort === 'boolean')
     return { sort: 'boolean', expr: { loc, kind: 'binary', op, left: digit(a), right: digit(b) } };
+  if (op === '-') {
+    if (a.sort === 'boolean') a = word(digit(a), float64 && !mixed);
+    if (b.sort === 'boolean') b = word(digit(b), float64 && !mixed);
   }
   if (op === '+' && (a.sort === 'string') !== (b.sort === 'string')) {
     const left = toText(a, leftNode, fail);
