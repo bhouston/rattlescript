@@ -361,7 +361,7 @@ import type { LibraryImport, LibraryImports, LibraryUse } from './library-import
 import { predicateClaims } from './type-predicates.js';
 import { inTypeQuery, literalDeclaration, topLevel, type Untrusted } from './untrusted.js';
 import type { browserArguments, BuiltinWrite } from './wrong-stores.js';
-import { checkVars, isModule, moduleRecord, numberVariable } from './var-scope.js';
+import { checkVars, isModule, moduleRecord, numberVariable, stringDefault } from './var-scope.js';
 import { providerCall, providerSetter } from './module-provider.js';
 import {
   isParse,
@@ -1777,6 +1777,34 @@ function errorStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
 /** Whether a function uses the time value of a Date. */
 const readsDate = (fn: Fn) => evaluates(fn, (e) => e.kind === 'date');
 
+/** A parameter can bind an empty built-in Map without evaluating entries. */
+function emptyMap(param: ts.ParameterDeclaration, checker: ts.TypeChecker): boolean {
+  const init = param.initializer;
+  return (
+    !!init &&
+    ts.isNewExpression(init) &&
+    !init.arguments?.length &&
+    ts.isIdentifier(init.expression) &&
+    init.expression.text === 'Map' &&
+    builtIn(checker.getSymbolAtLocation(init.expression)?.valueDeclaration)
+  );
+}
+
+/** The bound value has the full numeric sort of the constraint. A cast adds no refinement. */
+function literalCast(param: ts.ParameterDeclaration, checker: ts.TypeChecker): boolean {
+  const init = param.initializer;
+  return (
+    !param.type &&
+    !!init &&
+    ts.isAsExpression(init) &&
+    ts.isNumericLiteral(init.expression) &&
+    checker.getTypeFromTypeNode(init.type).getConstraint()?.flags === ts.TypeFlags.Number
+  );
+}
+
+const anyDefault = (p: ts.ParameterDeclaration) =>
+  p.type?.kind === ts.SyntaxKind.AnyKeyword && !!p.initializer && ts.isNumericLiteral(p.initializer);
+
 /** Refuse a clause that asks whether a parameter is undefined, although its default has replaced undefined. */
 function refuseReplaced(lowering: Lowering, node: ts.Node, scope: Scope): void {
   const { checker, declaration } = lowering;
@@ -1795,6 +1823,7 @@ function refuseReplaced(lowering: Lowering, node: ts.Node, scope: Scope): void {
       d &&
       (ts.isParameter(d) || ts.isBindingElement(d)) &&
       d.initializer &&
+      !(ts.isParameter(d) && anyDefault(d)) &&
       ts.findAncestor(d.parent, ts.isFunctionLike) === declaration
     )
       fail(
@@ -2362,6 +2391,42 @@ function checkCalls(lowering: Lowering, root: ts.Node) {
   visit(root);
 }
 
+/** A checked scalar helper called on earlier parameters. Never expand another default while checking this call. */
+function defaultCall(node: ts.Expression, checker: ts.TypeChecker, previous: readonly ts.ParameterDeclaration[]) {
+  if (!ts.isCallExpression(node) || !ts.isIdentifier(node.expression) || node.questionDotToken || node.typeArguments)
+    return false;
+  const fn = checker.getSymbolAtLocation(node.expression)?.valueDeclaration;
+  if (
+    !fn ||
+    !ts.isFunctionDeclaration(fn) ||
+    !fn.body ||
+    !ts.isSourceFile(fn.parent) ||
+    !contracted(fn, checker) ||
+    fn.typeParameters ||
+    fn.parameters.some((p) => p.initializer ?? p.dotDotDotToken) ||
+    node.arguments.length !== fn.parameters.length
+  )
+    return false;
+  return node.arguments.every((arg) => {
+    if (!ts.isIdentifier(arg)) return false;
+    const d = checker.getSymbolAtLocation(arg)?.valueDeclaration;
+    return (
+      !!d &&
+      ts.isParameter(d) &&
+      previous.includes(d) &&
+      !d.initializer &&
+      !!(
+        checker.getTypeAtLocation(arg).flags &
+        (ts.TypeFlags.Unknown |
+          ts.TypeFlags.NumberLike |
+          ts.TypeFlags.StringLike |
+          ts.TypeFlags.BooleanLike |
+          ts.TypeFlags.BigIntLike)
+      )
+    );
+  });
+}
+
 function lowerBody(signature: Signature, environment: Environment, numbers: Numbers) {
   if (!signature.fn.trusted) {
     checkArrayReads(signature.declaration, environment.checker, environment.functions, signature.fn);
@@ -2403,6 +2468,18 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
     if (isDestructured(parameter)) continue;
     const name = parameterName(parameter, true).text;
     const input = fn.params.find((p) => p.name === name);
+    // The unknown sort still contains undefined after a numeric default has replaced it.
+    if (!methods && input?.sort === 'unknown' && anyDefault(parameter)) {
+      const loc = location(parameter);
+      fn.requires.push({
+        kind: 'binary',
+        op: '!==',
+        left: { kind: 'var', name, loc },
+        right: { kind: 'literal', value: undefined, loc },
+        loc,
+      });
+      signature.preconditions++;
+    }
     const required = lowering.obligation(parameterType(parameter, checker), name, parameter, input?.sort);
     if (required) {
       fn.requires.push(required.expr);
@@ -2510,9 +2587,52 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
     if (isDestructured(parameter)) {
       const shape = fn.records!.find((r) => r.name === parameterKey(parameter))!.sort as Shape;
       fn.body.push(...checkDefaults(lowering, parameter, shape));
-    } else if (!methods && objectLiteralDefault(parameter)) {
+    } else if (
+      !methods &&
+      parameter.initializer &&
+      (unreadParameter(parameter, checker) ||
+        (ts.isArrayLiteralExpression(parameter.initializer) &&
+          !parameter.initializer.elements.length &&
+          isArray(params.get(parameter.name.getText()))))
+    ) {
+      // Reading a function declaration or creating an empty array has no expression to check.
+      continue;
+    } else if (!methods && objectLiteralDefault(parameter, checker, lowering.constants)) {
       const shape = fn.records!.find((r) => r.name === parameterKey(parameter))!.sort as Shape;
       fn.body.push(...checkDefaults(lowering, parameter, shape));
+    } else if (
+      parameter.initializer &&
+      !methods &&
+      defaultCall(parameter.initializer, checker, declaration.parameters.slice(0, i))
+    ) {
+      const sort = params.get(parameter.name.getText());
+      if (!sort || isArray(sort) || isCollection(sort) || sort === 'object')
+        fail(parameter, 'A call in a default must return a scalar');
+      const name = '#default:' + i;
+      const value = lowering.expected(parameter.initializer, params, executable, sort);
+      const checks = lowering.write(
+        { kind: 'const', name, loc: location(parameter.initializer), expr: value },
+        parameterType(parameter, checker),
+        name,
+        parameter.initializer,
+        sort,
+      );
+      // An expression-bodied arrow has no contract prologue. Even there the helper can throw only on omission.
+      for (const check of checks) check.early = {};
+      defaults.push([i, checks]);
+      fn.body.push(...checks);
+    } else if (parameter.initializer && stringDefault(parameter.initializer, checker)) continue;
+    else if (
+      !methods &&
+      emptyMap(parameter, checker) &&
+      fn.records?.some((r) => r.name === parameter.name.getText() && r.map)
+    )
+      continue;
+    else if (!methods && literalCast(parameter, checker)) {
+      const sort = params.get(parameter.name.getText());
+      if (sort !== 'number' && sort !== 'float64')
+        fail(parameter, 'A numeric cast in a default needs a number parameter');
+      lowering.expected((parameter.initializer as ts.AsExpression).expression, new Map(), contract, sort);
     }
     // A default of a function that reads the parameters before it. A caller that leaves the argument out gives no value
     // that a requirement could restrict. So the checks of the default are a clause of their own, which comes before
@@ -3374,6 +3494,7 @@ export function lower(
         !aliasesOfFunctions.has(d) &&
         !constants.has(d) &&
         numberVariable(d, checker) !== undefined &&
+        !stringDefault(node, checker) &&
         (projected || !moduleRecord(d, checker))
       )
         if (
@@ -3852,7 +3973,15 @@ export function lower(
                   ts.isObjectBindingPattern(e.name) ? elements(e.name) : (e.initializer ?? []),
                 );
               for (const value of [...elements(name), ...(initializer ? [initializer] : [])])
-                if (!constantDefault(value)) fail(value, 'Defaults of a destructured parameter must be constant');
+                if (
+                  !(
+                    ts.isBindingElement(value.parent) &&
+                    ts.isArrayLiteralExpression(value) &&
+                    value.elements.every(ts.isStringLiteralLike)
+                  ) &&
+                  !constantDefault(value)
+                )
+                  fail(value, 'Defaults of a destructured parameter must be constant');
             }
             const key = parameterKey(param);
             records.push({ name: key, sort: shape });
@@ -3872,20 +4001,32 @@ export function lower(
               ts.isSourceFile(node.parent) &&
               !isAsync(node) &&
               !proofOnly(node) &&
-              elementsShape(parameterType(param, checker), checker, numericPolicy);
+              (rowShape(parameterType(param, checker), checker, numericPolicy, true) ??
+                elementsShape(parameterType(param, checker), checker, numericPolicy));
             if (!rows || !rows.every((f) => typeof f.sort === 'string' && !f.nil && !f.array && !f.when)) {
               const sort = external ? 'unknown' : parameterSort(param, checker, general, true);
               if (!isArray(sort)) fail(param, 'A rest parameter must be an array of scalars, as in ...xs: number[]');
             }
           }
-          const objectDefault = objectLiteralDefault(param);
+          const objectDefault = objectLiteralDefault(param, checker, constants);
           if (param.initializer) {
             firstOrder(param, 'Defaults');
             const earlier = node.parameters.slice(0, node.parameters.indexOf(param));
+            const empty =
+              ts.isArrayLiteralExpression(param.initializer) &&
+              !param.initializer.elements.length &&
+              checker.isArrayType(checker.getTypeAtLocation(param)) &&
+              !!arraySort(parameterType(param, checker), checker, general, 'parameter');
             if (
-              objectDefault
+              !empty &&
+              (external || !unreadParameter(param, checker)) &&
+              (objectDefault
                 ? !constantDefault(objectDefault)
-                : !closed(param.initializer, checker, constants, true, earlier)
+                : !stringDefault(param.initializer, checker) &&
+                  !emptyMap(param, checker) &&
+                  !literalCast(param, checker) &&
+                  !closed(param.initializer, checker, constants, true, earlier) &&
+                  !defaultCall(param.initializer, checker, earlier))
             )
               fail(
                 param.initializer,
@@ -4143,6 +4284,8 @@ export function lower(
                 }) ??
                 taggedShape(type, checker, numericPolicy, true))
               : undefined;
+          if (emptyMap(param, checker) && (!map || !checked || missing))
+            fail(param, 'An empty Map default needs a required ReadonlyMap type');
           if (objectDefault && (!shape || trusted))
             fail(
               objectDefault,
@@ -4272,7 +4415,7 @@ export function lower(
             const own = integer ? 'number' : annotated;
             // The requirement of a union without undefined makes each call pass a value.
             const passed = !!union && !!type && !omitted && !nilOf(checker.getTypeFromTypeNode(type)).undefined;
-            if (own === 'unknown' && (param.initializer || external) && !passed) {
+            if (own === 'unknown' && (param.initializer || external) && !passed && (external || !anyDefault(param))) {
               const what = union ? 'A union of scalar types with undefined' : 'A parameter of type unknown or any';
               fail(
                 param,

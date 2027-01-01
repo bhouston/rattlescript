@@ -850,7 +850,7 @@ function importedLiteral(node: ts.Identifier, checker: ts.TypeChecker, files: Re
 /**
  * `imports` admits imported constants in a function. In a module initializer a set of files limits it
  * to imported numeric literals from modules with no dependencies. A cycle can otherwise read a name too early.
- * `earlier` admits a read of these parameters, and the length or an element of an array, for the default of a later one.
+ * `earlier` admits a read of these parameters, their scalar fields and array reads in the default of a later one.
  */
 export function closed(
   node: ts.Expression,
@@ -863,10 +863,7 @@ export function closed(
   const recurse = (child: ts.Expression) => closed(child, checker, constants, imports, earlier);
   if (ts.isNonNullExpression(node) && ts.isElementAccessExpression(node.expression) && earlier?.length)
     return recurse(node.expression);
-  const read =
-    (ts.isPropertyAccessExpression(node) && node.name.text === 'length') || ts.isElementAccessExpression(node)
-      ? node.expression
-      : node;
+  const read = ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node) ? node.expression : node;
   const declared = ts.isIdentifier(read) && checker.getSymbolAtLocation(read)?.valueDeclaration;
   if (declared && earlier?.includes(declared)) {
     const scalar = (type: ts.Type): boolean =>
@@ -893,6 +890,17 @@ export function closed(
       );
     }
     if (read === node) return scalar(type);
+    if (ts.isPropertyAccessExpression(node) && !checker.isArrayType(checker.getNonNullableType(type))) {
+      const property = type.getProperty(node.name.text);
+      return (
+        !!(type.flags & ts.TypeFlags.Object) &&
+        !node.questionDotToken &&
+        !!property &&
+        scalar(checker.getTypeOfSymbol(property)) &&
+        !!property.declarations?.every(ts.isPropertySignature)
+      );
+    }
+    if (ts.isPropertyAccessExpression(node) && node.name.text !== 'length') return false;
     if (ts.isPropertyAccessExpression(node) && node.questionDotToken)
       return (
         checker.isArrayType(checker.getNonNullableType(type)) &&
