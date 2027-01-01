@@ -1041,7 +1041,17 @@ export function copiedValues(
       if (visited.has(id) || typed.has(id) || path.length > maxMemberDepth) continue;
       visited.add(id);
       const type = checker.getTypeAtLocation(node);
-      const d = ts.isIdentifier(node) ? declarationOf(node, checker) : undefined;
+      const named = ts.isIdentifier(node) ? declarationOf(node, checker) : undefined;
+      // The name in `import * as other` stands for a file, which has no type of its own.
+      const d = named && !ts.isSourceFile(named) ? named : undefined;
+      if (ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.expression)) {
+        // `other.first` reads the variable `first` of that file.
+        const holder = declarationOf(node.expression, checker);
+        const variable =
+          holder && ts.isSourceFile(holder) ? declarationOf(node.name as ts.Identifier, checker) : undefined;
+        if (variable && ts.isVariableDeclaration(variable) && ts.isIdentifier(variable.name))
+          reads.push({ read: [variable.name, path], isElement });
+      }
       // A use with another type than an `any` or `unknown` variable comes after a test.
       const open = ts.TypeFlags.Any | ts.TypeFlags.Unknown;
       if (d && !(type.flags & open) && checker.getTypeAtLocation(d).flags & open) continue;

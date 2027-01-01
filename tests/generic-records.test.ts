@@ -262,7 +262,7 @@ export function given(n: bigint, h?: Hooks): bigint {
 export function wrong(n: bigint, h?: Hooks): bigint { return unused(n, h); }
 export function read(h: Hooks): number { return h.list.length; }
 export function called(h: Hooks): bigint { h.done(); return 1n; }
-export function missing(h?: Hooks): bigint { return passed(1n, h!, { h: h! }); }
+export function missing(h?: Hooks): bigint { return unused(1n, h!) + passed(1n, h!, { h: h === undefined ? { done: () => {}, list: [] } : h }); }
 export function compared(g: Hooks, h: Hooks): boolean { return g === h; }`);
   expect(verified).toEqual(['unused', 'passed', 'given']);
   expect(messages).toEqual([

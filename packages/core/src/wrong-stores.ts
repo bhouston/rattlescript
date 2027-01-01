@@ -2175,6 +2175,24 @@ export function wrongStores(
     const open = ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.Instantiable;
     return place && !(place.flags & open) ? place : checker.getTypeAtLocation(literal);
   };
+  /**
+   * Whether a new object can have the type `owner`. TypeScript compares a literal such as `{ kind: 'open' }` with a whole
+   * union, so the members of the union with another `kind` say nothing about it. A cast of `kind` counts as its type.
+   */
+  const mayMake = (literal: ts.ObjectLiteralExpression, owner: ts.Type) => {
+    const own = checker.getTypeAtLocation(literal);
+    const units = (type: ts.Type) => (partsOf(type).every((part) => part.flags & ts.TypeFlags.Unit) ? type : undefined);
+    const isOther = (part: ts.Type) =>
+      checker.getPropertiesOfType(own).some((member) => {
+        const tag = checker.getPropertyOfType(part, member.name);
+        const wanted = tag && units(checker.getTypeOfSymbol(tag));
+        const field = member.valueDeclaration;
+        const value = wanted && field && ts.isPropertyAssignment(field) && checker.getTypeAtLocation(field.initializer);
+        return !!value && !!units(value) && partsOf(value).every((one) => !checker.isTypeAssignableTo(one, wanted));
+      });
+    const parts = partsOf(typeOfLiteral(literal));
+    return parts.some((part) => (parts.length < 2 || !isOther(part)) && mayFitType(part, owner, true));
+  };
   /** The members of literals whose values `follow` still has to trace, and all that it knows. */
   const untraced: ts.ObjectLiteralElementLike[] = [];
   const tracedMembers = new Set<ts.Node>();
@@ -2520,7 +2538,7 @@ export function wrongStores(
       }
     if (literal && target) {
       for (const field of membersNamed(key)) {
-        if (!mayFitType(typeOfLiteral(field.parent), owner, true)) continue;
+        if (!mayMake(field.parent, owner)) continue;
         const problem = literalProblem(field, target, from ?? [], generic);
         if (problem) return `Field ${key} is given a value of another type ${at(field)}: ${problem}`;
       }

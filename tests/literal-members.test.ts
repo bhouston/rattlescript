@@ -200,3 +200,27 @@ test.each<[string, string]>([
   const { isVerified, messages } = await check(code);
   expect(isVerified, messages.join('\n')).toBe(true);
 });
+
+// TypeScript compares a literal with a whole union. Only the variants that the literal can be count as its type.
+test.each<[string, boolean]>([
+  ["read({ kind: 'open', n: v })", true],
+  ["read({ kind: 'open', n: v! })", true],
+  ["read({ kind: 'done', n: 1 })", true],
+  ["read({ kind: 'done', n: v! })", false],
+  ["read({ kind: 'done' as 'open', n: v })", false],
+  ["read({ kind: c ? 'open' : 'done', n: v! })", false],
+  ["read({ kind: 'open', ...done, n: v! })", false],
+])('a literal for a tagged union: %s', async (call, valid) => {
+  const file = join(dir, `literal${++index}.ts`);
+  writeFileSync(
+    file,
+    `export type U = { kind: 'open'; n?: number } | { kind: 'done'; n: number };
+/** @ensures typeof result === 'number' */
+export function read(u: U): number { return u.kind === 'done' ? u.n : 0; }
+const done = { kind: 'done' as const };
+export const go = (c: boolean, v?: number): number => ${call};
+export const kind = done.kind;`,
+  );
+  const { verified, diagnostics } = await verify([file], { contractsOnly: true });
+  expect(verified, diagnostics.map(({ message }) => message).join('\n')).toEqual(valid ? ['read'] : []);
+});

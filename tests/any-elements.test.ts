@@ -116,3 +116,25 @@ test('Object.assign copies an element of the type any', async () => {
   expect((await assign('Record<string, number>', 'o')).verified).toEqual(['P.ok']);
   expect((await assign('any[]', '{ x: Number(o[0]) }')).verified).toEqual(['P.ok']);
 });
+
+test.each([
+  ["import * as other from './other.js';", 'other.first', false],
+  ["import { first } from './other.js';", 'first', false],
+  ["import * as other from './other.js';", 'other.num', true],
+  ["import * as other from './other.js';", "typeof other.first === 'number' ? 1 : 0", true],
+])('an element that another file exports: %s p.x = %s', async (imports, value, valid) => {
+  const folder = join(directory, String(++count));
+  mkdirSync(folder);
+  const files = {
+    'p.ts': claim,
+    'other.ts': "const xs: any[] = ['x']; export const first = xs[0]; export const num = 1;",
+    'use.ts': `${imports} import { P } from './p.js'; export function put(p: P): void { p.x = ${value}; }`,
+  };
+  for (const [name, text] of Object.entries(files)) writeFileSync(join(folder, name), text);
+  const { verified, diagnostics } = await verify(
+    Object.keys(files).map((name) => join(folder, name)),
+    { contractsOnly: true },
+  );
+  expect(verified).toEqual(valid ? ['P.ok'] : []);
+  if (!valid) expect(diagnostics.map(({ message }) => message).join()).toContain('elements of the type any in xs[0]');
+});
