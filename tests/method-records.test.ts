@@ -118,6 +118,22 @@ const cases: Record<string, Case> = {
   ],
 };
 
+test('an imported record can have an optional array field with a primitive element', async () => {
+  writeFileSync(join(dir, 'slot.ts'), 'export interface Slot { name: string; words?: string[] }');
+  const code = `import type { Slot } from './slot.js';
+export class Printer {
+  /** @ensures result === slots.length */
+  count(slots: readonly Slot[]): number { return slots.length; }
+}`;
+  expect(await check(code)).toEqual({ verified: ['Printer.count'], messages: [] });
+  expect((await check(code.replace('===', '!=='))).messages).toEqual(['3: Postcondition failed']);
+  writeFileSync(join(dir, 'other.ts'), 'type Item = string; export interface Slot { name: string; words?: Item[] }');
+  const hidden = await check(
+    code.replace('./slot.js', './other.js').replace('export class', 'type Item = number; export class'),
+  );
+  expect(hidden.messages.join()).toContain('Arrays of Slot are unsupported');
+});
+
 test('methods read arrays of plain objects', async () => {
   const lines: number[] = [];
   let text = head;
@@ -448,20 +464,19 @@ export class Cart {
   200_000,
 );
 
-test('an imported record can have an optional array field with a primitive element', async () => {
-  writeFileSync(join(dir, 'slot.ts'), 'export interface Slot { name: string; words?: string[] }');
-  const code = `import type { Slot } from './slot.js';
-export class Printer {
-  /** @ensures result === slots.length */
-  count(slots: readonly Slot[]): number { return slots.length; }
-}`;
-  expect(await check(code)).toEqual({ verified: ['Printer.count'], messages: [] });
-  expect((await check(code.replace('===', '!=='))).messages).toEqual(['3: Postcondition failed']);
-  writeFileSync(join(dir, 'other.ts'), 'type Item = string; export interface Slot { name: string; words?: Item[] }');
-  const hidden = await check(
-    code.replace('./slot.js', './other.js').replace('export class', 'type Item = number; export class'),
-  );
-  expect(hidden.messages.join()).toContain('Arrays of Slot are unsupported');
+test('a named export leaves one class declaration for the subclass check (#2954)', async () => {
+  const result = await check(`export class Clip { duration = 0 }
+    type Entry = { node: Clip; offset: number }
+    export class Track {
+      private entries: Entry[] = [];
+      /** @ensures implies(this.entries.length === 0, !result) */
+      has(node: Clip): boolean {
+        return this.entries.some(entry => entry.node === node);
+      }
+    }`);
+  expect(result.messages).toEqual([
+    expect.stringContaining('Cannot check whether a subclass of Clip replaces duration with an accessor'),
+  ]);
 });
 
 test('replacing a record list gives it a new length and keeps its entry length', async () => {

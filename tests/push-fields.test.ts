@@ -310,3 +310,44 @@ export class Best {
   const set = 'set(b: { c?: Deep }): void { this.t = { v: 2, b }; }';
   expect((await read('{ v: 1, b: {} }', undefined, undefined, set)).ok).toBe(false);
 });
+
+test('a tuple literal adds one entry to a generic class field', async () => {
+  const push = (claim: string, limit = 'this.#routes.length < 4294967295') =>
+    run(`
+export class Best<T> {
+  #routes: [string, string, T][] = [];
+  /** @requires ${limit}
+   * @ensures ${claim} */
+  f(method: string, path: string, handler: T): void {
+    this.#routes.push([method, path, handler]);
+  }
+}`);
+  expect(await push(grows('#routes', 1))).toEqual(proved);
+  expect(await push(grows('#routes', 2))).toEqual(refuted);
+  expect((await push('true', 'true')).messages).toEqual(['Type invariant failed: uint32']);
+});
+
+test('tuple literals check numeric ranges before push', async () => {
+  const push = (value: string) =>
+    run(`import type { uint8 } from '@verifyscript/core';
+export class Best {
+  items: [string, uint8][];
+  /** @ensures this.items.length === 0 */
+  constructor() { this.items = []; }
+  /** @requires this.items.length < 9
+   * @ensures this.items.length > 0 */
+  f(): void { this.items.push(['a', ${value}]); }
+}`);
+  expect(await push('255')).toEqual(proved);
+  expect((await push('256')).messages).toEqual([expect.stringMatching(/uint8/)]);
+});
+
+test('tuple push refuses named slots', async () => {
+  const result = await run(`export class Best {
+    items: [a:string, b:string][] = [];
+    /** @requires this.items.length < 9
+     * @ensures this.items.length > 0 */
+    f(): void { this.items.push(['a','b']); }
+  }`);
+  expect(result.messages).toEqual([expect.stringContaining('dense tuple')]);
+});
