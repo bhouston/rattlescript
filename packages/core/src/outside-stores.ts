@@ -360,6 +360,7 @@ export function outsideStores(
     return said.length && said.every(({ flags }) => flags & ts.TypeFlags.Object) ? said : type.types;
   };
 
+  const strictNulls = !checker.isTypeAssignableTo(checker.getUndefinedType(), checker.getStringType());
   /** Whether an object of one type may be the object of the other. TypeScript compares objects by shape. */
   function overlaps(type: ts.Type, owner: ts.Type, depth = 0): boolean {
     // A type can contain itself, as in `type Tree = Tree[]`.
@@ -368,16 +369,25 @@ export function outsideStores(
     if (owner.isUnionOrIntersection()) return partsThatSay(owner).some((t) => overlaps(type, t, depth + 1));
     if (type.flags & anyObject || openMapped(type)) return true;
     if (!(type.flags & ts.TypeFlags.Object)) return false;
-    const [a, b] = [classOf(type), classOf(owner)];
+    // A conversion can have an optional union as its result. Only an object type remains on the left.
+    // Every string literal presents the members of String to it, and likewise for numbers.
+    if (strictNulls && owner.flags & (ts.TypeFlags.Undefined | ts.TypeFlags.Null)) return false;
+    const compared =
+      owner.flags === ts.TypeFlags.StringLiteral
+        ? checker.getStringType()
+        : owner.flags === ts.TypeFlags.NumberLiteral
+          ? checker.getNumberType()
+          : owner;
+    const [a, b] = [classOf(type), classOf(compared)];
     if (a && b) return related(a, b);
-    if (fits(type, owner)) return true;
+    if (fits(type, compared)) return true;
     // An interface can fit a generic class for some arguments, but no array or `Map` is an object of one.
-    const [cls, other] = a ? [a, owner] : [b, type];
+    const [cls, other] = a ? [a, compared] : [b, type];
     const container = checker.isArrayLikeType(other) || isCollection(other);
     if (cls && !container) return fitsClass(cls, other);
     if (cls?.typeParameters) return !!cls.heritageClauses;
     // `T[]` can be any array, and `Map<K, V>` any `Map`.
-    const [from, to] = [type, owner] as ts.TypeReference[];
+    const [from, to] = [type, compared] as ts.TypeReference[];
     if (!from!.target || from!.target !== to!.target) return false;
     const elements = checker.getTypeArguments(to!);
     return checker
@@ -1052,6 +1062,9 @@ export function outsideStores(
       ts.forEachChild(node, (child) => void read(child));
       return undefined;
     };
+    // Inferred invariants appear only in the JavaScript projection.
+    const rewritten = generated.get(resolve(cls.getSourceFile().fileName) + '.js');
+    if (cls.name) for (const key of rewritten?.fixedViews.get(cls.name.text) ?? []) add(self, key);
     for (const { comment } of classInvariants(cls))
       read(
         ts.createSourceFile(

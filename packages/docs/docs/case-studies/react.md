@@ -5,13 +5,15 @@ sidebar_label: React
 
 # Formal Verification of React
 
-[React](https://github.com/react/react) is a library for user interfaces. We verified contracts on **293 of 5,778 functions and methods** and found that React does not warn about a `<caption>` or `<col>` outside a table although hydration then fails, that an error in a hidden `<Activity>` is not retried, and that an `eslint-disable` comment can stop React Compiler for a component above it.
+[React](https://github.com/react/react) is a library for user interfaces. We verified contracts on **298 of 5,778 functions and methods** and found six bugs. For example, a custom composition event can throw before React calls the input handler. React also misses a nesting warning for a `<caption>` outside a table, where hydration fails.
 
-[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 293 study proofs
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 298 study proofs
 
 | Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
 | ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
-|    0 |               293 |                39 |             76 |   135 |        43 |       0 |
+|    0 |               293 |                39 |             76 |   135 |        43 |       5 |
+
+5 study proofs have no matching result in the review run.
 
 ## Run it yourself
 
@@ -22,7 +24,7 @@ yarn install --frozen-lockfile
 yarn verify
 ```
 
-The check verifies 293 functions. Last checked with VerifyScript 0.0.24.
+The check verifies 298 functions. Last checked with VerifyScript 0.0.25.
 
 ## Example contract
 
@@ -51,6 +53,9 @@ export function getHighestPriorityLane(lanes /*: Lanes */) /*: Lane */ {
 | **An `eslint-disable` comment after a component stops the compiler for it.** This needs a comment without `eslint-enable`, and the option `validateExhaustiveMemoizationDependencies: false`.                                                                                                       | `BabelPluginReactCompiler`                    |
 | **The style `WebkitBoxFlexGroup: 1` becomes `1px`.** `MozBoxFlexGroup: 1` stays `1` ([known](https://github.com/react/react/pull/37857)).                                                                                                                                                           | `createRoot`, `hydrateRoot`, `renderToString` |
 | **Objects with short property names are not shortened in hydration warnings.** 60 properties `k0` to `k59` give a line of 357 characters, and longer names give 129.                                                                                                                                | `hydrateRoot`                                 |
+| **A custom composition event without detail throws before React calls the handler.** This affects all three phases.                                                                                                                                                                                 | `createRoot`                                  |
+
+Mount an input with `createRoot` and an `onCompositionEnd` handler. Dispatch `new CustomEvent('compositionend', {bubbles: true})` on the input. The [event plugin](https://github.com/bhouston/react/blob/verifyscript-contracts/packages/react-dom-bindings/src/events/plugins/BeforeInputEventPlugin.js) says to return `null` when there is no composition data. Instead it checks for a property on `null`, so the browser reports a TypeError and the handler never runs. We reproduced this with `onCompositionStart` and `onCompositionUpdate` too. It takes a custom event to trigger this example.
 
 ### No nesting warning for a caption outside a table
 
@@ -187,7 +192,7 @@ Counterexample  propName = "", $result = maxLength + 2
 
 ## Why coverage stops here
 
-Most of React's packages are written in JavaScript with Flow types, and VerifyScript does not read Flow syntax. We changed the types in the files that we checked to Flow's comment form, `/*: T */`. Flow still checks them, and VerifyScript sees comments. Contracts have their own types in JSDoc. For the TypeScript files of the compiler and the ESLint plugin, a script removes the types before the check.
+Most React packages use Flow. VerifyScript accepts simple annotations after `// @flow`, but React's multiline header gives a TypeScript error ([#4138](https://github.com/bhouston/verifyscript/issues/4138)). We changed the types in the files that we checked to Flow's comment form, `/*: T */`. Flow still checks them, and VerifyScript sees comments. Contracts have their own types in JSDoc. For the TypeScript files of the compiler and the ESLint plugin, a script removes the types before the check.
 
 This works well for calculations: lanes, text, attribute names, tags and predicates. Most other functions work on fibers, tasks, DOM nodes or syntax trees, change module variables or contain other functions. Another 223 functions have nothing to state. Support for nested functions and callbacks would extend coverage the most.
 
@@ -196,7 +201,7 @@ This works well for calculations: lanes, text, attribute names, tags and predica
 | A nested function, or a function that contains, receives or returns one                                    | 1,843     | `act`                        | [#491](https://github.com/bhouston/verifyscript/issues/491)                                                                                                                                                                                                   |
 | A parameter that refers to its own type, such as a fiber, a task, a DOM node or a syntax tree              | 665       | `isFiberContainedByFragment` | [#2194](https://github.com/bhouston/verifyscript/issues/2194)                                                                                                                                                                                                 |
 | A module variable that changes                                                                             | 509       | `getWorkInProgressRoot`      | [#2166](https://github.com/bhouston/verifyscript/issues/2166), [#1719](https://github.com/bhouston/verifyscript/issues/1719)                                                                                                                                  |
-| `__DEV__`, a constant that only the build defines                                                          | 502       | `popActScope`                | [#2259](https://github.com/bhouston/verifyscript/issues/2259)                                                                                                                                                                                                 |
+| `__DEV__`, a constant that only the build defines                                                          | 502       | `popActScope`                | [#4137](https://github.com/bhouston/verifyscript/issues/4137)                                                                                                                                                                                                 |
 | An import by package name, such as `shared/ReactFeatureFlags`                                              | 361       | `cacheSignal`                | [#2260](https://github.com/bhouston/verifyscript/issues/2260)                                                                                                                                                                                                 |
 | A file that uses `eval`                                                                                    | 254       | `hasGCedResponse`            | [On purpose](../supported/older-javascript.md#eval-and-function)                                                                                                                                                                                              |
 | Nothing to state: the function is empty, always throws, returns a constant or only passes its arguments on | 223       | `useState`                   | None                                                                                                                                                                                                                                                          |
@@ -207,35 +212,31 @@ This works well for calculations: lanes, text, attribute names, tags and predica
 | A call to the DOM or the host, or of a method of an object parameter                                       | 92        | `hasRole`                    | [#1637](https://github.com/bhouston/verifyscript/issues/1637), [#1852](https://github.com/bhouston/verifyscript/issues/1852)                                                                                                                                  |
 | A method that uses nested objects, or changes an array, in a field or a parameter                          | 85        | `isIdOrNameUsed`             | [#1723](https://github.com/bhouston/verifyscript/issues/1723), [#2001](https://github.com/bhouston/verifyscript/issues/2001), [#2035](https://github.com/bhouston/verifyscript/issues/2035) and [#2264](https://github.com/bhouston/verifyscript/issues/2264) |
 | An old-style constructor or its methods                                                                    | 84        | `ReactDOMRoot`               | [On purpose](../supported/older-javascript.md#this-outside-a-class)                                                                                                                                                                                           |
-| A value with several types, `in`, `instanceof`, or a loop over unknown properties                          | 41        | `getCurrentGestureOffset`    | [#1927](https://github.com/bhouston/verifyscript/issues/1927), [#2013](https://github.com/bhouston/verifyscript/issues/2013)                                                                                                                                  |
+| A value with several types, `in`, `instanceof`, or a loop over unknown properties                          | 40        | `getCurrentGestureOffset`    | [#1927](https://github.com/bhouston/verifyscript/issues/1927), [#2013](https://github.com/bhouston/verifyscript/issues/2013)                                                                                                                                  |
 | An imported class, such as `CompilerError`                                                                 | 38        | `makeTypeId`                 | [#2261](https://github.com/bhouston/verifyscript/issues/2261)                                                                                                                                                                                                 |
 | A method of an object literal, or a function without a name                                                | 24        | `keyCode`                    | [#1841](https://github.com/bhouston/verifyscript/issues/1841)                                                                                                                                                                                                 |
-| Other causes, listed below                                                                                 | 74        | `murmurhash3_32_gc`          | See below                                                                                                                                                                                                                                                     |
+| Other causes, including the examples below                                                                 | 70        | `murmurhash3_32_gc`          | See below                                                                                                                                                                                                                                                     |
 
 Each function counts once, under the first cause. We tried contracts on several functions for most causes and sorted the others by a search for the same construct. The table counts functions with the parsers of Flow and Babel, which find 36 fewer functions than the total above. That total comes from the TypeScript parser, which misreads some Flow types.
 
-Flow syntax itself stood in the way of all functions in Flow files before we changed it ([#2258](https://github.com/bhouston/verifyscript/issues/2258)).
+The table groups the remaining work by source pattern. A row can include cases that work on their own. For example, a direct `if (__DEV__)` works in isolation, but `if (__DEV__ && requested)` fails. We found this compound form in 71 functions across 19 files. We did not retry every function in each group.
 
-Other limitations made us rewrite code or drop a claim:
+These examples show where further coverage stops.
 
-- `typeof x` in a template text ([#2262](https://github.com/bhouston/verifyscript/issues/2262)), a loop over a `ReadonlySet` parameter ([#2263](https://github.com/bhouston/verifyscript/issues/2263)), the `in` operator on objects ([#2013](https://github.com/bhouston/verifyscript/issues/2013)), `toString` with a radix ([#1647](https://github.com/bhouston/verifyscript/issues/1647)), `JSON.stringify` ([#1861](https://github.com/bhouston/verifyscript/issues/1861)) and a parameter that is an object or a boolean ([#1927](https://github.com/bhouston/verifyscript/issues/1927)) are unsupported.
-- With `--isolated`, a constant that is calculated with `|` is not found ([#1674](https://github.com/bhouston/verifyscript/issues/1674)). Neither are constants that hold a text ([#2059](https://github.com/bhouston/verifyscript/issues/2059)) or a regular expression ([#1493](https://github.com/bhouston/verifyscript/issues/1493)), and imported texts ([#2121](https://github.com/bhouston/verifyscript/issues/2121)), booleans and frozen objects ([#2216](https://github.com/bhouston/verifyscript/issues/2216)).
-- An imported arrow function ([#2215](https://github.com/bhouston/verifyscript/issues/2215)), a default import ([#1673](https://github.com/bhouston/verifyscript/issues/1673)) and a write to an object parameter ([#1630](https://github.com/bhouston/verifyscript/issues/1630)) are refused in isolated functions.
-- A `$` in a comment of a checked function is refused ([#1658](https://github.com/bhouston/verifyscript/issues/1658)), so we reworded comments such as `$FlowFixMe`.
-- A method cannot have a parameter with a nested or nullable field ([#2264](https://github.com/bhouston/verifyscript/issues/2264)), contain a `switch` ([#2265](https://github.com/bhouston/verifyscript/issues/2265)) or push to an array in a field.
-- An object cannot be passed to an imported function, and a `Map` in an object parameter cannot be read through a local ([#2267](https://github.com/bhouston/verifyscript/issues/2267)).
-- Patterns with alternatives, such as `/\r\n|\n|\r/`, are unsupported in `split` ([#2266](https://github.com/bhouston/verifyscript/issues/2266)).
-- The study checks the compiler's files separately. A file with Flow syntax can stop a method check when imports connect it to the class.
-- A contract with a name is refused in a function that another checked file imports ([#1679](https://github.com/bhouston/verifyscript/issues/1679)).
+- `byteLengthOfChunk` needs `Buffer.byteLength` in the Node and Bun streams. With `--isolated --types node`, VerifyScript recognizes `Buffer` only as a type ([#4139](https://github.com/bhouston/verifyscript/issues/4139)).
+- For `hyphenateStyleName`, the solver allows a result other than `-ms-transition` for `msTransition`. Replay skips this default export ([#4141](https://github.com/bhouston/verifyscript/issues/4141)).
+- Checking the writes in `markRootPinged` reaches the Flow declarations in `ReactInternalTypes.js`, where the check stops with an invalid JavaScript diagnostic.
+
+The CLI also suggests changing the spelling of unrelated labels such as `@setSelection:` in ordinary comments ([#4143](https://github.com/bhouston/verifyscript/issues/4143)). These warnings do not affect the proof count.
 
 ## Scope
 
 The total covers the production code of `react`, `react-dom`, `react-dom-bindings`, `react-reconciler`, `react-server`, `react-client`, `scheduler`, `shared`, `react-is`, `react-refresh`, `use-sync-external-store`, `use-subscription`, `eslint-plugin-react-hooks`, React Compiler and its runtime. Tests, build scripts, developer tools, the React Native renderer and the bundler integrations are not part of it.
 
-The contracts cover lanes and event priorities, the comparison of scheduled tasks, tree identifiers, escaping of HTML, headers and the Server Components protocol, attribute names and styles, nested tags, hydration text, the choice of events, the messages of the ESLint rules, small helpers of the servers, and the type predicates, results, sets and printers of the compiler. They cover 98 of 588 files. Every other function has a cause in the table above.
+The contracts cover lanes and event priorities, the comparison of scheduled tasks, tree identifiers, escaping of HTML, headers and the Server Components protocol, attribute names and styles, nested tags, hydration text, the choice of events, the messages of the ESLint rules, small helpers of the servers, and the type predicates, results, sets and printers of the compiler. They cover 100 of 588 files. [Generated inputs](https://github.com/bhouston/react/blob/verifyscript-contracts/verifyscript.test.mjs) also check Enter, control characters and printable keys in `getEventCharCode`, and how four warning helpers describe missing and empty values.
 
-Several contracts state a part of the behavior, such as results for certain tags or events, and not the exact result for every input. Many parameters have a smaller type in the contract than in React, with only the fields that the function reads. Where React accepts any type, as in the fields of `Result` in the compiler, the contract covers one type, such as a text.
+The contract review finds 115 contracts that allow only one result. Of those, 76 repeat the body. Another 140 allow more than one result, for example because they cover only certain tags or events. The review does not support the remaining 43. Many parameters have a smaller type in the contract than in React, with only the fields that the function reads. Where React accepts any type, as in the fields of `Result` in the compiler, the contract covers one type, such as a text.
 
-The bugs occur with the default feature flags of the stable release channel. We confirmed them on the original code through the public API. A `@requires` clause on the branch excludes the input of each confirmed bug.
+The bugs occur with the default feature flags of the stable release channel. We confirmed them on the original code through the public API. The contract for key codes assumes that the event has both `charCode` and `keyCode`. It leaves out the fallback for older browsers.
 
-Rewrites keep the behavior: some calculations are now small functions, constants of combined lanes are written as numbers, and `indexOf(x) !== -1` is `includes(x)`. The compiler's type predicates have moved to a file without an `enum`. Flow reports no errors. In React's test suite for the stable channel, 2 of 7,407 tests fail, and the same two fail on the original code. The compiler's snapshot tests give the same results with and without our changes: 1,847 of 1,871 pass. We installed the dependencies without their install scripts.
+Rewrites keep the behavior: some calculations are now small functions, constants of combined lanes are written as numbers, and `indexOf(x) !== -1` is `includes(x)`. The compiler's type predicates have moved to a file without an `enum`. The stable-channel React Children and DOM Fizz Server suites pass all 277 tests before and after these changes. We installed the dependencies with install scripts disabled.

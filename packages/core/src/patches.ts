@@ -2,7 +2,7 @@ import { basename, resolve } from 'node:path';
 import ts from 'typescript';
 import { builtIn, javascriptFile } from './extensions.js';
 import { hasContractTag } from './contract-expression.js';
-import { foreignWrites, isAccess, isNewObject, memberKey, wrapper, unwrap } from './module-writes.js';
+import { foreignWrites, namedWrites, isAccess, isNewObject, memberKey, wrapper, unwrap } from './module-writes.js';
 import { constantTable, resolveSymbol, valueSymbol, type Constants } from './module-scope.js';
 import { bindingOf } from './scopes.js';
 import { location, Unsupported } from './unsupported.js';
@@ -829,6 +829,21 @@ export function strayThis(member: ts.ClassElement): string | undefined {
     : undefined;
 }
 
+/** Direct replacements can change the result of Object.hasOwn on a fresh receiver. */
+export function hasOwnChanged(files: Iterable<ts.SourceFile>) {
+  for (const file of files) {
+    if (file.isDeclarationFile) continue;
+    try {
+      const writes = namedWrites(file);
+      if (writes.properties.has('hasOwn') || writes.bindings.has('Object')) return true;
+    } catch (error) {
+      if (error instanceof Unsupported) return true;
+      throw error;
+    }
+  }
+  return false;
+}
+
 /** A private counter initialized before any static code and written only by its own increment. */
 export function privateCounter({ cls, files, stored }: StaticScope, name: string) {
   if (!stored || !cls.name || javascriptFile.test(cls.getSourceFile().fileName) || decorated(cls)) return;
@@ -964,12 +979,59 @@ export function staticChange(
   }
 }
 
+// In isolated JavaScript, a client must leave a constant alone after module initialization.
+// There must be no opportunity to use the class between its definition and the store.
+function assignedConstant({ cls, files, stored }: StaticScope, key: string) {
+  const file = cls.getSourceFile();
+  if (
+    stored ||
+    !javascriptFile.test(file.fileName) ||
+    !ts.isExternalModule(file) ||
+    cls.parent !== file ||
+    !cls.name ||
+    cls.heritageClauses ||
+    !/^[A-Z][A-Z_0-9]*$/.test(key) ||
+    decorated(cls) ||
+    cls.members.some(
+      (m) => isStaticMember(m) || ts.isClassStaticBlockDeclaration(m) || (m.name && ts.isComputedPropertyName(m.name)),
+    )
+  )
+    return;
+  const next = file.statements[file.statements.indexOf(cls) + 1];
+  if (!next || !ts.isExpressionStatement(next)) return;
+  const store = next.expression;
+  if (
+    !ts.isBinaryExpression(store) ||
+    store.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+    !ts.isPropertyAccessExpression(store.left) ||
+    store.left.name.text !== key ||
+    !ts.isIdentifier(store.left.expression) ||
+    bindingOf(store.left.expression) !== cls.name ||
+    !literalValue(store.right) ||
+    ts.isRegularExpressionLiteral(store.right)
+  )
+    return;
+  const target = store.left.expression;
+  for (const source of files) {
+    const writes = foreignWrites(source);
+    if (
+      writes.unnamed.length ||
+      writes.changesPrototype ||
+      writes.accessors.has(key) ||
+      writes.foreign.get(key)?.some((object) => object !== target)
+    )
+      return;
+  }
+  return store.right.getText();
+}
+
 /** The text of the literal that a static field always has as its value. Undefined if the class has no such field. */
 export function staticValue(scope: StaticScope, key: string, inherited: boolean): string | undefined {
   const { cls } = scope;
   const statics = cls.members.filter(isStaticMember);
   const at = statics.findIndex((m) => m.name && ts.isIdentifier(m.name) && m.name.text === key);
   const field = statics[at];
+  if (!field && !inherited) return assignedConstant(scope, key);
   if (!field || !ts.isPropertyDeclaration(field)) return;
   const label = `${nameOf(cls)}.${key}`;
   // An earlier initializer can call a method before this field has its value.

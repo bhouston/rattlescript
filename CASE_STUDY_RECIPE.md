@@ -159,6 +159,8 @@ const failure = findCounterexample(
 - No failure proves nothing. Never report such a function as verified.
 - Keep these tests in `verifyscript.test.mjs` on the branch. If the import fails, add `@verifyscript/core` as a dev dependency with the same version.
 
+For a diagnostic that crosses packages, [trace the write across files](packages/docs/docs/config.md#trace-a-write-across-files). If the projects are independent, [run every group and check the combined inventory](packages/docs/docs/config.md#count-proofs-across-independent-projects). Record which callers and writes are outside each check.
+
 ### 5. Record limitations and wrong proofs
 
 A **limitation** is anything that stops a correct contract on correct code: unsupported syntax, an inconclusive proof, a contract that cannot be expressed or a message that misleads. Record it even if a rewrite gets past it.

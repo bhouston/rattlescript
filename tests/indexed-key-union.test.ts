@@ -44,3 +44,32 @@ export function subject(name:'js'|'ts',types?: Record<string,string>):string {re
     witness: { $result: '""' },
   });
 });
+
+test('an arbitrary key can be checked at runtime before using the value', async () => {
+  await expectProofPair({
+    source: `/** @ensures target: implies(types === undefined, result === '') */
+export function subject(name: string, types?: Record<string, string>): string {
+  const value: unknown = types?.[name];
+  return typeof value === 'string' ? value : '';
+}`,
+    property: "implies(types === undefined, result === '')",
+    replacement: "implies(types === undefined, result !== '')",
+    witness: { $result: '""' },
+  });
+});
+
+test('an inherited member need not be a string', async () => {
+  const report = await check(
+    `/** @requires name === 'toString' && types !== undefined
+ * @ensures text: result */
+export function subject(name: string, types?: Record<string, string>): boolean {
+  const value: unknown = types?.[name];
+  return typeof value === 'string';
+}`,
+    {},
+    'ts',
+  );
+  expect(report.diagnostics).toMatchObject([
+    { clause: 'text', line: 2, message: 'Postcondition failed', counterexample: { name: '"toString"' } },
+  ]);
+});

@@ -94,7 +94,7 @@ import { genericField, resultField, projectedIdentity, indexedProjection } from 
 import { commonJs, commonJsUnsupported, replacedExports, standardCalls } from './isolated.js';
 import { getterCaller, classCaller, scalarClassCaller } from './ts-classes.js';
 import { classInvariants, contractClass, inert, uncheckedPart } from './methods.js';
-import { classStandIns, standInForClass } from './class-types.js';
+import { classStandIns, standInForClass, localFieldMixin } from './class-types.js';
 import {
   changes,
   foreignWrites,
@@ -959,6 +959,22 @@ function intlProbe(lowering: Lowering, node: ts.Expression, scope: Scope): Typed
   };
 }
 
+// Only boolean operators can connect the build flag to the test. Lower the operators
+// themselves as usual, so the right operand is evaluated on the same paths as in JavaScript.
+function buildGuard(node: ts.Expression): boolean {
+  const { parent } = node;
+  if (ts.isIfStatement(parent)) return parent.expression === node;
+  if (
+    ts.isParenthesizedExpression(parent) ||
+    (ts.isPrefixUnaryExpression(parent) && parent.operator === ts.SyntaxKind.ExclamationToken) ||
+    (ts.isBinaryExpression(parent) &&
+      (parent.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken ||
+        parent.operatorToken.kind === ts.SyntaxKind.BarBarToken))
+  )
+    return buildGuard(parent);
+  return false;
+}
+
 function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode, use: Use): Typed {
   const { checker, constants, functions, mixed, float64, ghosts, records, methods } = lowering;
   const updated = lowering.updates.get(node);
@@ -969,15 +985,16 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     lowering.projected &&
     ts.isIdentifier(node) &&
     node.text === '__DEV__' &&
-    ts.isIfStatement(node.parent) &&
-    node.parent.expression === node &&
     platformGlobal(node, checker) &&
     !scope.has(node.text)
-  )
+  ) {
+    if (!buildGuard(node))
+      fail(node, 'Use the build flag in an if condition, such as if (__DEV__) or if (__DEV__ && requested)');
     return {
       sort: 'boolean',
       expr: { kind: 'apply', name: '#build.__DEV__', sort: 'boolean', args: [], fresh: true, loc: location(node) },
     };
+  }
   const processRead = processValue(lowering, node, mode);
   if (processRead) return processRead;
   const promiseObject = returnedPromise(lowering, node, scope, mode);
@@ -3855,6 +3872,7 @@ export function lower(
   argumentsOfBrowser: typeof browserArguments = () => [],
   // Whether the original of a projection writes to a method that the text of an array calls.
   replacesText: (file: string) => boolean = () => false,
+  closedHelperImports = false,
 ): {
   functions: Fn[];
   diagnostics: Diagnostic[];
@@ -4052,7 +4070,9 @@ export function lower(
     if (!helpers.has(d))
       helpers.set(
         d,
-        sources.includes(d.getSourceFile()) && !untrusted.has(topLevel(d)) ? helperObject(d, checker) : undefined,
+        sources.includes(d.getSourceFile()) && !untrusted.has(topLevel(d))
+          ? helperObject(d, checker, closedHelperImports ? running : undefined)
+          : undefined,
       );
     return helpers.get(d);
   };
@@ -4391,6 +4411,13 @@ export function lower(
           !statesContract(node, checker)
         ) {
           unsupported.add(owner!);
+          unread.add(file);
+          skipped++;
+          return;
+        }
+        // A local mixin is checked as part of the class projection. It has no scalar call signature.
+        if (!external && owner && ts.isArrowFunction(node) && localFieldMixin(node) && !statesContract(node, checker)) {
+          unsupported.add(owner);
           unread.add(file);
           skipped++;
           return;

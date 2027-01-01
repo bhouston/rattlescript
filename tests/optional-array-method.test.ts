@@ -37,3 +37,47 @@ test('a nullable array getter preserves the presence of its field', async () => 
 }`,
   });
 });
+
+test('method length access accepts text or an array after excluding undefined', async () => {
+  await expectProofPair({
+    name: 'Store.put',
+    source: `export class Store {
+      private count = 0
+      /** @ensures target: implies(refs === undefined, Object.is(this.count, 0)) */
+      put(refs?: readonly string[] | 'all'): void {
+        this.count = refs === undefined ? 0 : refs.length;
+      }
+    }`,
+    property: 'implies(refs === undefined, Object.is(this.count, 0))',
+    replacement: 'implies(refs === undefined, !Object.is(this.count, 0))',
+    witness: { refs: 'undefined' },
+  });
+});
+
+test('the present branch can observe the text or array length', async () => {
+  await expectProofPair({
+    name: 'Store.size',
+    source: `export class Store {
+      /** @ensures target: implies(refs !== undefined, result === refs.length) */
+      size(refs?: readonly string[] | 'all'): number {
+        return refs === undefined ? 0 : refs.length;
+      }
+    }`,
+    property: 'implies(refs !== undefined, result === refs.length)',
+    replacement: "implies(refs === 'all', result !== 3)",
+    witness: {},
+  });
+});
+
+test('unknown parameters can be undefined even if the caller must supply them', async () => {
+  await expectProofPair({
+    name: 'Store.present',
+    source: `export class Store {
+      /** @ensures target: result === (value !== undefined) */
+      present(value: unknown): boolean { return value !== undefined; }
+    }`,
+    property: 'result === (value !== undefined)',
+    replacement: 'result',
+    witness: { value: 'undefined' },
+  });
+});

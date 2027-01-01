@@ -46,6 +46,37 @@ test('lowers each supported method from its source and leaves the others to the 
   expect((await check(cls(root))).messages).toEqual(['Precondition failed calling Math.sqrt']);
 });
 
+test('getTime on a Date field reads the same value in code and postconditions', async () => {
+  const source = `export class Day {
+  /** @param {number} time */
+  constructor(time) {
+    /** @type {Date} */
+    this.date = new Date(time);
+  }
+
+  /**
+   * @returns {number}
+   * @ensures Object.is(result, this.date.getTime())
+   */
+  valueOf() {
+    return this.date.getTime();
+  }
+}
+`;
+  const run = (s: string) => check({ 'day.js': s });
+  const right = await run(source);
+  expect(right.messages).toEqual([]);
+  expect(right.verified).toContain('Day.valueOf');
+  const bad = await run(source.replace('Object.is', '!Object.is'));
+  expect(bad.messages).toEqual(['Postcondition failed']);
+  const other = await run(source + '\nclass Other extends Date { getTime() { return Math.random(); } }');
+  expect(other.verified).not.toContain('Day.valueOf');
+  const replaced = await run(source + '\nDate.prototype.getTime = () => Math.random();');
+  expect(replaced.verified).not.toContain('Day.valueOf');
+  const mutation = await run(source.replace('return this.date', 'this.date.setTime(0); return this.date'));
+  expect(mutation.verified).not.toContain('Day.valueOf');
+});
+
 test('calls a function of another file', async () => {
   const files = (ensures: string) => ({
     'math.js': `/** @param {number} v @returns {number} @requires v >= 0 */
@@ -614,6 +645,52 @@ test('a caller cannot use the entry state it has overwritten to discharge a snap
  g() { this.n = 2; return this.f(); }`,
   );
   expect((await check(source, { isolated: true })).messages.join(' ')).toMatch(/Precondition failed/);
+});
+
+test('private listener lists can be filled or notified without observing their effects', async () => {
+  const push = `#listeners: (()=>void)[] = [];
+ /** @ensures true */
+ listen(cb:()=>void):void { this.#listeners.push(cb) }`;
+  const dispatch = `#listeners: (()=>void)[] = [];
+ /** @ensures true */
+ abort():void { this.#listeners.forEach(s=>s()) }`;
+  for (const [source, name] of [
+    [push, 'C.listen'],
+    [dispatch, 'C.abort'],
+  ] as const) {
+    expect(await check(cls(source))).toMatchObject({ verified: [name], messages: [] });
+    expect((await check(cls(source.replace('ensures true', 'ensures false')))).verified).toEqual([]);
+    expect(
+      (await check(cls(source.replace('ensures true', 'ensures Object.is(this.n, old(this.n))')))).verified,
+    ).toEqual([]);
+  }
+  expect((await check(cls(dispatch.replace('s=>s()', 's=>{s();this.n=4;}')))).verified).toEqual([]);
+  expect(
+    (await check(cls(dispatch, '/** @ensures Object.is(this.n, old(this.n)) */\ncall():void {this.abort()}'))).verified,
+  ).not.toContain('C.call');
+});
+
+test('a constructor supplied predicate can short circuit or return either boolean', async () => {
+  const source = `private readonly runners:{readonly [K in 'read'|'write']:(path:string)=>boolean};
+ constructor(read:(path:string)=>boolean){this.runners={read, write:read};}
+ /** @ensures implies(path==='',!result) */
+ read(path:string):boolean {
+   const { runners }=this;
+   return path!=='' && runners.read(path);
+ }`;
+  expect(await check(cls(source))).toMatchObject({ verified: ['C.read'], messages: [] });
+  for (const other of [
+    source.replace("path!==''", "path===''"),
+    source.replace("implies(path==='',!result)", '!result'),
+    source.replace("implies(path==='',!result)", 'Object.is(this.n,old(this.n))'),
+    source
+      .replace("path!=='' && runners.read(path)", 'runners.read(path)===runners.read(path)')
+      .replace("implies(path==='',!result)", 'result'),
+    source.replace('private readonly runners', 'runners'),
+    source.replace('write:read', 'write:()=>false'),
+  ]) {
+    expect((await check(cls(other))).verified, other).toEqual([]);
+  }
 });
 
 test('renaming a view in a binding pattern still checks the index', async () => {

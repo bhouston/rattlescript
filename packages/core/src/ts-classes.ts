@@ -6,7 +6,15 @@ import { intersectionFields, jsdocFields } from './records.js';
 import { arrayType, scalarIn } from './declared-sorts.js';
 import { knownNumericType, numericAnnotationName } from './jsdoc-numeric.js';
 import { hasContractTag, isClause, trustedBody } from './contract-expression.js';
-import { contractClass, isStaticMember, otherClass, plainClass } from './methods.js';
+import {
+  contractClass,
+  constantFieldName,
+  fieldMixin,
+  freshSymbol,
+  isStaticMember,
+  otherClass,
+  plainClass,
+} from './methods.js';
 import { memberKey, moduleWrites, returnsOnly, storing } from './module-writes.js';
 import { boundArrow, resolveSymbol, importsOne } from './module-scope.js';
 import { mayDerive } from './patches.js';
@@ -209,6 +217,34 @@ function derived(source: ts.SourceFile, kept: readonly ts.ClassDeclaration[]) {
   return text;
 }
 
+// A signature can offer fewer arguments, but it must never admit a value outside the
+// implementation's input type. TypeScript alone also accepts some wider overloads.
+function optionalOverload(member: ts.MethodDeclaration, checker: ts.TypeChecker) {
+  if (!ts.isIdentifier(member.name) || member.typeParameters || hasContractTag(member)) return false;
+  const implementation = checker
+    .getSymbolAtLocation(member.name)
+    ?.declarations?.find(
+      (other): other is ts.MethodDeclaration =>
+        ts.isMethodDeclaration(other) && other.parent === member.parent && !!other.body,
+    );
+  if (
+    !implementation ||
+    implementation.typeParameters ||
+    member.type?.getText() !== implementation.type?.getText() ||
+    member.parameters.length > implementation.parameters.length
+  )
+    return false;
+  return implementation.parameters.every((param, i) => {
+    if (param.dotDotDotToken || !param.type || !/^(number|string|boolean|bigint)$/.test(param.type.getText()))
+      return false;
+    const given = member.parameters[i];
+    if (!given) return !!param.questionToken;
+    return (
+      !given.dotDotDotToken && given.type?.kind === param.type.kind && (!given.questionToken || !!param.questionToken)
+    );
+  });
+}
+
 // A parameter property declares a field that JavaScript would not.
 function parameterProperty(cls: ts.ClassDeclaration): ts.Node | undefined {
   for (const member of cls.members) {
@@ -350,7 +386,12 @@ function context(
     if (!ts.isVariableStatement(s) || (s.declarationList.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const)
       continue;
     for (const d of s.declarationList.declarations) {
-      if (!ts.isIdentifier(d.name) || !d.initializer || !closed(d.initializer)) continue;
+      if (!ts.isIdentifier(d.name) || !d.initializer) continue;
+      if (freshSymbol(d.initializer)) {
+        text += 'const ' + d.name.getText() + ' = Symbol();\n';
+        continue;
+      }
+      if (!closed(d.initializer)) continue;
       if (d.type && d.type.kind !== ts.SyntaxKind.NumberKeyword) continue;
       text += 'const ' + d.name.getText() + ' = ' + d.initializer.getText() + ';\n';
     }
@@ -604,6 +645,44 @@ function emitterBases(program: ts.SourceFile, checker: ts.TypeChecker) {
   return bases;
 }
 
+/** Propose lengths for private readonly views. Each must be proved at construction
+ * and preserved by every method, as for a written class invariant. */
+function viewInvariants(cls: ts.ClassDeclaration, checker: ts.TypeChecker) {
+  if (
+    !contractClass(cls) ||
+    cls.heritageClauses ||
+    cls.members.some(ts.isConstructorDeclaration) ||
+    ts.getJSDocTags(cls).some((tag) => tag.tagName.text === 'invariant') ||
+    cls.members.some((m) => !ts.isPropertyDeclaration(m) && !hasContractTag(m))
+  )
+    return [];
+  return cls.members.flatMap((m) => {
+    if (
+      !ts.isPropertyDeclaration(m) ||
+      isStaticMember(m) ||
+      !ts.isIdentifier(m.name) ||
+      !/^[A-Za-z_]\w*$/.test(m.name.text) ||
+      !m.modifiers?.some((mod) => mod.kind === ts.SyntaxKind.PrivateKeyword) ||
+      !m.modifiers.some((mod) => mod.kind === ts.SyntaxKind.ReadonlyKeyword)
+    )
+      return [];
+    const value = m.initializer;
+    if (
+      !value ||
+      !ts.isNewExpression(value) ||
+      !ts.isIdentifier(value.expression) ||
+      !viewNamed(value.expression.text) ||
+      value.arguments?.length !== 1 ||
+      !ts.isNumericLiteral(value.arguments[0]!)
+    )
+      return [];
+    const ctor = checker.getSymbolAtLocation(value.expression)?.valueDeclaration;
+    if (!ctor || !platformFile(ctor.getSourceFile())) return [];
+    const length = Number(value.arguments[0]!.text);
+    return Number.isSafeInteger(length) ? [{ name: m.name.text, length }] : [];
+  });
+}
+
 export function classesAsJavaScript(
   source: ts.SourceFile,
   // The same module as the type checker sees it.
@@ -613,6 +692,7 @@ export function classesAsJavaScript(
 ) {
   const problems = source.statements.filter(contractClass).flatMap((cls) => unsupportedMember(cls) ?? []);
   const classes = keptClasses(source);
+  const fixedViews = new Map<string, string[]>();
   const projected = new Set(
     source.statements.filter(ts.isFunctionDeclaration).flatMap((fn) => classCaller(fn)?.name ?? []),
   );
@@ -659,7 +739,30 @@ export function classesAsJavaScript(
     )
       return 'string';
   }
+  function aliasBody(ref: ts.TypeNode | undefined) {
+    if (!ref || !ts.isTypeReferenceNode(ref) || ref.typeArguments) return;
+    const declarations = resolveSymbol(ref.typeName, checker)?.declarations;
+    const declaration = declarations?.length === 1 ? declarations[0] : undefined;
+    if (declaration && ts.isTypeAliasDeclaration(declaration) && !declaration.typeParameters) return declaration.type;
+  }
   function annotation(node: ts.TypeNode, same: ts.TypeNode | undefined) {
+    const body = aliasBody(same);
+    if (
+      body &&
+      !numericAnnotationName(same, checker) &&
+      (body.kind === ts.SyntaxKind.NumberKeyword || body.kind === ts.SyntaxKind.StringKeyword)
+    )
+      return type(body);
+    if (same && ts.isTypeReferenceNode(same)) {
+      const parameter = checker.getSymbolAtLocation(same.typeName)?.declarations?.[0];
+      if (
+        parameter &&
+        ts.isTypeParameterDeclaration(parameter) &&
+        ts.isMethodDeclaration(parameter.parent) &&
+        parameter.constraint?.kind === ts.SyntaxKind.ObjectKeyword
+      )
+        return 'object';
+    }
     const bound = stringBound(node, same);
     if (bound) return bound;
     const array = arrayType(same, checker);
@@ -861,13 +964,39 @@ export function classesAsJavaScript(
       edits.push({ start, end: start, text: 'constructor() {}\n' });
     }
     const scalar = scalarIn(checker.getTypeAtLocation(twin), checker);
+    const lengths = viewInvariants(twin, checker);
+    if (lengths.length && cls.name) {
+      fixedViews.set(
+        cls.name.text,
+        lengths.map(({ name }) => name),
+      );
+      document(
+        cls,
+        lengths.map(({ name, length }) => '@invariant this.' + name + '.length === ' + length),
+      );
+      // Lower the implicit constructor through the heap so it proves the lengths.
+      const start = cls.members.pos;
+      edits.push({ start, end: start, text: '\nconstructor() {}\n' });
+    }
     if (scalar) document(cls, ['@scalar ' + scalar]);
     for (const [i, clause] of (cls.heritageClauses ?? []).entries())
-      if (clause.token === ts.SyntaxKind.ExtendsKeyword) typeSyntax(clause, twin.heritageClauses![i]!);
-      else remove(clause);
+      if (clause.token === ts.SyntaxKind.ExtendsKeyword) {
+        const base = clause.types[0]!.expression;
+        const mixin = fieldMixin(base, cls);
+        if (!mixin) typeSyntax(clause, twin.heritageClauses![i]!);
+        else {
+          edits.push({ start: base.getStart(), end: base.end, text: mixin.name });
+          edits.push({ start: cls.members.pos, end: cls.members.pos, text: mixin.fields });
+        }
+      } else remove(clause);
     for (const member of cls.members) {
-      if (ts.isMethodDeclaration(member) && !member.body && numericGetters(cls)) {
-        remove(member);
+      if (
+        ts.isMethodDeclaration(member) &&
+        !member.body &&
+        (numericGetters(cls) ||
+          optionalOverload(twin.members[cls.members.indexOf(member)] as ts.MethodDeclaration, checker))
+      ) {
+        remove(member, member.getFullStart());
         continue;
       }
       if (ts.isIndexSignatureDeclaration(member)) {
@@ -889,6 +1018,8 @@ export function classesAsJavaScript(
           ? member.initializer
           : undefined;
       if (ts.isPropertyDeclaration(member) && !arrow) {
+        const key = constantFieldName(member);
+        if (key) edits.push({ start: member.name.getStart(), end: member.name.end, text: key });
         const last = source.text[member.end - 1] === ';' ? member.end - 1 : member.end;
         const start = dropped ? (member.type ?? member.exclamationToken ?? member.name).end : last;
         // Without it, a field named `get` or `set` would join the next member.
@@ -898,15 +1029,7 @@ export function classesAsJavaScript(
         if (member.type) {
           const same = twin.members[cls.members.indexOf(member)] as ts.PropertyDeclaration;
           const ref = same.type;
-          const alias =
-            ref && ts.isTypeReferenceNode(ref) && !ref.typeArguments
-              ? resolveSymbol(ref.typeName, checker)?.declarations
-              : undefined;
-          const declaration = alias?.length === 1 ? alias[0] : undefined;
-          const body =
-            declaration && ts.isTypeAliasDeclaration(declaration) && !declaration.typeParameters
-              ? declaration.type
-              : undefined;
+          const body = aliasBody(ref);
           const code =
             stringBound(member.type, ref) ??
             numericArray(ref) ??
@@ -1104,6 +1227,7 @@ export function classesAsJavaScript(
   text += context(source, program, checker, kept, importClass, classArrays, callers);
   return {
     text,
+    fixedViews,
     emitterBases: emitterBases(program, checker),
     outputDefaults,
     problems,
