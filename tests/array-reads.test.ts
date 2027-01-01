@@ -158,7 +158,7 @@ const direct: Mutation[] = [
   ['xs.length--;', changed],
   ['delete xs[0];', changed],
   ['xs.push(1n);', 'Type invariant failed: uint32'],
-  ['xs.pop();', changed],
+  ['xs.pop();', 'Postcondition failed'],
   ['const last = xs.pop();', changed],
   ['xs.shift();', changed],
   ['xs.unshift(9n);', changed],

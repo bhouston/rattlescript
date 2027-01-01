@@ -1431,10 +1431,21 @@ export function collectionSort(
   };
 }
 
+export const symbolOrText = '<#symbolOrText>';
+
 /** The sort of the keys, or of the values if `i` is 1. */
 function collectionPart(a: ts.TypeNode, i: number, checker: ts.TypeChecker, policy: Policy, checked = false): Sort {
   if (policy.method) refuseNil(a, checker, i ? 'Map values in a method' : 'Map and Set keys in a method');
   const type = checker.getTypeFromTypeNode(a);
+  if (
+    i === 1 &&
+    !policy.method &&
+    type.isUnion() &&
+    type.types.some((t) => t.flags & ts.TypeFlags.ESSymbolLike) &&
+    type.types.some((t) => t.flags & ts.TypeFlags.String) &&
+    type.types.every((t) => t.flags & (ts.TypeFlags.String | ts.TypeFlags.ESSymbolLike))
+  )
+    return symbolOrText;
   const nil = nilIn(a, checker);
   let base: Sort;
   try {
@@ -1600,6 +1611,8 @@ export function identityMaps(node: CheckedFunction, checker: ts.TypeChecker) {
   return maps.size ? { maps, identities } : undefined;
 }
 
+export const stringSetIdentity = '<#stringSet without null, undefined, number>';
+
 /** The entries of a parameter that is a Map. Without arrays it stays a collection. */
 export function mapShape(
   type: ts.TypeNode | undefined,
@@ -1619,6 +1632,13 @@ export function mapShape(
       { name: 'value', sort: '<#unknown>' },
     ];
   return types.map((type, i) => {
+    if (
+      i &&
+      ranges &&
+      readonlyCollection(type, checker) &&
+      collectionTypes(type, checker, 'Set')?.[0]?.kind === ts.SyntaxKind.StringKeyword
+    )
+      return { name: 'value', sort: stringSetIdentity };
     const sort = i ? objects?.(type) : undefined;
     if (sort) return { name: 'value', sort };
     const generic = parameterizedSort(checker.getTypeFromTypeNode(type), type, type, checker, policy);

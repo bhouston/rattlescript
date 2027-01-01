@@ -249,7 +249,7 @@ export interface Child extends Broken<bigint> {}`,
 });
 
 test('a parameter without a field that can be read stops only a function that uses one', async () => {
-  const { verified, messages } = await check(`interface Hooks { done: () => void; list: string[][] }
+  const { verified, messages } = await check(`interface Hooks { done: () => void; list: (string[] | null)[] }
 /** @ensures result === n */
 export function unused(n: bigint, h?: Hooks): bigint { return n; }
 /** @ensures result === n */

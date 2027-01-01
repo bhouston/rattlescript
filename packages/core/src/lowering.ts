@@ -254,6 +254,8 @@ export interface ObjectForms {
 export type PageChange = 'state' | 'page';
 
 export interface Signature {
+  /** Read this Map at exit for the postcondition. */
+  changedMap?: string;
   /** A warning or error factory supplies an opaque call. */
   notification?: boolean;
   opaqueAsync?: Map<ts.Statement, ts.Expression | undefined>;
@@ -505,6 +507,8 @@ export class Lowering {
   readonly collections = new Set<string>();
   /** Set the presence bit at the only allocation of an optional collection. */
   readonly deferredCollections = new Map<ts.Expression, Stmt>();
+  /** Local maps used only for membership and literal object stores. */
+  readonly membershipStores = new Set<ts.Symbol>();
   /** Numeric requirements on each local Map or Set slot, from both declaration and constructor. */
   readonly collectionRanges = new Map<string, (string | undefined)[][]>();
   readonly setResults = new Set<ts.Symbol>();
@@ -554,6 +558,8 @@ export class Lowering {
    * input, or one array and an index.
    */
   readonly recordParams = new Map<ts.Symbol, RecordPath>();
+  /** Projected keys of local maps observed only through has(). */
+  readonly recordIndexes = new Map<ts.Symbol, { name: string; sort: ArraySort }>();
   /** The value of each record that a call gives to a type parameter, by the name of the record. See `givenRecord`. */
   readonly codes = new Map<string, Expr>();
   /** The flags that must hold before a field of an object can be read. */
@@ -641,14 +647,16 @@ export class Lowering {
     const method =
       ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) ? node.expression : undefined;
     const shifts = method?.name.text === 'shift';
+    const left = ts.isBinaryExpression(node) && plainName(node.left);
     const target =
-      method && (shifts || method.name.text === 'push')
+      method && (shifts || method.name.text === 'push' || method.name.text === 'pop')
         ? method.expression
         : ts.isBinaryExpression(node) &&
             node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
             node.operatorToken.kind <= ts.SyntaxKind.LastAssignment &&
-            ts.isElementAccessExpression(node.left)
-          ? node.left.expression
+            left &&
+            ts.isElementAccessExpression(left)
+          ? left.expression
           : undefined;
     const binding = target && ts.isIdentifier(target) && this.checker.getSymbolAtLocation(target);
     const inPlace = method?.name.text === 'sort' && ts.isIdentifier(method.expression) && method.expression;
@@ -825,16 +833,22 @@ export class Lowering {
   /** The same as `fieldArray` for a look at what the field is. */
   fieldPath(given: ts.Expression): RecordPath | undefined {
     const node = plainName(given);
-    if (!ts.isPropertyAccessExpression(node)) return;
+    if (!ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) return;
     const pathOf = (at: ts.Expression): RecordPath | undefined => {
       if (ts.isParenthesizedExpression(at) || ts.isNonNullExpression(at)) return pathOf(at.expression);
       const part = this.parts.get(at);
       if (part) return part.records;
       if (ts.isIdentifier(at)) return this.recordParams.get(this.checker.getSymbolAtLocation(at)!);
-      if (!ts.isPropertyAccessExpression(at) || at.questionDotToken) return;
+      if ((!ts.isPropertyAccessExpression(at) && !ts.isElementAccessExpression(at)) || at.questionDotToken) return;
+      const key = ts.isPropertyAccessExpression(at)
+        ? at.name.text
+        : ts.isNumericLiteral(at.argumentExpression)
+          ? at.argumentExpression.text
+          : undefined;
+      if (key === undefined) return;
       const object = pathOf(at.expression);
       if (!object || typeof object.sort === 'string' || object.array) return;
-      const field = object.sort.find(({ name }) => name === at.name.text);
+      const field = object.sort.find(({ name }) => name === key);
       const { state = object.name, nil } = object;
       const own = field?.when && { ...field.when, tag: object.name + '.' + field.when.tag };
       const when = own ?? (nil ? whenObject(state, nil, object.kinds) : object.when);
