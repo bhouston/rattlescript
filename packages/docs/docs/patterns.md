@@ -338,6 +338,38 @@ export function start(config: Record<string, unknown>): number {
 }
 ```
 
+## A field shared by metadata and options
+
+Even without a call in this file, a caller can pass `image().metadata` to `limitOf`. All the options are optional, so TypeScript accepts the dictionary. The result is the string `"none"`.
+
+```ts title="Does not verify"
+export interface Options {
+  limit?: number;
+}
+/** @ensures typeof result === 'number' */
+export function limitOf(options: Options): number {
+  return options.limit ?? 10;
+}
+export function image(): { metadata: Record<string, unknown> } {
+  return { metadata: { limit: 'none' } };
+}
+```
+
+Declare the type of the shared field. TypeScript can now see that the metadata is incompatible with the options and rejects the call.
+
+```ts title="Verifies"
+export interface Options {
+  limit?: number;
+}
+/** @ensures typeof result === 'number' */
+export function limitOf(options: Options): number {
+  return options.limit ?? 10;
+}
+export function image(): { metadata: { limit: string } } {
+  return { metadata: { limit: 'none' } };
+}
+```
+
 ## A type guard that refuses values of its type
 
 `value is number` also says that the value is **not** a number if the guard returns `false`. That is wrong for `-1`, `0.5` and `NaN` here.
