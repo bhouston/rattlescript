@@ -69,14 +69,14 @@ import { wrongStores, type BrowserObject, type OtherMap, type SeenAs, type Wrong
 export interface ClassProjection {
   emitterBases: ReadonlyMap<string, ReadonlySet<string>>;
   text: string;
-  origin: (offset: number) => number;
-  source: ts.SourceFile;
   packageField: (
     cls: string,
     key: string,
     member: string,
     call: boolean,
   ) => { declaration: ts.Declaration; name: string; package: string } | undefined;
+  origin: (offset: number) => number;
+  source: ts.SourceFile;
   tagged: (offset: number, policy: Policy) => Shape | undefined;
 }
 
