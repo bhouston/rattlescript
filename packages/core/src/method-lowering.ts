@@ -385,6 +385,68 @@ function isVoid(method: Callable): boolean {
   return !some(method.body!, (node) => ts.isReturnStatement(node) && !!node.expression);
 }
 
+/** A synchronous promise constructor can schedule its resolver without accessing the method receiver. */
+function timerPromise(method: Callable) {
+  if (
+    !ts.isMethodDeclaration(method) ||
+    isAsync(method) ||
+    method.parameters.length !== 1 ||
+    returnType(method)?.getText() !== 'Promise<unknown>' ||
+    method.body?.statements.length !== 1
+  )
+    return false;
+  const delay = method.parameters[0]!;
+  const line = method.body.statements[0]!;
+  if (
+    !ts.isIdentifier(delay.name) ||
+    delay.initializer ||
+    delay.dotDotDotToken ||
+    delay.questionToken ||
+    commentType(delay)?.kind !== ts.SyntaxKind.NumberKeyword ||
+    !ts.isReturnStatement(line) ||
+    !line.expression ||
+    !ts.isNewExpression(line.expression)
+  )
+    return false;
+  const { expression, arguments: args } = line.expression;
+  if (
+    !ts.isIdentifier(expression) ||
+    expression.text !== 'Promise' ||
+    !isGlobal(expression) ||
+    args?.length !== 1 ||
+    !ts.isArrowFunction(args[0]!)
+  )
+    return false;
+  const executor = args[0]!;
+  const resolve = executor.parameters[0];
+  const timer = executor.body;
+  if (
+    executor.modifiers ||
+    executor.parameters.length !== 1 ||
+    !resolve ||
+    !ts.isIdentifier(resolve.name) ||
+    resolve.dotDotDotToken ||
+    resolve.initializer ||
+    resolve.name.text === delay.name.text ||
+    !ts.isCallExpression(timer) ||
+    timer.questionDotToken ||
+    !ts.isIdentifier(timer.expression) ||
+    timer.expression.text !== 'setTimeout' ||
+    !isGlobal(timer.expression) ||
+    timer.arguments.length !== 2
+  )
+    return false;
+  const [callback, ms] = timer.arguments;
+  return (
+    !!callback &&
+    ts.isIdentifier(callback) &&
+    callback.text === resolve.name.text &&
+    !!ms &&
+    ts.isIdentifier(ms) &&
+    ms.text === delay.name.text
+  );
+}
+
 const scalars = new Set([
   ts.SyntaxKind.NumberKeyword,
   ts.SyntaxKind.BooleanKeyword,
@@ -1844,7 +1906,8 @@ function lowerWith(
       );
     found.numeric ||= layout || records.length > 0;
     const returned = constructs ? undefined : returnType(declaration);
-    const returnsVoid = !constructs && isVoid(method);
+    const timer = !constructs && timerPromise(method);
+    const returnsVoid = !constructs && (timer || isVoid(method));
     const candidate = !expanded && !part && !isAsync(method) ? presentType(returned, checker) : undefined;
     const domain = arrayType(candidate, checker) ? nullableDomain(returned) : undefined;
     // A returned field is a heap reference. Keep its null check on the same
@@ -4955,6 +5018,10 @@ function lowerWith(
         if (unrolled) return unrolled;
         found.loop = true;
         return;
+      }
+      if (timer && ts.isReturnStatement(node)) {
+        fn.standaloneEffect = 'schedules a promise resolver';
+        return [{ kind: 'return', expr: { kind: 'literal', value: true, loc }, loc }];
       }
       if (constructs && ts.isReturnStatement(node) && !node.expression)
         return [{ kind: 'return', expr: self.expr, loc }];
