@@ -1344,6 +1344,21 @@ export const same = (text: string) => text;`,
   ]);
 });
 
+test('an enum member name cannot execute text', async () => {
+  const kind = "export enum Kind { Function = 'Function', eval = 'eval' }\n";
+  expect((await check(kind + abs)).verified).toEqual(['abs']);
+});
+
+test.each([
+  "export enum Kind { Run = Function('Math.abs = () => -1; return 0')() }",
+  "export enum Kind { Run = eval('Math.abs = () => -1; 0') }",
+  "export enum Kind { Function = 'Function' }\nconst run = Function; const q = run('Math.abs = () => -1')();",
+])('keeps dynamic code near enum declarations in the built-in audit: %s', async (code) => {
+  const result = await check(abs + code);
+  expect(result.verified).toEqual([]);
+  expect(result.messages).toContainEqual(expect.stringContaining('runs text'));
+});
+
 test('a subclass of Function runs text', async () => {
   const code =
     "class F extends (Function as any) { constructor() { super('Math.abs = () => -7'); } }\n(new F() as any)();\n";
