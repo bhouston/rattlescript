@@ -252,7 +252,7 @@ A function can use `has`, `size`, `get(k) ?? fallback` and [updates to a local](
 
 ## Lookup tables
 
-A function can read a table that a top-level `const` lists in full, and the contents count in the proof.
+A function can read a table that a top-level `const` lists in full, and the contents count in the proof. A lookup with a variable index preserves the kind of each value, so a list can contain both `1` and `"1"`.
 
 ```ts
 const NEWLINES = new Set([10, 13]);
