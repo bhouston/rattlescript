@@ -29,6 +29,8 @@ const early = /`\w+` is read before the constructor sets it/;
 const possible = /`\w+` can be read before the constructor sets it, because line \d+ of m\.[jt]s runs code that/;
 /** Forms that run a function which the check cannot find. The twin is accepted only if it sets every field first. */
 const notFound = new Set([
+  'a calculated key',
+  'assign from options',
   'Object.assign with an optional property',
   'a record of values of type Function',
   'a spread in an object of a constant',
