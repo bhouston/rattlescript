@@ -314,7 +314,10 @@ export const command = defineCommand({
       return;
     }
     if (display) {
-      options.onProgress = display.update;
+      options.onProgress = (event) => {
+        if (event.status === 'verified') summaries.push(event.summary);
+        display.update(event);
+      };
       delete options.onSummary;
     }
     const report: Report & Partial<ReviewReport> = await run(files, options);

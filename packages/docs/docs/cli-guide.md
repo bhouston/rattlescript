@@ -42,6 +42,8 @@ vsc check search.js
 
 [Diagnostics](diagnostics.md) explains each kind of result.
 
+A function can pass the built-in safety checks with only a precondition or a trivial postcondition such as `@ensures true`. When some verified functions lack a functional guarantee, the summary gives both counts. For example, `2 verified, 1 with a nontrivial postcondition, 0 diagnostics` means one function has at least one explicit postcondition other than literal `true`. This count uses the clause summaries alone. It can include other tautologies and loose guarantees such as `result >= 0`. Use `--review` to count independent exact contracts, which determine a single result without repeating the body.
+
 ### Follow a check
 
 In a terminal, `vsc check` shows the current function on one line and keeps the finished results. A green ✓ means the proof passed and a red ✗ means the function could not be verified. The final report has the source locations and counterexamples.
