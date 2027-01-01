@@ -11,6 +11,7 @@ import type {
   Fn,
   Nullable,
   Param,
+  Groups,
   Place,
   Presence,
   Scalar,
@@ -47,6 +48,7 @@ import {
   literalValues,
   nilOf,
   hasDate,
+  hasError,
   scalarUnion,
   primitive,
   refuseCastResult,
@@ -512,9 +514,11 @@ export class Lowering {
   readonly patterns = new Map<ts.Symbol, { name: string; literals: ts.RegularExpressionLiteral[] }>();
   /**
    * The constants with the result of `s.match(pattern)`, by the local that has the whole input, with the places of the
-   * match and its groups that are known.
+   * match and its groups that are known, and what the pattern says of its groups.
    */
-  readonly firstMatches = new Map<ts.Symbol, { name: string; places: (Place | undefined)[]; required?: Set<number> }>();
+  readonly firstMatches = new Map<ts.Symbol, { name: string; places: (Place | undefined)[]; groups?: Groups }>();
+  /** The constants with all matches of `[...s.matchAll(/a/g)]`, by the local that has their texts, with the pattern. */
+  readonly matchLists = new Map<ts.Symbol, { name: string; regex: string }>();
   /** A let can receive another array, so its presence must be checked on every read. */
   readonly reboundArrays = new Set<string>();
   /** The arrays that can be null or undefined, with the sort of the input that says so. See `presenceOf`. */
@@ -1192,6 +1196,8 @@ export class Lowering {
     const parameter = this.declaration.parameters.find((p) => parameterType(p, this.checker) === type);
     const omitted = !!parameter && !parameter.initializer && nilOf(this.checker.getTypeAtLocation(parameter)).undefined;
     const nil = nilOf(known);
+    // TypeScript also accepts a plain object as an Error, so a parameter says nothing about the kind.
+    if (parameter && hasError(known)) return;
     const kinds = scalarUnion(known, { ...nil, undefined: nil.undefined || omitted }, true);
     // In a choice like string | T, parameterizedSort keeps T opaque even when its
     // constraint is Uint8Array. Only the concrete union carries the view invariant.
