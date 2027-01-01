@@ -4,6 +4,7 @@ import ts from 'typescript';
 import { mapEntries } from './module-maps.js';
 import { proofImport } from './proof-imports.js';
 import {
+  iterationTable,
   arrowIn,
   filledTable,
   frozenValue,
@@ -245,6 +246,7 @@ function keyNames(key: ts.Expression, checker: ts.TypeChecker, seen: readonly ts
 
 /** Why the contents of a lookup table are unknown, or undefined if they are known. */
 function unknownTable(d: ts.VariableDeclaration, table: Table | string, checker: ts.TypeChecker, constants: Constants) {
+  if (typeof table === 'object' && iterationTable(d, table)) return;
   return typeof table === 'string'
     ? table
     : tableProblem(
@@ -1101,6 +1103,84 @@ export function* declarations(file: ts.SourceFile) {
     if (!ts.isVariableStatement(node)) yield node;
     else for (const d of node.declarationList.declarations) if (inertArrowBinding(d)) yield d;
   }
+}
+
+/**
+ * An exported function can read its own string data. An importer can replace
+ * the values, so the initializers establish their types but never their values.
+ * Only direct reads in a synchronous body are stable for the duration of a call.
+ */
+export function functionStrings(fn: ts.Node, checker: ts.TypeChecker) {
+  if (
+    !ts.isFunctionDeclaration(fn) ||
+    !fn.name ||
+    !fn.body ||
+    !ts.isSourceFile(fn.parent) ||
+    !(fn.flags & ts.NodeFlags.JavaScriptFile) ||
+    fn.asteriskToken ||
+    fn.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword)
+  )
+    return;
+  const file = fn.getSourceFile();
+  const fields = new Map<string, ts.ExpressionStatement>();
+  const reads = new Set<string>();
+  for (const id of namesOf(file).get(fn.name.text) ?? []) {
+    if (id === fn.name || valueSymbol(id, checker)?.valueDeclaration !== fn) continue;
+    const access = id.parent;
+    if (
+      !ts.isPropertyAccessExpression(access) ||
+      access.expression !== id ||
+      !ts.isIdentifier(access.name) ||
+      access.name.text in Function.prototype ||
+      access.name.text === 'prototype'
+    )
+      return;
+    const key = access.name.text;
+    if (access.pos >= fn.body.pos && access.end <= fn.body.end) {
+      if (assigned(access) || ts.isDeleteExpression(access.parent)) return;
+      reads.add(key);
+      continue;
+    }
+    const store = access.parent;
+    if (
+      !ts.isBinaryExpression(store) ||
+      store.left !== access ||
+      store.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+      !ts.isStringLiteralLike(store.right) ||
+      !ts.isExpressionStatement(store.parent) ||
+      store.parent.parent !== file ||
+      fields.has(key)
+    )
+      return;
+    fields.set(key, store.parent);
+  }
+  if (!fields.size || !reads.size || !isModule(file, checker) || [...reads].some((key) => !fields.has(key))) return;
+  // A callback, getter on an argument or call into the project could change a
+  // property between reads. Only scalar inputs and primitive string tests here.
+  if (
+    fn.parameters.some((p) => !(checker.getTypeAtLocation(p).flags & ts.TypeFlags.String) || p.initializer) ||
+    contains(fn.body, (node) => {
+      if (ts.isAwaitExpression(node) || ts.isNewExpression(node)) return true;
+      if (!ts.isCallExpression(node) || marker(checker, node)) return false;
+      const call = node.expression;
+      return (
+        !ts.isPropertyAccessExpression(call) ||
+        !['startsWith', 'endsWith', 'includes'].includes(call.name.text) ||
+        !(checker.getTypeAtLocation(call.expression).flags & ts.TypeFlags.String)
+      );
+    })
+  )
+    return;
+  return fields;
+}
+
+/** A literal initializer of a property that the function reads. */
+export function functionStringStore(node: ts.Node, checker: ts.TypeChecker) {
+  if (!ts.isExpressionStatement(node) || !ts.isBinaryExpression(node.expression)) return false;
+  const access = node.expression.left;
+  if (!ts.isPropertyAccessExpression(access) || !ts.isIdentifier(access.expression)) return false;
+  const fn = valueSymbol(access.expression, checker)?.valueDeclaration;
+  return fn && functionStrings(fn, checker)?.get(access.name.text) === node;
 }
 
 export function symbolConstant(d: ts.VariableDeclaration, checker: ts.TypeChecker) {
