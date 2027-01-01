@@ -207,7 +207,9 @@ export type DestructuredParameter = ts.ParameterDeclaration & { name: ts.Binding
 
 /** Whether a parameter of a function is an object or tuple pattern. */
 export const isDestructured = (param: ts.ParameterDeclaration): param is DestructuredParameter =>
-  !ts.isIdentifier(param.name) && ts.isFunctionLike(param.parent) && !ts.isClassElement(param.parent);
+  !ts.isIdentifier(param.name) &&
+  ts.isFunctionLike(param.parent) &&
+  (!ts.isClassElement(param.parent) || (ts.isMethodDeclaration(param.parent) && ts.isObjectBindingPattern(param.name)));
 
 /** The name of a parameter. One of a function can have a default, be optional or be a rest parameter. */
 export function parameterName(param: ts.ParameterDeclaration, defaults = false) {
