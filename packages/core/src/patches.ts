@@ -820,3 +820,102 @@ export function staticValue(scope: StaticScope, key: string, inherited: boolean)
   if (change) throw new Error(`The value of ${label} is unknown here, because ${change}`);
   return field.initializer.getText();
 }
+
+/** A private counter initialized before any static code and written only by its own increment. */
+export function privateCounter({ cls, files, stored }: StaticScope, name: string) {
+  if (!stored || !cls.name || javascriptFile.test(cls.getSourceFile().fileName) || decorated(cls)) return;
+  const members = cls.members.filter((m) => isStaticMember(m) && m.name && memberKey(m.name) === name);
+  const method = members[0];
+  if (
+    members.length !== 1 ||
+    !method ||
+    !ts.isMethodDeclaration(method) ||
+    !method.body ||
+    method.parameters.length ||
+    decorated(method)
+  )
+    return;
+  const statements = method.body.statements;
+  const [first, second, last] = statements;
+  let read: ts.Expression, write: ts.Expression;
+  if (
+    statements.length === 1 &&
+    first &&
+    ts.isReturnStatement(first) &&
+    first.expression &&
+    ts.isPostfixUnaryExpression(first.expression) &&
+    first.expression.operator === ts.SyntaxKind.PlusPlusToken
+  ) {
+    read = write = first.expression.operand;
+  } else {
+    if (
+      statements.length !== 3 ||
+      !first ||
+      !ts.isVariableStatement(first) ||
+      !(first.declarationList.flags & ts.NodeFlags.Const) ||
+      first.declarationList.declarations.length !== 1 ||
+      !second ||
+      !ts.isExpressionStatement(second) ||
+      !ts.isBinaryExpression(second.expression) ||
+      second.expression.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+      !last ||
+      !ts.isReturnStatement(last) ||
+      !last.expression ||
+      !ts.isIdentifier(last.expression)
+    )
+      return;
+    const id = first.declarationList.declarations[0]!;
+    const sum = second.expression.right;
+    if (
+      !ts.isIdentifier(id.name) ||
+      !id.initializer ||
+      last.expression.text !== id.name.text ||
+      !ts.isBinaryExpression(sum) ||
+      sum.operatorToken.kind !== ts.SyntaxKind.PlusToken ||
+      !ts.isIdentifier(sum.left) ||
+      sum.left.text !== id.name.text ||
+      !ts.isNumericLiteral(sum.right) ||
+      sum.right.text !== '1'
+    )
+      return;
+    read = id.initializer;
+    write = second.expression.left;
+  }
+  if (
+    !ts.isPropertyAccessExpression(read) ||
+    !ts.isPropertyAccessExpression(write) ||
+    !ts.isIdentifier(read.expression) ||
+    bindingOf(read.expression) !== cls.name ||
+    !ts.isIdentifier(write.expression) ||
+    bindingOf(write.expression) !== cls.name ||
+    read.name.text !== write.name.text
+  )
+    return;
+  const key = read.name.text;
+  const field = cls.members[0];
+  if (
+    !field ||
+    !ts.isPropertyDeclaration(field) ||
+    !isStaticMember(field) ||
+    !(ts.getCombinedModifierFlags(field) & ts.ModifierFlags.Private) ||
+    !ts.isIdentifier(field.name) ||
+    field.name.text !== key ||
+    !field.initializer ||
+    !ts.isNumericLiteral(field.initializer) ||
+    decorated(field) ||
+    cls.members.some((m) => m !== field && isStaticMember(m) && m.name && (memberKey(m.name) ?? key) === key)
+  )
+    return;
+  const target = write.expression;
+  for (const file of files) {
+    const writes = foreignWrites(file);
+    if (
+      writes.unnamed.length ||
+      writes.accessors.has(key) ||
+      writes.redefined.has(key) ||
+      writes.foreign.get(key)?.some((object) => object !== target)
+    )
+      return;
+  }
+  return cls.name.text + '.' + key;
+}
