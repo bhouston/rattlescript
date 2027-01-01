@@ -2064,7 +2064,9 @@ class Execution {
     if (!number) return time;
     // TimeClip leaves an existing time value (including an invalid Date's NaN) unchanged.
     if (number.time) return this.ctx.isIntVal(value.tag) ? number : choose('number', number);
-    const clipped = { ...fp.floating(fp.timeClip(number.z)), time: true };
+    const same = number.unchangedTime;
+    const clip = fp.timeClip(number.z);
+    const clipped = { ...fp.floating(same ? this.ctx.If(same.when, same.time, clip) : clip), time: true };
     const whole = this.wholeTimes ? (this.clipped(number) ?? this.whole(clipped)) : undefined;
     const given = whole ? fp.fromWhole(whole) : clipped;
     return this.ctx.isIntVal(value.tag) ? given : choose('number', given);
@@ -2328,10 +2330,13 @@ class Execution {
       return { integer: { sort: 'number', z, original: value, negativeZero }, unsafe: valid.and(safe(z)).not() };
     }
     const negativeZero = value.isZero().and(value.isNegative());
-    if (source.sum) {
-      // The rounded sum is a safe integer exactly where the sum is one, and then they are equal.
-      const { z } = source.sum;
-      // Keep the exact sum for the sign test of a later remainder.
+    // A sum or product of safe integers cannot round back into the safe range from outside it.
+    const exact = source.product?.factor.integer
+      ? source.product.factor.integer.z.mul(source.product.bound.z)
+      : source.sum?.z;
+    if (exact) {
+      const z = exact;
+      // Keep the exact integer for the sign test of a later remainder.
       // Reconstructing it from binary64 can exhaust the solver budget.
       return { integer: { sort: 'number', z, negativeZero }, unsafe: safe(z).not(), needed: true };
     }
@@ -5195,7 +5200,12 @@ class Execution {
             return bool(value.null.or(value.undefined).not().and(predicate(test, loc)));
           }
           if (value.sort === 'float64') {
-            if (e.method === 'isInteger' && this.executing && !this.inClause && narrowsNumbers(this.executing))
+            // A field used as a cursor can be tested in a precondition. Comparisons then share the
+            // projection of its original value with the index read, guarded by isSafe.
+            if (
+              e.method === 'isInteger' &&
+              (e.args[0].kind === 'field' || (this.executing && !this.inClause && narrowsNumbers(this.executing)))
+            )
               this.integerTests.add(value.z.id());
             if (e.method === 'isSafeInteger') {
               this.checkedIntegers.add(value.z.id());
