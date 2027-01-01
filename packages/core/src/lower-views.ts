@@ -121,7 +121,11 @@ export function byteInput(
     let node: ts.Expression = at;
     while (ts.isParenthesizedExpression(node.parent) || ts.isNonNullExpression(node.parent)) node = node.parent;
     const { parent } = node;
-    if (ts.isPropertyAccessExpression(parent)) return ['length', 'every', 'some'].includes(parent.name.text);
+    if (ts.isPropertyAccessExpression(parent))
+      return (
+        ['length', 'every', 'some'].includes(parent.name.text) ||
+        (!others?.length && parent.name.text === 'reduceRight')
+      );
     if (ts.isElementAccessExpression(parent)) return parent.expression === node && !written(parent);
     if (ts.isForOfStatement(parent)) return parent.expression === node;
     if (!ts.isCallExpression(parent) || parent.expression === node) return false;
