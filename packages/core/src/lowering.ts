@@ -47,6 +47,7 @@ import {
   literalValues,
   nilOf,
   hasDate,
+  isDate,
   scalarUnion,
   primitive,
   refuseCastResult,
@@ -1263,7 +1264,8 @@ export class Lowering {
       (name === '#return' ? this.scalarOrArray?.kinds : undefined) ??
       numericAnnotationName(array ? scalarAnnotation(array.element) : type, this.checker) ??
       (this.fn.heap && !this.fn.page
-        ? (listedValues(type) ??
+        ? ((sort === 'unknown' && type && isDate(this.checker.getTypeFromTypeNode(type)) ? 'Date' : undefined) ??
+          listedValues(type) ??
           booleanOrLiterals(type) ??
           (sort === 'string[]' &&
           array?.readonly &&

@@ -11,6 +11,7 @@ import { builtIn } from './extensions.js';
 import { switchStatement } from './lower-switch.js';
 import { componentSwitch } from './component-switch.js';
 import {
+  isDate,
   arraySort,
   arrayType,
   readonlyCollection,
@@ -930,7 +931,12 @@ function lowerWith(
       return { declared: { ...object, nil, nullable: nil === 'null' }, supported: true, problem: undefined };
     const { declaration, checker } = withContract(sources, method);
     const copy = param ? declaration.parameters[method.parameters.indexOf(param)]! : declaration;
-    const array = arrayType(param ? commentType(copy) : returnType(copy), checker);
+    const annotation = param ? commentType(copy) : returnType(copy);
+    if (annotation && isDate(checker.getTypeFromTypeNode(annotation))) {
+      const declared: Declared = { sort: 'unknown' };
+      return { declared, supported: true, problem: undefined };
+    }
+    const array = arrayType(annotation, checker);
     if (!array) {
       const declared = param ? objectKey(node) : declaredType(node);
       const problem = some(node, ts.isImportTypeNode)
@@ -4844,6 +4850,8 @@ function lowerWith(
       locals,
     );
     if (again) throw new Again();
+    if (fn.standaloneEffect && (expanded || part || trusted))
+      fail(method, `A method that ${fn.standaloneEffect} must be checked on its own`);
     const ranged = (e: Expr): boolean => ('name' in e && kept.has(String(e.name))) || children(e).some(ranged);
     if (kept.size && fn.requires.some(ranged))
       fail(
