@@ -215,8 +215,7 @@ function loop(
     }
     invariants.push(lowering.expected(arg, scope, contract, 'boolean'));
   }
-  const written = invariants.length;
-  const annotations = written + (decreases ? 1 : 0);
+  const annotations = invariants.length + (decreases ? 1 : 0);
   const first = statements[annotations];
   if (
     decreases &&
@@ -237,6 +236,7 @@ function loop(
     ...tail,
   ];
   lowering.loops--;
+  const written = invariants.length;
   const inferred: Extract<Stmt, { kind: 'while' }>['inferred'] = {};
   const candidates: Expr[] = [];
   const filled: Expr[] = [];
