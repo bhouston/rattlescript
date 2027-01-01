@@ -1,4 +1,5 @@
 import ts from 'typescript';
+import { marker } from './contract-expression.js';
 import { isArrayTest } from './array-reads.js';
 import {
   allKinds,
@@ -600,3 +601,68 @@ export function typeTest(lowering: Lowering, node: ts.Expression, scope: Scope, 
 }
 const typeofHint =
   "typeof is supported only in a comparison with one of its results or with another typeof, as in typeof x === 'number' or typeof x !== typeof y, or directly in a template substitution. A local without a declared type can keep it for such comparisons, except in an array callback";
+
+/** A getter or constructor can run arbitrary code. Only check a terminal return, with no caller or input observations. */
+export function dynamicConstruction(node: ts.SignatureDeclaration, checker: ts.TypeChecker) {
+  if (!ts.isFunctionDeclaration(node) || !node.body || node.parameters.length !== 1) return;
+  const parameter = node.parameters[0]!;
+  const last = node.body.statements.at(-1);
+  if (
+    !ts.isIdentifier(parameter.name) ||
+    parameter.initializer ||
+    parameter.dotDotDotToken ||
+    !(checker.getTypeAtLocation(parameter).flags & ts.TypeFlags.Any) ||
+    !last ||
+    !ts.isReturnStatement(last) ||
+    !last.expression ||
+    !ts.isNewExpression(last.expression)
+  )
+    return;
+  const call = last.expression;
+  const access = call.expression;
+  if (
+    !ts.isPropertyAccessExpression(access) ||
+    access.name.text !== 'constructor' ||
+    !ts.isIdentifier(access.expression) ||
+    checker.getSymbolAtLocation(access.expression)?.valueDeclaration !== parameter ||
+    !call.arguments?.every((a) => ts.isNumericLiteral(a))
+  )
+    return;
+  const observes = (part: ts.Node): boolean =>
+    (ts.isIdentifier(part) && checker.getSymbolAtLocation(part)?.valueDeclaration === parameter) ||
+    !!ts.forEachChild(part, observes);
+  if (
+    node.body.statements
+      .slice(0, -1)
+      .every(
+        (s) =>
+          ts.isExpressionStatement(s) &&
+          ts.isCallExpression(s.expression) &&
+          marker(checker, s.expression) === 'ensures' &&
+          !observes(s),
+      )
+  )
+    return last;
+}
+
+/** A successful construction can return any object, even a function or the receiver itself. */
+export function constructedValue(lowering: Lowering, node: ts.ReturnStatement): Stmt[] {
+  const loc = location(node);
+  const name = lowering.freshCallbackBinding();
+  const expr: Expr = { kind: 'var', name, loc };
+  return [
+    {
+      kind: 'const',
+      name,
+      expr: { kind: 'apply', name: '#constructed', args: [], sort: 'unknown', fresh: true, loc },
+      loc,
+    },
+    {
+      kind: 'if',
+      test: predicate('object', expr, 'unknown')!,
+      yes: [{ kind: 'return', expr, loc }],
+      else: [{ kind: 'throw', values: [], loc }],
+      loc,
+    },
+  ];
+}
