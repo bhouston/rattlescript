@@ -1659,7 +1659,10 @@ export function wrongStores(
   const maySame = memo((type: ts.Type) => memo((other: ts.Type) => outside.maySame(type, other)));
   let extending: ts.ClassLikeDeclaration[] | undefined;
   let traced: ReturnType<typeof copiedValues> | undefined;
-  const flows = () => (traced ??= copiedValues([...files, ...apart], checker, whereOf, mismatchAt));
+  const flows = () =>
+    (traced ??= copiedValues([...files, ...apart], checker, whereOf, mismatchAt, (type, other) =>
+      maySame(type)(other),
+    ));
   const elsewhere = apart.length ? outsideStores(files, checker, generated, apart) : undefined;
   const outside = outsideStores(files, checker, generated, undefined, elsewhere);
   // A generic assertion erases the origin of a dictionary in the type of (this.table as any)[key].
@@ -2288,7 +2291,8 @@ export function wrongStores(
           .some((node) => {
             if (node === from) return false;
             // A fresh literal assigned directly to the wider type has no narrower alias yet.
-            const contextual = ts.isObjectLiteralExpression(node) && checker.getContextualType(node);
+            const [target] = ts.isCallExpression(node) && reflected(node) === 'assign' ? node.arguments : [node];
+            const contextual = target && ts.isObjectLiteralExpression(target) && checker.getContextualType(node);
             return contextual ? mayFitType(contextual, owner, true) : mayFit(node, owner, true);
           });
       }
