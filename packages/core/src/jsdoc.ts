@@ -1017,8 +1017,8 @@ export function annotate(
     // Keep rejected implementations and types visible but withhold their signatures from proofs.
     if (!source || !result || !('message' in result) || !methodSources || projected || source.statements.length < 2)
       return result;
-    const owners = new Map<number, { name: string; end: number }>();
-    for (const fn of source.statements) {
+    const owners = new Map<number, { name: string; end: number; trailing?: boolean; other?: string }>();
+    for (const [index, fn] of source.statements.entries()) {
       if (
         ts.isTypeAliasDeclaration(fn) ||
         ts.isInterfaceDeclaration(fn) ||
@@ -1030,6 +1030,25 @@ export function annotate(
         if (intended(tag.tagName.text, ['requires', 'ensures']))
           owners.set(tag.getStart(), { name: fn.name.text, end: tag.tagName.end });
       }
+      // A trailing condition belongs to the function that ends before it.
+      // With another function on the same line, withhold both proofs.
+      const next = source.statements[index + 1];
+      for (const range of ts.getTrailingCommentRanges(givenInput, fn.end) ?? []) {
+        const other =
+          next && ts.isFunctionDeclaration(next) && !lineBreak.test(givenInput.slice(range.end, next.getStart()))
+            ? next.name?.text
+            : undefined;
+        for (const match of givenInput.slice(range.pos, range.end).matchAll(/@(\w+)/g)) {
+          if (!intended(match[1]!, ['requires', 'ensures'])) continue;
+          const start = range.pos + match.index;
+          owners.set(start, {
+            name: fn.name.text,
+            end: start + match[0].length,
+            trailing: true,
+            ...(other && { other }),
+          });
+        }
+      }
     }
     const invalidContracts: NonNullable<Parsed['invalidContracts']> = [];
     const masked = givenInput.split('');
@@ -1039,15 +1058,21 @@ export function annotate(
     for (;;) {
       const { others, ...first } = rejection;
       for (const problem of [first, ...(others ?? [])]) {
-        if (problem.file !== file || !/^(?:Expected one expression |Unknown contract tag )/.test(problem.message))
-          return result;
+        if (problem.file !== file) return result;
         const offset = source.getPositionOfLineAndCharacter(problem.line - 1, problem.column - 1);
         const owner = owners.get(offset);
-        if (!owner) return result;
+        const recoverable = owner?.trailing
+          ? /^(?:Expected a contract |Unknown contract tag |Contract tag @)/
+          : /^(?:Expected one expression |Unknown contract tag )/;
+        if (!owner || !recoverable.test(problem.message)) return result;
         owners.delete(offset);
         // Preserve the tag boundary so the text cannot extend a preceding type or clause.
         masked.fill('z', offset + 1, owner.end);
-        invalidContracts.push({ name: owner.name, problem: { ...problem, file: methodFile(file) } });
+        invalidContracts.push({
+          name: owner.name,
+          ...(owner.other && { other: owner.other }),
+          problem: { ...problem, file: methodFile(file) },
+        });
       }
       const kept = annotateText(file, masked.join(''), ...options);
       if (!kept) return result;
@@ -1079,7 +1104,7 @@ export function remapAnnotation(
   return {
     ...result,
     ...(result.invalidContracts && {
-      invalidContracts: result.invalidContracts.map(({ name, problem }) => ({ name, problem: back(problem) })),
+      invalidContracts: result.invalidContracts.map((item) => ({ ...item, problem: back(item.problem) })),
     }),
     ...(result.problems && { problems: result.problems.map(back) }),
     ...(result.labeled && { labeled: (d: ProofDiagnostic) => back(result.labeled!(d)) }),

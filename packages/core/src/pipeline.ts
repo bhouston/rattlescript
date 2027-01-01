@@ -565,9 +565,10 @@ function checkTypes(
     }
     for (const invalid of parsedSource(file)?.invalidContracts ?? []) {
       diagnostics.push(invalid.problem);
-      for (const statement of source.statements)
-        if (ts.isFunctionDeclaration(statement) && statement.name?.text === invalid.name)
-          untrusted.set(statement, () => invalid.problem);
+      for (const statement of source.statements) {
+        const name = ts.isFunctionDeclaration(statement) ? statement.name?.text : boundArrow(statement)?.name.text;
+        if (name && (name === invalid.name || name === invalid.other)) untrusted.set(statement, () => invalid.problem);
+      }
     }
     if (!contained) continue;
     sources.push(source);
