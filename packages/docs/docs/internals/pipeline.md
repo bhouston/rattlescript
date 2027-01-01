@@ -519,6 +519,14 @@ For a function with result type `any` that always returns an empty object litera
 
 **BigInt widths.** In `lower-math.ts`, `mathCall` lowers [`BigInt.asUintN`](https://tc39.es/ecma262/#sec-bigint.asuintn) to a low-bit mask. For [`BigInt.asIntN`](https://tc39.es/ecma262/#sec-bigint.asintn) it adds half the modulus before masking and subtracts it afterwards. The operand appears once, even for a zero width.
 
+**Optional array results of methods.** For a synchronous method without checked callers or overrides, `method-lowering.ts` uses the presence field and array result of a free function. The same return lowering and contract checks apply to both.
+
+**Record arrays in class calls.** A standalone rest parameter uses the same columns as a single array argument. For a constructor that only stores its array, `method-lowering.ts` accepts an array literal of named parameters and passes its length. The constructor allocates a fresh heap array with that length and unknown elements.
+
+**Map field callbacks.** `resetValues` in `method-lowering.ts` lowers a single numeric store in a `forEach` callback to a countdown from the size of the map. Each iteration selects an arbitrary object by index in a hidden field. The loop forgets the written field across aliases while preserving map membership.
+
+**Tagged fields of classes.** The TypeScript projection in `pipeline.ts` retains the tagged union at the original field name, as it does for a parameter. `method-lowering.ts` tracks a nullable heap reference, checks each variant-specific read against the tag and protects the fields against writes through aliases. The projection preserves explicit type arguments from a built-in `Map` initializer so that membership tests need only the key type.
+
 **Typed array parameters.** `libraryOf` uses `viewOf` to resolve the platform declaration through a type alias before looking up the contract pack. A project interface with the same name keeps its own fields.
 
 **Copies of matrix rows.** A `rowCopy` reads the row length and identity at a checked outer index. Each read of the new array uses the same `#cell` function of row identity and column as direct indexing. The copy has its own array identity.
@@ -636,7 +644,7 @@ For a function parameter or result that admits only `null`, `undefined` or both,
 
 **Generators.** Synchronous `Generator<T>` declarations and async generators share the same body checks. A `yield` of a fresh record carries its scalar fields in declaration order. The engine captures their values before deciding how execution resumes. The `ensures` clauses of a generator describe each value that it yields. A `yield` leaves the function on a path of its own, like a return, but no `finally` runs on it. The other path goes on, and `yields` in `frontend.ts` splits it into the next step, a throw and a return for a consumer that stops. A return ends the body and has nothing to check. `forAwait` in `lower-loops.ts` saves the arguments of the call before the loop and calls the generator once for each value. The engine takes such a call by its contract, never by its body.
 
-**Loops.** A loop is checked through its invariant and a decreasing measure. The state before an arbitrary iteration forgets each local that the loop assigns. In a method it also forgets each field that the loop, or a method called in it, can write.
+**Loops.** In a loop, `method-lowering.ts` sends calculated reads of scalar array fields through the same indexed heap cells and bounds checks as reads outside the loop. A loop is checked through its invariant and a decreasing measure. The state before an arbitrary iteration forgets each local that the loop assigns. In a method it also forgets each field that the loop, or a method called in it, can write.
 
 - `forLoop` lowers an omitted test to `true` and puts comma-separated updates in order at the end of the body and on each `continue`. For an array scan with `j = i, i++`, `guess` in `loop-inference.ts` tries `j === (i === 0 ? values.length : i) - 1`. The engine checks the relation at entry and on every back edge.
 - `do body while (test)` becomes `while (true) { body; if (!test) break; }` in `doLoop` ([lower-loops.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/lower-loops.ts)), so the body is lowered once and a `continue` runs the test.
