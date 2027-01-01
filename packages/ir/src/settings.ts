@@ -53,6 +53,8 @@ export interface EngineSettings {
   requireCertificates?: boolean;
   /** Name a runtime whose sin and cos are accurate for small angles. */
   smallAngleTrigImplementation?: string;
+  /** Name a runtime with absolute error at most 2^-40 for first-quadrant sin and cos and asin and acos on [0, 1]. */
+  inverseTrigImplementation?: string;
   /** Expand direct calls to verified functions without a decreases measure. */
   inlineCalls?: boolean;
   /** Keep short structured witnesses for explicit trusted replay only. */
