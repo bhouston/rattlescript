@@ -45,7 +45,7 @@ import {
   type Policy,
 } from './declared-sorts.js';
 import { unionMembers } from './field-types.js';
-import { checked } from './tagged-unions.js';
+import { checked, taggedShape } from './tagged-unions.js';
 import { iterate, literalArgument } from './lower-arrays.js';
 import {
   arrayChange,
@@ -341,6 +341,7 @@ function fromParameter(node: ts.Expression, fn: Callable, checker: ts.TypeChecke
     return (
       declaration.parent === fn &&
       (isObject(checker.getTypeAtLocation(declaration), checker) ||
+        recordUnion(checker.getTypeAtLocation(declaration), checker) ||
         (fn.typeParameters && writerConstraint(fn, checker)?.receiver === declaration) ||
         (isAsync(fn) && checker.isArrayType(checker.getTypeAtLocation(declaration))))
     );
@@ -380,6 +381,10 @@ function isObject(type: ts.Type, checker: ts.TypeChecker): boolean {
     // A Date, a Map or another object of a library has a state that its fields do not show.
     !type.getProperties().some((p) => p.declarations?.some((d) => d.getSourceFile().isDeclarationFile))
   );
+}
+
+function recordUnion(type: ts.Type, checker: ts.TypeChecker): type is ts.UnionType {
+  return type.isUnion() && type.types.every((t) => isObject(t, checker) && !checker.isTupleType(t));
 }
 
 /** A direct field uses the heap so a write can also affect a view reached by another path. */
@@ -1070,6 +1075,25 @@ export class ObjectWrites {
           ? members.find((part) => typeof part !== 'string')
           : undefined;
       const record = present ? checker.getTypeFromTypeNode(present) : type;
+      if (recordUnion(record, checker) && declared && !present) {
+        if (expanded || async || node.parameters.length !== 1 || schemaPart(declared, checker, policy))
+          fail(param, 'Change a union in a synchronous function with one parameter and no call expansion');
+        for (const member of record.types) this.refuseClass(param, member);
+        // A write to a tag could invalidate every other field. Keep only
+        // required scalar fields with the same unrestricted type in each arm.
+        const fields = taggedShape(declared, checker, { ...policy, changes: true });
+        const shape = fields?.filter(
+          (field) =>
+            typeof field.sort === 'string' &&
+            scalars.has(field.sort) &&
+            Object.keys(field).every((key) => key === 'name' || key === 'sort'),
+        );
+        if (!shape?.length) fail(param, 'Change a required scalar field shared by every member of the union');
+        this.oneType(param, shape);
+        known.set(id, { shape, path: id } as Reference);
+        params.push({ name: id, sort: 'object' });
+        continue;
+      }
       if (isObject(record, checker)) {
         const annotation = present ?? declared;
         if (schemaPart(annotation, checker, policy))

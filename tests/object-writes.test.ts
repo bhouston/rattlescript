@@ -23,6 +23,27 @@ type Account = { value: bigint };
 export function inc(a: Account): void { a.value = a.value + 1n; }
 `;
 
+test('a write to the same boolean field of either union member', async () => {
+  await expectProofPair({
+    source: `interface ObjectState { type: 0; finalized: boolean }
+    interface ArrayState { type: 1; finalized: boolean }
+    /** @ensures target: state.finalized */
+    export function subject(state: ObjectState | ArrayState): void {
+      state.finalized = true;
+    }`,
+    property: 'state.finalized',
+    replacement: '!state.finalized',
+    witness: {},
+  });
+});
+
+test('a write cannot switch the tag and invalidate variant fields', async () => {
+  const source = `type State = { type: 0; finalized: boolean } | { type: 1; finalized: boolean; count: number };
+  /** @ensures true */
+  export function change(state: State): void { state.type = 1; }`;
+  expect(messages(await verify([save(source)]))).toEqual([expect.stringContaining('type is not a data field')]);
+});
+
 test('nullish field assignment fills an absent value', async () => {
   await expectProofPair({
     source: `type Counter = { count?: number };
