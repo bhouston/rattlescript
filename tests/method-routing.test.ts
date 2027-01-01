@@ -597,3 +597,26 @@ test('private listener lists can be filled or notified without observing their e
     (await check(cls(dispatch, '/** @ensures Object.is(this.n, old(this.n)) */\ncall():void {this.abort()}'))).verified,
   ).not.toContain('C.call');
 });
+
+test('a constructor supplied predicate can short circuit or return either boolean', async () => {
+  const source = `private readonly runners:{readonly [K in 'read'|'write']:(path:string)=>boolean};
+ constructor(read:(path:string)=>boolean){this.runners={read, write:read};}
+ /** @ensures implies(path==='',!result) */
+ read(path:string):boolean {
+   const { runners }=this;
+   return path!=='' && runners.read(path);
+ }`;
+  expect(await check(cls(source))).toMatchObject({ verified: ['C.read'], messages: [] });
+  for (const other of [
+    source.replace("path!==''", "path===''"),
+    source.replace("implies(path==='',!result)", '!result'),
+    source.replace("implies(path==='',!result)", 'Object.is(this.n,old(this.n))'),
+    source
+      .replace("path!=='' && runners.read(path)", 'runners.read(path)===runners.read(path)')
+      .replace("implies(path==='',!result)", 'result'),
+    source.replace('private readonly runners', 'runners'),
+    source.replace('write:read', 'write:()=>false'),
+  ]) {
+    expect((await check(cls(other))).verified, other).toEqual([]);
+  }
+});

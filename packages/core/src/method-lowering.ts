@@ -4297,6 +4297,104 @@ function lowerWith(
       };
     }
 
+    const callbackRecords = new Map<ts.Node, Set<string>>();
+    // A private table of predicates supplied as typed constructor arguments.
+    // Keep only the callable keys, without assuming that the calls are pure.
+    function predicateKeys(key: string) {
+      if (
+        !isMethod ||
+        receiverClass ||
+        expanded ||
+        part ||
+        trusted ||
+        isAsync(method) ||
+        !ts.isMethodDeclaration(method) ||
+        result?.sort !== 'boolean' ||
+        method.body?.statements.length !== 2 ||
+        !ts.isReturnStatement(method.body.statements[1]!) ||
+        method.parameters.some((p) => commentType(p)?.kind !== ts.SyntaxKind.StringKeyword)
+      )
+        return;
+      const source = sources.generated?.get(resolve(file.fileName))?.source;
+      const cls = source?.statements.find(
+        (n): n is ts.ClassDeclaration => ts.isClassDeclaration(n) && n.name?.text === type.name,
+      );
+      const field = cls?.members.find((m) => m.name?.getText() === key);
+      if (
+        !cls ||
+        cls.heritageClauses ||
+        !field ||
+        !ts.isPropertyDeclaration(field) ||
+        !field.type ||
+        !ts.isMappedTypeNode(field.type) ||
+        field.type.readonlyToken?.kind !== ts.SyntaxKind.ReadonlyKeyword ||
+        field.type.nameType ||
+        field.type.questionToken ||
+        !(ts.getCombinedModifierFlags(field) & ts.ModifierFlags.Private) ||
+        !(ts.getCombinedModifierFlags(field) & ts.ModifierFlags.Readonly) ||
+        field.initializer ||
+        ts.getDecorators(field)?.length ||
+        ts.getDecorators(cls)?.length ||
+        methods.accessor(type, key)
+      )
+        return;
+      const predicate = (n?: ts.TypeNode) =>
+        !!n &&
+        ts.isFunctionTypeNode(n) &&
+        n.type.kind === ts.SyntaxKind.BooleanKeyword &&
+        n.parameters.length === 1 &&
+        n.parameters[0]!.type?.kind === ts.SyntaxKind.StringKeyword;
+      const constraint = field.type.typeParameter.constraint;
+      if (!predicate(field.type.type) || !constraint || !ts.isUnionTypeNode(constraint)) return;
+      const keys = new Set<string>();
+      for (const part of constraint.types) {
+        if (!ts.isLiteralTypeNode(part) || !ts.isStringLiteral(part.literal) || part.literal.text === '__proto__')
+          return;
+        keys.add(part.literal.text);
+      }
+      const writes = moduleWrites(cls.getSourceFile());
+      const stores = writes.stores.get(key);
+      const init = stores?.[0];
+      if (
+        !init ||
+        init === 'unseen' ||
+        stores!.length !== 1 ||
+        !ts.isObjectLiteralExpression(init) ||
+        writes.unnamed.length ||
+        writes.changesPrototype
+      )
+        return;
+      const ctor = ts.findAncestor(init, ts.isConstructorDeclaration);
+      if (
+        !ctor ||
+        ctor.parent !== cls ||
+        ctor.body?.statements.length !== 1 ||
+        init.properties.length !== keys.size ||
+        !ts.isBinaryExpression(init.parent) ||
+        init.parent.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+        !ts.isPropertyAccessExpression(init.parent.left) ||
+        init.parent.left.expression.kind !== ts.SyntaxKind.ThisKeyword ||
+        init.parent.left.name.text !== key ||
+        [...keys].some((k) => writes.properties.has(k))
+      )
+        return;
+      for (const member of init.properties) {
+        if (!member.name || !ts.isIdentifier(member.name) || !keys.has(member.name.text)) return;
+        const value = ts.isShorthandPropertyAssignment(member)
+          ? member.name
+          : ts.isPropertyAssignment(member)
+            ? member.initializer
+            : undefined;
+        if (
+          !value ||
+          !ts.isIdentifier(value) ||
+          !ctor.parameters.some((p) => p.name.getText() === value.text && predicate(p.type))
+        )
+          return;
+      }
+      return keys;
+    }
+
     function expression(
       lowering: Lowering,
       node: ts.Expression,
@@ -4317,6 +4415,47 @@ function lowerWith(
       ) {
         access(self, lookup.key, 'read', node, mode);
         return { sort: 'unknown', expr: { kind: 'var', name: '#entry', loc } };
+      }
+      if (
+        callbackRecords.size &&
+        ts.isCallExpression(node) &&
+        !ts.isOptionalChain(node) &&
+        ts.isPropertyAccessExpression(node.expression) &&
+        ts.isIdentifier(node.expression.expression) &&
+        node.arguments.length === 1 &&
+        !mode.inContract &&
+        !mode.inCallback
+      ) {
+        const binding = checker.getSymbolAtLocation(node.expression.expression)?.valueDeclaration;
+        const name = node.expression.name.text;
+        if (binding && callbackRecords.get(binding)?.has(name)) {
+          const arg = lowering.expected(node.arguments[0]!, scope, mode, 'string');
+          fn.standaloneEffect = 'calls a predicate held in a field';
+          return {
+            sort: 'boolean',
+            expr: {
+              kind: 'external',
+              receiver: '',
+              spec: {
+                name,
+                declaration: {
+                  ...loc,
+                  name,
+                  declaration: 'A predicate supplied to the constructor may throw or return either boolean.',
+                },
+                throws: true,
+                params: [{ name: 'input', sort: 'string' }],
+                fields: new Set(),
+                float64: true,
+                sort: 'boolean',
+                requires: [],
+                ensures: [],
+              },
+              args: [arg],
+              loc,
+            },
+          };
+        }
       }
       // A membership query does not need a layout for the dictionary's values.
       if (
@@ -4860,6 +4999,12 @@ function lowerWith(
         const key = item.propertyName ?? item.name;
         if (!ts.isIdentifier(key) || !ts.isIdentifier(item.name) || item.dotDotDotToken || item.initializer)
           fail(item, 'Name each field separately, as in const { x, y } = point');
+        const predicates =
+          init.kind === ts.SyntaxKind.ThisKeyword && pattern.elements.length === 1 && predicateKeys(key.text);
+        if (predicates) {
+          callbackRecords.set(item, predicates);
+          continue;
+        }
         const declared = data(object, key.text, item);
         if (declared.sort === 'object' || declared.nullable || declared.missing)
           fail(item, 'Declare this field in a separate const');
@@ -5606,6 +5751,8 @@ function lowerWith(
     if (again) throw new Again();
     if (listeners && (accesses.length || heap.length || globals.length))
       fail(method, 'A listener can change object state');
+    if (callbackRecords.size && (!fn.standaloneEffect || accesses.length || heap.length || globals.length))
+      fail(method, 'A predicate supplied to a constructor can change object state');
     if (fn.standaloneEffect && (expanded || part || trusted))
       fail(method, `A method that ${fn.standaloneEffect} must be checked on its own`);
     const ranged = (e: Expr): boolean => ('name' in e && kept.has(String(e.name))) || children(e).some(ranged);
