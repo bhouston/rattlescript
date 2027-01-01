@@ -73,6 +73,7 @@ export type StringMethod =
   | 'repeat'
   | 'padStart'
   | 'padEnd'
+  | 'reverseCodePoints'
   | 'trim'
   | 'trimStart'
   | 'trimEnd'
@@ -297,7 +298,7 @@ export type Expr = { loc: Location } & (
   | { kind: 'coerce'; to: 'float64' | 'string'; operand: Expr; text?: true; primitive?: true }
   // A test of the type of an unknown value. `of` is the text that typeof gives, or the name of a global class. `defined`
   // asks whether that global exists, and has no operand.
-  | { kind: 'test'; test: 'typeof' | 'instanceof' | 'isArray' | 'defined'; of: string; operand?: Expr }
+  | { kind: 'test'; test: 'typeof' | 'instanceof' | 'isArray' | 'isView' | 'defined'; of: string; operand?: Expr }
   // `x.length` of an unknown value. Oblige it not to be null or undefined. After Array.isArray(x), `array` is set, and the
   // length is that of an array where x is one.
   | { kind: 'lengthOf'; operand: Expr; array?: true }
@@ -427,6 +428,8 @@ export type Expr = { loc: Location } & (
   // that lower `name.push(...values)` and `name[index] = value`.
   | { kind: 'fresh'; values: Expr[]; sort: ArraySort }
   | { kind: 'push'; name: string; values: Expr[] }
+  /** Keep the prefix of a mutable array, proving the length cannot grow. */
+  | { kind: 'truncate'; name: string; length: Expr }
   /** `append` lets the index be the length, where the store adds an element. */
   | { kind: 'store'; name: string; index: Expr; value: Expr; append?: boolean }
   // A function of the contents of an array of records, such as the contents after a `shift`. The contents are the
@@ -500,6 +503,8 @@ export function mapChildren(e: Expr, f: (child: Expr) => Expr): Expr {
       return { ...e, array: f(e.array) };
     case 'joined':
       return { ...e, array: f(e.array), separator: f(e.separator) };
+    case 'truncate':
+      return { ...e, length: f(e.length) };
     case 'slice':
       return { ...e, ...(e.from && { from: f(e.from) }), ...(e.to && { to: f(e.to) }) };
     case 'date':

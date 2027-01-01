@@ -77,3 +77,24 @@ test('the same key gives the same value', async () => {
       ?.message,
   ).toContain('key may be missing');
 });
+
+test.each(['ReadonlyMap', 'Map', 'WeakMap'])('scalar values with object keys in %s', async (map) => {
+  const source = `interface Value { readonly kind: string }
+  /** @ensures missing: levels.has(value) || result === 0 */
+  export const getLevel = (levels: ${map}<Value, number>, value: Value) => levels.get(value) ?? 0;`;
+  expect(await check(source)).toMatchObject({ verified: ['getLevel'], diagnostics: [] });
+  expect((await check(source.replace('result === 0', 'result === 1'))).diagnostics).toMatchObject([
+    { clause: 'missing', line: 2, message: 'Postcondition failed', counterexample: expect.any(Object) },
+  ]);
+});
+
+test('a WeakMap with string values supports membership but no updates', async () => {
+  const source = `/** @ensures membership: result === store.has(key) */
+export const has = (store: WeakMap<object, string>, key: object): boolean => store.has(key);`;
+  expect(await check(source)).toMatchObject({ verified: ['has'], diagnostics: [] });
+  expect((await check(source.replace('result ===', 'result !=='))).diagnostics).toMatchObject([
+    { clause: 'membership', line: 1, message: 'Postcondition failed', counterexample: expect.any(Object) },
+  ]);
+  const changed = source.replace('=> store.has(key);', "=> {store.set(key, 'x'); return store.has(key);}");
+  expect((await check(changed)).diagnostics[0]?.message).toContain('only has and get');
+});

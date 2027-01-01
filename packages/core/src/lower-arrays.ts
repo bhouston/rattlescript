@@ -37,7 +37,7 @@ import { unsupportedMethod } from './array-reads.js';
 import { sortedNumbers } from './comparators.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import type { Scope } from './loop-inference.js';
-import { unwrap, frozenValue } from './constant-tables.js';
+import { unwrap, frozenValue, projectedColumn, projectedPairs } from './constant-tables.js';
 import { namedConstant, resolveSymbol, valueSymbol } from './module-scope.js';
 import {
   convert,
@@ -63,6 +63,8 @@ import {
   counted,
   elementPath,
   firstField,
+  fieldOf,
+  readField,
   objectKeys,
   recordPath,
   refuseUnclaimed,
@@ -509,6 +511,7 @@ export function iterate(
       node,
       'Call shift as a statement, or where the statement always evaluates it first, as in const first = parts.shift()',
     );
+  if (method === 'pop' && mutable.has(name)) fail(node, 'Call pop as a statement on a mutable local array');
   if (method === 'push')
     fail(node, mutable.has(name) ? 'Call push only as a statement; its result is unsupported' : aliasing('push'));
   if (!['every', 'some', 'find', 'findIndex', 'findLast', 'findLastIndex', 'map', 'flatMap', 'filter'].includes(method))
@@ -857,6 +860,41 @@ export function joined(
   /** The array of a spread. The spread copies the elements that a local array has now, so it creates no alias. */
   const spreadOf = (node: ts.Expression): { sort: ArraySort; expr: Expr } => {
     const choice = plainName(node);
+    if (
+      ts.isBinaryExpression(choice) &&
+      choice.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken &&
+      ts.isIdentifier(choice.left)
+    ) {
+      const name = lowering.missing(choice.left);
+      if (name) {
+        const loc = location(choice);
+        const test = lowering.isThere(name, loc);
+        const yes = lowering.where(name, () => spreadOf(choice.left));
+        const no = spreadOf(choice.right);
+        if (yes.sort !== no.sort) fail(choice, 'Use the same element type for an array and its fallback');
+        return { sort: yes.sort, expr: { kind: 'conditional', loc, test, yes: yes.expr, else: no.expr } };
+      }
+    }
+    if (
+      ts.isPropertyAccessExpression(choice) &&
+      !choice.questionDotToken &&
+      ts.isIdentifier(choice.expression) &&
+      lowering.checker.isTupleType(lowering.checker.getTypeAtLocation(choice))
+    ) {
+      const path = recordPath(lowering, choice, scope, mode);
+      if (path && !path.array && !path.index && !path.nil && !path.claimable && typeof path.sort !== 'string') {
+        const fields = path.sort;
+        const sort = fields[0]?.sort;
+        if (
+          (sort === 'number' || sort === 'float64' || sort === 'string' || sort === 'boolean' || sort === 'bigint') &&
+          fields.every((f, i) => !f.array && f.name === String(i) && f.sort === sort)
+        ) {
+          const loc = location(choice);
+          const values = fields.map((f) => readField(lowering, fieldOf(path, f), loc));
+          return { sort: arrayOf(sort), expr: { kind: 'elements', loc, values, sort: arrayOf(sort) } };
+        }
+      }
+    }
     if (ts.isConditionalExpression(choice)) {
       const test = lowering.condition(choice.condition, scope, mode);
       const [yes, no] = [choice.whenTrue, choice.whenFalse].map((arm) => {
@@ -986,6 +1024,45 @@ export function count(lowering: Lowering, node: ts.Expression, scope: Scope, mod
   return { sort: 'number', expr: { kind: 'count', array, loc: location(node) } };
 }
 
+export function reversedText(lowering: Lowering, node: ts.Node): ts.Expression | undefined {
+  if (
+    !ts.isCallExpression(node) ||
+    !ts.isPropertyAccessExpression(node.expression) ||
+    node.expression.name.text !== 'join' ||
+    ts.isOptionalChain(node) ||
+    node.arguments.length !== 1
+  )
+    return;
+  const object = node.expression.expression;
+  const [separator] = node.arguments;
+  // Iterating a string groups surrogate pairs. Reversing this fresh
+  // array and joining without a separator is one operation on code points.
+  if (
+    separator &&
+    ts.isStringLiteralLike(separator) &&
+    separator.text === '' &&
+    ts.isCallExpression(object) &&
+    !ts.isOptionalChain(object) &&
+    !object.arguments.length &&
+    ts.isPropertyAccessExpression(object.expression) &&
+    object.expression.name.text === 'reverse' &&
+    isArrayFrom(object.expression.expression, lowering.checker) &&
+    builtIn(lowering.checker.getResolvedSignature(object)?.declaration) &&
+    builtIn(lowering.checker.getResolvedSignature(node)?.declaration)
+  ) {
+    const from = object.expression.expression;
+    const [input] = from.arguments;
+    if (
+      input &&
+      from.arguments.length === 1 &&
+      !ts.isSpreadElement(input) &&
+      stringType(lowering.checker.getTypeAtLocation(input))
+    ) {
+      return input;
+    }
+  }
+}
+
 /** `xs.join(separator)` for an array of strings. */
 export function join(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
   if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return;
@@ -995,6 +1072,11 @@ export function join(lowering: Lowering, node: ts.Expression, scope: Scope, mode
   if (ts.isOptionalChain(node) || node.typeArguments || extra || (separator && ts.isSpreadElement(separator)))
     fail(node, 'Expected join(separator) with at most one argument');
   const loc = location(node);
+  const input = reversedText(lowering, node);
+  if (input) {
+    const text = lowering.expected(input, scope, mode, 'string');
+    return { sort: 'string', expr: { kind: 'string', method: 'reverseCodePoints', args: [text], loc } };
+  }
   const array = joinable(lowering, object, node, scope, mode, joinForm);
   if (!array) return withoutName(object, mode);
   if (elementSort(array.sort) !== 'string') fail(node, joinForm);
@@ -1329,6 +1411,18 @@ export function arrayValue(
     ['map', 'flatMap', 'filter', 'slice', 'sort', 'toSorted'].includes(node.expression.name.text)
   ) {
     const method = node.expression.name.text;
+    const owner = node.expression.expression;
+    if (method === 'map' && ts.isIdentifier(owner) && target && (target === 'number[]' || target === 'float64[]')) {
+      const column = projectedColumn(owner);
+      const d = column !== undefined && namedConstant(owner, lowering.checker, lowering.constants);
+      const pairs = d && projectedPairs(d);
+      if (pairs && column !== undefined) {
+        const values = pairs.map((row) =>
+          lowering.expected(row.elements[column]!, new Map(), mode, elementSort(target)),
+        );
+        return { sort: target, expr: { kind: 'elements', sort: target, values, loc } };
+      }
+    }
     // The elements of filter and slice are those of the array before it.
     const from = method === 'map' || method === 'flatMap' ? undefined : target;
     const source = receiver(lowering, node.expression.expression, scope, mode, naming, from);
@@ -1685,6 +1779,19 @@ export function push(lowering: Lowering, call: ts.CallExpression, scope: Scope):
   if (callee.name.text !== 'push') {
     const change = shift(lowering, call, scope);
     if (change) return change.rest;
+    if (callee.name.text === 'pop' && mutable.has(name) && !ts.isOptionalChain(call) && !call.arguments.length) {
+      const loc = location(call);
+      const length: Expr = { kind: 'length', name, loc };
+      const zero: Expr = { kind: 'literal', value: 0, loc };
+      const next: Expr = {
+        kind: 'conditional',
+        loc,
+        test: { kind: 'binary', op: '>', left: length, right: zero, loc },
+        yes: { kind: 'binary', op: '-', left: length, right: { kind: 'literal', value: 1, loc }, loc },
+        else: zero,
+      };
+      return [{ kind: 'assign', name, expr: { kind: 'truncate', name, length: next, loc }, loc }];
+    }
     if (callee.name.text === 'sort' && mutable.has(name) && !ts.isOptionalChain(call)) {
       const expr = sortedNumbers(lowering, call as Parameters<typeof sortedNumbers>[1], name, scope);
       return [{ loc: location(call), kind: 'assign', name, expr }];
@@ -1692,7 +1799,7 @@ export function push(lowering: Lowering, call: ts.CallExpression, scope: Scope):
     if (isArray(scope.get(name)))
       fail(
         call,
-        `Unsupported array method ${callee.name.text}. Only push, sort with a comparator, or shift on the array of a split, can change a local array`,
+        `Unsupported array method ${callee.name.text}. Only push, pop, sort with a comparator, or shift on the array of a split, can change a local array`,
       );
     return;
   }

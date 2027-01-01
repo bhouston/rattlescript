@@ -31,6 +31,7 @@ import {
   iteratedText,
   arrayValue,
   isArrayFrom,
+  reversedText,
   dropsMissing,
   isChoice,
   isNewArray,
@@ -1508,6 +1509,8 @@ export function unnamed(lowering: Lowering, given: ts.Expression, scope: Scope, 
     }
     if (ts.isConditionalExpression(node)) return visit(node.condition);
     if (ts.isBinaryExpression(node) && /^(?:&&|\|\||\?\?)$/.test(node.operatorToken.getText())) return visit(node.left);
+    const reversed = reversedText(lowering, node);
+    if (reversed) return visit(reversed);
     const read = (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) && !counted(node);
     if (read && makesArray(lowering, node.expression) && nameArray(node.expression))
       return ts.isElementAccessExpression(node) ? visit(node.argumentExpression) : undefined;

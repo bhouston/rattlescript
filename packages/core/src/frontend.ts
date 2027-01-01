@@ -183,7 +183,7 @@ import { forgetPage } from './page-state.js';
 import { utf8 } from './lower-utf8.js';
 import { matchRead, matchReads, matchValue, patternArgument, someValue } from './lower-matches.js';
 import { callbackReplacement, replacementLoops, stepReturn } from './lower-replacements.js';
-import { matchTest, optionalRead, stringChain, text } from './lower-strings.js';
+import { foundPart, matchTest, optionalRead, stringChain, text } from './lower-strings.js';
 import { dictionaryPresence, lengthsRead, readKeys, givesArrays, unreadParameter } from './read-keys.js';
 import { mathConstant } from './numeric-limits.js';
 import { changed } from './field-types.js';
@@ -191,6 +191,7 @@ import { isGlobal, namesOf } from './scopes.js';
 import {
   returnedCollection,
   collectionRead,
+  firstSetValue,
   collectionUpdate,
   mapEntry,
   mapRead,
@@ -280,7 +281,7 @@ import {
   typeTest,
   unknownRead,
 } from './lower-unknown.js';
-import { byteInput, viewOf } from './lower-views.js';
+import { viewInput, viewOf } from './lower-views.js';
 import { elementSearch } from './record-search.js';
 import { search, searchLiteral } from './value-search.js';
 import { ranges } from './record-storage.js';
@@ -377,6 +378,7 @@ import { constantType, parameterType, resultType, returnType } from './signature
 import { isLemma, isNative, proofOnly, refinement, commentReturnType, commentType } from './syntax.js';
 import { builtIn, javascriptFile, relativePath } from './extensions.js';
 import { libraryTypes, packOf, platformFile, platformGlobal, type Libraries } from './library.js';
+import { processBinding, processValue, emptyTick } from './lower-process.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { packageGuard, importProblem } from './library-imports.js';
 import type { LibraryImport, LibraryImports, LibraryUse } from './library-imports.js';
@@ -808,6 +810,66 @@ function nativeProbe(node: ts.Expression): Typed | undefined {
   return { sort: 'boolean', expr: { kind: 'apply', name, sort: 'boolean', args: [], loc: location(node) } };
 }
 
+// Each formatter can throw for an invalid locale. On normal return, no locale-specific text is assumed.
+function intlFormat(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+  if (!ts.isCallExpression(node) || node.questionDotToken || !ts.isPropertyAccessExpression(node.expression)) return;
+  const { expression: receiver, name, questionDotToken } = node.expression;
+  if (name.text !== 'format' || questionDotToken || !ts.isNewExpression(receiver)) return;
+  const ctor = receiver.expression;
+  const { checker } = lowering;
+  if (
+    !ts.isPropertyAccessExpression(ctor) ||
+    !['NumberFormat', 'DateTimeFormat'].includes(ctor.name.text) ||
+    !platformGlobal(ctor.expression, checker) ||
+    ctor.expression.text !== 'Intl' ||
+    scope.has('Intl') ||
+    !builtIn(checker.getSymbolAtLocation(ctor.name)?.valueDeclaration) ||
+    !builtIn(checker.getSymbolAtLocation(name)?.valueDeclaration)
+  )
+    return;
+  const method = 'Intl.' + ctor.name.text + '.format';
+  if (lowering.proofContext(mode) || mode.quantified)
+    return fail(node, method + ' is supported only in executable code');
+  if (
+    receiver.arguments?.length !== 1 ||
+    node.arguments.length !== 1 ||
+    receiver.arguments.some(ts.isSpreadElement) ||
+    node.arguments.some(ts.isSpreadElement)
+  )
+    return fail(node, 'Expected new Intl.' + ctor.name.text + '(locale).format(value)');
+  const locale = lowering.expected(receiver.arguments[0]!, scope, mode, 'string');
+  const sort = lowering.float64 || lowering.mixed ? 'float64' : 'number';
+  const value = lowering.expected(node.arguments[0]!, scope, mode, sort);
+  const loc = location(node);
+  return {
+    sort: 'string',
+    expr: {
+      kind: 'external',
+      receiver: 'Intl',
+      loc,
+      args: [locale, value],
+      spec: {
+        name: method,
+        params: [
+          { name: 'locale', sort: 'string' },
+          { name: 'value', sort },
+        ],
+        fields: new Set(),
+        float64: sort === 'float64',
+        sort: 'string',
+        requires: [],
+        ensures: [],
+        throws: true,
+        declaration: {
+          name: method,
+          ...loc,
+          declaration: 'Formatting a number with a locale returns a string if it returns normally.',
+        },
+      },
+    },
+  };
+}
+
 // The host can omit Intl or individual constructors. Evaluate only a guarded
 // presence test, so the right side cannot throw when Intl is absent.
 function intlProbe(lowering: Lowering, node: ts.Expression, scope: Scope): Typed | undefined {
@@ -884,6 +946,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       sort: 'boolean',
       expr: { kind: 'apply', name: '#build.__DEV__', sort: 'boolean', args: [], fresh: true, loc: location(node) },
     };
+  const processRead = processValue(lowering, node, mode);
+  if (processRead) return processRead;
   const pathResult = pathValue(lowering, node, scope, mode);
   if (pathResult) return pathResult;
   const ofModule = moduleVariable(lowering, node, scope, mode);
@@ -933,6 +997,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   const asked = optionalArray(lowering, node, scope, mode, use);
   if (asked) return asked;
   const own =
+    intlFormat(lowering, node, scope, mode) ??
     intlProbe(lowering, node, scope) ??
     moduleUrl(node, lowering) ??
     nativeProbe(node) ??
@@ -1126,7 +1191,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     )
       return always(differs);
     const [side, other] = missing(node.right) ? [node.left, node.right] : [node.right, node.left];
-    const element = missing(other) && hasElement(lowering, side, scope, mode);
+    const element =
+      missing(other) && (foundPart(lowering, side, scope, mode) ?? hasElement(lowering, side, scope, mode));
     if (element) {
       // The element is undefined, which equals null only with `==`.
       if (other.kind === ts.SyntaxKind.NullKeyword && node.operatorToken.getText().length === 3) return always(differs);
@@ -1231,6 +1297,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   if (ofResult) return ofResult;
   const kept = count(lowering, node, scope, mode);
   if (kept) return kept;
+  const first = firstSetValue(lowering, node, scope);
+  if (first) return first;
   const ofMap = mapRead(lowering, node, scope, mode);
   if (ofMap) return ofMap;
   const field = recordValue(lowering, node, scope, mode);
@@ -1374,6 +1442,63 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       node,
       `${node.expression.getText()} is a function of an object parameter, whose behavior is unknown. Call a checked function with the fields that it needs`,
     );
+  }
+  // [x].flat() contains x itself on the scalar arm, or the elements
+  // of x on the array arm. Neither arm reads the other representation.
+  if (
+    !member &&
+    ts.isCallExpression(node) &&
+    !node.questionDotToken &&
+    ts.isPropertyAccessExpression(node.expression) &&
+    !node.expression.questionDotToken &&
+    node.expression.name.text === 'includes' &&
+    node.arguments.length === 1 &&
+    ts.isIdentifier(node.arguments[0]!)
+  ) {
+    const flat = node.expression.expression;
+    if (
+      ts.isCallExpression(flat) &&
+      !flat.questionDotToken &&
+      !flat.arguments.length &&
+      ts.isPropertyAccessExpression(flat.expression) &&
+      !flat.expression.questionDotToken &&
+      flat.expression.name.text === 'flat' &&
+      ts.isArrayLiteralExpression(flat.expression.expression) &&
+      flat.expression.expression.elements.length === 1
+    ) {
+      const item = flat.expression.expression.elements[0]!;
+      if (ts.isIdentifier(item)) {
+        const own = lowering.nameOf(item);
+        const name = arrayIn(own);
+        if (
+          scope.get(name) === 'string[]' &&
+          lowering.optionalArrays.has(name) &&
+          scope.get(own) === 'unknown' &&
+          scope.get(lowering.irName(node.arguments[0]!)) === 'string'
+        ) {
+          const site = location(node);
+          const arg = lowering.expression(node.arguments[0]!, scope, mode);
+          const test = lowering.isThere(name, site);
+          const yes = lowering.where(name, () => search(lowering, node, scope, mode, name, 'string[]', 'includes'));
+          return {
+            sort: 'boolean',
+            expr: {
+              kind: 'conditional',
+              test,
+              yes: yes.expr,
+              else: {
+                kind: 'binary',
+                op: '===',
+                left: { kind: 'var', name: own, loc: site },
+                right: arg.expr,
+                loc: site,
+              },
+              loc: site,
+            },
+          };
+        }
+      }
+    }
   }
   if (
     !member &&
@@ -1542,6 +1667,66 @@ function returned(lowering: Lowering, value: ts.Expression, scope: Scope, loc: L
       !!fn.generator || !!commentReturnType(lowering.declaration),
     );
     return [{ loc, kind: 'return', expr: { kind: 'literal', loc, value: true }, fields }];
+  }
+  if (
+    fn.sort === 'unknown' &&
+    ts.isCallExpression(value) &&
+    !ts.isOptionalChain(value) &&
+    !value.arguments.length &&
+    ts.isPropertyAccessExpression(value.expression) &&
+    value.expression.name.text === 'values' &&
+    ts.isIdentifier(value.expression.expression) &&
+    lowering.checker.isArrayType(lowering.checker.getTypeAtLocation(value.expression.expression)) &&
+    builtIn(lowering.checker.getResolvedSignature(value)?.declaration) &&
+    isArray(scope.get(lowering.irName(value.expression.expression)))
+  ) {
+    // A values iterator can keep the input alive. Its contents are opaque,
+    // and no claim about consuming the iterator follows from construction.
+    return [
+      {
+        kind: 'return',
+        loc,
+        expr: { kind: 'apply', name: '#iteratorObject', args: [], sort: 'unknown', fresh: true, loc },
+      },
+    ];
+  }
+  // The structural ArrayLike type permits a missing index even when
+  // length is positive. An optional numeric result can represent either case.
+  if (
+    (fn.sort === 'number|undefined' || fn.sort === 'float64|undefined') &&
+    ts.isElementAccessExpression(value) &&
+    ts.isIdentifier(value.expression) &&
+    ts.isNumericLiteral(value.argumentExpression)
+  ) {
+    const { checker } = lowering;
+    const source = checker.getSymbolAtLocation(value.expression)?.valueDeclaration;
+    if (
+      source &&
+      ts.isParameter(source) &&
+      source.parent === lowering.declaration &&
+      source.type &&
+      ts.isTypeReferenceNode(source.type) &&
+      !source.questionToken &&
+      arrayLikeShape(source.type, checker, lowering.policy) &&
+      source.type.typeArguments?.[0]?.kind === ts.SyntaxKind.NumberKeyword
+    ) {
+      const sort = fn.sort === 'number|undefined' ? 'number' : 'float64';
+      const read: Typed = { sort, expr: { kind: 'apply', name: '#arrayLikeValue', sort, fresh: true, loc, args: [] } };
+      const test: Expr = { kind: 'apply', name: '#arrayLikePresent', sort: 'boolean', fresh: true, loc, args: [] };
+      return [
+        {
+          kind: 'return',
+          loc,
+          expr: {
+            kind: 'conditional',
+            loc,
+            test,
+            yes: convert(read, fn.sort, value),
+            else: convert(nothing(undefined, loc), fn.sort, value),
+          },
+        },
+      ];
+    }
   }
   if (fn.fresh) refuseShared(lowering, value, scope);
   return [{ loc, kind: 'return', expr: lowering.expected(value, scope, executable, fn.sort) }];
@@ -1866,6 +2051,45 @@ function errorStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
   return evaluated(message ? messageParts(lowering, message, scope) : [{ kind: 'literal', value: true, loc }]);
 }
 
+/** A private controller starts with a live signal. Only direct reads keep it private. */
+function privateController(lowering: Lowering, list: ts.VariableDeclarationList): boolean {
+  const { checker, declaration, libs } = lowering;
+  const [d, ...others] = list.declarations;
+  const init = d?.initializer;
+  if (
+    !d ||
+    !ts.isIdentifier(d.name) ||
+    others.length ||
+    !(list.flags & ts.NodeFlags.Const) ||
+    !init ||
+    !ts.isNewExpression(init) ||
+    init.arguments?.length ||
+    !platformGlobal(init.expression, checker) ||
+    init.expression.text !== 'AbortController' ||
+    !libs.has('AbortSignal') ||
+    packOf(libs.get('AbortSignal')!.file) !== 'dom'
+  )
+    return false;
+  const used = mention(declaration, d.name, checker, (id) => {
+    if (id === d.name) return false;
+    const signal = id.parent;
+    const read = signal.parent;
+    if (
+      !ts.isPropertyAccessExpression(signal) ||
+      signal.expression !== id ||
+      signal.name.text !== 'signal' ||
+      !ts.isPropertyAccessExpression(read) ||
+      read.expression !== signal ||
+      read.name.text !== 'aborted'
+    )
+      return true;
+    lowering.updates.set(read, { sort: 'boolean', expr: { kind: 'literal', value: false, loc: location(read) } });
+    return false;
+  });
+  if (used) fail(used, 'A new AbortController supports only direct reads of its signal.aborted');
+  return true;
+}
+
 /** Whether a function uses the time value of a Date. */
 const readsDate = (fn: Fn) => evaluates(fn, (e) => e.kind === 'date');
 
@@ -1986,7 +2210,10 @@ function attempt(lowering: Lowering, node: ts.TryStatement, scope: Scope): Stmt 
   // The result is the array itself, so it would change with it.
   if (last && (fn.arrayResult ?? fn.recordResult?.array ?? holdsArray(fn)))
     for (const s of statements(last))
-      if (methods || (s.kind === 'assign' && (lowering.mutable.has(s.name) || ['push', 'store'].includes(s.expr.kind))))
+      if (
+        methods ||
+        (s.kind === 'assign' && (lowering.mutable.has(s.name) || ['push', 'store', 'truncate'].includes(s.expr.kind)))
+      )
         fail(finallyBlock, 'A finally block cannot write to an array in a function that returns one');
   return {
     loc: location(node),
@@ -2130,6 +2357,7 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
     const ghost = proofOnly(node);
     if (ghost && (!ts.isBlock(node.parent) || node.declarationList.declarations.length !== 1))
       fail(node, 'Expected a single ghost const inside a block');
+    if (!ghost && privateController(lowering, node.declarationList)) return [];
     return variables(lowering, node.declarationList, scope, ghost);
   }
   const update = ts.isExpressionStatement(node) ? node.expression : undefined;
@@ -2236,6 +2464,7 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
         },
       ];
     }
+    if (emptyTick(lowering, call)) return [];
     if (
       ts.isPropertyAccessExpression(access) &&
       ts.isIdentifier(access.expression) &&
@@ -2629,6 +2858,18 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
     if (isDestructured(parameter)) continue;
     const name = parameterName(parameter, true).text;
     const input = fn.params.find((p) => p.name === name);
+    // The ES pack gives each field a range. A one-byte view has the same count in both fields.
+    const library = objects.get(name);
+    if (library && packOf(library.file) === 'es' && library.fields.get('BYTES_PER_ELEMENT')?.range?.max === 1) {
+      const loc = location(parameter);
+      fn.requires.push({
+        kind: 'binary',
+        op: '===',
+        loc,
+        left: { kind: 'var', name: name + '.length', loc },
+        right: { kind: 'var', name: name + '.byteLength', loc },
+      });
+    }
     // The unknown sort still contains undefined after a numeric default has replaced it.
     if (!methods && input?.sort === 'unknown' && anyDefault(parameter)) {
       const loc = location(parameter);
@@ -3229,6 +3470,11 @@ function inferredArray(result: ts.Type, checker: ts.TypeChecker, policy: Policy)
 function infersLoops(fn: ts.SignatureDeclaration, checker: ts.TypeChecker) {
   const visit = (node: ts.Node): boolean => {
     if (ts.isFunctionLike(node)) return false;
+    // Ordered collection parameters need integer positions for iteration.
+    if (ts.isForOfStatement(node) && ts.isIdentifier(node.expression)) {
+      const source = checker.getSymbolAtLocation(node.expression)?.valueDeclaration;
+      if (source && ts.isParameter(source) && collectionParameter(parameterType(source, checker), checker)) return true;
+    }
     if (ts.isIterationStatement(node, false) && !ts.isForOfStatement(node)) {
       const lines = ts.isBlock(node.statement) ? node.statement.statements : [];
       const measured = lines.some(
@@ -3708,6 +3954,16 @@ export function lower(
         fail(node, 'A namespace import can only be used to name its exports, as in m.f()');
       if (
         !type &&
+        processBinding(node, checker) &&
+        ts.isPropertyAccessExpression(node.parent) &&
+        node.parent.expression === node &&
+        ['platform', 'cwd', 'nextTick'].includes(node.parent.name.text)
+      ) {
+        if (!library.approves(use.module.text)) fail(node, 'The contracts of node:process are not approved');
+        return;
+      }
+      if (
+        !type &&
         use.module.text === 'node:path' &&
         (pathMember(node, checker) ||
           (ts.isPropertyAccessExpression(node.parent) &&
@@ -4115,7 +4371,7 @@ export function lower(
                       !!rowShape(present, checker, float64Policy) ||
                       // The fields and calls of a pack can have integers.
                       !!libraryOf(type) ||
-                      !!byteInput(p, checker) ||
+                      !!viewInput(p, checker) ||
                       readsFieldArray(p, type, checker) ||
                       ((present !== type || checker.isOptionalParameter(p)) && collectionParameter(present, checker))
                     );
@@ -4210,6 +4466,15 @@ export function lower(
           const id = parameterName(param, true).text;
           if (param.dotDotDotToken) {
             firstOrder(param, 'Rest parameters');
+            // Rest collects the supplied iterators into a dense list. It does
+            // not advance them. Keep each iterator opaque.
+            const listType = checker.getTypeAtLocation(param);
+            const item =
+              checker.isArrayType(listType) && checker.getIndexTypeOfType(listType, ts.IndexKind.Number)?.getSymbol();
+            if (!external && !trusted && item && item.name === 'Iterator' && builtIn(item.declarations?.[0])) {
+              params.push({ name: id, sort: 'unknown[]' });
+              continue;
+            }
             const rows =
               !external &&
               ts.isFunctionDeclaration(node) &&
@@ -4256,11 +4521,12 @@ export function lower(
             (callbackContext || callbacks.has(param) || increasingCallback(param.type, checker, !!callbackContext))
           )
             fail(param, onlyScalars);
-          if (identity?.maps.has(param)) {
+          const mapValue = identity?.maps.get(param);
+          if (mapValue) {
             firstOrder(param, 'Object maps');
             const sort: Shape = [
               { name: 'key', sort: identitySort },
-              { name: 'value', sort: identitySort },
+              { name: 'value', sort: mapValue === 'number' ? numericPolicy.defaultSort : mapValue },
             ];
             records.push({ name: id, sort, array: true, map: true });
             params.push(...arrayInputs(id, { sort }));
@@ -4389,6 +4655,23 @@ export function lower(
             params.push({ name: id, sort: 'unknown' });
             continue;
           }
+          if (!trusted && !external && type && ts.isUnionTypeNode(type) && !param.initializer && !param.questionToken) {
+            const alternatives = type.types.filter(
+              (t) => !(checker.getTypeFromTypeNode(t).flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined)),
+            );
+            if (alternatives.length > 1 && alternatives.every((t) => arrayLikeShape(t, checker, numericPolicy))) {
+              firstOrder(param, 'ArrayLike unions');
+              const shape = arrayLikeShape(alternatives[0], checker, numericPolicy)!;
+              const nil = nilOf(given);
+              const record = {
+                sort: shape,
+                ...((nil.null || nil.undefined) && { nil: nullable('boolean', nil) as Nullable }),
+              };
+              records.push({ name: id, ...record });
+              params.push(...objectLeaves(id, record));
+              continue;
+            }
+          }
           const union = scalarUnion(given, undefined, true);
           if ((external || trusted) && union?.split('|').includes('Function'))
             fail(param, 'it takes a function, and nothing shows what a call of that function changes');
@@ -4410,11 +4693,13 @@ export function lower(
             params.push(...arrayInputs(id, { sort }));
             continue;
           }
-          const bytes =
-            !external && !trusted && !isAsync(node) && numericPolicy.mixed ? byteInput(param, checker) : undefined;
-          if (bytes) {
+          const viewArray =
+            !external && !trusted && !isAsync(node) && (numericPolicy.mixed || !numericPolicy.floating)
+              ? viewInput(param, checker, numericPolicy.mixed)
+              : undefined;
+          if (viewArray) {
             const plain = numericPolicy.defaultSort === 'float64' ? 'float64[]' : 'number[]';
-            params.push({ name: id, sort: bytes.refinement ? 'number[]' : plain, ...bytes, typed: true });
+            params.push({ name: id, sort: viewArray.refinement ? 'number[]' : plain, ...viewArray, typed: true });
             continue;
           }
           // A browser object can also be null.
@@ -4728,8 +5013,20 @@ export function lower(
           result.types.every(
             (t) => t.flags & (ts.TypeFlags.UniqueESSymbol | ts.TypeFlags.String | ts.TypeFlags.Undefined),
           );
+        const iteratorResult =
+          plain &&
+          !external &&
+          !trusted &&
+          !givesPromise(node) &&
+          result.getSymbol()?.name === 'IteratorObject' &&
+          builtIn(result.getSymbol()?.declarations?.[0]);
         const whole =
-          sentinel || !!projection || identityResult || !!scalarOrArray || !!scalarUnion(result, undefined, true);
+          iteratorResult ||
+          sentinel ||
+          !!projection ||
+          identityResult ||
+          !!scalarOrArray ||
+          !!scalarUnion(result, undefined, true);
         const object = plain && !whole ? objectResult(node, checker, numericPolicy) : undefined;
         // With 'results', a claim about the array changes the mode.
         const refused = float64 && !numericPolicy.mixed && !uncallable && !trusted;
@@ -4890,7 +5187,7 @@ export function lower(
               ? 'number'
               : returnsVoid || fields
                 ? (object?.nil ?? 'boolean')
-                : sentinel || scalarOrArray || lookup
+                : iteratorResult || sentinel || scalarOrArray || lookup
                   ? 'unknown'
                   : projection
                     ? scalarSort(checker.getTypeFromTypeNode(projection), node, projection, checker, numericPolicy)

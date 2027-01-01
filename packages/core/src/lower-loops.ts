@@ -23,6 +23,7 @@ import { arrayValue, setUses } from './lower-arrays.js';
 import { assign, variables } from './lower-locals.js';
 import {
   bindPath,
+  inside as inArray,
   firstField,
   isObjectKeys,
   mapUses,
@@ -803,6 +804,41 @@ function iterateOver(lowering: Lowering, node: ts.ForOfStatement, scope: Scope, 
     ];
   };
   const made = loop(lowering, node, inner, test, head, [next], true);
+  // A let initialized from this array can retain one of the rows visited
+  // by the loop. Check that its selected position stays in bounds.
+  if (records) {
+    const loop = made.find((statement) => statement.kind === 'while');
+    if (loop) {
+      const assigned = new Set([...allStatements(loop.body)].flatMap((s) => (s.kind === 'assign' ? [s.name] : [])));
+      for (const path of lowering.recordParams.values()) {
+        const index = path.index;
+        if (
+          path.name !== records.name + '[]' ||
+          index?.kind !== 'var' ||
+          !scope.has(index.name) ||
+          !assigned.has(index.name)
+        )
+          continue;
+        (loop.candidates ??= []).push(inArray(path, loc));
+      }
+    }
+  }
+  // A record projection appends exactly one scalar per visited row. The
+  // inferred equality must hold on entry and on every back edge.
+  if (records && lowering.fn.heap && lowering.fn.records?.some((entry) => entry.name === records.name)) {
+    const output = lowering.fn.params.find((param) => param.arrayKind === 'ordinary');
+    const statement = made.find((stmt) => stmt.kind === 'while');
+    if (output && statement) {
+      const length: Expr = { kind: 'field', field: 'length', object: { kind: 'var', name: output.name, loc }, loc };
+      statement.invariants.push({
+        kind: 'binary',
+        op: '===',
+        left: length,
+        right: { kind: 'binary', op: '+', left: { ...length, entry: true }, right: counter, loc },
+        loc,
+      });
+    }
+  }
   if (local && [...allStatements(made)].some((s) => s.kind === 'assign' && s.name === local.name))
     fail(
       node.expression,

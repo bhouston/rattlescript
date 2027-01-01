@@ -1132,10 +1132,10 @@ class Execution {
         ctx: this.ctx,
         symbol: (sort, name) => {
           if (sort === 'float32') return fp.singleInput(this.ctx, name);
-          if (!isNullable(sort) && sort !== 'unknown') return this.symbol(this.termSort(sort), name);
+          if (!isMixed(sort)) return this.symbol(this.termSort(sort), name);
           const { term, domain } = this.arbitrary(sort, name);
           this.queries.push({ assume: domain });
-          return term as NullableTerm | UnknownTerm;
+          return term as NullableTerm | UnknownTerm | GenericTerm;
         },
         same: (a, b) => {
           // Only values that `arbitrary` made are compared, which have every part. One object gives one of each.
@@ -3775,9 +3775,18 @@ class Execution {
       e.values.forEach((x, i) => (cells = write(cells, this.ctx.Int.val(i), this.content(x, sort, env, path))));
       return cells;
     }
-    const { name } = e as Extract<Expr, { kind: 'push' | 'store' }>;
+    const { name } = e as Extract<Expr, { kind: 'push' | 'store' | 'truncate' }>;
     let cells = env.get(name) as Cells;
     const element = (x: Expr) => this.content(x, elementSort(cells.elem), env, path);
+    if (e.kind === 'truncate') {
+      const z = this.expr(e.length, env, path).z as Arith;
+      this.queries.push({
+        loc,
+        message: 'Array length must stay between zero and the current length',
+        formula: path.and(z.lt(0).or(z.gt(cells.z))),
+      });
+      return { ...cells, z };
+    }
     if (e.kind === 'push') {
       // JavaScript evaluates every argument before writing any element.
       const values = e.values.map(element);
@@ -6043,9 +6052,6 @@ class Execution {
             this.refuse(this.heap!.among(object, [kept]), 'Cannot prove the preservation of ' + at, stmt.loc, path);
         if (map?.sort !== 'field' || !this.fits(value, field.sort))
           throw new Unsupported(stmt.loc, 'Incorrect write of ' + stmt.field);
-        // Every read relies on the declared type, and the lowering compares only the classes of a write.
-        if (value.sort === 'object' && !field.nullable)
-          this.notNull(value, 'The value can be null', stmt.value!.loc, path);
         if (stmt.moved) {
           const { from, offset, reversed } = stmt.moved;
           const [first, z] = [from, offset].map((e) => this.expr(e, env, path).z as Arith) as [Arith, Arith];
@@ -6055,6 +6061,9 @@ class Execution {
           );
           continue;
         }
+        // Every read relies on the declared type, and the lowering compares only the classes of a write.
+        if (value.sort === 'object' && !field.nullable)
+          this.notNull(value, 'The value can be null', stmt.value?.loc ?? stmt.loc, path);
         const values = (offset: Arith) =>
           from
             ? map.read(this.heap!.element(from, from.index!.add(offset)))
@@ -6111,7 +6120,7 @@ class Execution {
         });
         return this.ctx.Bool.val(false);
       }
-      if ('name' in stmt && ['fresh', 'push', 'store'].includes(stmt.expr.kind)) {
+      if ('name' in stmt && ['fresh', 'push', 'store', 'truncate'].includes(stmt.expr.kind)) {
         env.set(stmt.name, this.mutate(stmt.expr, env, path));
         continue;
       }
@@ -6263,7 +6272,15 @@ class Execution {
     spec.params.forEach(({ name, sort, optional }, i) => {
       const arg = call.args[i];
       // A clause can read an omitted argument only after it compares it with undefined.
-      env.set(name, arg ? this.expr(arg, caller, path) : this.symbol(this.termSort(sort), 'omitted' + this.fresh++));
+      if (arg && spec.name === 'JSON.stringify' && sort === 'unknown') {
+        if (!this.runs(arg))
+          throw new Unsupported(
+            loc,
+            'JSON.stringify of an unknown value can run user code. Pass an unchanged parameter in a function without shared state',
+          );
+        env.set(name, this.anyExpr(arg, caller, path));
+      } else
+        env.set(name, arg ? this.expr(arg, caller, path) : this.symbol(this.termSort(sort), 'omitted' + this.fresh++));
       if (optional) env.set(name + ' !== undefined', { sort: 'boolean', z: this.ctx.Bool.val(!!arg) });
     });
     for (const field of spec.fields) {

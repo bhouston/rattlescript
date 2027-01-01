@@ -63,6 +63,7 @@ const texts = new Set<string>([
   'repeat',
   'padStart',
   'padEnd',
+  'reverseCodePoints',
   'trim',
   'trimStart',
   'trimEnd',
@@ -560,6 +561,9 @@ class Validator {
         all(e.checks);
         if (e.valuesOf) this.array(scope, e.valuesOf, loc);
         return e.valuesOf ? 'unknown[]' : 'string[]';
+      case 'truncate':
+        this.expect(e.length, 'number', scope, 'an array length');
+        return this.array(scope, e.name, loc);
       case 'push':
       case 'store': {
         const element = this.element(scope, e.name, loc);

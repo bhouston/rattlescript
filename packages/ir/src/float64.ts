@@ -1631,6 +1631,48 @@ export function rangeFacts(z: FP, bounds: Iterable<number>): Bool[] {
     const factors = operands(step, Op.Z3_OP_FPA_MUL);
     if (!factors) continue;
     for (const [difference, t] of [factors, [factors[1], factors[0]]] as const) {
+      const choice = arms(difference);
+      const integer = promoted(choice && constant(choice[1]) === 0 ? choice[2] : difference);
+      if (integer && arms(a) && arms(t)) {
+        // An offset and scale selected from the same table share the
+        // branch tests. Follow them together, keeping a guard on each
+        // constant pair. Unrecognized leaves yield no information.
+        const facts: Bool[] = [];
+        let remaining = 32;
+        const visit = (offset: FP, scale: FP, guard: Bool): void => {
+          if (--remaining < 0) return;
+          const x = arms(offset),
+            y = arms(scale);
+          if (x && y && x[0].eqIdentity(y[0])) {
+            visit(x[1], y[1], guard.and(x[0]));
+            visit(x[2], y[2], guard.and(x[0].not()));
+            return;
+          }
+          const start = constant(offset),
+            rate = constant(scale);
+          if (start === undefined || rate === undefined || !(start >= 0) || !(rate > 0)) return;
+          for (const upper of bounds) {
+            const count = Math.floor((upper - start) / rate);
+            // Rounded multiplication and addition are monotone for these
+            // nonnegative operands. Check the rounded endpoint itself.
+            if (
+              !Number.isSafeInteger(upper) ||
+              !Number.isSafeInteger(count) ||
+              count < 0 ||
+              !(start + rate * count <= upper)
+            )
+              continue;
+            facts.push(
+              guard
+                .and(integer.ge(0))
+                .and(integer.le(count))
+                .implies(z.ge(0).and(z.le(upper))),
+            );
+          }
+        };
+        visit(a, t, ctx.Bool.val(true));
+        if (facts.length) return facts;
+      }
       const sub = operands(difference, Op.Z3_OP_FPA_SUB);
       if (!sub || !sub[1].eqIdentity(a)) continue;
       const b = sub[0];

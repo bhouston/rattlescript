@@ -306,6 +306,7 @@ const int = (n: number) => Math.floor(random() * n);
 const doubles = [NaN, Infinity, -Infinity, -0, 0, 0.1, Number.MIN_VALUE, Number.MAX_VALUE, -1, 2 ** 53];
 
 const instances: Record<string, (i: number) => object> = {
+  AbortSignal: (i) => (i % 2 ? AbortSignal.abort() : new AbortController().signal),
   Event: () => new Event('x', { cancelable: true, bubbles: true }),
   CloseEvent: (i) => new CloseEvent('close', { code: [0, 1, 1000, 4999, 65535][i % 5] }),
   Blob: () => new Blob(['x'.repeat(int(1000))]),

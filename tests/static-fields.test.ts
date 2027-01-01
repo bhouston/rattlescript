@@ -182,3 +182,36 @@ export class Uses {
   expect(result.messages).toContain('Declare the type of this optional member');
   expect(result.messages.length).toBeGreaterThan(1);
 });
+
+test('a Set copy of the values in a static registry has an unknown array length', async () => {
+  const source = `export class Space {
+  /** @type {Record<string, Space>} */
+  static registry = {};
+
+  /** @param {string} id */
+  constructor(id) {
+    /** @type {string} */
+    this.id = id;
+  }
+
+  /**
+   * @returns {Array<Space>}
+   * @ensures result.length >= 0
+   */
+  static all() {
+    return [...new Set(Object.values(Space.registry))];
+  }
+}`;
+  const run = (s: string) => check(s, {}, 'js');
+  expect(await run(source)).toEqual({ verified: ['Space.all'], messages: [] });
+  for (const wrong of ['< 0', '=== 0', '> 0']) {
+    expect((await run(source.replace('>= 0', wrong))).messages).toEqual(['Postcondition failed']);
+  }
+  for (const changed of [
+    source.replace('static all()', 'static all(Set)'),
+    source.replace('static registry = {};', 'static get registry() { return {}; }'),
+    source.replace('Space.registry', 'Object.assign({},Space.registry)'),
+  ]) {
+    expect((await run(changed)).verified).not.toContain('Space.all');
+  }
+});
