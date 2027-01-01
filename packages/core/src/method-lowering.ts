@@ -3862,7 +3862,11 @@ function lowerWith(
           : above
             ? methods.creator(cls, false)
             : created
-              ? methods.creator(cls, !ts.isIdentifier(callee))
+              ? methods.creator(
+                  cls,
+                  !ts.isIdentifier(callee),
+                  callee.getText() === 'this.constructor' && !supplied?.length,
+                )
               : ts.isIdentifier(callee)
                 ? methods.helper(cls)
                 : methods.method(cls, callee.name.text, true, superUser(callee, method)));
