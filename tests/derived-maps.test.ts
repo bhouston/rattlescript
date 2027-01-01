@@ -62,3 +62,38 @@ test('membership of a local Map built from record keys', async () => {
     witness: {},
   });
 });
+
+test('a module Set copies the values of an earlier constant array', async () => {
+  await expectProofPair({
+    source: `const spaces: number[] = [0x9, 0x20];
+const spaceSet = new Set(spaces);
+/** @ensures target: implies(code === 9, result) */
+export function subject(code: number): boolean { return spaceSet.has(code); }`,
+    property: 'implies(code === 9, result)',
+    replacement: 'implies(code === 9, !result)',
+    witness: { code: '9' },
+  });
+});
+
+test.each(['spaces.push(9);', 'const a = spaces; a.push(9);', ''])(
+  'refuse a write to the array or Set (%s)',
+  async (write) => {
+    const dir = mkdtempSync(join(tmpdir(), 'derived-set-'));
+    try {
+      const file = join(dir, 'set.ts');
+      writeFileSync(
+        file,
+        `const spaces = [32];
+${write}
+const spaceSet = new Set(spaces);
+${write ? '' : 'spaceSet.add(9);'}
+/** @ensures !result */
+export function subject(): boolean { return spaceSet.has(9); }`,
+      );
+      const report = await verify([file]);
+      expect(report.diagnostics.map((d) => d.message).join(' ')).toContain('whose contents are unknown');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+);

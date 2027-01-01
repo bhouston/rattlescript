@@ -657,3 +657,53 @@ export function byName(names: readonly string[]): Map<string, string | typeof MA
   const bad = twice.replace("all.set('a', MANY);", "all.set('a', names[0]);");
   expect((await check(bad, 'ts')).diagnostics[0]?.message).toMatch(/bounds|index|length/);
 });
+test('a local Set accepts a fixed list, with inferred or declared element type', async () => {
+  const source = (type: string, claim: string) => `/** @ensures target: ${claim} */
+export function isEnd(from: string, to: string, id: string): boolean {
+  const ends = new Set${type}([from, to, from]);
+  return ends.size <= 2 && ends.has(id);
+}`;
+  for (const type of ['', '<string>']) {
+    const valid = await check(source(type, 'result === (id === from || id === to)'), 'ts');
+    expect(valid.diagnostics).toEqual([]);
+    expect(valid.verified).toEqual(['isEnd']);
+    const bad = await check(source(type, 'result === (id === from)'), 'ts');
+    expect(bad.diagnostics).toMatchObject([
+      {
+        clause: 'target',
+        line: 1,
+        message: 'Postcondition failed',
+        counterexample: { from: expect.any(String), to: expect.any(String), id: expect.any(String) },
+      },
+    ]);
+  }
+  expect(await messages(source('<string>', 'true').replace('[from, to, from]', '[...[from, to]]'), 'ts')).toEqual([
+    'List each Set element explicitly, without holes or spreads',
+  ]);
+});
+
+test('a split part can match a fixed string Set only at part boundaries', async () => {
+  const source = String.raw`/** @ensures parts: result === /(^|\.)(__proto__|constructor|prototype)(\.|$)/.test(path) */
+export function hasUnsafeKeySegment(path: string): boolean {
+  const unsafe = new Set<string>(['__proto__', 'constructor', 'prototype']);
+  return path.split('.').find(key => unsafe.has(key)) !== undefined;
+}`;
+  const valid = await check(source, 'ts');
+  expect(valid.diagnostics).toEqual([]);
+  expect(valid.verified).toEqual(['hasUnsafeKeySegment']);
+  const bad = await check(source.replace('result === /', 'result !== /'), 'ts');
+  expect(bad.diagnostics).toMatchObject([
+    {
+      clause: 'parts',
+      line: 1,
+      message: 'Postcondition failed',
+      counterexample: { path: expect.any(String) },
+    },
+  ]);
+  const changed = source
+    .replace('@ensures', "@requires path === 'prototype'\n * @ensures")
+    .replace('return path', 'unsafe.clear(); return path');
+  expect((await check(changed, 'ts')).diagnostics).toMatchObject([
+    { clause: 'parts', line: 2, message: 'Postcondition failed', counterexample: { path: '"prototype"' } },
+  ]);
+});
