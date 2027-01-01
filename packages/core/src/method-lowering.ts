@@ -84,6 +84,7 @@ import { builtInText } from './lower-strings.js';
 import { type PageFields, pageField, refuseStaleReads } from './page-state.js';
 import {
   entryValue as mapGet,
+  firstMapKey,
   isMapSlot,
   mapEntry,
   mapRead,
@@ -2948,8 +2949,31 @@ function lowerWith(
       assigned,
     });
 
+    function firstKeyReceiver(node: ts.PropertyAccessExpression) {
+      if (node.name.text !== 'value' || ts.isOptionalChain(node)) return;
+      const receiver = (value: ts.Expression, name: string) =>
+        ts.isCallExpression(value) &&
+        !value.arguments.length &&
+        ts.isPropertyAccessExpression(value.expression) &&
+        value.expression.name.text === name
+          ? value.expression.expression
+          : undefined;
+      const iterator = receiver(node.expression, 'next');
+      return iterator && receiver(iterator, 'keys');
+    }
+
     /** `m.size`, `m.has(k)` or a comparison with `m.get(k)`. */
     function mapValue(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+      if (ts.isPropertyAccessExpression(node)) {
+        const target = firstKeyReceiver(node);
+        const map = target && mapOf(lowering, target, scope, mode);
+        if (map) {
+          if (['keys', 'next'].some((name) => moduleWrites(file).properties.has(name)))
+            fail(node, 'A Map iterator method may be replaced in this file');
+          found.numeric = true;
+          return firstMapKey(mapUse(lowering, scope, node), node, map, mode);
+        }
+      }
       const compared = compareEntry(lowering, node, scope, mode);
       if (compared) return compared;
       const access = ts.isCallExpression(node) ? node.expression : node;
@@ -3437,6 +3461,7 @@ function lowerWith(
       const entry = ts.isCallExpression(node) && entryValue(node, mode);
       if (entry) return nullish(lowering, entry, scope, entryMode(mode));
       if (!ts.isPropertyAccessExpression(node) || node.questionDotToken || !refers(lowering, node, scope, mode)) return;
+      if (firstKeyReceiver(node)) return;
       const object = lowering.expression(node.expression, scope, mode);
       if (!access && object.object?.type && methods.accessor(object.object.type, node.name.text, true))
         return expandGetter(
