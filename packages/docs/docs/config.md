@@ -21,6 +21,101 @@ export default defineConfig({
 
 `project` accepts a folder or a [TypeScript project file](tsconfig.md), which still supplies the compiler settings. The check covers the functions with a contract and the code their proofs depend on. Use `all: true` to include the other functions too.
 
+### Trace a write across files
+
+A field diagnostic can start at a reader and end in a different package. Follow each location in order before changing the project. In [#4148](https://github.com/bhouston/verifyscript/issues/4148), the last write stores a Map. The question is whether the object at the first read can receive it.
+
+1. At `size(graph)`, the proof reads `graph.nodes.length`. The declared type of `nodes` is `Item[]`.
+2. At `GraphBuilder.build()`, the result gets `nodes: [...this.nodes]`. The spread allocates a separate array. Its elements still refer to the original items. Mutating an item can affect both arrays, but replacing the builder's field cannot replace the result's field.
+3. At `Index.reset()`, the receiver is an `Index`. Its private `nodes` holds a Map. In the reduced program there is no path from that receiver to the graph. A shared spelling alone cannot explain the diagnostic.
+
+Compare a real alias. Here the assignment can invalidate the type used by the reader, even though the assignment itself type checks.
+
+```ts
+interface Graph {
+  nodes: string[];
+}
+
+function reset(graph: Graph) {
+  const alias: { nodes: unknown } = graph;
+  alias.nodes = new Map();
+}
+
+/** @ensures result >= 0 */
+export function size(graph: Graph): number {
+  return graph.nodes.length;
+}
+```
+
+Calling `reset(g)` before `size(g)` makes the latter return `undefined`. Keep the writer in scope. If a value comes from unchecked input, read it once into a local and check the property the proof needs on that value. If only a calculation needs a proof, extract a pure helper with explicit inputs and have the production caller use it. The helper's proof covers the calculation under its preconditions. It leaves validation at unchecked callers to the application.
+
+### Check the project boundary
+
+Run TypeScript from the same directory and with the same project file. The first command lists the resolved files, including imports and declarations. The second explains why they are present.
+
+```sh
+npx tsc --project theme.json --listFilesOnly
+npx tsc --project theme.json --explainFiles
+npx vsc check --no-config --project theme.json
+```
+
+A short `files` list can bring in another package through an import. Even an excluded file can enter this way. Check re-exports, shared mutable objects and unchecked callers. Split projects only where the boundary is real, for example two independent parsers with no shared state. Each run assumes outside callers supply values of the declared types, meet preconditions and preserve the state the proof relies on. No run checks writes it cannot see. If removing a writer changes the verdict, investigate how it reaches the reader and record any external assumption. Keep a combined check wherever a relevant alias crosses the proposed boundary.
+
+### Count proofs across independent projects
+
+Take two production files. Both export a function called `matches`.
+
+```ts
+// src/theme.ts
+/** @ensures result === (s === 'theme') */
+export function matches(s: string): boolean {
+  return s === 'theme';
+}
+```
+
+```ts
+// src/release.ts
+/** @ensures result === (s === 'release') */
+export function matches(s: string): boolean {
+  return s === 'release';
+}
+```
+
+Save the following as `theme.json`. For `release.json`, change the file to `src/release.ts`.
+
+```json
+{
+  "compilerOptions": { "strict": true, "target": "ES2022", "types": [] },
+  "files": ["src/theme.ts"]
+}
+```
+
+With VerifyScript installed at the root, add this script to `package.json`. Run `npm run verify` from there. The second command runs only if the first succeeds, so either failure fails the script.
+
+```json
+{
+  "scripts": {
+    "verify": "vsc check --no-config --project theme.json && vsc check --no-config --project release.json"
+  }
+}
+```
+
+For a case study, use the same arguments in the project's entry in [projects.json](https://github.com/bhouston/verifyscript/blob/main/studies/expansion/projects.json). These are the verification and inventory fields only.
+
+```json
+{
+  "args": ["--no-config", "--project", "theme.json"],
+  "moreArgs": [["--no-config", "--project", "release.json"]],
+  "roots": ["src"],
+  "total": 2,
+  "proofs": ["src/theme.ts#matches", "src/release.ts#matches"]
+}
+```
+
+The script checks the contracts. The [study runner](https://github.com/bhouston/verifyscript/blob/main/studies/expansion/compare.mjs) also checks the count. It runs `check --json --review` with `args` and then each list in `moreArgs`. The [inventory check](https://github.com/bhouston/verifyscript/blob/main/studies/expansion/inventory.mjs) requires a clean diagnostic list and the expected production total. It takes only summaries with `postconditions > trivialPostconditions`, rejects duplicate source paths paired with the same function name and compares the sorted pairs with `proofs`. Each pair consumes one occurrence of its name in `verified`. The example gives two proofs out of two. Omitting the second check, running the first twice or replacing either clause with `@ensures true` fails the inventory. Adding another clause to one function still counts it once.
+
+For larger examples see the root scripts in [Understand-Anything](https://github.com/bhouston/Understand-Anything/blob/verifyscript-contracts/package.json) and [T3 Code](https://github.com/bhouston/t3code/blob/verifyscript-contracts/package.json). The former builds the core package and uses the default, extra and loops configurations. The latter uses the default project and separate release and theme projects. Inspect every group's resolved inputs and keep the union of production roots in the inventory.
+
 ## Select files with globs
 
 For a JavaScript project, use `verify.config.js`. The file can compute its settings.
