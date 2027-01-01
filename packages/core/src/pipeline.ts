@@ -472,16 +472,29 @@ function checkTypes(
     }
     const before = diagnostics.length;
     if (uncheckedFile(source) >= 0) diagnostics.push(fileSuppression(source));
-    const ambiguous = source.statements.flatMap((node) => {
+    const importProblems = source.statements.flatMap((node) => {
       const specifier = moduleSpecifier(node);
       if (!specifier || loadsNothing(node, verbatim)) return [];
       const target = checker.getSymbolAtLocation(specifier)?.declarations?.find(ts.isSourceFile);
-      if (relativePath(specifier.text) || !target || !implementation(target)) return [];
-      const message = aliasProblem(specifier, source, target.fileName, options, host);
+      if (!target) return [];
+      let message: string | undefined;
+      if (target.flags & ts.NodeFlags.JsonFile) {
+        // TypeScript also accepts JSON with comments or trailing commas and recovers from syntax errors.
+        // A data import must load before any function in the module can run.
+        try {
+          JSON.parse(target.text);
+        } catch {
+          message = `Cannot import '${specifier.text}' because it is not valid JSON`;
+        }
+      }
+      if (!message && !relativePath(specifier.text) && implementation(target)) {
+        message = aliasProblem(specifier, source, target.fileName, options, host);
+      }
+      if (!message) return [];
       const { line, character } = source.getLineAndCharacterOfPosition(specifier.getStart());
-      return message ? [{ file, line: line + 1, column: character + 1, message }] : [];
+      return [{ file, line: line + 1, column: character + 1, message }];
     });
-    diagnostics.push(...ambiguous);
+    diagnostics.push(...importProblems);
     if (native.has(file)) {
       const vts = file.slice(0, -3);
       const text = ts.sys.readFile(vts) ?? '';
