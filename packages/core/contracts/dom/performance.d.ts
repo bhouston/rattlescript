@@ -1,6 +1,7 @@
 // Each call to now() has a fresh result.
 interface Performance {
   readonly timeOrigin: FiniteNumber;
+  /** @ensures result >= 0 */
   now(): FiniteNumber;
 }
 

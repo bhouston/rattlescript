@@ -165,6 +165,7 @@ import {
   external,
   cancelTimer,
   globalRead,
+  hostResult,
   measuredField,
   selectorMatch,
   stopsTimer,
@@ -176,8 +177,10 @@ import {
   presence,
   whole,
 } from './lower-objects.js';
+import { pathMember, pathValue } from './lower-path.js';
 import { counterCache } from './module-cache.js';
 import { forgetPage } from './page-state.js';
+import { utf8 } from './lower-utf8.js';
 import { matchRead, matchReads, matchValue, patternArgument, someValue } from './lower-matches.js';
 import { callbackReplacement, replacementLoops, stepReturn } from './lower-replacements.js';
 import { foundPart, matchTest, optionalRead, stringChain, text } from './lower-strings.js';
@@ -346,7 +349,7 @@ import {
   moduleSpecifier,
 } from './module-scope.js';
 import { checkOverloads } from './overloads.js';
-import { ObjectWrites } from './object-writes.js';
+import { ObjectWrites, randomFill } from './object-writes.js';
 import { pageSignature, usesPage } from './page-globals.js';
 import { isEntryDeclaration, nativeCall, scalarSnapshot } from './entry-value.js';
 import {
@@ -955,6 +958,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     };
   const processRead = processValue(lowering, node, mode);
   if (processRead) return processRead;
+  const pathResult = pathValue(lowering, node, scope, mode);
+  if (pathResult) return pathResult;
   const ofModule = moduleVariable(lowering, node, scope, mode);
   if (ofModule) return ofModule;
   if (
@@ -1247,6 +1252,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   if (simple?.sort === 'unknown' && ts.isBinaryExpression(node) && node.operatorToken.getText() === '||')
     return narrowed(lowering, node, simple, mode);
   if (simple) return simple;
+  const encoded = utf8(lowering, node, scope, mode);
+  if (encoded) return encoded;
   const string = text(
     lowering,
     node,
@@ -1293,7 +1300,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       }
     }
   }
-  const ofPage = selectorMatch(lowering, node) ?? measuredField(lowering, node, mode);
+  const ofPage =
+    hostResult(lowering, node, scope, mode) ?? selectorMatch(lowering, node) ?? measuredField(lowering, node, mode);
   if (ofPage) return ofPage;
   const ofResult = resultField(lowering, node, scope, mode);
   if (ofResult) return ofResult;
@@ -3977,6 +3985,26 @@ export function lower(
         if (!library.approves(use.module.text)) fail(node, 'The contracts of node:process are not approved');
         return;
       }
+      if (
+        !type &&
+        use.module.text === 'node:path' &&
+        (pathMember(node, checker) ||
+          (ts.isPropertyAccessExpression(node.parent) &&
+            node.parent.expression === node &&
+            pathMember(node.parent, checker)))
+      ) {
+        if (!library.approves(use.module.text)) fail(node, 'The contracts of node:path are not approved');
+        return;
+      }
+      if (
+        !type &&
+        use.module.text === 'node:crypto' &&
+        ts.isPropertyAccessExpression(node.parent) &&
+        randomFill(node.parent.parent, checker)
+      ) {
+        if (!library.approves(use.module.text)) fail(node, 'The contracts of node:crypto are not approved');
+        return;
+      }
       const from = use as LibraryUse;
       try {
         if (type) declaration = schemaTypeName(use.symbol, checker) ?? library.declaration(from, true);
@@ -4737,13 +4765,29 @@ export function lower(
           }
           const keys = () => readKeys(param.name, checker);
           const part = library || dated || trusted ? undefined : schemaPart(type, checker, numericPolicy);
+          // RequestInit is a dictionary, so a missing method reads as undefined.
+          const requestOptions: Shape | undefined =
+            !external &&
+            !trusted &&
+            !isAsync(node) &&
+            !numericPolicy.changes &&
+            type &&
+            ts.isTypeReferenceNode(type) &&
+            ts.isIdentifier(type.typeName) &&
+            type.typeName.text === 'RequestInit' &&
+            checker.getSymbolAtLocation(type.typeName)?.declarations?.every((d) => builtIn(d)) &&
+            libs.has('Request') &&
+            packOf(libs.get('Request')!.file) === 'dom'
+              ? [{ name: 'method', sort: nullable('string', { null: false, undefined: true }), optional: true }]
+              : undefined;
           const ofSchema = typeof part?.sort === 'string' ? undefined : part?.sort;
           const shape =
             library || dated || isRegExp(given) || part?.array
               ? undefined
               : trusted
                 ? packageRecord(param, type, checker, numericPolicy)
-                : (ofSchema ??
+                : (requestOptions ??
+                  ofSchema ??
                   arrayLikeShape(type, checker, numericPolicy) ??
                   pairShape(type, checker, numericPolicy) ??
                   taggedShape(type, checker, numericPolicy, false, { ...reading(), opaqueArrays: true }, true) ??
