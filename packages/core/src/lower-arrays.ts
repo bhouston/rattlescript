@@ -36,7 +36,7 @@ import { unsupportedMethod } from './array-reads.js';
 import { sortedNumbers } from './comparators.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import type { Scope } from './loop-inference.js';
-import { frozenValue } from './constant-tables.js';
+import { frozenValue, projectedColumn, projectedPairs } from './constant-tables.js';
 import { namedConstant, resolveSymbol, valueSymbol } from './module-scope.js';
 import {
   convert,
@@ -1189,6 +1189,18 @@ export function arrayValue(
     ['map', 'flatMap', 'filter', 'slice', 'sort', 'toSorted'].includes(node.expression.name.text)
   ) {
     const method = node.expression.name.text;
+    const owner = node.expression.expression;
+    if (method === 'map' && ts.isIdentifier(owner) && target && (target === 'number[]' || target === 'float64[]')) {
+      const column = projectedColumn(owner);
+      const d = column !== undefined && namedConstant(owner, lowering.checker, lowering.constants);
+      const pairs = d && projectedPairs(d);
+      if (pairs && column !== undefined) {
+        const values = pairs.map((row) =>
+          lowering.expected(row.elements[column]!, new Map(), mode, elementSort(target)),
+        );
+        return { sort: target, expr: { kind: 'elements', sort: target, values, loc } };
+      }
+    }
     // The elements of filter and slice are those of the array before it.
     const from = method === 'map' || method === 'flatMap' ? undefined : target;
     const source = receiver(lowering, node.expression.expression, scope, mode, naming, from);
