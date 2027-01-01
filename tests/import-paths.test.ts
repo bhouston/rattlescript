@@ -11,7 +11,7 @@ const root = mkdtempSync(join(tmpdir(), 'verifyscript-paths-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 let count = 0;
 type Files = Record<string, string>;
-async function check(files: Files, options: object = {}, type = 'module') {
+async function check(files: Files, options: object = {}, type = 'module', contractsOnly = false) {
   const dir = join(root, String(++count));
   const compilerOptions = { target: 'es2022', module: 'esnext', moduleResolution: 'bundler', types: [], ...options };
   const all = {
@@ -24,7 +24,7 @@ async function check(files: Files, options: object = {}, type = 'module') {
     writeFileSync(join(dir, name), text);
   }
   const project = loadProject([join(dir, 'src/a.ts')]);
-  const report = await verify(project.files, project);
+  const report = await verify(project.files, { ...project, contractsOnly });
   return {
     dir,
     verified: report.verified.toSorted(),
@@ -382,6 +382,7 @@ test.each<[string, Files, object?]>([
       'src/m.d.ts': anyModule.replace('*', '*.frag'),
     },
   ],
+  ['./a.svg', { 'src/a.svg': '<svg/>', 'src/m.d.ts': anyModule.replace('*', '*.svg') }],
   ['./a.css?raw', { 'src/a.css': '', 'src/m.d.ts': anyModule.replace('*', '*?raw') }],
   [
     './a.css',
@@ -464,6 +465,36 @@ test('a script with its own declaration under another extension', async () => {
   const files = { 'src/b.es6': replaces, 'src/b.d.es6.ts': 'declare const value: string;\nexport default value;\n' };
   const options = { allowArbitraryExtensions: true, noEmit: true };
   expect((await check({ 'src/a.ts': useAsset('./b.es6'), ...files }, options)).verified).toEqual([]);
+});
+
+test('a worker constructor import leaves unrelated proofs available', async () => {
+  const run = (input: Files) => check(input, {}, 'module', true);
+  const declaration = 'declare module "*?worker" { const W: { new (): Worker }; export default W; }';
+  const program = `import W from './double.worker?worker';
+export function startWorker(): Worker { return new W(); }
+/** @ensures zero: implies(x === 0, result === 0) */
+export function half(x: number): number { return x / 2; }`;
+  const files = {
+    'src/a.ts': program,
+    'src/m.d.ts': declaration,
+    'src/double.worker.ts': 'self.onmessage = (e: MessageEvent<number>) => self.postMessage(e.data * 2);',
+  };
+  expect(await run(files)).toMatchObject({ verified: ['half'], messages: [] });
+  expect(await run({ ...files, 'src/a.ts': program.replace('result === 0', 'result === 1') })).toMatchObject({
+    verified: [],
+    messages: ['Postcondition failed'],
+  });
+  const changes: Files[] = [
+    { 'src/m.d.ts': declaration.replace('*?worker', '*') },
+    { 'src/m.d.ts': declaration.replace('(): Worker', '(): any') },
+    { 'src/double.worker.js': replaces },
+    { 'src/a.ts': program.replace('double.worker', 'missing.worker') },
+  ];
+  for (const changed of changes) {
+    expect((await run({ ...files, ...changed })).messages.join()).toContain(
+      'A bundler can load a .worker file as code',
+    );
+  }
 });
 
 const double = {
@@ -611,4 +642,20 @@ test('valid JSON does not excuse a package alias that could run code', async () 
   );
   expect(report.verified).toEqual([]);
   expect(report.messages.join()).toContain('this is the package being checked');
+});
+
+test('an SVG component, a loader query and a competing script cannot supply a URL', async () => {
+  const declaration = anyModule.replace('*', '*.svg');
+  const files = { 'src/a.svg': '<svg/>', 'src/a.ts': useAsset('./a.svg'), 'src/m.d.ts': declaration };
+  const wrong = await check({ ...files, 'src/a.ts': files['src/a.ts'].replace('>= 0', '> 0') });
+  expect(wrong).toMatchObject({ verified: [], messages: ['Postcondition failed'] });
+  const ambiguous = await check({ ...files, 'src/a.svg.js': replaces });
+  expect(ambiguous.messages.join()).toContain('Ambiguous relative import');
+  for (const changed of [
+    { 'src/m.d.ts': declaration.replace('string', '() => string') },
+    { 'src/m.d.ts': declaration.replace('string', 'any') },
+    { 'src/a.ts': useAsset('./a.svg?component'), 'src/m.d.ts': declaration.replace('*.svg', '*.svg?component') },
+  ]) {
+    expect((await check({ ...files, ...changed })).messages.join()).toContain('A bundler can load a .svg file as code');
+  }
 });

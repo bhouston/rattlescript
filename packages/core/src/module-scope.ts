@@ -30,6 +30,7 @@ import {
   mapped,
   pathCandidates,
   relativePath,
+  urlScripts,
 } from './extensions.js';
 import { knownNumericType, lostConstantType } from './jsdoc-numeric.js';
 import type { LoweredMethod } from './method-lowering.js';
@@ -102,7 +103,11 @@ function moduleTable(
   constants: Constants,
   files?: ReadonlySet<ts.SourceFile>,
 ): Table | string | undefined {
-  if (d.initializer && ts.isArrayLiteralExpression(d.initializer) && !d.initializer.elements.length) {
+  if (
+    d.initializer &&
+    ((ts.isArrayLiteralExpression(d.initializer) && !d.initializer.elements.length) ||
+      (ts.isObjectLiteralExpression(d.initializer) && !d.initializer.properties.length))
+  ) {
     const table = filledTable(d);
     if (table) return table;
   }
@@ -685,8 +690,8 @@ function regexProblem(
 }
 
 /** A use of a constant in any of the files that may be more than a read, also under a name that a module gives it. */
-function otherUse(
-  d: ts.VariableDeclaration | ts.ExportAssignment,
+export function otherUse(
+  d: ts.VariableDeclaration | ts.FunctionDeclaration | ts.ExportAssignment,
   checker: ts.TypeChecker,
   files: readonly ts.SourceFile[],
   reads: (node: ts.Node) => boolean,
@@ -699,7 +704,8 @@ function otherUse(
     const module = checker.getSymbolAtLocation(node);
     return module && module.flags & ts.SymbolFlags.Module ? checker.getExportsOfModule(module).filter(isIt) : [];
   };
-  const nameOfDeclaration = ts.isVariableDeclaration(d) ? d.name : undefined;
+  if (ts.isFunctionDeclaration(d) && !d.name) return d;
+  const nameOfDeclaration = ts.isExportAssignment(d) ? undefined : d.name;
   const names = new Set([
     nameOfDeclaration?.getText() ?? 'default',
     ...files.flatMap(exportsOf).map((symbol) => symbol.name),
@@ -1430,6 +1436,7 @@ export function constant(
   checker: ts.TypeChecker,
   constants: Constants,
   unknown: (d: ts.VariableDeclaration, reason: string) => void,
+  initialized?: Set<ts.Node>,
   files?: ReadonlySet<ts.SourceFile>,
   /** All files of the project that run with these. */
   running?: readonly ts.SourceFile[],
@@ -1480,6 +1487,7 @@ export function constant(
     } else if (table && ts.isIdentifier(d.name)) {
       if (
         typeof table === 'object' &&
+        table.kind === 'array' &&
         table.fill &&
         (running ?? [d.getSourceFile()]).some((file) => {
           try {
@@ -1498,7 +1506,11 @@ export function constant(
       }
       const problem = unknownTable(d, table, checker, constants);
       if (problem) unknown(d, problem);
-      else constants.add(d);
+      else {
+        constants.add(d);
+        if (initialized && typeof table === 'object' && table.kind === 'object' && table.fill)
+          for (const id of table.fill) initialized.add(id.parent.parent.parent);
+      }
     } else if (
       !ts.isIdentifier(d.name) ||
       !known ||
@@ -1604,6 +1616,35 @@ export function loadsNothing(node: ts.Node, verbatim: boolean) {
   return !clause.name && !!namedBindings && ts.isNamedImports(namedBindings) && all(namedBindings.elements);
 }
 
+// A worker loader supplies a constructor and runs the script in a separate global environment.
+function workerImport(
+  path: string,
+  clause: ts.ImportClause | undefined,
+  declared: ts.Declaration[] | undefined,
+  checker: ts.TypeChecker,
+) {
+  const module = declared?.[0];
+  if (
+    !/^[^%#!?\\]+\.worker(?:\.[cm]?[jt]s)?\?worker$/.test(path) ||
+    !clause?.name ||
+    clause.namedBindings ||
+    declared?.length !== 1 ||
+    !module ||
+    !ts.isModuleDeclaration(module) ||
+    module.name.text !== '*?worker'
+  )
+    return false;
+  const signatures = checker.getTypeAtLocation(clause.name).getConstructSignatures();
+  if (signatures.length !== 1) return false;
+  const worker = signatures[0]!.getReturnType().getSymbol();
+  if (worker?.name !== 'Worker' || !worker.declarations?.some(builtIn)) return false;
+  const from = clause.getSourceFile().fileName;
+  const [file, ...others] = new Set(urlScripts(path, from, {}));
+  if (!file || others.length || mapped(file, checker)) return false;
+  const base = resolve(dirname(from), path.slice(0, -'?worker'.length));
+  return file === base || !pathCandidates(base).rival(file, (name) => ts.sys.fileExists(name));
+}
+
 /** Whether declarations give the type of a file that is not code: `declare module '*.frag'`, or `a.d.frag.ts` for `a.frag`. */
 export function describesAsset(source: ts.SourceFile, path: string, declared: ts.Declaration[] = []) {
   if (path.endsWith('.json') && declared.length === 1) {
@@ -1617,6 +1658,28 @@ export function describesAsset(source: ts.SourceFile, path: string, declared: ts
   const asset = declared.length && assetFile(source.fileName, path);
   const own = asset && asset.replace(/(\.[^.]+)$/, '.d$1.ts');
   return !!asset && declared.every((d) => !ts.isSourceFile(d) || (d.isDeclarationFile && resolve(d.fileName) === own));
+}
+
+// Some bundlers turn SVG files into components. Only accept the URL form declared specifically for SVG.
+function svgUrl(
+  path: string,
+  clause: ts.ImportClause | undefined,
+  declared: ts.Declaration[] | undefined,
+  checker: ts.TypeChecker,
+) {
+  const module = declared?.[0];
+  return (
+    path.endsWith('.svg') &&
+    !path.includes('?') &&
+    clause?.name &&
+    !clause.namedBindings &&
+    declared?.length === 1 &&
+    module &&
+    ts.isModuleDeclaration(module) &&
+    module.name.text === '*.svg' &&
+    checker.getTypeAtLocation(clause.name).flags === ts.TypeFlags.String &&
+    assetFile(clause.getSourceFile().fileName, path, /\.svg$/)
+  );
 }
 
 /** Check that an import or re-export can only mean the module that TypeScript reads. */
@@ -1645,6 +1708,7 @@ export function checkModule(
   if (!contracts && !relative && !alias && (!library || path.startsWith('/')))
     fail(node, 'Only @verifyscript/core, packages and relative imports are supported');
   if (relative) {
+    if (!isNative(source) && !proofImport(node) && workerImport(path, clause, declared, checker)) return;
     const requested = resolve(dirname(source.fileName), path);
     // TypeScript can prefer foo.ts even when an explicit ./foo.js exists.
     // Only accept extension substitution when the JS is still to be built.
@@ -1653,7 +1717,7 @@ export function checkModule(
     if (isNative(source) || proofImport(node)) {
       if (!target || !isNative(target) || resolved !== requested + '.ts' || !named!.length)
         fail(node, 'Expected a named native proof import');
-    } else if (!describesAsset(source, path, declared)) {
+    } else if (!describesAsset(source, path, declared) && !svgUrl(path, clause, declared, checker)) {
       const extension = extensionOf(path.replace(/\?.*$/s, ''));
       if (declared && !target && extension && !implementationFile(extension) && !assetExtension.test(extension))
         fail(

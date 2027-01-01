@@ -336,3 +336,26 @@ export class L {
   expect(new Set(messages)).toEqual(new Set(['Expected a parameter with a supported JSDoc type']));
   for (const [file, line] of places) expect([String(file).endsWith('lib.ts'), line]).toEqual([true, 2]);
 });
+
+test('a write to a dictionary in another module only affects methods that rely on the written name', async () => {
+  const track = `export class Track {
+    private labels: Record<string, number> = { start: 0, end: 0 };
+    setEnd(offset: number): void { this.labels['end'] = offset; }
+  }`;
+  const clip = `import { Track } from './track.js';
+  export class Clip {
+    private playing = false;
+    /** @ensures result === this.playing */
+    isPlaying(): boolean { return this.playing; }
+    end(): void { this.playing = false; }
+  }
+  export function setEnd(track: Track, offset: number): void { track.setEnd(offset); }`;
+  const run = (source: string) => check({ 'a.ts': source, 'track.ts': track });
+  expect((await run(clip)).verified).toContain('Clip.isPlaying');
+  expect((await run(clip.replace('===', '!=='))).messages).toContainEqual(
+    expect.stringMatching(/Postcondition failed/),
+  );
+  expect((await run(clip.replace('return this.playing', 'this.end(); return this.playing'))).messages).toContainEqual(
+    expect.stringMatching(/end may be replaced/),
+  );
+});

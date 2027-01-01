@@ -1,3 +1,5 @@
+import { bindingOf, namesOf } from './scopes.js';
+import { contains } from './var-scope.js';
 import { typescriptFile } from './extensions.js';
 import ts from 'typescript';
 import { numericConstructor, numericGetters } from './untrusted.js';
@@ -157,6 +159,7 @@ function structural(name: string, node: ts.Declaration, local: boolean, checker:
     ts.isToken(t) ||
     ts.isLiteralTypeNode(t) ||
     (ts.isUnionTypeNode(t) && t.types.every(simple)) ||
+    (ts.isArrayTypeNode(t) && universal(t.elementType)) ||
     (ts.isTypeReferenceNode(t) && !!knownNumericType(t.getText()));
   let text = '';
   for (const m of members) {
@@ -453,6 +456,80 @@ function context(
     ...[...bindings].filter((name) => kept.has(name)).map((name) => name + ' = 0'),
   ];
   return text + writes.map((line) => line + ';\n').join('');
+}
+
+/** A private stateless receiver is interchangeable with a fresh one if its identity never escapes. */
+export function instanceCaller(fn: ts.FunctionDeclaration) {
+  if (
+    !fn.name ||
+    !fn.body ||
+    fn.asteriskToken ||
+    fn.typeParameters ||
+    !fn.type ||
+    !/^(number|string|boolean|bigint)$/.test(fn.type.getText()) ||
+    fn.modifiers?.some((m) => m.kind !== ts.SyntaxKind.ExportKeyword) ||
+    !ts.getJSDocTags(fn).some((tag) => tag.tagName.text === 'ensures') ||
+    trustedBody(fn) ||
+    !ts.isSourceFile(fn.parent) ||
+    !typescriptFile.test(fn.parent.fileName) ||
+    !fn.parameters.every(
+      (p) =>
+        ts.isIdentifier(p.name) &&
+        p.type &&
+        /^(number|string|boolean|bigint)$/.test(p.type.getText()) &&
+        !p.initializer &&
+        !p.questionToken &&
+        !p.dotDotDotToken,
+    )
+  )
+    return;
+  const stmt = fn.body.statements.at(-1);
+  if (!stmt || !ts.isReturnStatement(stmt) || !stmt.expression || !ts.isCallExpression(stmt.expression)) return;
+  const call = stmt.expression;
+  if (!ts.isPropertyAccessExpression(call.expression) || !ts.isIdentifier(call.expression.expression)) return;
+  const receiver = call.expression.expression;
+  const file = fn.parent;
+  if (!ts.isExternalModule(file)) return;
+  const d = bindingOf(receiver)?.parent;
+  if (
+    !d ||
+    !ts.isVariableDeclaration(d) ||
+    !ts.isVariableStatement(d.parent.parent) ||
+    d.parent.parent.parent !== file ||
+    !(d.parent.flags & ts.NodeFlags.Const) ||
+    d.parent.parent.modifiers?.length ||
+    !d.initializer ||
+    !ts.isNewExpression(d.initializer) ||
+    !ts.isIdentifier(d.initializer.expression) ||
+    d.initializer.arguments?.length
+  )
+    return;
+  const ctor = d.initializer.expression;
+  const cls = bindingOf(ctor)?.parent;
+  if (
+    !cls ||
+    !contractClass(cls) ||
+    cls.parent !== file ||
+    cls.modifiers?.length ||
+    cls.heritageClauses ||
+    cls.typeParameters ||
+    !cls.members.every(
+      (m) =>
+        ts.isMethodDeclaration(m) &&
+        !isStaticMember(m) &&
+        !ts.getDecorators(m)?.length &&
+        !contains(m, (n) => n.kind === ts.SyntaxKind.ThisKeyword || (ts.isIdentifier(n) && n.text === 'arguments')),
+    )
+  )
+    return;
+  const names = namesOf(file);
+  if (
+    names.has('eval') ||
+    names.get(receiver.text)?.some((n) => n !== receiver && n !== d.name) ||
+    names.get(ctor.text)?.some((n) => n !== ctor && n !== cls.name)
+  )
+    return;
+  return { receiver, ctor, cls };
 }
 
 /** A scalar from a static call on an imported class or a field of a newly constructed local class. */
@@ -1174,6 +1251,25 @@ export function classesAsJavaScript(
       continue;
     }
     if (!ts.isFunctionDeclaration(fn)) continue;
+    const instance = instanceCaller(fn);
+    if (instance) {
+      callers.add(fn);
+      ignoreTypes(fn);
+      const start = instance.cls.members.pos;
+      edits.push({ start, end: start, text: ' constructor() {} ' });
+      const tags = fn.parameters.map((p) => {
+        remove(p.type!, p.type!.getFullStart() - 1);
+        return '@param {' + p.type!.getText() + '} ' + p.name.getText();
+      });
+      document(fn, [...tags, '@returns {' + fn.type!.getText() + '}']);
+      remove(fn.type!, fn.type!.getFullStart() - 1);
+      edits.push({
+        start: instance.receiver.getStart(),
+        end: instance.receiver.end,
+        text: 'new ' + instance.ctor.getText() + '()',
+      });
+      continue;
+    }
     const caller = classCaller(fn);
     if (!caller) {
       const typed = program.statements[i]!;

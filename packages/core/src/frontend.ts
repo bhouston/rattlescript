@@ -92,7 +92,7 @@ import {
 import { genericField, resultField, projectedIdentity, indexedProjection } from './generic-fields.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { commonJs, commonJsUnsupported, replacedExports, standardCalls } from './isolated.js';
-import { getterCaller, classCaller, scalarClassCaller } from './ts-classes.js';
+import { getterCaller, classCaller, instanceCaller, scalarClassCaller } from './ts-classes.js';
 import { classInvariants, contractClass, inert, uncheckedPart } from './methods.js';
 import { classStandIns, standInForClass, localFieldMixin } from './class-types.js';
 import {
@@ -355,6 +355,7 @@ import {
   writeOnlyMap,
   loadsNothing,
   moduleValue,
+  otherUse,
   constantText,
   namedConstant,
   symbolConstant,
@@ -411,7 +412,7 @@ import type { LibraryImport, LibraryImports, LibraryUse } from './library-import
 import { predicateClaims } from './type-predicates.js';
 import { inTypeQuery, literalDeclaration, topLevel, type Untrusted } from './untrusted.js';
 import type { browserArguments, BuiltinWrite } from './wrong-stores.js';
-import { checkVars, isModule, moduleRecord, numberVariable, stringDefault } from './var-scope.js';
+import { checkVars, isModule, moduleRecord, moduleScalar, numberVariable, stringDefault } from './var-scope.js';
 import { providerCall, providerSetter } from './module-provider.js';
 import {
   isParse,
@@ -3983,8 +3984,25 @@ export function lower(
   // Constants first, so a default can name one declared later in the file.
   // Any other value is an error only where a function uses it. In a .vts file every declaration has to be supported.
   const constants: Constants = new Set();
+  const initialized = new Set<ts.Node>();
   const files = new Set(sources);
   const running = [...sources, ...loaded, ...elsewhere];
+  // An unchecked caller can pass any or a value hidden by an alias. Inspect calls before relying on a setter.
+  const safeSetter = (fn: ts.FunctionDeclaration, sort: 'string' | 'boolean') =>
+    !otherUse(
+      fn,
+      checker,
+      running,
+      (use) => {
+        const call = use.parent;
+        if (!ts.isCallExpression(call) || call.expression !== use || call.arguments.length !== 1) return false;
+        const arg = call.arguments[0]!;
+        return sort === 'string'
+          ? ts.isStringLiteralLike(arg)
+          : arg.kind === ts.SyntaxKind.TrueKeyword || arg.kind === ts.SyntaxKind.FalseKeyword;
+      },
+      true,
+    );
   let skipped = 0;
   // Files with code that this check does not read.
   const unread = new Set<ts.SourceFile>();
@@ -4007,6 +4025,7 @@ export function lower(
               if (createsFunction(d.initializer)) skipped++;
             });
           },
+          initialized,
           files,
           running,
           closedRegexImports,
@@ -4213,6 +4232,7 @@ export function lower(
         !constants.has(d) &&
         numberVariable(d, checker) !== undefined &&
         !stringDefault(node, checker) &&
+        (projected || !moduleScalar(d, checker, safeSetter)) &&
         (projected || !moduleRecord(d, checker))
       )
         if (
@@ -4315,7 +4335,14 @@ export function lower(
     stableArrow(node, declaration);
     if (!name)
       // `typeof limit` as a type only reads the type.
-      return declaration && (constants.has(declaration) || inTypeQuery(node) || parse)
+      return declaration &&
+        (constants.has(declaration) ||
+          inTypeQuery(node) ||
+          parse ||
+          (!projected &&
+            use.node === node &&
+            sources.includes(declaration.getSourceFile()) &&
+            moduleScalar(declaration, checker, safeSetter)))
         ? undefined
         : fail(
             use.node,
@@ -4508,7 +4535,10 @@ export function lower(
             owner = '';
             // Keep the file in unread so its effects still invalidate assumptions in checked code.
             if (
-              (ts.isEnumDeclaration(node) || ts.isIfStatement(node) || ts.isIterationStatement(node, false)) &&
+              (initialized.has(node) ||
+                ts.isEnumDeclaration(node) ||
+                ts.isIfStatement(node) ||
+                ts.isIterationStatement(node, false)) &&
               !contracted(node, checker)
             )
               return;
@@ -4556,7 +4586,7 @@ export function lower(
           !external &&
           !isNative(file) &&
           (ts.isFunctionDeclaration(node)
-            ? classCaller(node) || scalarClassCaller(node, checker)
+            ? classCaller(node) || instanceCaller(node) || scalarClassCaller(node, checker)
             : getterCaller(topLevel(node)))
         ) {
           classes = true;
@@ -6264,7 +6294,22 @@ export function lower(
             replaces(file, writes, cls, m.name.getText(), ts.isAccessor(m) ? 'redefined' : 'foreign'),
         );
         // Without an invariant, the change matters only to the methods that use the member.
-        if (elsewhere.has(file) && !classInvariants(cls).length)
+        const dictionaryWrites = (m: ts.ClassElement) => {
+          if (
+            !ts.isMethodDeclaration(m) ||
+            !ts.isIdentifier(m.name) ||
+            ts.getCombinedModifierFlags(m) & ts.ModifierFlags.Static
+          )
+            return false;
+          const key = m.name.text;
+          const objects = writes.foreign.get(key);
+          return (
+            objects?.length &&
+            !writes.classes.some((change) => changes(change, key, 'foreign')) &&
+            objects.every((object) => checker.getTypeAtLocation(object).getStringIndexType())
+          );
+        };
+        if (changed.length && (elsewhere.has(file) || changed.every(dictionaryWrites)) && !classInvariants(cls).length)
           for (const { name } of changed)
             replacedMembers.set(memberPlace(cls.getSourceFile().fileName, cls, name!.getText()), by);
         else if (changed[0]) reject(changed[0], `The method ${changed[0].name!.getText()} ${by}`);
