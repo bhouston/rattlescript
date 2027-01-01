@@ -1763,3 +1763,28 @@ test('an omitted tuple element keeps the checks of the local function', async ()
   }`;
   expect((await check(code)).messages).toMatch(/bounds/);
 });
+
+test.each([
+  'return (k) => { return k + n; };',
+  'return function (k) { return k + n; };',
+  'const add = (k: bigint) => k + n; return add;',
+  'const add = function (k: bigint) { return k + n; }; return add;',
+])('a returned closure is callable but has no stable identity: %s', async (body) => {
+  const source = `/** @ensures target: typeof result === 'function' */
+export function make(n: bigint): (k: bigint) => bigint { ${body} }`;
+  const success = await check(source);
+  expect(success.diagnostics).toEqual([]);
+  expect(success.verified).toEqual(['make']);
+  expect(run(source).make(7n)(2n)).toBe(9n);
+  const failure = await check(source.replace("'function'", "'object'"));
+  expect(failure.diagnostics).toMatchObject([
+    { clause: 'target', line: 1, message: 'Postcondition failed', counterexample: { n: expect.any(String) } },
+  ]);
+  const caller = await check(
+    source +
+      `
+/** @ensures result */
+export function same(n: bigint): boolean { return make(n) === make(n); }`,
+  );
+  expect(caller.messages).toContain('A returned closure has no checked call contract or stable identity');
+});

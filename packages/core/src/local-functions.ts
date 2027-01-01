@@ -828,7 +828,13 @@ export function returnsClosure(node: Lowering['declaration'], checker: ts.TypeCh
   return (
     !!type &&
     ts.isFunctionTypeNode(type) &&
-    node.body.statements.some((s) => ts.isReturnStatement(s) && s.expression && ts.isArrowFunction(s.expression))
+    node.body.statements.some((s) => {
+      if (!ts.isReturnStatement(s) || !s.expression) return false;
+      if (isFunctionValue(s.expression)) return true;
+      if (!ts.isIdentifier(s.expression)) return false;
+      const declaration = checker.getSymbolAtLocation(s.expression)?.valueDeclaration;
+      return !!declaration && ts.isVariableDeclaration(declaration) && !!declares(declaration);
+    })
   );
 }
 
@@ -844,15 +850,17 @@ export function localFunction(
   use: Use,
 ): Typed | undefined {
   if (
-    ts.isArrowFunction(node) &&
+    (isFunctionValue(node) || ts.isIdentifier(node)) &&
     ts.isReturnStatement(node.parent) &&
     node.parent.parent === lowering.declaration.body &&
-    !ts.isBlock(node.body) &&
     lowering.fn.ensures.some((post) => !post.refinement) &&
     returnsClosure(lowering.declaration, lowering.checker)
   ) {
-    checkHead(node);
-    onlyComputes(lowering, node.body, scope, new Set(node.parameters.map((p) => lowering.irName(parameterName(p)))));
+    const fn = ts.isIdentifier(node) ? named(lowering, node) : node;
+    if (!fn || ts.isFunctionDeclaration(fn)) return fail(node, elsewhere);
+    if (ts.isIdentifier(node) && !declared(lowering, node, fn, scope)) early(node);
+    const body = bodyOf(fn);
+    onlyComputes(lowering, body, scope, new Set(fn.parameters.map((p) => lowering.irName(parameterName(p)))));
     // Evaluating the literal creates a callable. Give it an arbitrary identity and no call contract.
     const loc = location(node);
     const operand: Expr = { kind: 'var', name: 'result', loc };
@@ -864,7 +872,7 @@ export function localFunction(
         args: [],
         loc,
         spec: {
-          name: 'arrow function',
+          name: ts.isArrowFunction(fn) ? 'arrow function' : 'function expression',
           sort: 'unknown',
           fields: new Set(),
           params: [],
