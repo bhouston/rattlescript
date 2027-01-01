@@ -1244,6 +1244,26 @@ test('a requirement on a function parameter is proved for the function that is p
   expect(run(bad).f(0n) > 0n).toBe(false);
 });
 
+test('a local const can call an earlier arrow by a second name', async () => {
+  const code = `/** @ensures result === x + 2n */
+export function f(x:bigint):bigint {
+ const step = 2n;
+ const inc = (n:bigint):bigint => n+step;
+ const add=inc;
+ return add(x);
+}`;
+  expect((await check(code)).verified).toEqual(['f']);
+  const wrong = code.replace('step = 2n', 'step = 3n');
+  expect((await check(wrong)).messages).toBe('Postcondition failed');
+  expect(run(wrong).f(1n)).toBe(4n);
+  for (const changed of [
+    code.replace('const add=inc;', 'let add=inc;'),
+    code.replace('const add=inc;', '').replace('const step = 2n;', 'const add=inc; const step = 2n;'),
+    code.replace('const add=inc;', 'const add: (k:bigint)=>bigint = inc;'),
+  ])
+    expect((await check(changed)).verified, changed).toEqual([]);
+});
+
 const inside = 'A function inside a function';
 const computes = 'Such a function can only compute with its parameters';
 const stored = 'It cannot be stored in another way or returned';
@@ -1379,7 +1399,7 @@ test.each([
   ['an increment', 'let c = 0n; const bump = (): bigint => c++; bump(); return c;', `${inside} cannot assign`],
   ['a let', 'let g = (k: bigint): bigint => k; return g(x);', stored],
   ['an array as an argument', 'const first = (ys: readonly bigint[]): bigint => ys[0] ?? 0n; return first(xs);', ''],
-  ['another name for it', 'const g = (k: bigint): bigint => k; const g2 = g; return g2(x);', stored],
+  ['a mutable alias', 'const g = (k: bigint): bigint => k; let g2 = g; return g2(x);', stored],
   ['an async arrow function', 'const g = async (k: bigint): Promise<bigint> => k; g(x); return x;', 'cannot be async'],
   ['a type parameter', 'const g = <T,>(k: T): T => k; return g(x);', 'cannot have type parameters'],
   ['a type on the name', 'const g: (k: bigint) => bigint = (k) => k; return g(x);', 'none on its name'],
