@@ -14,6 +14,8 @@ export interface MapType {
   name: string;
   key?: Part;
   value?: Part;
+  /** Arrays are opaque. A method can return the presence of a lookup. */
+  list?: true;
   readonly?: true;
   /** Why the keys or the values are left out. The size and `clear` need neither of them. */
   problem?: string;
@@ -50,6 +52,7 @@ export function mapType(
   if (name.startsWith('Weak') && keys.sort !== 'object') return refuse(`The keys of a ${name} must be objects`);
   // Equal numbers of any two numeric types are one key.
   map.key = ['object', 'string', 'bigint'].includes(keys.sort) ? keys : { sort: number };
+  if (value && ts.isArrayTypeNode(value)) map.list = true;
   if (value && (!values || values.sort === 'boolean' || values.refinement || values.sort === 'float32'))
     return refuse(only('values', value));
   return { ...map, ...(values && { value: values }) };
@@ -143,7 +146,12 @@ export function mapRead(
         ? `Call ${method} of a ${map.name} only as a statement${method === 'delete' ? ', or where the statement always evaluates it first' : ''}`
         : `The method ${method} of a ${map.name} in a field is unsupported`,
     );
-  const { key, has } = hidden(map, use.slot, node);
+  return mapHas(use, node, { expr, object, sort: 'object' }, mode);
+}
+
+/** The presence of the key supplied to either has or get. */
+export function mapHas(use: MapUse, node: ts.CallExpression, { expr, object }: Typed, mode: Mode): Typed {
+  const { key, has } = hidden(object!.map!, use.slot, node);
   return { sort: 'boolean', expr: read(expr, has, operand(use, argumentsOf(node, 1)[0]!, key, mode), mode.entry) };
 }
 
