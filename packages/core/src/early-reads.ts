@@ -1,7 +1,7 @@
 import { basename, resolve } from 'node:path';
 import ts from 'typescript';
 import { ambient, arms, canBeUnset, hidesNil, isClassField } from './class-fields.js';
-import { nameOf, returnsGiven } from './patches.js';
+import { nameOf, returnsGiven, hasOwnChanged } from './patches.js';
 import { unwrap } from './constant-tables.js';
 import { hasContractTag } from './contract-expression.js';
 import { nilOf } from './declared-sorts.js';
@@ -9,7 +9,7 @@ import type { Diagnostic } from '@verifyscript/ir';
 import { lostStatementType } from './jsdoc-numeric.js';
 import { platformFile } from './library.js';
 import { classInvariants, isStaticMember } from './methods.js';
-import { namedWrites, instanceClass, isPattern, literalKey, memberKey, wrapper } from './module-writes.js';
+import { instanceClass, isPattern, literalKey, memberKey, wrapper } from './module-writes.js';
 import { resolveSymbol } from './module-scope.js';
 import { reachedCode, type FieldRead } from './reached-code.js';
 import { isGlobal, isVoidZero, namesOf } from './scopes.js';
@@ -1845,11 +1845,7 @@ function walk(
       )
     )
       return;
-    for (const file of files) {
-      const writes = namedWrites(file);
-      if (writes.properties.has('hasOwn') || writes.bindings.has('Object')) return;
-    }
-    return line;
+    return hasOwnChanged(files) ? undefined : line;
   }
   let firstOwn: ts.IfStatement | undefined;
   let omittedIn: Code | undefined;

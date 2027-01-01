@@ -2,7 +2,7 @@ import { basename, resolve } from 'node:path';
 import ts from 'typescript';
 import { builtIn, javascriptFile } from './extensions.js';
 import { hasContractTag } from './contract-expression.js';
-import { foreignWrites, isAccess, isNewObject, memberKey, wrapper, unwrap } from './module-writes.js';
+import { foreignWrites, namedWrites, isAccess, isNewObject, memberKey, wrapper, unwrap } from './module-writes.js';
 import { constantTable, resolveSymbol, valueSymbol, type Constants } from './module-scope.js';
 import { bindingOf } from './scopes.js';
 import { location, Unsupported } from './unsupported.js';
@@ -749,6 +749,15 @@ export function strayThis(member: ts.ClassElement): string | undefined {
   return ts.forEachChild(member, stray)
     ? 'A static method can use this only to read a static field or to call a static method, as in this.size'
     : undefined;
+}
+
+/** Direct replacements can change the result of Object.hasOwn on a fresh receiver. */
+export function hasOwnChanged(files: Iterable<ts.SourceFile>) {
+  for (const file of files) {
+    const writes = namedWrites(file);
+    if (writes.properties.has('hasOwn') || writes.bindings.has('Object')) return true;
+  }
+  return false;
 }
 
 /** What a search for the changes of static members looks at. An isolated check knows no types, so any object can be the class. */
