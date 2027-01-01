@@ -8,10 +8,10 @@ export const converts = (s: Stmt): boolean => expressions(s).some(converting);
 export const converting = (e: Expr): boolean =>
   serializes(e) || (e.kind === 'coerce' && !e.text && !e.primitive) || children(e).some(converting);
 
-/** A function's own conversion can change state even if calls of the function are pure. */
-export const functionText = (e: Expr): boolean =>
-  e.kind === 'external' && !!e.spec.calculated && e.spec.name === 'String';
-const printsFunction = (e: Expr): boolean => functionText(e) || children(e).some(printsFunction);
+/** A callback may change state when called or converted to text. */
+export const functionEffect = (e: Expr): boolean =>
+  e.kind === 'external' && !!e.spec.calculated && (e.spec.name === 'String' || e.spec.name === '#effectCallback');
+const runsFunction = (e: Expr): boolean => functionEffect(e) || children(e).some(runsFunction);
 
 /** What cannot see a change that other code makes. A new kind of expression has to be added here on purpose. */
 const fixed = new Set<Expr['kind']>([
@@ -29,7 +29,7 @@ const fixed = new Set<Expr['kind']>([
   'call',
 ]);
 const steady = (e: Expr): boolean =>
-  (fixed.has(e.kind) || functionText(e) || serializes(e)) &&
+  (fixed.has(e.kind) || functionEffect(e) || serializes(e)) &&
   !(e.kind === 'test' && ['defined', 'instanceof'].includes(e.test)) &&
   children(e).every(steady);
 const calls = (e: Expr): string[] => [...(e.kind === 'call' ? [e.name] : []), ...children(e).flatMap(calls)];
@@ -41,8 +41,8 @@ const steadyContract = ({ requires, ensures, decreases }: Fn) =>
 export interface Conversions {
   /** Parameters that may be objects with a custom conversion. */
   objects: Set<string>;
-  /** This function or one it calls converts a function parameter to text. */
-  prints: boolean;
+  /** This function or a callee invokes an effectful callback or converts a function to text. */
+  callback: boolean;
 }
 
 /**
@@ -83,21 +83,21 @@ export function conversions(functions: Fn[]): Map<string, Conversions> {
     )
       terminal.set(fn.name, {
         objects: new Set(fn.params.filter((p) => p.sort === 'unknown').map((p) => p.name)),
-        prints: false,
+        callback: false,
       });
     if (
       !steadyContract(fn) ||
       !body.every((s) => s.kind !== 'write' && s.kind !== 'external' && expressions(s).every(steady))
     )
       continue;
-    const prints = body.some((s) => expressions(s).some(printsFunction));
+    const callback = body.some((s) => expressions(s).some(runsFunction));
     const set = new Set(body.flatMap((s) => ('name' in s ? s.name : [])));
-    // A function parameter permits its own conversion only. Keep the existing restriction on unknown arguments.
+    // A function parameter permits its own conversion or effectful call. Keep the existing restriction on unknown arguments.
     const objects = new Set(
       fn.functions ? [] : fn.params.flatMap(({ name, sort }) => (sort === 'unknown' && !set.has(name) ? name : [])),
     );
     const called = body.flatMap((s) => expressions(s).flatMap(calls));
-    found.set(fn.name, { objects, called, runs: !fn.functions && body.some(converts), prints });
+    found.set(fn.name, { objects, called, runs: !fn.functions && body.some(converts), callback });
   }
   const trusted = new Set(functions.flatMap((fn) => (fn.trusted && steadyContract(fn) ? fn.name : [])));
   for (let size = -1; size !== found.size;) {
@@ -108,11 +108,11 @@ export function conversions(functions: Fn[]): Map<string, Conversions> {
   for (let changed = true; changed;) {
     changed = false;
     for (const entry of found.values())
-      for (const effect of ['runs', 'prints'] as const)
+      for (const effect of ['runs', 'callback'] as const)
         if (!entry[effect] && entry.called.some((callee) => found.get(callee)?.[effect]))
           changed = entry[effect] = true;
   }
-  for (const [name, entry] of found) if (entry.runs || entry.prints) terminal.set(name, entry);
+  for (const [name, entry] of found) if (entry.runs || entry.callback) terminal.set(name, entry);
   return terminal;
 }
 const scalars = new Set<string>(['number', 'float64', 'float32', 'bigint', 'boolean', 'string']);
