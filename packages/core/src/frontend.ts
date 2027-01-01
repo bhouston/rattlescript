@@ -156,6 +156,8 @@ import {
   fieldPath,
   fieldValue,
   libraryInputs,
+  sameBuffer,
+  platformBuffer,
   packageParameter,
   objectPath,
   presence,
@@ -1041,7 +1043,10 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     const nested = genericField(lowering, node, scope, mode);
     if (nested) return nested;
     const differs = node.operatorToken.getText()[0] === '!';
-    const same = returnsArray(lowering, node, scope, mode) ?? sameElement(lowering, node.left, node.right, scope, mode);
+    const same =
+      sameBuffer(lowering, node) ??
+      returnsArray(lowering, node, scope, mode) ??
+      sameElement(lowering, node.left, node.right, scope, mode);
     if (same) return differs ? { sort: 'boolean', expr: { kind: 'unary', op: '!', operand: same.expr, loc } } : same;
     const missing = (side: ts.Expression) =>
       side.kind === ts.SyntaxKind.NullKeyword || isUndefined(lowering, side, scope);
@@ -2761,6 +2766,13 @@ const float64Policy: Policy = { mixed: false, floating: true, defaultSort: 'floa
 /** These inputs can be tested without assuming any library fields or methods.
  * Keep the whole value opaque, including any scalar alternatives. */
 function opaquePlatformInput(type: ts.Type): boolean {
+  if (
+    type.isUnion() &&
+    type.types.some(platformBuffer) &&
+    type.types.some((t) => !!viewOf(t)) &&
+    type.types.every((t) => platformBuffer(t) || !!viewOf(t))
+  )
+    return true;
   const parts = type.isUnion() ? type.types : [type];
   let platform = false;
   for (const part of parts) {
@@ -3467,7 +3479,9 @@ export function lower(
         // the same name that the project declares, even in a `.d.ts` file.
         const libraryOf = (type: ts.TypeNode | undefined) => {
           if (!type) return;
-          const view = viewOf(checker.getTypeFromTypeNode(type));
+          const resolved = checker.getTypeFromTypeNode(type);
+          if (resolved.isUnion() && platformBuffer(resolved)) return libs.get('ArrayBuffer');
+          const view = viewOf(resolved);
           if (view) return libs.get(view);
           return ts.isTypeReferenceNode(type) &&
             ts.isIdentifier(type.typeName) &&
