@@ -32,6 +32,7 @@ import {
   browserAttribute,
   classPlace,
   fieldRead,
+  readsOnly,
   misfitOf,
   type ClassRef,
 } from './methods.js';
@@ -2874,6 +2875,7 @@ export function wrongStores(
     for (const type of target ? literals(target, seen) : [])
       for (const { name: member } of checker.getPropertiesOfType(type)) {
         if (path && member !== path[0]) continue;
+        if (!path && cls && asking && readsOnly(asking, key, (name) => name !== member)) continue;
         const found = judge(
           given,
           member,

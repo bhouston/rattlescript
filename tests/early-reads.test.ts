@@ -144,7 +144,7 @@ describe.each([false, true])('isolated: %s', (isolated) => {
     [
       'an object of the class that knows this one',
       js(
-        'this.p = b; b.list.push(this); this.y = b.x; this.x = a; this.list = [];',
+        'this.p = b; this.y = b.x; this.x = a; this.list = []; b.list.push(this);',
         '/** @type {C[]} */\nlist;\n/** @type {C} */\np;\n/** @type {number} */\nx;\n/** @type {number} */\ny;',
       ).replace('*/ a)', '*/ a, /** @type {C} */ b)'),
     ],
@@ -2946,6 +2946,74 @@ export function claim(a) { return typeof a.x === 'number'; }`;
   });
 });
 
+test('helper retained by the new object', async () => {
+  const source = `class Box {
+  child: { draw: () => number };
+  constructor(child: { draw: () => number }, axis?: string) {
+    if (axis !== undefined) throw new Error('a');
+    this.child = child;
+  }
+}
+export class T {
+  kids: number[] = [];
+  private readonly doc: { draw: () => number };
+  private readonly view: Box;
+  y: number;
+  constructor(n: number) {
+    this.doc = { draw: () => this.kids.length };
+    this.view = new Box(this.doc);
+    this.y = n;
+  }
+  /** @ensures Object.is(result, this.y) */
+  read(): number { return this.y; }
+}
+`;
+  const testCase = (code: string) => check('const all: unknown[] = [];\n' + code, { ext: 'ts' });
+  const result = await testCase(source);
+  expect(result.verified, JSON.stringify(result.diagnostics)).toContain('T.read');
+  for (const variant of [
+    source.replace('this.child = child;', 'child.draw(); this.child = child;'),
+    source.replace('this.child = child;', 'all.push(child); this.child = child;'),
+    source.replace('this.child = child;', 'all.push(this); this.child = child;'),
+    source.replace('new Box(this.doc)', "new Box(this.doc, 'x')"),
+    source.replace('axis?: string', "axis: string = 'x'"),
+    source.replace('this.child = child;', 'return {child};'),
+  ]) {
+    const bad = await testCase(variant);
+    expect(bad.verified).not.toContain('T.read');
+    expect(bad.diagnostics.map((d) => d.message).join(' ')).toContain('throw before setting `y`');
+  }
+});
+
+test('returned sibling of missing field', async () => {
+  const source = `
+class T { y!: number; }
+type Layout = { size: number, other: number };
+function make(): Layout { return { size: new T().y, other: 1 }; }
+export class B {
+  b: Layout = make();
+  /** @ensures Object.is(result, this.b.other) */
+  read(): number { return this.b.other; }
+  /** @ensures Object.is(result, this.b.size) */
+  bad(): number { return this.b.size; }
+}
+`;
+  for (const variant of [source, source.replace('= make();', '= { size: new T().y, other: 1 };')]) {
+    const result = await check(variant, { ext: 'ts' });
+    expect(result.verified, JSON.stringify(result.diagnostics)).toContain('B.read');
+    expect(result.verified).not.toContain('B.bad');
+    expect(result.diagnostics.map((d) => d.message).join(' ')).toMatch(/Field b .*undefined/);
+    for (const change of [
+      variant.replace('other: 1', 'other: new T().y'),
+      variant.replace('result, this.b.other', 'result, this.b.size'),
+    ]) {
+      const bad = await check(change, { ext: 'ts' });
+      expect(bad.verified).not.toContain('B.read');
+      expect(bad.diagnostics.map((d) => d.message).join(' ')).toMatch(/Field b .*undefined/);
+    }
+  }
+});
+
 describe('a constructor that throws after giving away the object', () => {
   const open = 'let last: P | undefined;';
   const fail = "if (a > 5) throw new Error('a');";
@@ -3367,5 +3435,41 @@ export class C extends B {
     ['a descriptor has a value', "Object.defineProperty(this, 'f', { value: 1 }); o.take(1);"],
   ])('stays with the constructor if %s', async (_, body, members, before, set) => {
     expect(await verified(body, members, before, set)).toBe(true);
+  });
+});
+
+describe.each([false, true])('outside receivers, isolated: %s', (isolated) => {
+  test('a caller can supply a getter after its list gets the new object', async () => {
+    const source = js(
+      'this.p = b; b.list.push(this); this.y = b.x; this.x = a; this.list = [];',
+      '/** @type {C[]} */\nlist;\n/** @type {C} */\np;\n/** @type {number} */\nx;\n/** @type {number} */\ny;',
+    ).replace('*/ a)', '*/ a, /** @type {C} */ b)');
+    const result = await check(source, { isolated });
+    expect(result.verified).not.toContain('C.read');
+    expect(result.diagnostics.map((d) => d.message).join(' ')).toMatch(possible);
+  });
+  test.each([
+    ['a structural method', 'Sink', 'o.take(this);'],
+    ['a class method', 'Log', 'o.take(this);'],
+    ['a method on an alias', 'Log', 'const other = o; other.take(this);'],
+    ['a getter', '{ size: number }', 'all.push(this); const z = o.size;'],
+    ['a setter', '{ size: number }', 'all.push(this); o.size = 1;'],
+    ['a conversion', '{}', 'all.push(this); const z = `${o}`;'],
+    ['a calculated replacement', 'string', 'const k = new Log(); k[o] = f; k.take(this);'],
+  ])('checks %s while the object is incomplete', async (_, type, action) => {
+    const source = (body: string) =>
+      js(
+        body,
+        '',
+        `
+/** @typedef {{ take: (c: C) => void }} Sink */
+/** @type {C[]} */ const all = [];
+export class Log { take(/** @type {C} */ c) {} }`,
+      ).replace('/** @type {number} */ a', `/** @type {number} */ a, /** @type {${type}} */ o, /** @type {any} */ f`);
+    const bad = await check(source(`${action} this.y = a;`), { isolated });
+    expect(bad.verified).not.toContain('C.read');
+    expect(bad.diagnostics.map((d) => d.message).join('\n')).toMatch(possible);
+    const good = await check(source(`this.y = a; ${action}`), { isolated });
+    expect(good.verified, JSON.stringify(good.diagnostics)).toContain('C.read');
   });
 });

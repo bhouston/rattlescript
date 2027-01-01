@@ -744,14 +744,24 @@ export class P {
     expect(diagnostics.map(({ message }) => message).join()).toContain('undefined');
   });
 
+  // A Partial<Opt> can have a getter. The second read can return undefined even after the test.
+  test.each([
+    'this.options = { ...this.options, ...(x.size !== undefined ? { size: x.size } : {}) };',
+    'if (x.size !== undefined) this.options = { ...this.options, size: x.size };',
+  ])('a spread can read a changing size twice: %s', async (body) => {
+    const { verified, diagnostics } = await check(spreads(body), 'ts');
+    expect(verified).not.toContain('P.ok');
+    expect(diagnostics.map(({ message }) => message).join()).toContain('can change it after a check');
+  });
+
   test.each([
     ['a value after it', 'this.options = { ...this.options, ...x, size: x.size ?? this.options.size };'],
     ['a disjoint template key', store, '{ [k: `a${string}`]: number | undefined }'],
     ['a value after a Record', store.replace(' };', ', size: x.size ?? 1 };'), 'Record<string, number | undefined>'],
     ['a value after an interface', store.replace(' };', ', size: x.size ?? 1 };'), 'I'],
     ['a value in Object.assign', 'this.options = Object.assign({}, this.options, x, { size: x.size ?? 1 });'],
-    ['a test', 'this.options = { ...this.options, ...(x.size !== undefined ? { size: x.size } : {}) };'],
-    ['a test before', 'if (x.size !== undefined) this.options = { ...this.options, size: x.size };'],
+    ['a test', 'const size = x.size; this.options = { ...this.options, ...(size !== undefined ? { size } : {}) };'],
+    ['a test before', 'const size = x.size; if (size !== undefined) this.options = { ...this.options, size };'],
     ['a default', 'const { size = 1 } = { size: 1, ...x }; this.options = { size };'],
     ['Object.freeze', 'this.options = Object.freeze({ ...x, size: 1 });'],
     // Nothing here can give undefined, although the type of the literal has `size?: undefined`.

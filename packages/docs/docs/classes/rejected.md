@@ -89,6 +89,8 @@ In a class with contracts, a method without one can store a constant in the rang
 
 TypeScript accepts `if (this.g !== null) { this.clear(); this.f = this.g; }`, although `clear` can set `this.g` to `null` again. VerifyScript rejects such a store if code that can change the field runs after its first use in the function. Copy the field to a constant, and check and store that: `const g = this.g; if (g !== null) { this.clear(); this.f = g; }`.
 
+A getter can also change the field. A property in an interface can be a getter that gives a different value on the next read, so copy it to a constant before the test. The same advice applies to a variable that another function can assign.
+
 The rule is stricter for a store in a field of type `number`. After `if (this.last !== null)`, the store `this.shown = this.last` has to follow without a call, an operator that converts a value, a read of another field or a loop in between, because each of these can run other code. A constant has no such restriction:
 
 ```ts
@@ -114,7 +116,7 @@ export class Meter {
 
 **Limits.**
 
-- Only a value that the function itself stores is found, and not one that it returns or passes on after such a call.
+- The check covers a direct store and a field or variable passed directly to a function that stores its parameter in the same file. Returning the value or passing it in a more complex expression can still hide the change.
 
 ## Objects of a class
 
