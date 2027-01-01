@@ -1,4 +1,6 @@
 import { Z3_decl_kind as Op, type Arith, type Bool, type Context, type Expr as Z3Expr, type FP } from 'z3-solver';
+import { promoted } from './float64.js';
+import { safe } from './terms.js';
 import { arithmetic, comparisons, isDouble, kindOf, nearest, parts, rangesOf, withoutFloats } from './restate.js';
 
 // The third way to state a query about rounded calculations, next to their bits and their order: as real numbers. A
@@ -52,6 +54,14 @@ export function approximate(ctx: Context, formulas: Bool[]): Bool[] | undefined 
     }
     const value = ctx.FreshConst(ctx.Real.sort(), '#real') as unknown as Arith;
     facts.push(value.ge(real(min)), value.le(real(max)));
+    const integer = promoted(t);
+    if (integer) {
+      // Outside the safe range promotion can discard high bits, so leave the exact value open.
+      const n = visit(integer) as Arith;
+      facts.push(safe(n).implies(value.eq(ctx.ToReal(n))));
+      rounded = true;
+      return value;
+    }
     const op = arithmetic.get(kind);
     if (!op || op === 'sqrt' || !nearest(t)) return value;
     const [x, y] = [of(1), of(2)];

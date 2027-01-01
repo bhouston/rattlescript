@@ -4507,7 +4507,7 @@ class Execution {
             const scaled =
               fp.scale(e.op, a, floatingLiteral(e.right), result) ??
               (e.op === '*' ? fp.scale(e.op, b, floatingLiteral(e.left), result) : undefined);
-            if (scaled) return { ...scaled, ...quotient };
+            if (scaled) return fp.dividedInteger(path, scaled) ?? { ...scaled, ...quotient };
           }
           if (result && this.usesExp && !this.quantifierDepth) {
             const facts = fp.interpolationFacts(e.op, a.z, b.z, result.z);
@@ -5655,7 +5655,10 @@ class Execution {
     /** The value of a local that the loop does not change, where the path gives one. */
     const bounds = (name: string) => {
       const term = changed.has(name) ? undefined : env.get(name);
-      return term?.sort === 'float64' && Math.abs(fp.constant(term.z) ?? Infinity) <= Number.MAX_SAFE_INTEGER;
+      return (
+        term?.sort === 'float64' &&
+        (!!term.integer || Math.abs(fp.constant(term.z) ?? Infinity) <= Number.MAX_SAFE_INTEGER)
+      );
     };
     for (const name of changed) {
       const old = env.get(name);
