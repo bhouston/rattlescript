@@ -1,3 +1,4 @@
+import { termsOf } from './restate.js';
 /* oxlint-disable eslint/no-param-reassign -- path conditions are narrowed in place throughout the engine */
 import {
   Answering,
@@ -1177,7 +1178,13 @@ class Execution {
         select: (test, yes, no) => select<FieldValue>(this.ctx, test, yes, no, { file: '', line: 0, column: 0 }),
         assume: (assume) => {
           // Not about the state. In a quantifier or a callback, only a fact without its variables can stay.
-          const ground = this.quantifierDepth > 0 && !/\b(?:bound|acc\d)/.test(assume.sexpr());
+          // A completed quantifier can occur in the path. Its bound variables are de Bruijn
+          // indices, while a live callback index or accumulator is still a free symbol.
+          const ground =
+            this.quantifierDepth > 0 &&
+            !!termsOf([assume])?.every(
+              (term) => !term.ctx.isApp(term) || !/\b(?:bound|acc\d)/.test(String(term.decl().name())),
+            );
           this.queries.push({ assume, ...(ground && { total: true }) });
         },
         bound: () => this.quantifierDepth > 0,
@@ -3876,7 +3883,9 @@ class Execution {
       const local = x.kind === 'var' ? env.get(x.name) : undefined;
       // An array that is missing has no elements, and a map gives elements that can be null or undefined another sort.
       const none =
-        x.kind === 'elements' || x.kind === 'iterate' || x.kind === 'join' ? this.arrayValue(x, env, path) : undefined;
+        x.kind === 'parts' || x.kind === 'elements' || x.kind === 'iterate' || x.kind === 'join'
+          ? this.arrayValue(x, env, path)
+          : undefined;
       const value =
         local?.sort === 'collection'
           ? this.contentOf(local, path)[/\[\](.*)/.exec(param.name)?.[1] ?? '.key']!

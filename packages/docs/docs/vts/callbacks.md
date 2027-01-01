@@ -7,6 +7,8 @@ sidebar_label: Generic callbacks
 
 In TypeScript or a [`.vts` module](../vts.md), you can verify a function once for every callback that meets its contract. For inline callbacks in `map` or `every`, see [Check array callbacks](collections.md#check-array-callbacks).
 
+A pure callback can receive an array parameter under a type assertion such as `values as T[]`. The checker compares the original element type with the callback parameter and keeps the same array identity.
+
 ## Verify a callback once for all valid implementations
 
 A callback of type `IncreasingBigInt` returns a `bigint` strictly greater than its argument on each call. In [callbacks.vts](https://github.com/bhouston/verifyscript/blob/main/examples/native/callbacks.vts), two calls guarantee growth by at least two:
