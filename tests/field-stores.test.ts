@@ -521,6 +521,45 @@ async function run(files: Record<string, string>, roots = [Object.keys(files)[0]
   const { verified, diagnostics } = await verify(roots.map((name) => join(folder, name)));
   return { verified, messages: diagnostics.map((d) => d.message).filter((message) => message.startsWith('Field ')) };
 }
+test('a generic spread into an unused dictionary cannot change the original', async () => {
+  const source = `export function patch<T extends Record<string, unknown>>(data: T, field: string, name: string){
+  const copy: Record<string, unknown> = { ...data };
+  copy[field] = { ...(copy[field] as object), [name]: "x" };
+  return copy;
+}
+interface Shape { width: string }
+/** @ensures result >= 0 */
+export function width(shape: Shape): number { return shape.width.length; }`;
+  expect(await run({ 'main.ts': source })).toEqual({ verified: ['width'], messages: [] });
+  const alias = source.replace('{ ...data }', 'data');
+  expect((await run({ 'main.ts': alias })).messages.join()).toContain('Field width');
+  const escaped = source.replace('return copy;', 'width(copy as unknown as Shape); return copy;');
+  expect((await run({ 'main.ts': escaped })).messages.join()).toContain('Field width');
+});
+
+test('a recursive dictionary merge has no external caller in the project', async () => {
+  const source = `type Patch<T> = T extends object ? { [K in keyof T]?: Patch<T[K]> } : T;
+export function merge<T extends Record<string, unknown>>(object: T, change: Patch<T>): T {
+  if (typeof change !== 'object' || !change) return change as T;
+  const copy = {...object} as Record<string, unknown>;
+  for (const [key, value] of Object.entries(change)) {
+    const prev = copy[key];
+    copy[key] = prev && value ? merge(prev as Record<string, unknown>, value as Record<string, unknown>) : value;
+  }
+  return copy as T;
+}
+interface Item { name: string }
+/** @ensures result >= 0 */
+export function size(item: Item): number { return item.name.length; }`;
+  expect(await run({ 'main.ts': source })).toEqual({ verified: ['size'], messages: [] });
+
+  const call = "size(merge({name:'a'}, {name:2} as any));";
+  expect((await run({ 'main.ts': source + '\n' + call })).messages.join()).toContain('Field name');
+  const importer = "import {size, merge} from './main'; " + call;
+  const files = { 'main.ts': source, 'caller.ts': importer };
+  expect((await run(files, Object.keys(files))).messages.join()).toContain('Field name');
+});
+
 test.each<[string, boolean, string?, string?]>([
   ['if (m.runs && m.runs.length > 0) use(m, p);', true],
   ['if (m.runs) return; use(m, p);', true],
