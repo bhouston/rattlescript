@@ -101,6 +101,7 @@ export function viewInput(
   const floating = view === 'Float32Array' || view === 'Float64Array';
   if (!mixed && (floating || !view)) return;
   const symbol = checker.getSymbolAtLocation(param.name);
+  let iterated = false;
   const reads = (at: ts.Node): boolean => {
     if (ts.isShorthandPropertyAssignment(at)) return checker.getShorthandAssignmentValueSymbol(at) !== symbol;
     if (!ts.isIdentifier(at) || at === param.name || checker.getSymbolAtLocation(at) !== symbol)
@@ -108,6 +109,8 @@ export function viewInput(
     let node: ts.Expression = at;
     while (ts.isParenthesizedExpression(node.parent) || ts.isNonNullExpression(node.parent)) node = node.parent;
     const { parent } = node;
+    if (ts.isForOfStatement(parent) || (ts.isPropertyAccessExpression(parent) && parent.name.text !== 'length'))
+      iterated = true;
     if (ts.isPropertyAccessExpression(parent)) return ['length', 'every', 'some'].includes(parent.name.text);
     if (ts.isElementAccessExpression(parent)) return parent.expression === node && !written(parent);
     if (ts.isForOfStatement(parent)) return parent.expression === node;
@@ -119,6 +122,8 @@ export function viewInput(
     return !!besideBytes(fn.parameters[parent.arguments.indexOf(node)], checker);
   };
   if (!reads(param.parent)) return;
+  // The pack supplies the trusted index contract for an ordinary integer view read.
+  if (view && view !== 'Uint8Array' && !floating && !iterated) return;
   if (floating) return { sort: 'float64[]' };
   return others?.length ? {} : { refinement: (view ?? 'Uint8Array') + '[]' };
 }

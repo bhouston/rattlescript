@@ -621,7 +621,9 @@ export function guardExports(
     if (
       fn.params.some(
         (p) =>
-          (p.range ?? isCollection(p.sort)) || (p.name.includes('.') && !fn.records?.some((r) => r.name === root(p))),
+          p.typed ||
+          (p.range ?? isCollection(p.sort)) ||
+          (p.name.includes('.') && !fn.records?.some((r) => r.name === root(p))),
       ) ||
       known.size !== inputs.length ||
       inputs.some((input) => !known.has(input))
