@@ -2559,7 +2559,14 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
             continue;
           }
           // A generated clause declares its result out of sight, so it must not hide a parameter.
-          if (clause && params.has('#' + parameterName(param).text)) fail(param, 'Result cannot shadow a parameter');
+          if (clause && params.has('#' + parameterName(param).text)) {
+            const name = parameterName(param).text;
+            const hidden = declaration.parameters.flatMap((p) => boundNames(p.name)).find((id) => id.text === name);
+            fail(
+              hidden ?? param,
+              `Rename the parameter ${name} or use ensures with a different name for the return value`,
+            );
+          }
           const inner = new Map(params);
           const result = lowering.introduce(parameterName(param), inner);
           if (fn.object)

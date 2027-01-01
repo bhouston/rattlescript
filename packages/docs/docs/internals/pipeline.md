@@ -69,7 +69,9 @@ The real insertion is on one line, the original comment stays in place, and an i
 
 **Overloads.** When an implementation has no result annotation, `insertClauses` uses `unknown` for the result parameter of the postcondition marker. `ReturnType` would select the last overload. Lowering uses the result sort inferred from the body of the implementation.
 
-**Methods of a constant object.** Before `annotate` reads a file, `copyObjectMethods` in [object-methods.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/object-methods.ts) adds a copy of each method with a contract to the end of the text, as a top-level function, and hides the contract tags of the original. When a typed constant gives an arrow field its parameter types, the copy uses the type of that field (for example, `typeof urls.main`). An object literal has no scope of its own, so the copy means the same if it does not use `this` or `super`. Every later step, also of an isolated check, sees only a function. The name of the copy has a letter in place of the dot, which `shownName` replaces in reports, and `origin` maps positions back.
+**Methods of a constant object.** Before `annotate` reads a file, `copyObjectMethods` in [object-methods.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/object-methods.ts) adds a copy of each method with a contract to the end of the text, as a top-level function, and hides the contract tags of the original. When a typed constant gives an arrow field its parameter types, the copy uses the type of that field (for example, `typeof urls.main`). An object literal has no scope of its own, so the copy means the same if it does not use `this` or `super`. Every later step, also of an isolated check, sees only a function. For nested fields, the check for replacement covers each object on the path. A reserved letter separates path components in the generated identifier. A quoted key is encoded as hexadecimal UTF-16 so it cannot introduce code or be confused with a nested path. `shownName` prints `texts["row.closed"]` and `texts.row.closed` separately, and `origin` maps positions back.
+
+**Anonymous default functions.** In JavaScript, `boundExpressions` gives an anonymous default declaration a name in the copy for proof and exports it separately. It stays a declaration so earlier calls see the same binding. The compiler uses the name to find the guards for the original anonymous function.
 
 **Functions in expressions.** `sites` also finds function literals directly in a constant array or the arguments of a call that initializes a constant. It checks the literal itself. The contract says nothing about the result of the call or the current contents of the array. Methods in a default object and functions on the right of `&&` in a default export use the same copy. For the check, the exported expression becomes a constant exported separately. `hostTest` accepts a top-level JavaScript constant that compares `typeof` of an undeclared host global to `'undefined'`. A read of the global still needs its declaration.
 
@@ -118,7 +120,7 @@ When a call in a projection refers to a missing name, `typeError` uses `isolated
 - **Non-null assertions.** As `unsetSource` in [undone-checks.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/undone-checks.ts) follows a value to a field, `assertedMissing` checks the type of the operand of `!` where the code reads it. A test may already have excluded `null` or `undefined`. If either remains, the check asks whether the destination allows it or a default replaces it. For an instance field initialized with `undefined!`, the early-read check covers the interval before an unconditional assignment in the constructor. Indexed elements and standard map lookups are [trusted](../verification.md#what-you-still-have-to-trust).
 - **Trusted declarations.** `libraryImports` in the same file decides which declarations may be trusted, by symbol and by the package that holds the file.
 
-**A choice of dictionary keys.** For `props[key]` where the type of `key` lists string literals, `readKeys` includes each possible key. For a string variable indexing a dictionary, strict equality comparisons with literal names also supply candidates. A comparison can occur on another path, so `chosenField` checks membership at the read and keeps the possibility of a missing entry. `Object.is` accepts `undefined` on either side. An unrestricted string may name an inherited property and still requires a guard.
+**A choice of dictionary keys.** For `props[key]` where the type of `key` lists string literals, `readKeys` includes each possible key. For a string variable indexing a dictionary, strict equality comparisons with literal names also supply candidates. A comparison can occur on another path, so `chosenField` checks membership at the read and keeps the possibility of a missing entry. For an optional parameter, `props?.[key]` checks the key only if the dictionary is present and otherwise gives `undefined`. `Object.is` accepts `undefined` on either side. An unrestricted string may name an inherited property and still requires a guard.
 
 **Resolved record types.** In `records.ts`, `members` asks TypeScript for the selected declaration behind an indexed access, `Extract` or `NonNullable`. The instantiated fields keep their source declarations for the checks on numeric types and getters. `presentRecordShape` can also inspect a single object literal type beside null or undefined when the caller records absence separately.
 
@@ -172,6 +174,8 @@ The ordinary checks for early reads, hidden type errors and writes still run. Th
 
 ## 3. Lower to the intermediate representation
 
+When an `@ensures` comment would hide a parameter named `result`, `lowerBody` reports the parameter. An explicit `ensures` callback can give the return value another name and refer to both values.
+
 For a constant whose type gives an arrow its signature, `signature-types.ts` reads the parameter and result annotations. When the alias declares an array of a type parameter, it substitutes the argument from the use of the alias and checks that TypeScript reads exactly the instantiated array type. The copy keeps the element annotation in its original scope.
 
 For a direct import of a frozen object, `Methods.importedObject` uses `tableOf` to check that the object has plain fields holding literal numbers, strings or booleans. `constants` copies that initializer into the isolated function projection. An imported regular expression can have its methods changed in another file and cannot be copied this way.
@@ -219,7 +223,11 @@ For an unannotated string local assigned in a loop, `lower-loops.ts` proposes me
 
 A record parameter can contain an untouched array of records. `object-array-writes.ts` tracks these arrays across the functions sharing a heap and rejects a scalar array in that heap because an empty array could have both types. `ObjectWrites.field` refuses reads and writes of the array itself.
 
+In a `while` test such as `backwards ? i-- : ++i < xs.length`, `chosenStep` lowers the updates to an `if` before the first test and on every back edge. The test chooses the corresponding condition using the same boolean variable. The two numeric updates cannot change it. The engine tries the bounds `backwards ? i < xs.length : 0 <= i` by induction.
+
 A conditional `for` update lowers to an `if` in the loop tail, including on `continue` paths. For opposite strict comparisons of the same integer locals, `directional` proposes a distance to the limit, bounds on the index and a relation to a counter. For a sum over an array, `linear` proposes that the sum retains its entry value when the array is empty. The engine checks termination and drops any guess it cannot prove.
+
+For a `let` pattern on a fixed-length tuple, `recordLocal` in `lower-records.ts` copies each scalar field into a separate local. Assignments to those names leave the original tuple unchanged.
 
 For `let item = first` with a record parameter, `createdLocal` in `record-results.ts` gives the local its own single-element array. `moveLocal` replaces the stored fields on reassignment. A `const` bound to the earlier value keeps its original fields. Functions that can write through an object parameter still require a `const` alias.
 
@@ -235,9 +243,11 @@ For a local initialized by an array-returning call, `mutableLocal` in `lower-arr
 
 For a destructuring assignment from a call that returns a fixed-length tuple, `assign` in `lower-locals.ts` evaluates the call once. It writes each scalar result field in order, using the same checks as for an individual assignment. A leading semicolon can form an empty statement, which `plainStatement` lowers to no instructions.
 
-For destructuring assignment into scalar locals declared without an initializer or into initialized `let` locals in an array pattern, `literalStores` matches the pattern against a literal for both type inference and lowering. `assign` saves every value in an IR constant before checking each target and preserves possible interruptions at array iterator steps. For a `const` pattern on an array result, `variables` evaluates the call once, then checks an indexed read for each binding. The contract must establish that these positions exist.
+For destructuring assignment into scalar locals declared without an initializer or into initialized `let` locals in an array pattern, `literalStores` matches the pattern against a literal for both type inference and lowering. `assign` saves every value in an IR constant before checking each target and preserves possible interruptions at array iterator steps. For a `const` pattern on a named array or an array result, `variables` saves the source once and checks an indexed read for each ordinary binding. A rest binding takes a fresh slice from its position, which may be empty.
 
 For a swap such as `[out[0], out[1]] = [out[1], out[0]]`, `Lowering.scan` marks the array as mutated. `literalStores` accepts numeric literal indices on named local arrays. The right side is saved before either store, and each store uses the usual checks for bounds and the element sort. A copy of an array of a type parameter keeps that parameter as its element sort.
+
+**Stable bindings.** `fillLoop` and `matchLocal` use `checkArrayBinding` to reject reassignment of a preallocated array or a regular expression match. A `var` must also pass the scope and initialization checks in `checkVars`. The loop must still initialize every element before the array escapes.
 
 For a local array copy, `checkArrayBinding` checks assignments to the binding before lowering a `let` or `var` to an IR constant. A separate check handles element writes. `objectKeys` diagnoses the additional enumerability and key restrictions needed to count array indexes.
 
@@ -400,6 +410,8 @@ For a function with result type `any` that always returns an empty object litera
 **Optional scalar or record parameters.** `objectUnion` in `records.ts` includes `undefined` in the input kinds for a parameter with `?`, even though its annotation omits that member. The missing case has no fields. This also works for records of optional flags when TypeScript accepts no primitive for the record.
 
 **Unused parameter assignments.** In `lower-locals.ts`, `unusedReset` skips a final assignment of `undefined as any` to a parameter only in a sequence of blocks and branches without later uses or a closure that could read the value. Postconditions refer to the parameter at entry.
+
+**Counter updates.** `valueUpdates` in `lower-updates.ts` accepts a direct argument such as `text.charCodeAt(i++)` when the statement always evaluates it once and nothing else in that statement can read `i`. The call sees the old value and the next statement sees the increment. In loops with written invariants, `unsignedStores` finds assignments like `out = expr >>> 0`. The engine checks the proposed unsigned bounds at entry and on every back edge.
 
 **Evaluation order.** For arithmetic returns, `lower-updates.ts` emits a leading prefix or compound update before the expression that reads the new value. For a conditional update it saves the condition in a temporary and branches on it. The lowering also recognizes a function parameter by its declaration for a `typeof` guard, and preserves the time value of a copied Date through unary plus.
 
