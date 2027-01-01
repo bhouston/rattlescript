@@ -197,6 +197,34 @@ function derived(source: ts.SourceFile, kept: readonly ts.ClassDeclaration[]) {
   return text;
 }
 
+// A signature can offer fewer arguments, but it must never admit a value outside the
+// implementation's input type. TypeScript alone also accepts some wider overloads.
+function optionalOverload(member: ts.MethodDeclaration, checker: ts.TypeChecker) {
+  if (!ts.isIdentifier(member.name) || member.typeParameters || hasContractTag(member)) return false;
+  const implementation = checker
+    .getSymbolAtLocation(member.name)
+    ?.declarations?.find(
+      (other): other is ts.MethodDeclaration =>
+        ts.isMethodDeclaration(other) && other.parent === member.parent && !!other.body,
+    );
+  if (
+    !implementation ||
+    implementation.typeParameters ||
+    member.type?.getText() !== implementation.type?.getText() ||
+    member.parameters.length > implementation.parameters.length
+  )
+    return false;
+  return implementation.parameters.every((param, i) => {
+    if (param.dotDotDotToken || !param.type || !/^(number|string|boolean|bigint)$/.test(param.type.getText()))
+      return false;
+    const given = member.parameters[i];
+    if (!given) return !!param.questionToken;
+    return (
+      !given.dotDotDotToken && given.type?.kind === param.type.kind && (!given.questionToken || !!param.questionToken)
+    );
+  });
+}
+
 // A parameter property declares a field that JavaScript would not.
 function parameterProperty(cls: ts.ClassDeclaration): ts.Node | undefined {
   for (const member of cls.members) {
@@ -654,8 +682,13 @@ export function classesAsJavaScript(
       if (clause.token === ts.SyntaxKind.ExtendsKeyword) typeSyntax(clause, twin.heritageClauses![i]!);
       else remove(clause);
     for (const member of cls.members) {
-      if (ts.isMethodDeclaration(member) && !member.body && numericGetters(cls)) {
-        remove(member);
+      if (
+        ts.isMethodDeclaration(member) &&
+        !member.body &&
+        (numericGetters(cls) ||
+          optionalOverload(twin.members[cls.members.indexOf(member)] as ts.MethodDeclaration, checker))
+      ) {
+        remove(member, member.getFullStart());
         continue;
       }
       modifiers(member);
