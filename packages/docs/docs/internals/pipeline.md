@@ -67,6 +67,8 @@ In `jsdoc.ts`, `continuedLines` joins consecutive line comments where a trailing
 
 For top-level preconditions and postconditions, `bodyClause` in `contract-expression.ts` blanks line breaks and leading comment stars without changing expression offsets. A break inside a literal still fails the expression check. The real insertion is on one line, the original comment stays in place, and an import of the markers is appended to the file. The result carries an `original` function that maps a position in the rewritten text back to the user's file and restores the label `inRange`.
 
+**Quoted contract keywords.** After scanning comments, `annotate` removes positions of at signs that `literalAtSigns` identifies inside literals in an attached clause. The complete clause must pass the existing expression check. A separate tag outside a literal is still a proof obligation.
+
 **Constant functions.** In JavaScript and TypeScript, `boundExpressions` rewrites a simple function expression as an arrow if it cannot observe the change of receiver, arguments or private name. For `const f: F = ((x) => x) as F`, it blanks out the repeated cast so TypeScript checks the arrow against the binding type. Both rewrites preserve the positions of the body and its contracts.
 
 **`@snapshot dx = x - y`** becomes `const dx = __verifyscript_js_snapshot(x - y)` before the clauses. A local of the body with that name puts the rest of the body in a block of its own. A call of a function does not run its body, so the lowering puts the value of a snapshot into each `@ensures` that reads it, as a `binding`.
@@ -79,11 +81,15 @@ For top-level preconditions and postconditions, `bodyClause` in `contract-expres
 
 **A signature followed by clauses.** Before the type and proof passes, `typedClauses` in `jsdoc.ts` extends a JSDoc signature over adjacent preconditions and postconditions. Parameter and return tags can share the signature with `@author`, `@example`, `@remarks`, `@description` and `@summary`. The following comments must contain only preconditions and postconditions, each starting its own line. This keeps the declared types visible when an ordinary comment becomes JSDoc.
 
+**At signs in ordinary comments.** For a clause containing another `@`, `conditionComment` asks TypeScript to read the comment with a JSDoc opener. A string such as `'a@b'` remains part of the expression. An additional type or trust tag prevents the conversion.
+
 **Overloads.** When an implementation has no result annotation, `insertClauses` uses `unknown` for the result parameter of the postcondition marker. `ReturnType` would select the last overload. Lowering uses the result sort inferred from the body of the implementation.
 
-**Misspelled clauses.** In a file of named functions and bound arrows, `annotate` matches a rejected precondition or postcondition to its declaration. Leading line and block comments use the same keyword scan as `ignoredTags`. The parser retries with the rejected tag masked, then the pipeline excludes the function and its callers from proofs. A trailing comment with no clear owner still stops the file.
+**Misspelled clauses.** In a file of named functions and bound arrows, `annotate` matches a rejected precondition or postcondition to its declaration. Leading line and block comments use the same keyword scan as `ignoredTags`. The parser retries with the rejected tag masked, then the pipeline excludes the function and its callers from proofs.
 
 **Compact clauses.** For a leading `//@ensures` or `/*@requires` comment, `exportClauses` in `jsdoc.ts` makes space for the extra star in the JSDoc opener. The reverse map removes the extra spaces from reported columns.
+
+**Ambiguous trailing conditions.** When the parser rejects a condition in trailing trivia after a function, `annotate` records the owner so the pipeline can withhold that proof. If a second function starts on the same line as the end of the comment, `checkTypes` withholds both proofs and reports the tag once. Neither function can use the rejected condition as an assumption.
 
 **Clauses after export.** In `jsdoc.ts`, `exportClauses` moves the export keyword past a precondition or postcondition between `export` and `function`, retaining the previous JSDoc types. It uses the space occupied by the keyword for the JSDoc opener and closes a line comment before the newline. The host reads the rearranged text for both shadowing checks and proofs. `remapAnnotation` restores the diagnostic columns in the moved part of the line.
 
