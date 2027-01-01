@@ -32,6 +32,89 @@ import { numeric, type Typed } from './scalar.js';
 import { checked } from './tagged-unions.js';
 import { fail, location } from './unsupported.js';
 import { commentType } from './syntax.js';
+import { namesOf } from './scopes.js';
+import { valueSymbol } from './module-scope.js';
+
+/** Membership in a fresh index needs the projected keys, even when some of them repeat. */
+function recordIndex(lowering: Lowering, d: ts.VariableDeclaration, init: ts.NewExpression) {
+  const { checker } = lowering;
+  if (
+    !(d.parent.flags & ts.NodeFlags.Const) ||
+    !ts.isIdentifier(d.name) ||
+    init.typeArguments ||
+    init.arguments?.length !== 1
+  )
+    return;
+  const map = init.arguments[0]!;
+  if (
+    !ts.isCallExpression(map) ||
+    map.questionDotToken ||
+    map.typeArguments ||
+    map.arguments.length !== 1 ||
+    !ts.isPropertyAccessExpression(map.expression) ||
+    map.expression.questionDotToken ||
+    map.expression.name.text !== 'map' ||
+    !builtIn(checker.getResolvedSignature(map)?.declaration)
+  )
+    return;
+  const source = map.expression.expression;
+  if (!ts.isIdentifier(source) || lowering.missing(source)) return;
+  const symbol = checker.getSymbolAtLocation(source);
+  if (!symbol?.valueDeclaration || !ts.isParameter(symbol.valueDeclaration)) return;
+  const path = lowering.recordParams.get(symbol);
+  if (!path?.array || path.when || typeof path.sort === 'string') return;
+  const fn = map.arguments[0]!;
+  if (
+    !ts.isArrowFunction(fn) ||
+    fn.modifiers ||
+    fn.typeParameters ||
+    fn.type ||
+    fn.parameters.length !== 1 ||
+    !ts.isArrayLiteralExpression(fn.body) ||
+    fn.body.elements.length !== 2
+  )
+    return;
+  const param = fn.parameters[0]!;
+  if (!ts.isIdentifier(param.name) || param.type || param.dotDotDotToken || param.initializer) return;
+  const key = fn.body.elements[0]!;
+  const value = fn.body.elements[1]!;
+  if (
+    !ts.isPropertyAccessExpression(key) ||
+    !ts.isIdentifier(key.expression) ||
+    key.expression.text !== param.name.text ||
+    !ts.isIdentifier(value) ||
+    value.text !== param.name.text
+  )
+    return;
+  const field = path.sort.find((f) => f.name === key.name.text);
+  if (
+    !field ||
+    field.when ||
+    field.optional ||
+    field.indexed ||
+    field.nil ||
+    typeof field.sort !== 'string' ||
+    !['string', 'boolean', 'number', 'float64', 'bigint'].includes(field.sort)
+  )
+    return;
+  const binding = checker.getSymbolAtLocation(d.name);
+  if (!binding) return;
+  for (const id of namesOf(d.getSourceFile()).get(d.name.text) ?? []) {
+    if (id === d.name || valueSymbol(id, checker) !== binding) continue;
+    const member = id.parent;
+    if (
+      !ts.isPropertyAccessExpression(member) ||
+      member.expression !== id ||
+      member.name.text !== 'has' ||
+      !ts.isCallExpression(member.parent) ||
+      member.parent.expression !== member
+    )
+      return;
+  }
+  lowering.reads(path.name);
+  lowering.recordIndexes.set(binding, firstField({ ...path, sort: [field] }));
+  return [];
+}
 
 // `const m = new Map<K, V>()` or `new Set<K>()`: an empty local that only this function can see.
 export function newCollection(
@@ -47,6 +130,10 @@ export function newCollection(
   const global = builtIn(checker.getSymbolAtLocation(init.expression)?.declarations?.[0]);
   if ((constructor !== 'Map' && constructor !== 'Set') || !global) return;
   const declaredType = annotatedCollection(d.type ?? commentType(d), checker, policy, true);
+  if (constructor === 'Map' && !declaredType) {
+    const index = recordIndex(lowering, d, init);
+    if (index) return index;
+  }
   const collection =
     init.typeArguments || !declaredType
       ? collectionSort(init.expression, init.typeArguments, checker, policy, true)!
@@ -139,6 +226,15 @@ export function mapRead(lowering: Lowering, node: ts.Expression, scope: Scope, m
   if (lowering.mapOf(node)) return fail(node, mapUses);
   const callee = ts.isCallExpression(node) ? node.expression : node;
   if (!ts.isPropertyAccessExpression(callee) && !ts.isElementAccessExpression(callee)) return;
+  if (
+    ts.isCallExpression(node) &&
+    ts.isPropertyAccessExpression(callee) &&
+    callee.name.text === 'has' &&
+    ts.isIdentifier(callee.expression)
+  ) {
+    const index = lowering.recordIndexes.get(lowering.checker.getSymbolAtLocation(callee.expression)!);
+    if (index) return search(lowering, node, scope, mode, index.name, index.sort, 'includes');
+  }
   const map = lowering.mapOf(callee.expression);
   if (!map) return;
   const { name, sort } = firstField(map);

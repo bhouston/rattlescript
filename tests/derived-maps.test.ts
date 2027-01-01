@@ -47,3 +47,18 @@ export function read(x: string): string | undefined { return ${name}.get(x); }`,
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('membership of a local Map built from record keys', async () => {
+  await expectProofPair({
+    source: `type State = {readonly id: string; readonly width: number};
+    /** @ensures target: states.length > 0 || !result
+     * @ensures states.length !== 1 || result === (states[0].id === id) */
+    export function subject(states: readonly State[], id:string):boolean {
+      const byId=new Map(states.map(state => [state.id,state]));
+      return byId.has(id);
+    }`,
+    property: 'states.length > 0 || !result',
+    replacement: 'states.length > 0 || result',
+    witness: {},
+  });
+});
