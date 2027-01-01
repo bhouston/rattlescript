@@ -21,3 +21,19 @@ test('a method can use the length of a slice after checking for undefined', asyn
 `,
   });
 });
+
+test('a nullable array getter preserves the presence of its field', async () => {
+  await expectProofPair({
+    name: 'Stroke.getLineDash',
+    property: '(result === null) === (this.lineDash_ === null)',
+    replacement: '(result === null) !== (this.lineDash_ === null)',
+    witness: {},
+    source: `export class Stroke {
+  private lineDash_: number[] | null = null;
+  /** @ensures target: (result === null) === (this.lineDash_ === null) */
+  getLineDash(): number[] | null {
+    return this.lineDash_;
+  }
+}`,
+  });
+});
