@@ -174,6 +174,7 @@ import {
   returnedCollection,
   collectionRead,
   collectionUpdate,
+  membershipMap,
   mapEntry,
   mapRead,
   type Lookup,
@@ -4046,13 +4047,14 @@ export function lower(
           const map =
             library || shape
               ? undefined
-              : mapShape(
+              : ((checked && array ? membershipMap(param, array, checker) : undefined) ??
+                mapShape(
                   array,
                   checker,
                   numericPolicy,
                   checked,
                   trusted ? undefined : (value) => valueShape(value, checker, numericPolicy),
-                );
+                ));
           const each = !library && !shape && !trusted && arrayType(array, checker)?.element;
           const sizes: Shape | undefined =
             each && (mapShape(each, checker, numericPolicy) || setSort(each, checker, numericPolicy))

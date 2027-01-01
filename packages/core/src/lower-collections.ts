@@ -32,6 +32,141 @@ import { numeric, type Typed } from './scalar.js';
 import { checked } from './tagged-unions.js';
 import { fail, location } from './unsupported.js';
 import { commentType } from './syntax.js';
+import { namesOf } from './scopes.js';
+import { valueSymbol } from './module-scope.js';
+
+/** The value is never observed. Only erase a store when its discarded object
+ * literal cannot evaluate a call, an access, a spread or a computed key. */
+function onlyMembership(d: ts.ParameterDeclaration | ts.VariableDeclaration, checker: ts.TypeChecker, stores = false) {
+  if (!ts.isIdentifier(d.name)) return;
+  const binding = checker.getSymbolAtLocation(d.name);
+  if (!binding) return;
+  for (const id of namesOf(d.getSourceFile()).get(d.name.text) ?? []) {
+    if (id === d.name || valueSymbol(id, checker) !== binding) continue;
+    const member = id.parent;
+    if (
+      !ts.isPropertyAccessExpression(member) ||
+      member.expression !== id ||
+      !ts.isCallExpression(member.parent) ||
+      member.parent.expression !== member
+    )
+      return;
+    if (member.name.text === 'has') continue;
+    if (!stores || member.name.text !== 'set' || !ts.isExpressionStatement(member.parent.parent)) return;
+    const value = member.parent.arguments[1];
+    if (
+      !value ||
+      !ts.isObjectLiteralExpression(value) ||
+      !value.properties.every(
+        (p) =>
+          ts.isPropertyAssignment(p) &&
+          ts.isIdentifier(p.name) &&
+          p.name.text !== '__proto__' &&
+          (ts.isNumericLiteral(p.initializer) ||
+            ts.isStringLiteral(p.initializer) ||
+            p.initializer.kind === ts.SyntaxKind.TrueKeyword ||
+            p.initializer.kind === ts.SyntaxKind.FalseKeyword),
+      )
+    )
+      return;
+  }
+  return binding;
+}
+
+/** An opaque entry for a union of objects that no lookup reads. */
+export function membershipMap(
+  param: ts.ParameterDeclaration,
+  type: ts.TypeNode,
+  checker: ts.TypeChecker,
+): Shape | undefined {
+  if (
+    !ts.isTypeReferenceNode(type) ||
+    type.typeName.getText() !== 'ReadonlyMap' ||
+    !builtIn(checker.getSymbolAtLocation(type.typeName)?.declarations?.[0]) ||
+    type.typeArguments?.length !== 2 ||
+    type.typeArguments[0]!.kind !== ts.SyntaxKind.StringKeyword
+  )
+    return;
+  const value = checker.getTypeFromTypeNode(type.typeArguments[1]!);
+  if (!value.isUnion() || !value.types.every((t) => t.flags & ts.TypeFlags.Object) || !onlyMembership(param, checker))
+    return;
+  return [
+    { name: 'key', sort: 'string' },
+    { name: 'value', sort: '<#unionEntry>' },
+  ];
+}
+
+/** Membership in a fresh index needs the projected keys, even when some of them repeat. */
+function recordIndex(lowering: Lowering, d: ts.VariableDeclaration, init: ts.NewExpression) {
+  const { checker } = lowering;
+  if (
+    !(d.parent.flags & ts.NodeFlags.Const) ||
+    !ts.isIdentifier(d.name) ||
+    (init.typeArguments &&
+      (init.typeArguments.length !== 2 ||
+        init.typeArguments[0]!.kind !== ts.SyntaxKind.StringKeyword ||
+        !(checker.getTypeFromTypeNode(init.typeArguments[1]!).flags & ts.TypeFlags.Object))) ||
+    init.arguments?.length !== 1
+  )
+    return;
+  const map = init.arguments[0]!;
+  if (
+    !ts.isCallExpression(map) ||
+    map.questionDotToken ||
+    map.typeArguments ||
+    map.arguments.length !== 1 ||
+    !ts.isPropertyAccessExpression(map.expression) ||
+    map.expression.questionDotToken ||
+    map.expression.name.text !== 'map' ||
+    !builtIn(checker.getResolvedSignature(map)?.declaration)
+  )
+    return;
+  const source = map.expression.expression;
+  if (!ts.isIdentifier(source) || lowering.missing(source)) return;
+  const symbol = checker.getSymbolAtLocation(source);
+  if (!symbol?.valueDeclaration || !ts.isParameter(symbol.valueDeclaration)) return;
+  const path = lowering.recordParams.get(symbol);
+  if (!path?.array || path.when || typeof path.sort === 'string') return;
+  const fn = map.arguments[0]!;
+  if (
+    !ts.isArrowFunction(fn) ||
+    fn.modifiers ||
+    fn.typeParameters ||
+    fn.type ||
+    fn.parameters.length !== 1 ||
+    !ts.isArrayLiteralExpression(fn.body) ||
+    fn.body.elements.length !== 2
+  )
+    return;
+  const param = fn.parameters[0]!;
+  if (!ts.isIdentifier(param.name) || param.type || param.dotDotDotToken || param.initializer) return;
+  const key = fn.body.elements[0]!;
+  const value = fn.body.elements[1]!;
+  if (
+    !ts.isPropertyAccessExpression(key) ||
+    !ts.isIdentifier(key.expression) ||
+    key.expression.text !== param.name.text ||
+    !ts.isIdentifier(value) ||
+    value.text !== param.name.text
+  )
+    return;
+  const field = path.sort.find((f) => f.name === key.name.text);
+  if (
+    !field ||
+    field.when ||
+    field.optional ||
+    field.indexed ||
+    field.nil ||
+    typeof field.sort !== 'string' ||
+    !['string', 'boolean', 'number', 'float64', 'bigint'].includes(field.sort)
+  )
+    return;
+  const binding = onlyMembership(d, checker);
+  if (!binding) return;
+  lowering.reads(path.name);
+  lowering.recordIndexes.set(binding, firstField({ ...path, sort: [field] }));
+  return [];
+}
 
 // `const m = new Map<K, V>()` or `new Set<K>()`: an empty local that only this function can see.
 export function newCollection(
@@ -47,6 +182,33 @@ export function newCollection(
   const global = builtIn(checker.getSymbolAtLocation(init.expression)?.declarations?.[0]);
   if ((constructor !== 'Map' && constructor !== 'Set') || !global) return;
   const declaredType = annotatedCollection(d.type ?? commentType(d), checker, policy, true);
+  if (constructor === 'Map' && !declaredType) {
+    const index = recordIndex(lowering, d, init);
+    if (index) return index;
+    const [key, value] = init.typeArguments ?? [];
+    if (
+      !init.arguments?.length &&
+      key?.kind === ts.SyntaxKind.StringKeyword &&
+      value &&
+      ts.isTypeLiteralNode(value) &&
+      value.members.every(
+        (m) =>
+          ts.isPropertySignature(m) &&
+          !!m.type &&
+          [ts.SyntaxKind.NumberKeyword, ts.SyntaxKind.BooleanKeyword, ts.SyntaxKind.StringKeyword].includes(
+            m.type.kind,
+          ),
+      ) &&
+      d.parent.flags & ts.NodeFlags.Const &&
+      onlyMembership(d, checker, true)
+    ) {
+      const sort = 'Map<string,boolean>';
+      scope.set(name, sort);
+      collections.add(name);
+      lowering.membershipStores.add(checker.getSymbolAtLocation(d.name)!);
+      return [{ loc: location(d), kind: 'const', name, expr: { kind: 'collection', loc: location(init), sort } }];
+    }
+  }
   const collection =
     init.typeArguments || !declaredType
       ? collectionSort(init.expression, init.typeArguments, checker, policy, true)!
@@ -139,6 +301,15 @@ export function mapRead(lowering: Lowering, node: ts.Expression, scope: Scope, m
   if (lowering.mapOf(node)) return fail(node, mapUses);
   const callee = ts.isCallExpression(node) ? node.expression : node;
   if (!ts.isPropertyAccessExpression(callee) && !ts.isElementAccessExpression(callee)) return;
+  if (
+    ts.isCallExpression(node) &&
+    ts.isPropertyAccessExpression(callee) &&
+    callee.name.text === 'has' &&
+    ts.isIdentifier(callee.expression)
+  ) {
+    const index = lowering.recordIndexes.get(lowering.checker.getSymbolAtLocation(callee.expression)!);
+    if (index) return search(lowering, node, scope, mode, index.name, index.sort, 'includes');
+  }
   const map = lowering.mapOf(callee.expression);
   if (!map) return;
   const { name, sort } = firstField(map);
@@ -200,7 +371,11 @@ export function collectionUpdate(lowering: Lowering, call: ts.CallExpression, sc
     name,
     method: method as 'set',
     ...(k && { key: argument(k, key, 0) }),
-    ...(v && { value: argument(v, value!, 1) }),
+    ...(v && {
+      value: lowering.membershipStores.has(lowering.checker.getSymbolAtLocation(callee.expression)!)
+        ? { kind: 'literal' as const, value: true, loc }
+        : argument(v, value!, 1),
+    }),
   };
   return [{ loc, kind: 'assign', name, expr }];
 }
