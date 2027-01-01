@@ -78,7 +78,7 @@ import { schemaPart } from './schemas.js';
 import { trustedBody } from './contract-expression.js';
 import { isScalar } from './local-functions.js';
 import { checkEntryValue, isEntryCall, scalarSnapshot } from './entry-value.js';
-import { handedOver } from './read-keys.js';
+import { handedOver, readKeys } from './read-keys.js';
 import { isLemma, proofOnly, commentReturnType, commentType } from './syntax.js';
 import { fail, location, Unsupported } from './unsupported.js';
 
@@ -147,6 +147,9 @@ function dictionary(param: ts.ParameterDeclaration, checker: ts.TypeChecker): So
   const actual = checker.getTypeAtLocation(param);
   if (!actual.getStringIndexType() || actual.getProperties().length) return;
   switch (type.typeArguments[1]!.kind) {
+    case ts.SyntaxKind.AnyKeyword:
+    case ts.SyntaxKind.UnknownKeyword:
+      return 'unknown';
     case ts.SyntaxKind.NumberKeyword:
       return 'float64';
     case ts.SyntaxKind.StringKeyword:
@@ -858,7 +861,10 @@ export class ObjectWrites {
       const type = constrained?.type ?? checker.getTypeAtLocation(param);
       // An unknown input carries only a tag and scalar views. It contributes no
       // field facts to the heap, even when it aliases an object being updated.
-      if (type.flags & ts.TypeFlags.Unknown) {
+      if (
+        type.flags & ts.TypeFlags.Unknown ||
+        (type.flags & ts.TypeFlags.Any && node.parameters.some((p) => dictionary(p, checker) === 'unknown'))
+      ) {
         params.push({ name: id, sort: 'unknown' });
         continue;
       }
@@ -1214,12 +1220,19 @@ export class ObjectWrites {
       this.oneType(at, pair);
       return pair;
     }
+    // Expand only named keys, using the same heap field as a fixed
+    // property of another parameter. A dynamic key could change any field.
+    const dictionaries = type
+      .getProperties()
+      .filter((p) => this.checker.getTypeOfSymbol(p).getStringIndexType()?.flags === ts.TypeFlags.String);
+    const keys = ts.isParameter(at) && dictionaries.length ? readKeys(at.name, this.checker) : undefined;
+    const nestedDictionary = keys && dictionaries.some((p) => keys.get(p.name)?.size);
     const shape = recordShape(
       annotation,
       this.checker,
       { ...policy, changes: true },
       {
-        ...reading(),
+        ...(nestedDictionary ? { ...reading(() => keys), all: true } : reading()),
         arrays: true,
         unions: (node) => {
           const field = this.checker.getTypeFromTypeNode(node);
@@ -1344,6 +1357,7 @@ export class ObjectWrites {
     shape: Shape,
     key: string,
     node: ts.Node,
+    write = false,
   ): { sort: Sort; refinement?: string; shape?: Shape; dense?: Sort } {
     if (this.mixedPresence.has(key))
       fail(
@@ -1355,7 +1369,8 @@ export class ObjectWrites {
       refuseKey(node, shape, key);
       return fail(node, `${key} is not a data field with a type that a checked function can read`);
     }
-    if (found.nil || found.indexed || found.tag || found.when || found.cases)
+    const store = write && found.indexed && found.sort === 'string|undefined';
+    if (found.nil || (found.indexed && !store) || found.tag || found.when || found.cases)
       fail(
         node,
         `The field ${key} can be missing or belongs to a union, which is unsupported in an object that can change. Declare it as a required field`,
@@ -2114,7 +2129,9 @@ export class ObjectWrites {
       }
       const place = isPair(shape) && isCalculated(target) ? target.argumentExpression : undefined;
       const key = place ? '0' : keyOf(target);
-      const field = this.field(shape, key, target);
+      const simpleStore =
+        ts.isBinaryExpression(update) && update.operatorToken.kind === ts.SyntaxKind.EqualsToken && !returning;
+      const field = this.field(shape, key, target, simpleStore);
       if (place && (field.shape || !shape.every((f) => this.field(shape, f.name, target).sort === field.sort)))
         fail(target, sameElements);
       if (field.dense) fail(target, 'Assign one array element or use push instead of replacing the whole array');
