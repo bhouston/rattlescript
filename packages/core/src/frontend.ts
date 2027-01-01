@@ -1514,6 +1514,11 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       if (method === 'map' || method === 'flatMap' || method === 'filter' || method === 'slice')
         fail(node, 'Bind a ' + method + ' result directly to a const or return it');
       if (
+        method === 'reduce' ||
+        (method === 'reduceRight' && viewOf(checker.getTypeAtLocation(receiver)) === 'Uint8Array')
+      )
+        return reduce(lowering, node, scope, mode, bound, receiverSort);
+      if (
         method === 'at' &&
         lowering.nullable &&
         builtIn(lowering.checker.getResolvedSignature(node)?.declaration) &&
@@ -1525,7 +1530,6 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
           optionalIndex(lowering, node, bound, elementSort(receiverSort), scope, mode),
           mode,
         );
-      if (method === 'reduce') return reduce(lowering, node, scope, mode, bound, receiverSort);
       if (method === 'includes' || method === 'indexOf' || method === 'lastIndexOf')
         return search(lowering, node, scope, mode, bound, receiverSort, method);
       const { expr } = iterate(lowering, node, scope, mode, bound, receiverSort, method);
