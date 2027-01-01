@@ -154,7 +154,8 @@ export function firstX(ring: number[][]): number {
 - A row cannot be returned, passed to a function or used with an array method such as `ring[0].every`. Read its elements by index.
 - A call cannot pass an array literal of arrays.
 - The numbers have the type `number` or `int`, not a range such as `uint8`, and no element can be `null` or `undefined`.
-- An array of arrays of arrays, such an array in a field, and one in a class method or a function that [changes an object](../vts/records.md#change-a-record) are unsupported.
+- In a read-only function, an array of arrays in a parameter field exposes the number of rows and their lengths, including in a `some` callback.
+- An array of arrays of arrays, and an array of arrays in a class method or a function that [changes an object](../vts/records.md#change-a-record) are unsupported.
 - [Checked exports](../jsdoc.md#check-calls-at-run-time) reject such a parameter.
 
 ## Arrays of one type or another
