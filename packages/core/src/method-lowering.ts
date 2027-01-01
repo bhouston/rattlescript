@@ -4488,6 +4488,72 @@ function lowerWith(
 
     let materializedRest = false;
 
+    /** A plain object copy evaluates the source before replacing the field with a fresh reference. */
+    function assignCopy(
+      first: Place,
+      right: ts.CallExpression,
+      lower: (part: ts.Expression) => Typed,
+    ): Stmt[] | undefined {
+      if (!(
+        first.declared.type &&
+        ts.isMethodDeclaration(method) &&
+        ts.isPropertyAccessExpression(right.expression) &&
+        ts.isIdentifier(right.expression.expression) &&
+        right.expression.expression.text === 'Object' &&
+        isGlobal(right.expression.expression) &&
+        right.expression.name.text === 'assign' &&
+        !right.questionDotToken &&
+        !right.expression.questionDotToken &&
+        right.arguments.length === 3 &&
+        ts.isBinaryExpression(right.parent) &&
+        ts.isPropertyAccessExpression(right.parent.left) &&
+        right.parent.left.expression.kind === ts.SyntaxKind.ThisKeyword
+      ))
+        return;
+      const [target, source, changes] = right.arguments;
+      if (!(
+        target &&
+        ts.isObjectLiteralExpression(target) &&
+        target.properties.length === 0 &&
+        source &&
+        ts.isPropertyAccessExpression(source) &&
+        source.expression.kind === ts.SyntaxKind.ThisKeyword &&
+        source.name.text === first.key &&
+        changes &&
+        ts.isObjectLiteralExpression(changes) &&
+        !source.questionDotToken
+      ))
+        return;
+      const updates = changes.properties.filter(ts.isShorthandPropertyAssignment);
+      const members = methods.copiedRecord(first.declared.type, method, right);
+      if (!(
+        members &&
+        updates.length === changes.properties.length &&
+        updates.every((p) => !p.objectAssignmentInitializer && members.has(p.name.text)) &&
+        new Set(updates.map((p) => p.name.text)).size === updates.length
+      ))
+        return;
+      const loc = location(right);
+      const previous = lower(source);
+      const original = '#previous' + first.id;
+      const fresh: Expr = { kind: 'var', name: '#copy' + first.id, loc };
+      const statements: Stmt[] = [
+        { kind: 'const', name: original, expr: previous.expr, loc },
+        { kind: 'const', name: fresh.name, expr: { kind: 'new', loc }, loc },
+      ];
+      for (const [key, kind] of members) {
+        const sort = kind === 'number' ? plainSort : kind;
+        const slot = field(key, { sort }, source);
+        const input = updates.find((p) => p.name.text === key);
+        access(previous, key, 'read', source, {});
+        const value: Expr = input
+          ? convert(lower(input.name), sort, input.name)
+          : { kind: 'field', object: { kind: 'var', name: original, loc }, field: slot, loc };
+        statements.push({ kind: 'write', object: fresh, field: slot, value, loc });
+      }
+      return [...statements, { kind: 'write', object: first.object, field: first.key, value: fresh, loc }];
+    }
+
     /** Write a value to the places from right to left. */
     function assign(
       places: Place[],
@@ -4512,6 +4578,10 @@ function lowerWith(
         methods.dictionary(first.declared.type)
       ) {
         return [{ kind: 'write', object: first.object, field: first.key, value: { kind: 'new', loc }, loc }];
+      }
+      if (places.length === 1 && first?.declared.type && ts.isCallExpression(right)) {
+        const copy = assignCopy(first, right, lower);
+        if (copy) return copy;
       }
       const created = places.length === 1 && first!.declared.view;
       if (created && ts.isNewExpression(right) && viewNamed(right.expression.getText()) === created) {
