@@ -7765,6 +7765,23 @@ async function solveAlone(
         return answer;
       };
       simplify = undefined;
+      // An unsupported guard has no proof to cache or replay. Check its own
+      // clauses in isolation, without ever admitting it as a dependency.
+      const guard = members.find((fn) => fn.unprovedPredicate);
+      if (guard?.unprovedPredicate) {
+        const { loc, message } = guard.unprovedPredicate;
+        if (
+          members.length !== 1 ||
+          guard.expanded ||
+          tape ||
+          !guard.ensures.some((post) => !post.refinement && !post.message)
+        )
+          throw new Unsupported(loc, message);
+        const problem = await check();
+        if (problem) report.diagnostics.push(await simplest(problem));
+        else report.diagnostics.push({ ...loc, message: 'The written postconditions hold. ' + message });
+        continue;
+      }
       const { diagnostic, proof } = pass
         ? await pass.prove(members, inputs, check, versions)
         : { diagnostic: await check(), proof: undefined };

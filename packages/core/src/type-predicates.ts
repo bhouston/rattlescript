@@ -264,6 +264,16 @@ export function predicateClaims(lowering: Lowering, result: string, written: ts.
         test = there && { yes: there, no: there };
       }
     }
+    if (
+      !test &&
+      signature === declaration &&
+      type.flags & ts.TypeFlags.TemplateLiteral &&
+      found.kind === ts.TypePredicateKind.Identifier &&
+      sort === 'string'
+    ) {
+      fn.unprovedPredicate = { loc, message: unproved };
+      return [];
+    }
     if (!test) return fail(at, unproved);
     if (found.kind === AssertsIdentifier) return [{ result, expr: test.yes, refinement }];
     if (fn.sort !== 'boolean' || !test.no) return fail(at, unproved);
