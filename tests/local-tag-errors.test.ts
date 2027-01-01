@@ -112,3 +112,26 @@ export function good(): Answer {return true;}`,
     expect.objectContaining({ line: 3, column: 5, message: expect.stringContaining('Unknown contract tag') }),
   ]);
 });
+
+test.each(['ts', 'js', 'isolated'])('literal constants do not stop local recovery in %s', async (mode) => {
+  const code = `const good = true, bad = false;
+/** @returns {boolean}
+ * @ensures result */
+export function first(){return good;}
+/** @returns {boolean}
+ * @ensures result === */
+export function last(){return bad;}
+/** @returns {boolean}
+ * @ensures result */
+export function caller(){return last();}`;
+  const report = await check(code, mode);
+  expect(report.verified).toEqual(['first']);
+  expect(report.diagnostics).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ line: 6, column: 4, message: expect.stringContaining('Expected one expression') }),
+      expect.objectContaining({
+        message: mode === 'isolated' ? expect.stringContaining('last has no contract') : 'Unverified callee last',
+      }),
+    ]),
+  );
+});

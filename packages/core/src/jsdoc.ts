@@ -46,6 +46,7 @@ import { copyObjectMethods } from './object-methods.js';
 import { ownCall, ownFunction, ownLimit } from './module-writes.js';
 import type { Parsed } from './syntax.js';
 import { fail, findJsx } from './unsupported.js';
+import { literalValue } from './untrusted.js';
 
 const markers = new Set(['requires', 'ensures', 'decreases']);
 /** In the order of their calls in the body. */
@@ -1022,6 +1023,11 @@ export function annotate(
       if (
         ts.isTypeAliasDeclaration(fn) ||
         ts.isInterfaceDeclaration(fn) ||
+        (ts.isVariableStatement(fn) &&
+          fn.declarationList.flags & ts.NodeFlags.Const &&
+          fn.declarationList.declarations.every(
+            (d) => ts.isIdentifier(d.name) && d.initializer && literalValue(d.initializer),
+          )) ||
         (ts.isImportDeclaration(fn) && fn.importClause?.phaseModifier === ts.SyntaxKind.TypeKeyword)
       )
         continue;
