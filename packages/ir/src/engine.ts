@@ -2868,7 +2868,6 @@ class Execution {
       owner.ge(0),
       owner.lt(source.length),
       input.contains(part),
-      part.contains(separator).not(),
       input.contains(separator).not().implies(part.eq(input)),
     );
     this.queries.push({
@@ -2876,6 +2875,8 @@ class Execution {
         length.ge(ctx.If(source.length.le(maxLength), source.length, ctx.Int.val(maxLength))),
         length.le(maxLength),
         source.length.eq(0).implies(length.eq(0)),
+        // A proof about the separator alone needs no information about owner strings.
+        ctx.ForAll([at], inside.implies(part.contains(separator).not())),
         ctx.ForAll([at], inside.implies(facts)),
       ),
     });

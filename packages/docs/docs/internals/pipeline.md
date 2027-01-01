@@ -610,6 +610,8 @@ For `Array.from(s.matchAll(/a+/g), m => m[0].length)`, `mappedMatchLengths` chec
 
 **Local arrows in isolated checks.** `isolatedArrow` in `local-functions.ts` accepts a `const` arrow with an expression body directly in a projected top-level function declaration. Its calls go through `onlyComputes`, then `inline` evaluates the arguments before lowering the body. Methods and statement bodies remain outside this path.
 
+**Splitting inside a flatMap.** For `xs.flatMap(s => s.split('.'))`, `flatMap` in `engine.ts` states separately that each output string excludes the separator and that it comes from an input string. Both facts apply at every in-bounds output position. The solver can use the separator fact after a filter without first reasoning about which input produced the part.
+
 **Array callback proofs.** `callbackBody` in `lower-arrays.ts` sequences a comment calling a lemma as an unused binding. The engine evaluates the initializer as erased proof code. After checking the preconditions, it guards the lemma's guarantee with the path and preconditions and universally quantifies all enclosing array indices. This permits the fact to be used in a callback without leaking a free index. The usual purity checks still reject other calls that introduce assumptions.
 
 **Weighted sums of code units.** In a function that multiplies two values, each `s.charCodeAt(i)` becomes a free function of the text and the index for the attempt that can only prove (`Execution.units`). A regular expression from `^` to `$` that the text passes gives the smallest and the largest value (`Execution.alphabets`). The rest is integer arithmetic.
