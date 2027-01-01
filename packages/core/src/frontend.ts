@@ -1444,6 +1444,51 @@ function inheritedError(node: ts.Identifier, checker: ts.TypeChecker) {
   return cls;
 }
 
+/** A module factory supplies an opaque error constructor or a warning function. No proof reads its result. */
+function notification(node: ts.Identifier, checker: ts.TypeChecker) {
+  const call = node.parent;
+  if (!(ts.isNewExpression(call) || ts.isCallExpression(call)) || call.expression !== node || call.typeArguments)
+    return;
+  const d = checker.getSymbolAtLocation(node)?.valueDeclaration;
+  if (
+    !d ||
+    !ts.isVariableDeclaration(d) ||
+    !ts.isIdentifier(d.name) ||
+    !ts.isVariableDeclarationList(d.parent) ||
+    !(d.parent.flags & ts.NodeFlags.Const) ||
+    !ts.isSourceFile(d.parent.parent.parent) ||
+    !d.initializer ||
+    !ts.isCallExpression(d.initializer)
+  )
+    return;
+  const factory = checker.getResolvedSignature(d.initializer)?.declaration;
+  if (!factory || !ts.isFunctionDeclaration(factory) || factory.body || !factory.type) return;
+  const type = factory.type;
+  if (
+    ts.isNewExpression(call) &&
+    ts.isThrowStatement(call.parent) &&
+    !call.arguments?.length &&
+    ts.isConstructorTypeNode(type) &&
+    !type.parameters.length &&
+    ts.isTypeReferenceNode(type.type) &&
+    type.type.typeName.getText() === 'Error' &&
+    checker.getSymbolAtLocation(type.type.typeName)?.declarations?.every(builtIn)
+  )
+    return 'error';
+  if (
+    ts.isCallExpression(call) &&
+    !ts.isOptionalChain(call) &&
+    ts.isExpressionStatement(call.parent) &&
+    call.arguments.length === 1 &&
+    !ts.isSpreadElement(call.arguments[0]!) &&
+    ts.isFunctionTypeNode(type) &&
+    type.parameters.length === 1 &&
+    type.parameters[0]?.type?.kind === ts.SyntaxKind.StringKeyword &&
+    type.type.kind === ts.SyntaxKind.VoidKeyword
+  )
+    return 'warning';
+}
+
 function thrown(lowering: Lowering, node: ts.ThrowStatement, scope: Scope): Stmt {
   const { checker, fn } = lowering;
   if (fn.lemma) fail(node, 'A lemma cannot throw. It has to prove its guarantee on every path');
@@ -1453,6 +1498,13 @@ function thrown(lowering: Lowering, node: ts.ThrowStatement, scope: Scope): Stmt
     return { loc: location(node), kind: 'throw', values: [] };
   // A standard error without `new` gives the same object. `inheritedError` accepts only a class with `new`.
   const created = ts.isNewExpression(error) || ts.isCallExpression(error) ? error : undefined;
+  if (
+    created &&
+    ts.isIdentifier(created.expression) &&
+    notification(created.expression, checker) === 'error' &&
+    lowering.signatures.get(fn.name)?.notification
+  )
+    return { kind: 'throw', values: [], loc: location(node) };
   const [message, ...others] = created?.arguments ?? [];
   if (
     !created ||
@@ -1744,6 +1796,24 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
       return [{ kind: 'lemma', expr, loc }];
     }
     const access = call.expression;
+    if (
+      ts.isIdentifier(access) &&
+      notification(access, checker) === 'warning' &&
+      lowering.signatures.get(lowering.fn.name)?.notification
+    ) {
+      const arg = lowering.expected(call.arguments[0]!, scope, executable, 'string');
+      // Evaluate the argument first, then allow either outcome of the call.
+      return [
+        { kind: 'const', name: lowering.freshCallbackBinding(), expr: arg, loc },
+        {
+          kind: 'if',
+          test: { kind: 'apply', name: '#warning', sort: 'boolean', args: [], fresh: true, loc },
+          yes: [{ kind: 'throw', values: [], loc }],
+          else: [],
+          loc,
+        },
+      ];
+    }
     if (
       ts.isPropertyAccessExpression(access) &&
       ts.isIdentifier(access.expression) &&
@@ -2907,6 +2977,29 @@ export function lower(
         ? checker.getShorthandAssignmentValueSymbol(node.parent)?.valueDeclaration
         : symbol?.valueDeclaration;
       stableArrow(node, d);
+      if (!projected && d && ts.isVariableDeclaration(d) && notification(node, checker)) {
+        // A callback can run arbitrary code. Check a standalone function of primitive inputs only.
+        const entry = owner ? signatures.get(owner) : undefined;
+        if (
+          entry &&
+          !entry.methods &&
+          !entry.fn.lemma &&
+          !entry.fn.spec &&
+          !entry.fn.promise &&
+          entry.declaration === ts.findAncestor(node, ts.isFunctionLike) &&
+          entry.declaration.parameters.every(
+            (p) =>
+              ts.isIdentifier(p.name) &&
+              !!(
+                checker.getTypeAtLocation(p).flags &
+                (ts.TypeFlags.Number | ts.TypeFlags.String | ts.TypeFlags.Boolean | ts.TypeFlags.BigInt)
+              ),
+          )
+        ) {
+          entry.notification = true;
+          return;
+        }
+      }
       // `typeof limit` as a type only reads the type.
       if (
         d &&
