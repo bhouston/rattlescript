@@ -418,6 +418,8 @@ const maxPasses = 3;
 /** The range of a float64 term, from the comparisons with literals that hold, also those of integers, and the ranges of its operands. */
 export function rangesOf(facts: Part[]): (t: Z3Expr) => Binary64Range {
   const given = new Map<number, Binary64Range>();
+  const required = new Map(facts.map(([part, holds]) => [part.id(), holds]));
+  const less = new Set<string>();
   function add(t: Z3Expr, range: Binary64Range) {
     given.set(t.id(), overlap(given.get(t.id()) ?? anything, range));
     if (kindOf(t) === Op.Z3_OP_FPA_ABS) add(t.arg(0), { min: -range.max, max: range.max, mayNaN: range.mayNaN });
@@ -427,6 +429,7 @@ export function rangesOf(facts: Part[]): (t: Z3Expr) => Binary64Range {
     // If the ranges exclude all cases but one, that one holds, such as the limits of a cosine for a finite angle.
     const left = casesOf([part, holds])?.filter((each) => !excluded(each));
     if (left?.length === 1) parts(...left[0]!).forEach(compared);
+    if (holds && kindOf(part) === Op.Z3_OP_FPA_LT) less.add(part.arg(0).id() + ':' + part.arg(1).id());
     const op = comparisons.get(kindOf(part)!) ?? integerComparisons.get(kindOf(part)!);
     if (!op || (op === '===' && !holds)) return;
     for (const [t, other, order] of [
@@ -461,6 +464,7 @@ export function rangesOf(facts: Part[]): (t: Z3Expr) => Binary64Range {
     return result;
   }
   function excludes([part, holds]: Part): boolean {
+    if (required.get(part.id()) === !holds) return true;
     const cases = casesOf([part, holds]);
     if (cases) return cases.every(excluded);
     const all = parts(part, holds);
@@ -501,7 +505,15 @@ export function rangesOf(facts: Part[]): (t: Z3Expr) => Binary64Range {
     }
     const values = (i: number) => corners(rangeOf(t.arg(i)));
     const kind = kindOf(t)!;
-    if (kind === Op.Z3_OP_ITE) return hull([...values(1), ...values(2)]);
+    if (kind === Op.Z3_OP_ITE) {
+      const args = [t.arg(1) as FP, t.arg(2) as FP];
+      if (kindOf(t.arg(0)) === Op.Z3_OP_OR)
+        for (const method of ['min', 'max'] as const) {
+          if (fp.math(t.ctx, method, args)?.eqIdentity(t))
+            return hull(values(1).flatMap((x) => values(2).map((y) => Math[method](x, y))));
+        }
+      return hull([...values(1), ...values(2)]);
+    }
     if (kind === Op.Z3_OP_FPA_ROUND_TO_INTEGRAL) {
       // Every rounding mode preserves both signed zeros and NaN.
       const input = rangeOf(t.arg(1));
@@ -512,6 +524,12 @@ export function rangesOf(facts: Part[]): (t: Z3Expr) => Binary64Range {
     const op = arithmetic.get(kind);
     if (!op || !nearest(t)) return anything;
     if (op === 'sqrt') return hull(values(1).map(Math.sqrt));
+    // A strict comparison excludes both NaN and a zero difference. The least
+    // positive gap between binary64 values is itself representable.
+    if (op === '-' && less.has(t.arg(2).id() + ':' + t.arg(1).id())) {
+      const bound = rangeOf(t.arg(1)).max - rangeOf(t.arg(2)).min;
+      return { min: Number.MIN_VALUE, max: Number.isNaN(bound) ? Infinity : bound, mayNaN: false };
+    }
     const [apply, right] = [operations.get(op)!, values(2)];
     return hull(values(1).flatMap((x) => right.map((y) => apply(x, y))));
   }
