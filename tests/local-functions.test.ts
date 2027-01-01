@@ -85,6 +85,13 @@ const cases: Case[] = [
     [],
   ],
   [
+    'a local function with statements captures a readonly set parameter',
+    'f(keys: ReadonlySet<string>, x: string): boolean { const included = (key: string): boolean => { const n = keys.size; return n > 0 && keys.has(key); }; return included(x); }',
+    'result === keys.has(x)',
+    'result === false',
+    [new Set(['key']), 'key'],
+  ],
+  [
     'a function declaration below its call',
     'f(n: bigint): bigint { return inc(n); function inc(k: bigint): bigint { return k + 1n; } }',
     'result === n + 1n',
@@ -488,6 +495,13 @@ const cases: Case[] = [
     'result === (xs.length && ys.length ? xs[0]! - ys[0]! : 0n)',
     'result === 0n',
     [[3n], [1n]],
+  ],
+  [
+    'an inner call binds scalar, record, array and set captures in the same order',
+    'f(xs: readonly bigint[], opts: {readonly step: bigint}, keys: ReadonlySet<bigint>, fallback: bigint): bigint { const g = (): bigint => { const v = xs.length ? xs[0]! : fallback; return keys.has(v) ? v + opts.step : v; }; return g(); }',
+    'result === ((xs.length ? xs[0]! : fallback) + (keys.has(xs.length ? xs[0]! : fallback) ? opts.step : 0n))',
+    'result === fallback',
+    [[4n], { step: 2n }, new Set([4n]), 1n],
   ],
   [
     'a checked function as an argument',
@@ -1170,7 +1184,7 @@ export function f(n) {
   };
   return g(n);
 }`,
-    'checked with --isolated is unsupported',
+    'Use only constants and a return expression in an isolated local arrow',
     'js',
     true,
   );
@@ -1485,6 +1499,16 @@ test.each([
   expect(verified).not.toContain('f');
   expect(messages).not.toBe('');
   expect(messages).toContain(message);
+});
+
+test('a local function with statements rejects a mutable set capture', async () => {
+  const result = await check(`/** @ensures true */
+export function f(keys: Set<string>, x: string): boolean {
+  const included = (): boolean => { const ok = keys.has(x); return ok; };
+  return included();
+}`);
+  expect(result.verified).not.toContain('f');
+  expect(result.messages).toContain('reads only the numbers');
 });
 
 test('a function in a block cannot take the place of one with its name', async () => {

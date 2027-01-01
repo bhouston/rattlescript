@@ -1,6 +1,14 @@
 import ts from 'typescript';
 import { arrayWrites } from './array-reads.js';
-import { arrayType, hasDate, parameterSort, refuseRestricted, scalarAnnotation, scalarSort } from './declared-sorts.js';
+import {
+  arrayType,
+  hasDate,
+  parameterSort,
+  readonlyCollection,
+  refuseRestricted,
+  scalarAnnotation,
+  scalarSort,
+} from './declared-sorts.js';
 import { unwrap } from './constant-tables.js';
 import { builtIn } from './extensions.js';
 import { changedParameter } from './field-types.js';
@@ -608,7 +616,7 @@ export function inline(
 }
 
 const onlyScalars =
-  'A function inside a function whose body has statements reads only the numbers, bigints, booleans and strings or readonly scalar array parameters of the function around it';
+  'A function inside a function whose body has statements reads only the numbers, bigints, booleans and strings, required scalar records, readonly scalar arrays and readonly sets of the function around it';
 
 /** The declarations of a function that give a name a value: variables, parameters and functions. */
 const binds = (d: ts.Declaration) =>
@@ -766,6 +774,7 @@ function expand(
     sort: Shape;
     fields: { name: string; sort: Sort }[];
   }[] = [];
+  const sets: { id: ts.Identifier; input: Param }[] = [];
   for (const [symbol, at] of read) {
     const id = ts.getNameOfDeclaration(symbol.valueDeclaration);
     if (!id || !ts.isIdentifier(id)) return fail(at, `${onlyScalars}, and ${at.text} is none of them`);
@@ -832,6 +841,22 @@ function expand(
       reads.push({ id, from, sort });
       continue;
     }
+    if (
+      !special &&
+      isArray(sort) &&
+      declaration &&
+      ts.isParameter(declaration) &&
+      !changedParameter(declaration) &&
+      readonlyCollection(parameterType(declaration, checker), checker)
+    ) {
+      const input = lowering.fn.params.find(
+        (p) => p.set && p.name === from && p.sort === sort && !p.when && !p.refinement,
+      );
+      if (input) {
+        sets.push({ id, input });
+        continue;
+      }
+    }
     if (special || !isScalar(sort)) fail(at, `${onlyScalars}, and ${at.text} is none of them`);
     reads.push({ id, from, sort: sort as Sort });
   }
@@ -888,6 +913,12 @@ function expand(
         lowered.params.push({ name: slot, sort: field.sort });
       }
     }
+    // The array of the set's values needs the set marker for has and size.
+    for (const { id, input } of sets) {
+      const name = inner.introduce(id, known, true);
+      known.set(name, input.sort);
+      lowered.params.push({ ...input, name });
+    }
   };
   const running = active(lowering);
   running.add(fn);
@@ -907,6 +938,7 @@ function expand(
   const known = reads.flatMap(({ from }): Expr[] => (from ? [{ kind: 'var', name: from, loc }] : []));
   for (const { name, fields } of recordReads)
     for (const field of fields) known.push({ kind: 'var', name: name + '.' + field.name, loc });
+  for (const { input } of sets) known.push({ kind: 'var', name: input.name, loc });
   if (lowered.params.length !== given.length + known.length) fail(node, 'Unsupported parameters');
   return { sort, expr: { kind: 'call', loc, name, args: [...given, ...known] } };
 }

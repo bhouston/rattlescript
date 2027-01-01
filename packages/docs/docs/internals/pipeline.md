@@ -570,6 +570,8 @@ For a function with result type `any` that always returns an empty object litera
 
 **Arrays in tuple results.** `pairShape` retains an array at a tuple result index. `changeable` records which arrays a caller can mutate, so the return path checks that each of them is fresh.
 
+**Captured sets.** Local functions with statements can read an enclosing `ReadonlySet` parameter. `expand` in `local-functions.ts` passes its existing array of values to the inner function and keeps the set marker when binding the input under its local name.
+
 **Callbacks in arrays.** `lengthInput` checks every use of an array of functions before representing only its length. For a tuple result, `pairShape` marks each callback as a position with no readable fields. `recordArgument` accepts an inline arrow there and `recordPath` refuses to read it.
 
 **Returning a closure.** `returnsClosure` in `local-functions.ts` recognizes function-valued return expressions and local constant bindings. The lowering checks the binding is initialized and restricts the body to a single computation. The result has an arbitrary identity and a `typeof` fact. `lower-calls.ts` prevents callers from treating the factory as a function with a stable result.
