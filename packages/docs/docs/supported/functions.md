@@ -67,7 +67,7 @@ export function all(ys: readonly number[]): int {
 }
 ```
 
-- A default can read earlier scalar parameters, and the `length` or an element of an earlier scalar array. It can combine them with literals, top-level constants, fields of a [constant object](arrays.md#lookup-tables), operators, the `Math` functions that a [constant](../verification.md#what-is-checked) can use, and `Number.isFinite`, `Number.isNaN`, `Number.isInteger` and `Number.isSafeInteger`.
+- A default can read earlier scalar parameters, and the `length` or an element of an earlier scalar array. A default can also read `byteLength` from an earlier numeric typed array such as a `Uint8Array`. It can combine them with literals, top-level constants, fields of a [constant object](arrays.md#lookup-tables), operators, the `Math` functions that a [constant](../verification.md#what-is-checked) can use, and `Number.isFinite`, `Number.isNaN`, `Number.isInteger` and `Number.isSafeInteger`.
 - A call that leaves the argument out, or passes `undefined`, gets the default.
 - A contract reads the value after the default, so there `undefined` is already replaced.
 

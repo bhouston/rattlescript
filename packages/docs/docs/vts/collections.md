@@ -44,6 +44,8 @@ You can destructure a slice or a freshly sorted array directly, as in `const [a,
 
 For a dense array of scalars, `Array.from(xs)` creates a shallow copy in order. A mapper can read the element and its index, as in `map`: `Array.from(['a', 'bbb'], s => s.length)` gives `[1, 3]`. Both forms assume the standard array iterator. Custom iterators, strings and a `thisArg` are unsupported.
 
+For a named array of strings, booleans or bigints, `Array.from(new Set(xs))` and `[...new Set(xs)]` keep the first occurrence of each value. The result is at most as long as the input. Proofs about exact positions among duplicates can exceed the solver budget.
+
 ## Build an array with push
 
 To initialize every slot at once, use `new Array<boolean>(n).fill(false)`. Prove that `n` is an integer between zero and 4294967295 inclusive. A fill with start or end positions can leave holes and is unsupported.
@@ -121,7 +123,8 @@ Write `xs.slice(i)` and the checker reports that the result is one element too l
 
 **Limits.**
 
-- `includes`, `indexOf` and `lastIndexOf` treat `0` and `-0` as equal. `includes` finds `NaN` and the other two never do, as in JavaScript. A second argument is rejected.
+- `includes`, `indexOf` and `lastIndexOf` treat `0` and `-0` as equal. `includes` finds `NaN` and the other two never do, as in JavaScript. On a named scalar array, `indexOf(value, start)` accepts a safe integer. A negative start counts back from the end, stopping at the beginning.
+- On a TypeScript scalar array, `xs.at(i)` accepts a safe integer. It counts negative positions from the end and returns `undefined` outside the array.
 - `xs.slice(start, end)` takes zero to two positions. A position needs a proof that it is a safe integer, unless it is a `number` parameter, whose fraction JavaScript cuts off.
 - `xs.join(separator)` works on an array of strings. It is exact for an array literal, for an array whose length is known to be at most 3 and for [the parts of a split](../strings.md#join-the-parts-of-a-split). For a longer array the checker knows only that the result contains each element and how it starts and ends.
 - A spread can be a named array, a `map`, `filter` or `slice` of one, an array-returning call or a local array. Every part needs the same element type. Strings and a local `Map` or `Set` cannot be spread.
@@ -361,9 +364,9 @@ The entries of a `Map<K, V>` or `ReadonlyMap<K, V>` parameter work in the same w
 
 **Limits.**
 
-- The rules of a [`Set` parameter](#read-a-set-parameter) apply. `map.set(k, v)` is rejected. `get` is also available to a class method and in `--isolated` mode.
+- The rules of a [`Set` parameter](#read-a-set-parameter) apply. `map.set(k, v)` is rejected except for the [single writable input](#change-a-map-parameter). `get` is also available to a class method and in `--isolated` mode.
 - The keys differ from each other. The values can be equal.
-- Name the key and the value where an entry is visited, or read `[...map][i][0]` and `[...map][i][1]`. An entry itself has no name, and two entries cannot be compared.
+- A callback can destructure an entry or read `entry[0]` and `entry[1]` on a named entry. In a loop, destructure it as `[key, value]`. Two entries cannot be compared because each visit makes a new array.
 - `map.keys()`, `map.values()` and `map.entries()` work in a loop and in a spread, as in `[...map.values()]`.
 
 ### Read a Map with objects
@@ -415,5 +418,5 @@ A postcondition describes the entries at return.
 
 **Limits.**
 
-- A returned parameter still refers to the collection of the caller, so calls to functions that return collections are rejected. Calls to functions that read a collection field and checked exports with these fields or results are also unsupported.
+- A returned parameter still refers to the collection of the caller, so calls to functions that return collections are rejected. A call can forward a record parameter with required Set fields of the same element type. Other collection fields in calls and checked exports with these fields or results are unsupported.
 - In an array of collections only the size is available, as in `sets[i].size`. To read entries, pass a collection separately.

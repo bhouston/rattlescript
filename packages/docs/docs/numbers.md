@@ -197,7 +197,7 @@ export function clear(flags, mask) {
 - Bytes can be put together with shifts. For bytes `a` and `b`, `(a | (b << 8)) === a + b * 256` is known.
 - The sign matters in a comparison. `(1 << 31) === ((1 << 31) >>> 0)` is false, because the left side is −2147483648 and the right side is 2147483648. For the same reason, a function that returns `uint32` needs a final `>>> 0`.
 
-On a `bigint`, a literal mask of the form 2ᵏ − 1, as in `x & 0xffn`, keeps the low bits and gives a result from zero through the mask. Other masks, `|`, `^` and `~` are unsupported on a `bigint`, which has [shifts of its own](#bigint-shifts-and-conversions).
+On a `bigint`, a literal mask of the form 2ᵏ − 1, as in `x & 0xffn`, keeps the low bits and gives a result from zero through the mask. `|` and `^` use all the bits of both operands, including the sign. Other masks and `~` are unsupported on a `bigint`, which has [shifts of its own](#bigint-shifts-and-conversions).
 
 ## BigInt shifts and conversions
 
@@ -221,7 +221,8 @@ export function high(address) {
 | `Number(x)` | The same integer. It needs proof that the `bigint` is a safe integer, or reports `Number(x) of a bigint requires a safe integer`. The result is never `-0`.                          |
 | `BigInt(x)` | The exact integer, also beyond the safe range. It needs proof that the number `x` is an integer, or reports `BigInt(x) throws a RangeError unless x is an integer`. `-0` gives `0n`. |
 
-- The count of a shift must be a literal or a module constant from `0n` to `1024n`. `>>>` throws a `TypeError` for a `bigint` and is rejected.
+- `BigInt.asUintN(bits, x)` keeps the low bits of `x`. `BigInt.asIntN(bits, x)` reads them as signed two’s complement. Give a literal width from 0 to 1024. Both return `0n` at width zero.
+- For `x << n`, `x >> n` and `2n ** n`, prove that `n` is between `0n` and `1024n` inclusive. `<<=` and `>>=` follow the same rules. `>>>` throws a `TypeError` for a `bigint` and is rejected.
 - JavaScript rounds `Number(x)` for a large `x`, and VerifyScript rejects it instead. Compare `x` with `9007199254740991n` and `-9007199254740991n` before the call.
 - For `BigInt(x)`, declare `x` as an `int` or test `Number.isInteger(x)`.
 - `BigInt(x)` of a string needs proof that the text is an integer, or reports `BigInt(x) throws a SyntaxError unless the text x is an integer`. Test it first, as in `/^-?[0-9]+$/.test(x)`.
@@ -280,6 +281,20 @@ Bounds for a value in `[0, 1)` times a constant come from the rounded endpoints:
 
 - `Math.floor(Math.random() * 6) + 1` verifies with `@ensures 1 <= result && result <= 6`.
 - `xs[Math.floor(Math.random() * xs.length)]` is in bounds if `xs` is not empty.
+
+### Choose a rounding method
+
+A string union can select `floor`, `ceil`, `round` or `trunc`. VerifyScript checks that the key selects one of the listed methods. For a negative fraction between -1 and 0, rounding up produces negative zero.
+
+```ts
+/** @requires -1 < x && x < 0
+ * @ensures method === 'ceil' ? Object.is(result, -0) : result === -1 */
+export function roundNegative(method: 'floor' | 'ceil', x: number): number {
+  return Math[method](x);
+}
+```
+
+Replacing `-0` with `0` in the postcondition fails for `roundNegative('ceil', -0.5)`. Both zeros compare equal with `===`. Use `Object.is` when the sign matters.
 
 ### Select a default for each function
 

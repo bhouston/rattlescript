@@ -118,6 +118,8 @@ export class Moment {
 }
 ```
 
+A field of a TypeScript class can hold a named union of plain records, optionally with `null`. Check for null and test the tag before reading a scalar field that only some members have. The method cannot modify the fields of those records.
+
 ## Store and compare object references
 
 Declare the field with an object type, such as `/** @type {Object} */ this.requestHeader = {}` in the constructor, and give the parameter the same type. A chainable setter `setRequestHeader(requestHeader) { this.requestHeader = requestHeader; return this; }` then satisfies `@ensures this.requestHeader === requestHeader` and `@ensures result === this`.
@@ -180,13 +182,17 @@ A method can read `size`, `has(k)` and `get(k)`, call `set`, `add`, `delete` and
 - Code that is not checked can change the map between two calls. So a method knows about its content only what its `@requires` says, and a class `@invariant` cannot describe the content.
 - After a loop that changes a map, only the loop `@invariant` says what the map contains.
 - A map stays in its field. It cannot be an argument, a local or a result, and it cannot come from elsewhere, as in `this.names = names` or `new Map(entries)`.
-- Unsupported: the result of `set` and `add`, chained calls, iteration, `forEach`, `keys`, `values` and `entries`.
+- For a `Map` of class instances without invariants, `this.pools.forEach(pool => { pool.size = 0; })` can assign a numeric literal to one plain numeric field. The map keeps its entries. The checker forgets the previous values of that field on all objects because they could also be in the map.
+- A typed field initializer such as `new Map<string, Entry>()` provides the key type for `has` even if the value type is a tagged union. Before a `push` to a companion array, prove its length is less than 4294967295.
+- Unsupported: the result of `set` and `add`, chained calls, iteration, other uses of `forEach`, `keys`, `values` and `entries`.
 
 ## Read a scalar array field
 
 A synchronous method can use a field declared as an array of numbers, strings, booleans or bigints like a read-only parameter. Calls such as `this.xs.some(x => x > 0)` and `this.xs.includes(y)` work in code and contracts. A method can return a copy such as `this.xs.slice()`, or replace the field with `this.xs = []`.
 
 A method with these reads cannot change the array in place, as in `this.xs.push(y)`, or store another value than `[]`.
+
+A synchronous method without checked callers or overrides can return an array of scalar values or `undefined`. Guard reads of the result, as in `@ensures implies(result !== undefined, result.length > limit)`.
 
 ## Add an element to an array in a field
 
@@ -220,7 +226,7 @@ A method can also remove the last element with `pop()` as a statement.
 **Limits.**
 
 - The elements are unknown after a `push` of objects. A method that adds objects cannot read elements of arrays.
-- Elements cannot be read in a loop.
+- A loop can read a scalar array field at a calculated index. Prove the index in bounds from the loop invariant. For a binary search, use `low + ((high - low) >>> 1)`. The sum in `(low + high) >>> 1` wraps at 2³² and can give an index below `low`.
 - The method cannot have a parameter that is a read-only array, because it can be the array in the field.
 - The result of `push` or `pop`, a spread such as `push(...xs)`, and other methods that change an array, such as `shift`, are unsupported.
 
@@ -304,6 +310,8 @@ Declare the array as `Item[]` or `readonly Item[]`, where `Item` is an interface
 - A callback cannot read a field of `this`. Copy the field to a `const` before it.
 - Elements are assumed to have plain data fields, as a [record parameter](../vts/records.md#pass-a-record). VerifyScript looks for a getter of such a name only in the classes at the top level of the same file.
 - Different positions can hold the same object.
+
+A standalone synchronous method can take a rest parameter such as `...items: readonly Item[]`. A method can pass `[item]` or `[item, other]` to a constructor that only stores the array in a field of the same type. Use named parameters as elements. The caller can then prove the length of the stored array.
 
 ## Model receiver state
 

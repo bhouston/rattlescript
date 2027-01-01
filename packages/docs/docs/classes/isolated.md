@@ -154,6 +154,7 @@ The invariant cannot use `old`. Keep an entry value in a `const`, as `start` abo
 - If the loop writes a field that a class `@invariant` uses, repeat that invariant in the invariant of the loop.
 - A method with a readonly array parameter cannot write an element or the length of an array.
 - Early returns must yield scalars of matching type or the same object.
+- A `switch` on a receiver field, as in `switch (this.mode)`, accepts constant labels and a returning default.
 
 ## Name an entry value
 
