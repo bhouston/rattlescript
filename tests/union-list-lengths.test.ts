@@ -25,5 +25,5 @@ export function resolve(chars: string | (string | string[])[]): string[] {
     'ts',
   );
   expect(r.verified).not.toContain('resolve');
-  expect(r.diagnostics.length).toBeGreaterThan(0);
+  expect(r.diagnostics).toMatchObject([{ line: 2, message: expect.stringMatching(/nested arrays.*empty rows/) }]);
 });
