@@ -5,7 +5,13 @@ import type { Outcome, Update } from './recovery.js';
 
 // Keep the verifier's heap separate. A fatal V8 allocation failure cannot run a catch or finally.
 const worker = new URL(import.meta.url.endsWith('.ts') ? 'cli-worker.ts' : 'cli-worker.js', import.meta.url);
-const child = fork(worker, process.argv.slice(2));
+// Limit the whole V8 heap by default. Keep explicit Node limits, including those of large studies.
+const heapOption = /(?:^|[\s"])--max[-_](?:heap|old[-_]space)[-_]size(?:[-_]percentage)?(?:=|[\s"]|$)/;
+const configured =
+  process.execArgv.some((arg) => heapOption.test(arg)) || heapOption.test(process.env.NODE_OPTIONS ?? '');
+const child = fork(worker, process.argv.slice(2), {
+  execArgv: configured ? process.execArgv : [...process.execArgv, '--max-heap-size=1024'],
+});
 const outcomes: Outcome[] = [];
 let error: string | undefined;
 let json: boolean | undefined;

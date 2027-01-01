@@ -223,3 +223,27 @@ test('near the heap limit, stop before checking stores and report only completed
     outcomes: [{ name: 'discount', status: 'verified' }],
   });
 }, 60000);
+
+test('limit the worker heap to 1 GiB by default and respect explicit Node limits', () => {
+  const { cwd, write } = fixture();
+  write(
+    'verify.config.js',
+    `
+    console.log(process.getBuiltinModule('node:v8').getHeapStatistics().heap_size_limit / 2 ** 20);
+    export default {files: ['discount.js']};
+  `,
+  );
+  function heap(nodeArgs: string[], options = '') {
+    const result = spawnSync(process.execPath, [...nodeArgs, resolve('packages/cli/dist/cli.js')], {
+      cwd,
+      encoding: 'utf8',
+      env: { ...process.env, NODE_OPTIONS: options },
+    });
+    expect(result.status, result.stderr).toBe(0);
+    return Number(result.stdout.split('\n')[0]);
+  }
+  expect(heap([])).toBe(1024);
+  expect(heap(['--max-heap-size=768'])).toBe(768);
+  expect(heap(['--max-old-space-size=8192'])).toBeGreaterThanOrEqual(8192);
+  expect(heap([], '--max-old-space-size=2048')).toBeGreaterThanOrEqual(2048);
+}, 60000);
