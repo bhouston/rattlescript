@@ -11,9 +11,9 @@ sidebar_label: PlayCanvas
 
 | Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
 | ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
-|    0 |               381 |                 9 |              4 |    64 |       304 |      56 |
+|    0 |               383 |                 9 |              4 |    64 |       306 |      54 |
 
-56 study proofs have no matching result in the review run.
+54 study proofs have no matching result in the review run.
 
 ## Run it yourself
 

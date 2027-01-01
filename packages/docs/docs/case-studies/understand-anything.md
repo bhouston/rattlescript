@@ -11,9 +11,7 @@ sidebar_label: Understand-Anything
 
 | Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
 | ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
-|   75 |                22 |                20 |              3 |    51 |        23 |      15 |
-
-15 study proofs have no matching result in the review run.
+|   85 |                27 |                21 |              3 |    59 |        29 |       0 |
 
 ## Run it yourself
 

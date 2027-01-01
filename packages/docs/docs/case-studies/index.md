@@ -112,7 +112,7 @@ The two [proof levels](../verification.md#proof-levels) describe what a proof re
 
 These tables use the batch review of the study inventories. Individual project reviews in the scope sections can cover different sets of functions, including helpers. Read the two breakdowns separately. Each counts the same functions with nontrivial postconditions once. **Missing** counts study proofs without a matching result in the review run. Add it to either breakdown to recover the study total. A missing proof can reflect a failed check or an incomplete run.
 
-We used the [study reports](https://github.com/bhouston/verifyscript/actions/runs/53178070493) and earlier reports for [Motion](https://github.com/bhouston/verifyscript/actions/runs/53158508470), [React Three Fiber](https://github.com/bhouston/verifyscript/actions/runs/53110515966) and [eight other studies](https://github.com/bhouston/verifyscript/actions/runs/53094924795).
+We used the [post-merge review](https://github.com/bhouston/verifyscript/actions/runs/53212340173) for PlayCanvas, T3 Code and Understand-Anything. For the rest we used the [study reports](https://github.com/bhouston/verifyscript/actions/runs/53178070493) and earlier reports for [Motion](https://github.com/bhouston/verifyscript/actions/runs/53158508470), [React Three Fiber](https://github.com/bhouston/verifyscript/actions/runs/53110515966) and [eight other studies](https://github.com/bhouston/verifyscript/actions/runs/53094924795).
 
 | Project             | Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
 | ------------------- | ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
@@ -163,7 +163,7 @@ We used the [study reports](https://github.com/bhouston/verifyscript/actions/run
 | Orca                |  132 |                76 |                26 |             15 |   147 |        20 |       1 |
 | pi                  |  104 |                75 |                15 |              5 |   111 |        48 |      12 |
 | PixiJS              |   21 |                 8 |                 9 |              3 |    13 |         4 |      76 |
-| PlayCanvas          |    0 |               381 |                 9 |              4 |    64 |       304 |      56 |
+| PlayCanvas          |    0 |               383 |                 9 |              4 |    64 |       306 |      54 |
 | Pretext             |   31 |                37 |                17 |              3 |    44 |         4 |       0 |
 | qs                  |    0 |                30 |                17 |              1 |    12 |         0 |       0 |
 | Ramda               |    0 |                72 |                33 |             15 |    17 |         7 |       0 |
@@ -172,14 +172,14 @@ We used the [study reports](https://github.com/bhouston/verifyscript/actions/run
 | Recharts            |   77 |                30 |                34 |             35 |    33 |         5 |      95 |
 | Recordly            |   66 |               120 |                25 |              6 |   144 |        11 |      19 |
 | Simple Statistics   |    0 |                75 |                 6 |              0 |    63 |         6 |       0 |
-| T3 Code             |  152 |                70 |                25 |              9 |   174 |        14 |      37 |
+| T3 Code             |  178 |                81 |                30 |             12 |   197 |        20 |       0 |
 | Three.js            |    0 |               683 |                23 |             18 |     5 |       637 |     220 |
 | TLA-ts              |  132 |               198 |                96 |              4 |   215 |        15 |       0 |
 | TradingAgents       |   43 |                49 |                 4 |              3 |    73 |        12 |      44 |
 | Turf                |   36 |                20 |                15 |             18 |    15 |         8 |      10 |
 | tween.js            |   23 |                22 |                 0 |              4 |    38 |         3 |       0 |
 | Underscore          |    0 |                 7 |                 3 |              3 |     1 |         0 |       0 |
-| Understand-Anything |   75 |                22 |                20 |              3 |    51 |        23 |      15 |
+| Understand-Anything |   85 |                27 |                21 |              3 |    59 |        29 |       0 |
 | uuid                |   21 |                10 |                16 |              0 |     8 |         7 |       0 |
 | validator.js        |  212 |                64 |               102 |             15 |   152 |         7 |       4 |
 | World Monitor       |  171 |               122 |                24 |              7 |   241 |        21 |      21 |
