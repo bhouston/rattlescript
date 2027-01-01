@@ -76,6 +76,7 @@ import {
   javascriptFile,
   ownModule,
   packageProblem,
+  packageScript,
   relativePath,
   sourceCandidates,
   typescriptFile,
@@ -691,15 +692,18 @@ function contradiction(file: ts.SourceFile, key: string) {
   return values.every(notNumber) ? values[0] : undefined;
 }
 
-// The module and exported name behind a named import from a relative file.
-function importedName(file: ts.SourceFile, name: string) {
+// Only constant reads can also use explicit package files.
+function importedName(file: ts.SourceFile, name: string, constants = false) {
   for (const node of file.statements) {
     if (!ts.isImportDeclaration(node) || !ts.isStringLiteral(node.moduleSpecifier)) continue;
     const bindings = node.importClause?.namedBindings;
     const binding =
       bindings && ts.isNamedImports(bindings) ? bindings.elements.find((item) => item.name.text === name) : undefined;
     const isDefault = node.importClause?.name?.text === name;
-    const path = (binding ?? isDefault) && importedScript(file.fileName, node.moduleSpecifier.text);
+    const path =
+      (binding ?? isDefault) &&
+      (importedScript(file.fileName, node.moduleSpecifier.text) ??
+        (constants && packageScript(file.fileName, node.moduleSpecifier.text)));
     if (path) return { path, name: binding ? (binding.propertyName ?? binding.name).text : 'default' };
   }
 }
@@ -1085,7 +1089,7 @@ export class Methods {
   /** The value of an imported constant. Set `at` for a name in a comment, to the node with the comment. */
   numericImport(id: ts.Identifier, at: ts.Node = id) {
     const file = at.getSourceFile();
-    const binding = importedName(file, id.text);
+    const binding = importedName(file, id.text, !this.checked?.generated);
     if (!binding) return;
     const method = ts.findAncestor(
       at,

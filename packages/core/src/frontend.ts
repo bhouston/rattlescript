@@ -282,6 +282,7 @@ import {
   checkModule,
   describesAsset,
   closed,
+  constantEpoch,
   constantPower,
   exponentOfTwo,
   constant,
@@ -918,6 +919,12 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       };
     }
     wholeTable(lowering, node);
+    const epoch = constantEpoch(named.initializer!, checker);
+    if (epoch !== undefined)
+      return {
+        sort: float64 && !mixed ? 'float64' : 'number',
+        expr: { kind: 'literal', value: epoch, floating: float64 && !mixed, loc },
+      };
     const value = constantText(named.initializer!, checker, constants);
     if (value !== undefined) return { sort: 'string', expr: { kind: 'literal', value, loc } };
     return lowering.expression(named.initializer!, new Map(), mode);
@@ -3065,7 +3072,7 @@ export function lower(
         fail(node, 'A namespace import can only be used to name its exports, as in m.f()');
       const from = use as LibraryUse;
       try {
-        if (type) declaration = schemaTypeName(use.symbol, checker) ?? library.declaration(from);
+        if (type) declaration = schemaTypeName(use.symbol, checker) ?? library.declaration(from, true);
         else {
           const found = library.contract(from);
           const { trusted } = found;
@@ -3277,7 +3284,12 @@ export function lower(
           if (!ts.isFunctionDeclaration(node) && !ts.isArrowFunction(node)) {
             unread.add(file);
             owner = '';
-            if (ts.isEnumDeclaration(node) && !contracted(node, checker)) return;
+            // Keep the file in unread so its effects still invalidate assumptions in checked code.
+            if (
+              (ts.isEnumDeclaration(node) || ts.isIfStatement(node) || ts.isIterationStatement(node, false)) &&
+              !contracted(node, checker)
+            )
+              return;
             if (ts.isExportAssignment(node) && createsFunction(node.expression)) skipped++;
             // There is nothing to add a contract to.
             if (

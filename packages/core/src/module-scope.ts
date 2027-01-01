@@ -1101,6 +1101,27 @@ export function symbolConstant(d: ts.VariableDeclaration, checker: ts.TypeChecke
   );
 }
 
+// Only the canonical UTC format has a portable round trip, independent
+// of the host's time zone and its handling of nonstandard date strings.
+export function constantEpoch(node: ts.Expression, checker: ts.TypeChecker): number | undefined {
+  if (
+    !ts.isCallExpression(node) ||
+    node.questionDotToken ||
+    !ts.isPropertyAccessExpression(node.expression) ||
+    node.expression.questionDotToken ||
+    node.expression.name.text !== 'parse' ||
+    node.expression.expression.getText() !== 'Date' ||
+    !globalObject(node.expression.expression, checker) ||
+    node.arguments.length !== 1 ||
+    !ts.isStringLiteralLike(node.arguments[0]!)
+  )
+    return;
+  const text = node.arguments[0].text;
+  if (!text.endsWith('Z')) return;
+  const time = Date.parse(text);
+  if (Number.isFinite(time) && new Date(time).toISOString() === text) return time;
+}
+
 /** A standard function is truthy, so a fallback function is never evaluated. */
 export function builtinAlias(value: ts.Expression, checker: ts.TypeChecker) {
   if (ts.isIdentifier(value) && ['Object', 'isNaN', 'isFinite'].includes(value.text) && globalObject(value, checker))
@@ -1174,6 +1195,7 @@ export function constant(
       !!d.initializer &&
       (closed(d.initializer, checker, constants, files) ||
         constantText(d.initializer, checker, constants, d.pos) !== undefined ||
+        (kind === ts.NodeFlags.Const && constantEpoch(d.initializer, checker) !== undefined) ||
         (kind === ts.NodeFlags.Const &&
           (!!builtinAlias(d.initializer, checker) ||
             (ts.isPropertyAccessExpression(d.initializer) &&
