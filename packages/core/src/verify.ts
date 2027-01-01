@@ -104,6 +104,8 @@ export interface Options {
   inlineCalls?: boolean;
   /** Assume all consumers of exported regular expressions are supplied and use static ES module imports. */
   closedRegexImports?: boolean;
+  /** Assume all consumers of exported default helper objects are supplied and use static ES module imports. */
+  closedHelperImports?: boolean;
   /** Experimentally require evidence of understood stores for proofs that depend on fields. */
   strictStores?: boolean;
   /** A call selected for a checked summary during lowering. A retry can report the same site again. */
@@ -341,6 +343,7 @@ export function createVerificationSession() {
         warnNumberTypes: config.warnNumberTypes,
         inlineCalls: config.inlineCalls,
         closedRegexImports: config.closedRegexImports,
+        closedHelperImports: config.closedHelperImports,
         strictStores: config.strictStores,
         requireCertificates: config.requireCertificates,
         failFast: config.failFast,
