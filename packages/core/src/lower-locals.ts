@@ -40,7 +40,7 @@ import {
   refuseStarted,
   unwrap,
 } from './lower-await.js';
-import { newCollection } from './lower-collections.js';
+import { newCollection, optionalCollection } from './lower-collections.js';
 import { newDate } from './lower-dates.js';
 import { fieldPath, guardOf, input, measurement, objectPath, presence, setField } from './lower-objects.js';
 import { genericPattern, heldRecord } from './generic-fields.js';
@@ -324,6 +324,10 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
           ? 'A pattern cannot take one of two values. Choose for each name of its own, as in const a = p ? p[0] : 1'
           : 'Expected local with initializer',
       );
+    }
+    if (!d.initializer && !ghost) {
+      const optional = optionalCollection(lowering, d, d.name, scope);
+      if (optional) return optional;
     }
     if (!d.initializer) return [unset(lowering, d, d.name, scope, ghost)];
     // A const can name a library object. Reads through it use the same inputs.
@@ -763,6 +767,8 @@ export function assign(
     fail(left, 'A local that keeps typeof cannot be assigned again');
   const binding = localDeclaration(left, checker);
   const owner = binding && ts.isBindingElement(binding) ? ts.walkUpBindingElementsAndPatterns(binding) : binding;
+  const deferred = lowering.deferredCollections.get(update);
+  if (deferred) return [deferred];
   const name = lowering.irName(left);
   let sort = scope.get(name);
   if (mutable.has(name)) fail(left, 'A mutable local array cannot be reassigned. Use push or r[i] = e');
