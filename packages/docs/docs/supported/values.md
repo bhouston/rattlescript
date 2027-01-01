@@ -37,7 +37,7 @@ export function negativeOrZero(xs: readonly int[]): int {
 
 **Limits.**
 
-- Arithmetic and templates need a value: `x + 1` with `x: number | null` reports `Compare it with null or undefined first`.
+- Arithmetic needs a value: `x + 1` with `x: number | null` reports `Compare it with null or undefined first`. A [condition](statements.md#values-as-conditions) takes a missing value as false.
 - `x!` is an obligation. If `x` can be missing, the check reports `x can be null` or `x can be undefined`.
 - `f?.()`, `s.trim?.()` and `as` for these values are unsupported.
 - For a function of a package, pass a value that is not `undefined`, because its declaration does not show whether the parameter has a default.

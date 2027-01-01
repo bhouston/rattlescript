@@ -236,7 +236,7 @@ VerifyScript checks `@pure` only where a [checked function passes the function](
 **Limits.**
 
 - Literal types such as `0 | 1` are not assumed for a result. Test the value before you rely on it.
-- `String(f)` gives a text of which nothing is known, and a contract cannot use it.
+- `String(f)` and `` `${f}` `` give a text of which nothing is known, not even that two of them are equal. The conversion can throw. A contract cannot use it. Even a pure function can have a `toString` that changes an array or another object. The check therefore refuses the conversion where the function or a caller relies on mutable state.
 - Unsupported: rest parameters, a called parameter that can be `undefined`, values that can be `null`, overloads, a type alias with type parameters, `test.call(...)`, passing a parameter with `@pure` on to an array method, methods of classes, and `.vts` files.
 - Freezing a default options object says nothing about a callback on an object that the caller supplies. Pass such a callback as a separate parameter and name it with `@pure`.
 
