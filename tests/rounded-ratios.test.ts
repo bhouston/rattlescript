@@ -6,6 +6,20 @@ import { verify } from '../packages/core/src/verify.js';
 test.each([
   [
     `/**
+ * @param {number} lon
+ * @returns {number}
+ * @requires -540 <= lon && lon <= 540
+ * @ensures target: Number.isInteger(result)
+ */
+export function lonCell(lon) {
+  return ((Math.floor((lon + 180) / 0.1) % 3600) + 3600) % 3600;
+}
+`,
+    'Number.isInteger(result)',
+  ],
+
+  [
+    `/**
  * @param {number} value
  * @param {number} target
  * @returns {number}

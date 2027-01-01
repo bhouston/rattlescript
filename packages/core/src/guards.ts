@@ -165,7 +165,7 @@ function predicate(e: Expr): string | undefined {
       if (!receiver || args.includes(undefined)) return;
       if (e.method === 'test') return `${e.regex}.test(${receiver})`;
       // A replacement with a callback, whose text is not here.
-      if (args.length > 2 || e.method === 'replaceCapture') return;
+      if (args.length > 2 || /^replace(?:Capture|By|AllBy)$/.test(e.method)) return;
       if (e.regex) args[0] = e.regex + (e.method === 'replaceAll' ? 'g' : '');
       if (['encodeURIComponent', 'decodeURIComponent', 'match', 'afterMatch'].includes(e.method)) return;
       if (e.method === 'radixText') return `(${receiver}).toString(${args[0]})`;
@@ -177,6 +177,11 @@ function predicate(e: Expr): string | undefined {
       if (e.method === 'split') return `${receiver}.split(${args[0]})${args[1] === '-1' ? '.pop()' : `[${args[1]}]`}`;
       if (e.method === 'split().length') return `${receiver}.split(${args[0]}).length`;
       return `${receiver}.${e.method}(${args.join(', ')})`;
+    }
+    case 'parts': {
+      const [text, separator, limit] = [e.operand, e.separator, e.limit].map((x) => x && predicate(x));
+      if (!text || !separator || (e.limit && !limit)) return;
+      return `${text}.split(${e.regex ?? separator}${limit ? ', ' + limit : ''})`;
     }
     case 'iterate': {
       // Call the intrinsic, never a method an argument could override.

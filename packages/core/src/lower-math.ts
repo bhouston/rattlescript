@@ -16,6 +16,7 @@ import {
   compoundOperator,
   numeric,
   opaque,
+  optionalNumber,
   parameterName,
   truth,
   untested,
@@ -109,6 +110,8 @@ export function conversion(lowering: Lowering, node: ts.Expression, scope: Scope
   // The text decides the number, and the engine knows only that it is one. Nothing else runs.
   if (sort === 'string' && method === 'Number')
     return { sort: 'float64', expr: { kind: 'coerce', loc: location(node), to: 'float64', operand: expr, text: true } };
+  const optional = method === 'Number' && optionalNumber(value);
+  if (optional) return optional;
   if (sort === 'unknown') fail(node, untested(`${method}(x)`));
   // A value of the type stays as it is, also NaN and -0.
   if (method === 'Number' ? numeric(sort) : !test && sort === 'bigint') return value;
