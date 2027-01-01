@@ -1981,6 +1981,45 @@ test.each(['', 'Number.isFinite = () => true;', 'Object.assign(Number, { isFinit
   },
 );
 
+// `ThisType<Shape>` has no member, so the mixin does not make a Shape the object of every other type.
+test.each([
+  ['', "function put(s: { other: string }) { s.other = 'a'; }", true],
+  ['put(both as unknown as { other: string });', "function put(s: { other: string }) { s.other = 'a'; }", false],
+  ['put(both);', 'function put(s: { other: unknown }) { s.other = null; }', false],
+  ['put(both);', "function put(s: { label: string; other: unknown }) { s.other = 'a'; }", false],
+])('follows an object with a mixin that says its this, with the use %s of %s (#3108)', async (use, put, safe) => {
+  const { verified } = await run({
+    'main.ts': `${shape('size = 1;')}
+const mixin: { label: string } & ThisType<Shape> = { label: 'a' };
+export const both = Object.assign(new Shape(), mixin);
+export ${put}
+${use}`,
+  });
+  expect(verified.includes('Shape.read')).toBe(safe);
+});
+
+// A cast to a generic class does not make the object one of every interface.
+test.each([
+  ["interface Css { width: string; color: string } export function put(s: Css) { s.width = 'a'; }", true],
+  ["export function put(s: Tex<string>) { s.width = 'a'; }", false],
+  ["interface Css { width?: string } export function put(s: Css) { s.width = 'a'; }", false],
+  ["interface Css { source: number; width?: string } export function put(s: Css) { s.width = 'a'; }", false],
+])('follows an object through a cast to a generic class and then %s (#3108)', async (put, safe) => {
+  const { verified } = await run({
+    'main.ts': `export class Rect {
+  width: number = 0;
+  /** @ensures result === true */
+  read(): boolean { return typeof this.width === 'number'; }
+}
+class Tex<T> { source: number = 1; width?: T; }
+interface Style { width?: number }
+function use(s: Style | Tex<string>): void { const t = s as Tex<string>; t.source; }
+use(new Rect());
+${put}`,
+  });
+  expect(verified.includes('Rect.read')).toBe(safe);
+});
+
 const scheduleReader = `/** @ensures result === true */
 export function read(r: { everySeconds: number }) { return typeof r.everySeconds === "number"; }`;
 
