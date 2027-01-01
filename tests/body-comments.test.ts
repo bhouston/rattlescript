@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { verify, type Options } from '../packages/core/src/verify.js';
 import { evaluate } from './adversarial-helpers.js';
+import { expectProofPair } from './proof-pair.js';
 
 // `@invariant` and `@decreases` before a loop, and `@assert` before a statement or the closing brace of a block.
 const dir = mkdtempSync(join(tmpdir(), 'verifyscript-body-comments-'));
@@ -1285,4 +1286,56 @@ test.each(stated)('reports %s inside a function called only after a return', asy
   const live = await check(withFact(body.replace('return n;\n  via();', 'return via();'), fact));
   expect(live.problems).toEqual([]);
   expect(live.verified).toContain('f');
+});
+
+const quotes = `/** @ensures target: result >= 0 */
+export const subject = (text: string): number => {
+  let count = 0
+  /** @invariant 0 <= i && i <= text.length + 1
+   * @invariant 0 <= count
+   * @decreases text.length + 1 - i */
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === '"') {
+      i++
+      /** @snapshot start = i
+       * @invariant start <= i && i <= text.length
+       * @decreases text.length - i */
+      for (; i < text.length; i++) {
+        if (text[i] === '"') {
+          break
+        }
+      }
+    }
+  }
+  return count
+}`;
+
+test('a loop snapshot remembers the shared index on entry to a nested loop', async () => {
+  await expectProofPair({
+    source: quotes,
+    property: 'result >= 0',
+    replacement: 'result > 0',
+    witness: { $result: '0' },
+  });
+});
+
+test('the snapshot is fixed across the iterations of the inner loop', async () => {
+  const { problems } = await check(quotes.replace('start <= i', 'start === i'));
+  expect(problems).toEqual(['11:21 Loop invariant not preserved']);
+});
+
+test.each([
+  ['a computed value', quotes.replace('start = i', 'start = i + 1'), /loop snapshot needs/],
+  ['a read from the body', quotes.replace('break', 'return start'), /Only the loop invariants/],
+  [
+    'a handwritten clause',
+    helpers +
+      quotes
+        .replace(' * @decreases text.length - i', '')
+        .replace('i++) {\n        if', 'i++) {\n        invariant(start <= i); if'),
+    /Only the loop invariants/,
+  ],
+])('rejects %s with a loop snapshot', async (_, source, message) => {
+  const { problems } = await check(source);
+  expect(problems.join()).toMatch(message);
 });
