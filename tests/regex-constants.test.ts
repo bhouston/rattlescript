@@ -50,6 +50,13 @@ test.each<[string, string, string, string, string]>([
     "implies(text === 'a', result)",
   ],
   [
+    'a raw pattern assembled from earlier raw fragments',
+    'const DIGIT = String.raw`\\d`;\nconst MONEY = String.raw`^${DIGIT}+\\.\\d{2}$`;\nconst RE = new RegExp(MONEY);',
+    'text: string): boolean { return RE.test(text);',
+    'result === /^\\d+\\.\\d{2}$/.test(text)',
+    "implies(text === '1.23', !result)",
+  ],
+  [
     'a constructed pattern',
     "const N = 3;\nconst WORDS = ['ab', 'cd'];\nconst WORD = `(?:${WORDS.join('|')})`;\nconst RE = new RegExp(`^${WORD}{${N}}$`);",
     'text: string): boolean { return RE.test(text);',
@@ -192,4 +199,13 @@ ${rest}`;
     expect(await run('controls.compile("a");')).toEqual([]);
     expect(await run('export const g = (t) => t.search(controls); export const k = Symbol.search;')).toEqual([]);
   });
+});
+
+test('a shadowed or overwritten raw tag cannot supply the text of a constant', async () => {
+  const program = (prefix: string) => `${prefix}
+    const RE = new RegExp(String.raw\`^abc$\`);
+    /** @ensures result === true */
+    export function f() { return RE.test("abc"); }`;
+  for (const prefix of ['const String = { raw: () => "xyz" };', 'String.raw = () => "xyz";'])
+    expect((await check(program(prefix), {}, 'ts')).verified).not.toContain('f');
 });
