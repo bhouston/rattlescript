@@ -186,17 +186,23 @@ When a call in a projection refers to a missing name, `typeError` uses `isolated
 
 **Boolean operands.** In `scalar.ts`, unary plus on a boolean evaluates its operand once. A conditional gives 1 for true and 0 for false, with a conversion to binary64 in float64 mode.
 
+**Writes to instances.** In `class-fields.ts`, `plainInstances` allows public methods alongside public data fields for a function declaration with an explicit postcondition. Contracts on methods describe individual calls. A class invariant still prevents outside writes. The heap shape omits methods and retains the usual field checks.
+
 **Generic setters.** In `object-writes.ts`, `writerConstraint` uses a named type parameter’s record constraint for a synchronous void function whose only operation assigns its scalar argument to a field of its object argument. The ordinary field checks still reject writes that can invalidate a narrower type in the caller.
 
 A readonly, nullable link back to the same record type can be followed while `readKeys` still gives a field below the link. Each step consumes the ordinary field budget. The fields of different levels are separate inputs, so a parent need not have the same identifier as its child.
 
 When an ordinary record parameter exceeds the field budget, `recordShape` can retry with only the field paths in `readKeys`. The retry has the same budget. Mutable shapes and inputs that must describe every field cannot use this projection.
 
+**Writes to a record union.** In `object-writes.ts`, a synchronous function with a single union parameter and no call expansion can write required scalar fields shared by every member. `taggedShape` marks variant fields, tags and refinements. The heap omits all of them so a store cannot switch the tag.
+
 **Computed reads of mutable fields.** `elementAt` in `object-writes.ts` evaluates the receiver and key once. It checks the key against the field names before choosing one of the current scalar values. For a readonly array of `keyof` strings, `obligation` adds the element restriction to the function requirements.
 
 **Optional module records.** `moduleRecord` in `var-scope.ts` accepts an uninitialized module `let` whose type is a local interface of readonly string fields or `undefined`. Each assignment must store a parameter of that interface directly. For a local `const` copy, `moduleSnapshot` in `lower-locals.ts` gives each copy an independent presence flag and unknown fields. `recordShape` checks the declared fields. A copy may be tested against `undefined` and each field read once, because a caller could retain the object and change it.
 
 **Data on a function parameter.** `functionFields` recognizes the intersection of a call signature and an object literal type when every use reads a declared property directly. The parameter then contributes scalar record fields. A call or an escape of the function leaves that case. The runtime guard requires a callable value with own data properties.
+
+**Record identity.** `comparesRecords` in `object-writes.ts` sends strict comparisons of record parameters to the heap. Equal references read the same field. Matching fields alone leave identity unknown. For a dictionary, `Object.keys(d).length` counts an unknown array of keys, so the proof does not presume that the declared keys are exhaustive.
 
 **Generic copies.** In `wrong-stores.ts`, `unrelatedCopy` checks a computed assignment of type `T[keyof T]` to a fresh copy `const copy = { ...item }`. For a private function returning `T` or `T[]`, the calls can narrow the types of these copies. If every type argument lacks the field and fits neither direction of the comparison with the reader’s type, the assignment cannot supply the field. A cast or another use of the copy, or a use of the function outside direct calls, keeps the original check.
 
