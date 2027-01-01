@@ -1382,6 +1382,53 @@ export function symbolGuard(x: unknown): x is symbol { return typeof x === 'symb
   ]);
 });
 
+test('guarded membership and a field of unknown type', () =>
+  verifies(`
+/** @ensures !result || input !== null */
+export function hasName(input: unknown): boolean {
+  return typeof input === 'object' && input !== null && 'name' in input && input.name === 'a';
+}`));
+
+test('membership alone does not determine a field value', async () => {
+  const { messages } = await check(`
+/** @ensures result */
+export function hasName(input: unknown): boolean {
+  return !(typeof input === 'object' && input !== null && 'name' in input) || input.name === 'a';
+}`);
+  expect(messages.join()).toContain('Postcondition failed');
+});
+
+test('membership needs an object even when typeof admits null', async () => {
+  const { messages } = await check(`
+/** @ensures true */
+export function unsafe(input: any): boolean {
+  return typeof input === 'object' && 'name' in input;
+}`);
+  expect(messages.join()).toContain('may not be an object');
+});
+
+test('unknown object keys and iterator reads', () =>
+  verifies(`
+/** @requires typeof value === 'object' && value !== null
+ * @ensures true */
+export function isEmpty(value: any, key: string): boolean { return value[key] === undefined; }
+/** @ensures true */
+export function count(value: any): number {
+  if (typeof value !== 'object' || value === null) return 0;
+  return Object.keys(value).length;
+}
+/** @ensures true */
+export function isIterable(value: unknown): boolean {
+  return value != null && typeof (value as { [Symbol.iterator]?: unknown })[Symbol.iterator] === 'function';
+}`));
+test('unknown object keys can have different values on successive reads', async () => {
+  const { messages } = await check(`
+/** @requires typeof value === 'object' && value !== null
+ * @ensures result */
+export function same(value: any,key: string): boolean { return Object.is(value[key],value[key]); }`);
+  expect(messages.join()).toContain('Postcondition failed');
+});
+
 test('a typeof precondition cannot justify arithmetic after the parameter changes type', async () => {
   const report = await check(`/** @requires typeof value === 'number'
  * @ensures true */
@@ -1424,4 +1471,63 @@ export function pick(value: number, other?: number): number {
   expect((await check(code.replace('return other;', 'return value;'))).messages.join()).toContain(
     'as is supported only',
   );
+});
+
+const orderOf = (type: string, post: string) => `/**
+ * @param {${type}} a
+ * @param {${type}} b
+ * @returns {${type}}
+ * @ensures ${post}
+ */
+export function max(a, b) {
+  return b > a ? b : a;
+}`;
+test('order of two numbers or strings chooses an operand', async () => {
+  await verifies(orderOf('number | string', 'Object.is(result, a) || Object.is(result, b)'), '.js');
+  const { diagnostics } = await check(orderOf('number | string', 'Object.is(result, a)'), '.js');
+  expect(diagnostics).toMatchObject([{ message: 'Postcondition failed', counterexample: {} }]);
+});
+test('order of arbitrary values needs a type guard', async () => {
+  const { diagnostics } = await check(orderOf('any', 'Object.is(result, a) || Object.is(result, b)'), '.js');
+  expect(diagnostics[0]).toMatchObject({ message: expect.stringContaining('Ordering requires'), counterexample: {} });
+});
+test('ordering two texts is lexical, even for digits', async () => {
+  await verifies(orderOf('number | string', "a !== '2' || b !== '10' || result === '2'"), '.js');
+});
+test('a postcondition guard cannot prevent a symbol comparison in the body', async () => {
+  const { diagnostics } = await check(
+    `/**
+ * @param {any} value
+ * @param {any} other
+ * @returns {boolean}
+ * @requires typeof value === 'symbol' && typeof other === 'number'
+ * @ensures implies(typeof value === 'number' && typeof other === 'number', result === value <= other)
+ */
+ export function atMost(value, other) {
+   return value <= other;
+ }`,
+    '.js',
+  );
+  expect(diagnostics[0]).toMatchObject({
+    message: expect.stringContaining('Ordering requires'),
+    counterexample: { value: expect.stringMatching(/symbol/i) },
+  });
+});
+test('an input guard makes ordering arbitrary names safe', async () => {
+  await verifies(
+    `/**
+ * @param {any} value
+ * @param {any} other
+ * @returns {boolean}
+ * @requires typeof value === 'number' && typeof other === 'number'
+ * @ensures implies(typeof value === 'number' && typeof other === 'number', result === value <= other)
+ */
+export function atMost(value, other) {
+   return value <= other;
+ }`,
+    '.js',
+  );
+});
+test('ordering a number and a text compares numbers', async () => {
+  await verifies(orderOf('number | string', "a !== 2 || b !== '10' || result === '10'"), '.js');
 });

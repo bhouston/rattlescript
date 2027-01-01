@@ -9,7 +9,7 @@ import { external } from './lower-objects.js';
 import { convert, type Lowering, type Mode } from './lowering.js';
 import { unwrap } from './module-writes.js';
 import { integer } from './lower-strings.js';
-import { mathBinding, namedConstant, valueSymbol } from './module-scope.js';
+import { builtinAlias, mathBinding, namedConstant, valueSymbol } from './module-scope.js';
 import {
   binary as scalarBinary,
   common,
@@ -76,11 +76,16 @@ export function numberConstant(lowering: Lowering, node: ts.PropertyAccessExpres
 /** `Number(x)`, `BigInt(x)`, `Boolean(x)`, `isNaN(x)` and `isFinite(x)`. Returns undefined for a call of anything but these built-ins. */
 export function conversion(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
   if (!ts.isCallExpression(node) || !ts.isIdentifier(node.expression)) return;
-  const method = node.expression.text;
+  const initializer = namedConstant(node.expression, lowering.checker, lowering.constants)?.initializer;
+  const callee =
+    initializer && ts.isIdentifier(initializer) && ['isNaN', 'isFinite'].includes(initializer.text)
+      ? initializer
+      : node.expression;
+  const method = callee.text;
   // The global functions convert their argument with Number(x), so on a number they are those of Number.
   const test = method === 'isNaN' || method === 'isFinite';
   if (!test && method !== 'Number' && method !== 'BigInt' && method !== 'Boolean') return;
-  if (!builtIn(lowering.checker.getSymbolAtLocation(node.expression)?.valueDeclaration)) return;
+  if (!builtIn(lowering.checker.getSymbolAtLocation(callee)?.valueDeclaration)) return;
   const [arg] = node.arguments;
   if (node.questionDotToken || node.arguments.length !== 1 || ts.isSpreadElement(arg!))
     return fail(node, `Expected ${method}(x) with one argument`);
@@ -143,6 +148,7 @@ export function aliasCall(lowering: Lowering, node: ts.CallExpression, scope: Sc
   let member = ts.isIdentifier(node.expression)
     ? namedConstant(node.expression, checker, constants)?.initializer
     : undefined;
+  if (member) member = builtinAlias(member, checker) ?? member;
   while (member && ts.isParenthesizedExpression(member)) member = member.expression;
   // `const parse = parseFloat` names the same function as `const parse = Number.parseFloat`.
   const named = member && ts.isIdentifier(member) && external(lowering, node, scope, mode, member);
@@ -162,13 +168,18 @@ export function aliasCall(lowering: Lowering, node: ts.CallExpression, scope: Sc
 export function mathCall(
   lowering: Lowering,
   node: ts.CallExpression,
-  receiver: ts.Expression,
+  original: ts.Expression,
   method: string,
   scope: Scope,
   mode: Mode,
 ): Typed | undefined {
   const { checker, libs, mixed, float64, quotients } = lowering;
   const loc = location(node);
+  let receiver = original;
+  if (method === 'is') {
+    const value = namedConstant(receiver, checker, lowering.constants)?.initializer;
+    if (value && ts.isIdentifier(value) && value.text === 'Object') receiver = value;
+  }
   const name = receiver.getText();
   // Specifications can refer to deterministic results. Executable calls still
   // go through the ES pack's domain obligation.

@@ -1,0 +1,14 @@
+--- a/src/scene/morph-instance.js
++++ b/src/scene/morph-instance.js
+@@ -10,2 +10,3 @@
+  * @import { Morph } from './morph.js'
++ * @import { Texture } from '../platform/graphics/texture.js'
+  * @import { Shader } from '../platform/graphics/shader.js'
+@@ -137,2 +138,3 @@
+         this.texturePositions?.destroy();
++        /** @type {Texture|null|undefined} */
+         this.texturePositions = null;
+@@ -143,2 +145,3 @@
+         this.textureNormals?.destroy();
++        /** @type {Texture|null|undefined} */
+         this.textureNormals = null;

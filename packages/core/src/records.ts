@@ -181,7 +181,7 @@ function fieldType(
 
 /** A named result of a trusted call can use the same scalar fields as a literal result.
  * No inherited or merged fields, and no type substitution that could change their refinements. */
-function namedResult(type: ts.TypeNode, checker: ts.TypeChecker) {
+export function namedResult(type: ts.TypeNode, checker: ts.TypeChecker) {
   if (!ts.isTypeReferenceNode(type) || type.typeArguments) return;
   let symbol = checker.getSymbolAtLocation(type.typeName);
   if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);
@@ -292,12 +292,12 @@ export function recordFields(
   checker: ts.TypeChecker,
   numeric: Sort,
   fail: Fail,
-  trusted = false,
+  readNamed = false,
 ): Field[] | undefined {
   if (!type) return;
   const tagged = ts.isUnionTypeNode(type);
   const arms = tagged ? type.types : [type];
-  const named = trusted && !tagged ? namedResult(type, checker) : undefined;
+  const named = readNamed && !tagged ? namedResult(type, checker) : undefined;
   if (!named && !arms.some(ts.isTypeLiteralNode)) return;
   // An element of an array, or none. See `recordResult`.
   if (tagged && arms.some((arm) => arm.kind === ts.SyntaxKind.UndefinedKeyword)) return;
@@ -450,7 +450,8 @@ function utilityMembers(type: ts.TypeReferenceNode, name: string, checker: ts.Ty
   if (!record) {
     // A finite Pick can leave all the index signatures of an intersection behind.
     // Require an explicit, unambiguous origin for every selected property.
-    if (name !== 'Pick' || !checker.getTypeFromTypeNode(type.typeArguments![0]!).isIntersection()) return;
+    const argument = checker.getTypeFromTypeNode(type.typeArguments![0]!);
+    if (name !== 'Pick' || !(argument.isIntersection() || argument.flags & ts.TypeFlags.TypeParameter)) return;
     const fields = checker.getPropertiesOfType(whole);
     if (
       !fields.length ||
@@ -463,7 +464,17 @@ function utilityMembers(type: ts.TypeReferenceNode, name: string, checker: ts.Ty
       )
     )
       return;
-    return foundMembers(type, whole, [type], checker);
+    const selected = foundMembers(type, whole, [type], checker);
+    if (argument.flags & ts.TypeFlags.TypeParameter) {
+      // T[K] can be narrower at a call. Use only the scalar upper bound
+      // declared by the constraint, retaining its written numeric type.
+      for (const member of selected.list) {
+        const bound = member.type && checker.getBaseConstraintOfType(member.type);
+        if (!bound || !knownSort(bound) || !plain(bound)) return;
+        member.type = bound;
+      }
+    }
+    return selected;
   }
   const made = new Map(checker.getPropertiesOfType(whole).map((f) => [f.name, f]));
   const list = record.list.flatMap((member): Member[] => {
@@ -679,13 +690,21 @@ export interface Reading {
   /** Every return makes a new literal from scalar inputs or expressions. Only the latter still need cast checks. */
   freshResult?: 'inputs' | 'expressions';
   open: ts.Node[];
-  budget: { left: number };
+  /** A nullable readonly edge with a finite set of reads below it. */
+  follow?: boolean;
+  budget: { left: number; selected?: boolean };
   /** The keys that the function reads. Without them, a key of an index signature cannot be read. */
   keys?: () => Keys | undefined;
   /** Reject a type with a field that cannot be read. */
   all?: boolean;
+  /** A plain array field at the outer level of a union may be tested as an unknown value. */
+  opaqueArrays?: boolean;
   /** Whether a field can be an array: in a parameter that is one object, and in the objects that it always has. */
   arrays?: boolean;
+  /** A required parameter can have a function in place of the entire record. */
+  besideFunction?: boolean;
+  /** The parameter itself may be omitted even when its annotation excludes undefined. */
+  omitted?: boolean;
   /** In an element of an array, the fields with an array whose length can be read. */
   lengths?: () => Set<string>;
   /** The fields of a field whose type is a tagged union. See `taggedShape`. */
@@ -716,7 +735,29 @@ export const recordShape = (
   checker: ts.TypeChecker,
   policy: Policy,
   reading?: Reading,
-): Shape | undefined => type && shapeOf(members(type, checker), type, checker, policy, reading);
+): Shape | undefined => {
+  if (!type) return;
+  const found = members(type, checker);
+  const limit = reading?.budget.left;
+  try {
+    return shapeOf(found, type, checker, policy, reading);
+  } catch (e) {
+    // An imported interface can have thousands of nested fields. Retry only a
+    // top-level input with known reads, keeping the same limit on the projection.
+    if (
+      !(e instanceof Unsupported) ||
+      !reading?.keys ||
+      reading.open.length ||
+      reading.all ||
+      policy.changes ||
+      reading.budget.left >= 0 ||
+      !limit ||
+      !reading.keys()?.size
+    )
+      throw e;
+    return shapeOf(found, type, checker, policy, { ...reading, budget: { left: limit, selected: true } });
+  }
+};
 
 /** Only for callers that already represent absence separately. A generic alias
  * or an indexed access can hide a union with null or undefined inside one node. */
@@ -786,11 +827,11 @@ function shapeOf(
   type: ts.TypeNode,
   checker: ts.TypeChecker,
   policy: Policy,
-  { open, budget, all, keys, arrays, lengths, unions, freshResult }: Reading = reading(),
+  { open, budget, all, keys, arrays, lengths, unions, freshResult, follow, opaqueArrays }: Reading = reading(),
 ): Shape | undefined {
   if (!found) return;
   const { owner, list } = found;
-  if (open.includes(owner)) unsupported(type, 'Recursive record types are unsupported');
+  if (open.includes(owner) && !(follow && keys?.()?.size)) unsupported(type, 'Recursive record types are unsupported');
   if (!list.length) unsupported(type, 'Expected a record with at least one field');
   const shape: Shape = [];
   let problem: Unsupported | undefined;
@@ -811,6 +852,7 @@ function shapeOf(
       const name = key ?? keyName(member.node)?.getText();
       try {
         const inner = keys && name !== undefined ? () => keys()?.get(name) : undefined;
+        if (budget.selected && keys && !inner?.()) continue;
         // A call has to give a package function its optional fields too. See `packageRecord`.
         const field = recordField(
           member,
@@ -823,6 +865,7 @@ function shapeOf(
             ...(all && { all }),
             ...(inner && { keys: inner }),
             ...(arrays && { arrays }),
+            ...(opaqueArrays && { opaqueArrays }),
             ...(lengths && { lengths }),
             ...(unions && { unions }),
           },
@@ -1026,7 +1069,16 @@ function recordField(
         ...mark,
       };
   }
-  const array = written ? !!arrayType(list, checker) : checker.isArrayType(checker.getNonNullableType(whole));
+  const explicitArray = written && arrayType(list, checker);
+  const array = written ? !!explicitArray : checker.isArrayType(checker.getNonNullableType(whole));
+  if (
+    explicitArray &&
+    reading?.opaqueArrays &&
+    reading.open.length === 1 &&
+    !policy.changes &&
+    anything(checker.getTypeFromTypeNode(explicitArray.element))
+  )
+    return { name, sort: 'unknown', ...mark };
   // An array inside an element is an object of which only the length is known.
   const length: Shape = [{ name: 'length', sort: 'number', refinement: 'uint32' }];
   const nested =
@@ -1039,7 +1091,9 @@ function recordField(
           value,
           checker,
           policy,
-          reading && names ? { ...reading, arrays: false } : reading,
+          reading && names
+            ? { ...reading, arrays: false, follow: member.readonly && !indexed && !policy.changes }
+            : reading,
         ));
   if (nested && names) {
     const nil = admit('boolean');
@@ -1666,30 +1720,63 @@ export function arrayUnion(
 
 /**
  * The object in a union with scalars, such as `{ min: number } | number | undefined`, and the kinds of all members for
- * `predicate`. There is none for more than one object type.
+ * `predicate`. For a parameter, several objects can share the same scalar fields.
  */
 export function objectUnion(
   type: ts.TypeNode | undefined,
   checker: ts.TypeChecker,
   policy: Policy,
   reading?: Reading,
+  parameter = false,
 ): { sort: Shape; nil: 'unknown'; kinds: string } | undefined {
   const given = type && checker.getTypeFromTypeNode(type);
   if (!given?.isUnion()) return;
+  // A callback need not supply any of the record fields. Keep a separate
+  // presence test for them, even though TypeScript's object includes functions.
+  if (
+    reading?.besideFunction &&
+    given.types.length === 2 &&
+    given.types.some((t) => scalarUnion(t, undefined, true) === 'Function')
+  ) {
+    const members = membersOf(type!, checker);
+    const record = members.find((m) => !checker.getTypeFromTypeNode(m).getCallSignatures().length);
+    if (!record || members.length !== 2) return;
+    const held = checker.getTypeFromTypeNode(record);
+    if (!isObject(held, checker) || takesScalar(held, checker) || held.getSymbol()?.declarations?.some(builtIn)) return;
+    const sort = recordShape(record, checker, policy, reading);
+    if (!sort?.length || sort.some((f) => typeof f.sort !== 'string' || f.array || f.when)) return;
+    return { sort, nil: 'unknown', kinds: 'Function|NonCallableObject' };
+  }
   const objects = given.types.filter((t) => t.flags & ts.TypeFlags.Object);
-  const [held] = objects;
-  if (objects.length !== 1 || !isObject(held!, checker) || held!.getCallSignatures().length) return;
-  // A type of the platform such as Date is no plain object. `scalarUnion` knows those that can be in a union.
-  if (held!.getSymbol()?.declarations?.some(builtIn)) return;
-  // A scalar in the place of the object would not have the kind `object`.
-  if (canBeFalse(held!, checker) || takesScalar(held!, checker)) return;
-  const kinds = scalarUnion(given, nilOf(given), false, false, held);
-  const members = kinds ? membersOf(type!, checker) : [];
+  if (!objects.length || (!parameter && objects.length !== 1)) return;
+  const nil = nilOf(given);
+  if (reading?.omitted) nil.undefined = true;
+  const kinds = scalarUnion(given, nil, false, false, objects);
+  if (!kinds) return;
+  for (const held of objects) {
+    if (!isObject(held, checker) || held.getCallSignatures().length) return;
+    if (held.getSymbol()?.declarations?.some(builtIn)) return;
+    // A scalar in the place of the object would not have the kind `object`.
+    // An optional parameter already has an explicit missing case. Fields may
+    // all be optional there if no primitive is assignable to the record.
+    if (takesScalar(held, checker) || (!reading?.omitted && canBeFalse(held, checker))) return;
+  }
+  const members = membersOf(type!, checker);
   const object = members.filter((member) => checker.getTypeFromTypeNode(member).flags & ts.TypeFlags.Object);
-  if (!kinds || object.length !== 1) return;
-  const sort = recordShape(object[0], checker, policy, reading);
-  if (!sort) return;
-  for (const member of members) if (member !== object[0]) refuseRestricted(member, checker, policy);
+  if (object.length !== objects.length) return;
+  const shapes = object.map((member) => recordShape(member, checker, policy, reading));
+  const [first, ...others] = shapes;
+  if (!first || others.includes(undefined)) return;
+  // A member missing a field can supply any value at that key. Keep only identical scalar fields.
+  const sort = !others.length
+    ? first
+    : first.filter(
+        (field) =>
+          typeof field.sort === 'string' &&
+          others.every((shape) => shape!.some((other) => JSON.stringify(field) === JSON.stringify(other))),
+      );
+  if (others.length && !sort.length) return;
+  for (const member of members) if (!object.includes(member)) refuseRestricted(member, checker, policy);
   return { sort, nil: 'unknown', kinds };
 }
 
@@ -1703,4 +1790,65 @@ export const maybeOf = (shape: Shape) =>
 /** Whether a record parameter contains a Map or Set. */
 export function collectionFields(shape: readonly Pick<Shape[number], 'collection' | 'sort'>[]): boolean {
   return shape.some((field) => !!field.collection || (typeof field.sort !== 'string' && collectionFields(field.sort)));
+}
+
+/** A const alias of a parameter, cast through unknown to a list of optional properties. */
+export function extraCast(d: ts.VariableDeclaration, checker: ts.TypeChecker) {
+  const cast = d.initializer;
+  if (
+    !cast ||
+    !ts.isAsExpression(cast) ||
+    !ts.isTypeLiteralNode(cast.type) ||
+    !ts.isAsExpression(cast.expression) ||
+    cast.expression.type.kind !== ts.SyntaxKind.UnknownKeyword ||
+    !ts.isIdentifier(cast.expression.expression) ||
+    d.type ||
+    !ts.isIdentifier(d.name) ||
+    !ts.isVariableDeclarationList(d.parent) ||
+    !(d.parent.flags & ts.NodeFlags.Const)
+  )
+    return;
+  const source = cast.expression.expression;
+  const param = checker.getSymbolAtLocation(source)?.valueDeclaration;
+  if (
+    !param ||
+    !ts.isParameter(param) ||
+    !ts.isFunctionDeclaration(param.parent) ||
+    !param.parent.body ||
+    d.parent.parent.parent !== param.parent.body
+  )
+    return;
+  const names: string[] = [];
+  for (const member of cast.type.members) {
+    if (
+      !ts.isPropertySignature(member) ||
+      !ts.isIdentifier(member.name) ||
+      !member.questionToken ||
+      member.name.text in Object.prototype
+    )
+      return;
+    names.push(member.name.text);
+  }
+  if (names.length) return { source, param, names };
+}
+
+/** The cast promises nothing about a field outside the parameter type. Read the same arbitrary value through every alias. */
+export function extraFields(param: ts.ParameterDeclaration, shape: Shape, checker: ts.TypeChecker) {
+  const fn = param.parent;
+  if (!ts.isFunctionDeclaration(fn) || !fn.body || !ts.isIdentifier(param.name)) return;
+  const type = checker.getTypeAtLocation(param);
+  if (type.isUnionOrIntersection() || type.isClass() || type.getStringIndexType()) return;
+  for (const statement of fn.body.statements) {
+    if (!ts.isVariableStatement(statement)) continue;
+    for (const d of statement.declarationList.declarations) {
+      const cast = extraCast(d, checker);
+      if (cast?.param !== param) continue;
+      for (const name of cast.names) {
+        if (type.getProperty(name) || shape.some((f) => f.name === name)) continue;
+        const problem = shapeStore(type, name, checker);
+        if (problem) unsupported(d, problem);
+        shape.push({ name, sort: 'unknown', optional: true });
+      }
+    }
+  }
 }

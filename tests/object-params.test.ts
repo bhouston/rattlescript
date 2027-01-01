@@ -136,7 +136,15 @@ test('the fields of a type limit how much is read', async () => {
   const source =
     names.map((x) => `interface N${x} { v: bigint; ${fields} }`).join('\n') +
     '\n/** @ensures true */\nexport function f(a: Na): bigint { return a.v; }';
-  expect(messages(await verify([save(source)]))).toEqual([expect.stringContaining('too many nested fields')]);
+  const readsOne = source.replace('@ensures true', '@ensures field: result === a.v');
+  expect(await verify([save(readsOne)])).toMatchObject({ verified: ['f'], diagnostics: [] });
+  const wrong = await verify([save(readsOne.replace('result ===', 'result !=='))]);
+  expect(wrong.diagnostics).toMatchObject([
+    { clause: 'field', message: 'Postcondition failed', counterexample: expect.any(Object) },
+  ]);
+  // Without a set of fields to project, the full shape still has a limit.
+  const over = source.replace('return a.v;', 'return 0n;');
+  expect(messages(await verify([save(over)]))).toEqual([expect.stringContaining('too many nested fields')]);
   const list = `interface N { v: bigint; next: N }
 /** @ensures result === n.v */
 export function f(n: N): bigint { return n.v; }
@@ -907,7 +915,7 @@ test.each([
   ['o: { a?: number } | null', "'a' in o!", 'true', false],
   ['os: readonly { a?: number }[]', "'a' in os[0]!", 'true', false],
   ['o: Record<string, number>', "'a' in o", 'true', true, [{}, { a: 1 }]],
-  ['o: { a?: number }, k: string', 'k in o', 'true', false],
+  ['o: { a?: number }, k: string', 'k in o', 'true', true],
   // A string or a symbol has these types, and the operator in throws for it.
   ['o: { length: number }', "'length' in o", 'result', false],
   ['o: { description: string | undefined }', "'description' in o", 'true', false],
@@ -930,4 +938,46 @@ test('a contract cannot ask whether an object has a member', async () => {
     save("/** @requires 'a' in o */\nexport function f(o: { a?: number }): number { return 0; }"),
   ]);
   expect(messages(report).join('\n')).toContain('A test whether an object has a member is unsupported in a contract');
+});
+
+test('a cast to an extra field reads an unknown value until it is tested', async () => {
+  const source = `type Reply = { status: number };
+/** @ensures result === undefined || result.length >= 0 */
+export function replyUrl(reply: Reply): string | undefined {
+  const r = reply as unknown as { url?: string };
+  return typeof r.url === 'string' ? r.url : undefined;
+}`;
+  const report = await verify([save(source)]);
+  expect(messages(report)).toEqual([]);
+  expect(report.verified).toEqual(['replyUrl']);
+  expect(
+    (await verify([save(source.replace("typeof r.url === 'string' ? r.url : undefined", 'r.url'))])).verified,
+  ).toEqual([]);
+  expect(messages(await verify([save(source.replace('>= 0', '> 0'))]))).toContain('Postcondition failed');
+  const getter =
+    source +
+    "\nexport function hidden() { let read = false; const input = { status: 0, get url() { if (read) return { length: -1 }; read = true; return 'url'; } }; return replyUrl(input); }";
+  expect(messages(await verify([save(getter)]))).toContainEqual(expect.stringContaining('Field url can be a getter'));
+  const { outputs, diagnostics } = await compile([save(source)], { checkedExports: true });
+  expect(diagnostics).toEqual([]);
+  const { replyUrl } = await run(outputs[0]!.javascript);
+  expect(replyUrl({ status: 200, url: 4 })).toBeUndefined();
+  expect(replyUrl({ status: 200, url: 'url' })).toBe('url');
+  expect(() => replyUrl(Object.defineProperty({ status: 200 }, 'url', { get: () => 'url' }))).toThrow(
+    'invalid argument reply.url',
+  );
+});
+
+test('a text key may be present or absent in an indexed record', async () => {
+  const source = `/** @ensures target: result === true || result === false */
+export function hasIn(object: Readonly<Record<string, number>>, key: string): boolean {
+ return key in object;
+}`;
+  expect(await verify([save(source)])).toMatchObject({ verified: ['hasIn'], diagnostics: [] });
+  for (const claim of ['result', '!result']) {
+    const report = await verify([save(source.replace('result === true || result === false', claim))]);
+    expect(report.diagnostics).toMatchObject([
+      { line: 1, clause: 'target', message: 'Postcondition failed', counterexample: { key: expect.any(String) } },
+    ]);
+  }
 });

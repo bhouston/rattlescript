@@ -4,13 +4,13 @@ title: Case studies
 
 # Case studies
 
-We used VerifyScript to find **585 bugs in 70 of 79 projects**. Each study lists the bugs, the functions they affect and the limits of the contracts.
+We used VerifyScript to find **601 bugs in 73 of 82 projects**. Each study lists the bugs, the functions they affect and the limits of the contracts.
 
 We count a mistake once, even if it affects several functions. We reproduce each bug through the original project’s public API. We list suspected bugs separately and exclude them from the totals.
 
 ## Open source case studies
 
-We checked forks of 66 open-source projects. We found **551 bugs affecting 835 functions and methods** in 59 of them. Some bugs require unusual inputs or extreme values.
+We checked forks of 67 open-source projects. We found **561 bugs affecting 847 functions and methods** in 60 of them. Some bugs require unusual inputs or extreme values.
 
 | Project                                       | Bugs | Functions affected | What we found                                                                                                                                           |
 | --------------------------------------------- | ---: | -----------------: | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -54,6 +54,7 @@ We checked forks of 66 open-source projects. We found **551 bugs affecting 835 f
 | [Motion](motion.md)                           |   17 |                 12 | The easings `circIn` and `circOut` were swapped in animations that the browser runs.                                                                    |
 | [node-semver](node-semver.md)                 |    1 |                 29 | Distinct large prerelease or build numbers compared equal.                                                                                              |
 | [nodemon](nodemon.md)                         |    2 |                  2 | Quoted words swallowed CLI options and fractional milliseconds were read as seconds.                                                                    |
+| [OpenClaw](openclaw.md)                       |   10 |                 12 | A cache hit rate of 57% is shown as 56.99%, and streamed answers lose words or keep text that the finished answer removes.                              |
 | [OpenCode](opencode.md)                       |   18 |                 18 | An inline formula shows (a/b)² as a/b², and a patch changes the line endings of Windows files.                                                          |
 | [OpenLayers](openlayers.md)                   |   11 |                 18 | The interior point of a polygon could lie outside it, simplifying a polygon with heights could give only NaN, and padding moved a rotated map.          |
 | [OpenSpec](openspec.md)                       |    6 |                 11 | A change can remove a requirement, and `openspec archive` reports success but keeps it.                                                                 |
@@ -83,11 +84,12 @@ We checked forks of 66 open-source projects. We found **551 bugs affecting 835 f
 
 ## Projects that use VerifyScript
 
-These 13 projects check their contracts in CI. We found **34 bugs in 11 of them** while adding the contracts.
+These 15 projects check their contracts in CI. We found **40 bugs in 13 of them** while adding the contracts.
 
 | Project                                       | Bugs | What we found                                                                            |
 | --------------------------------------------- | ---: | ---------------------------------------------------------------------------------------- |
 | [axios-eventsource](axios-eventsource.md)     |    8 | Event IDs were lost, reconnect delays were wrong and some credentials failed.            |
+| [Behave-Graph](behave-graph.md)               |    2 | Invalid numbers bypassed the fallback and one graph value could become two.              |
 | [clidoc](clidoc.md)                           |    0 | No bugs found.                                                                           |
 | [fastify-file-router](fastify-file-router.md) |    2 | Excluded files could be served and a file name could change.                             |
 | [HDRify](hdrify.md)                           |    2 | PIZ lost half the bytes in a UINT channel and files with mixed channels failed to load.  |
@@ -96,6 +98,7 @@ These 13 projects check their contracts in CI. We found **34 bugs in 11 of them*
 | [jest-gpu](jest-gpu.md)                       |    1 | Failed unmapping leaked a staging buffer.                                                |
 | [node-prewarm](node-prewarm.md)               |    5 | The probe could use the wrong port, hang past its timeout or kill the application early. |
 | [tanstack-router-ga4](tanstack-router-ga4.md) |    3 | Page views could reach a previous analytics stream.                                      |
+| [Threeify](threeify.md)                       |    4 | Parsing lost exponents and ignored fallbacks. Large integers broke two math helpers.     |
 | [VerifyScript](verifyscript.md)               |    1 | Moving one function raised coverage from 50% to 100%.                                    |
 | [vitest-gpu](vitest-gpu.md)                   |    0 | No bugs found.                                                                           |
 | [yargs-file-commands](yargs-file-commands.md) |    6 | Hidden files and test fixtures became commands, and array exports lost handlers.         |

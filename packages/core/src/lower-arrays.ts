@@ -1138,7 +1138,21 @@ export function arrayValue(
     const [input, mapper, extra] = node.arguments;
     if (!input || extra || node.typeArguments || node.arguments.some(ts.isSpreadElement))
       return fail(node, 'Expected Array.from(xs) or Array.from(xs, (x, i) => e) without a thisArg');
-    result = mappedMatchLengths(lowering, node, scope, mode, target);
+    if (
+      !mapper &&
+      ts.isCallExpression(input) &&
+      !ts.isOptionalChain(input) &&
+      ts.isPropertyAccessExpression(input.expression) &&
+      input.expression.name.text === 'segment' &&
+      input.arguments.length === 1
+    ) {
+      const owner = namedConstant(input.expression.expression, lowering.checker, lowering.constants)?.initializer;
+      if (owner && ts.isNewExpression(owner) && owner.expression.getText() === 'Intl.Segmenter') {
+        const operand = lowering.expected(input.arguments[0]!, scope, mode, 'string');
+        result = { sort: 'unknown[]', expr: { kind: 'segments', operand, loc } };
+      }
+    }
+    result ??= mappedMatchLengths(lowering, node, scope, mode, target);
     if (!result) {
       // Dense arrays with the standard iterator yield each element once. Strings, for example,
       // iterate by code point, so an arbitrary iterable's length is not a count of its values.
@@ -1357,7 +1371,7 @@ function mutableCopy(
       : undefined;
   const made = arrayValue(lowering, init, scope, executable, target);
   if (!made || !makesNewArray(lowering, made.expr)) return;
-  if (!['float64[]', 'number[]', 'bigint[]', 'string[]'].includes(made.sort))
+  if (!isGeneric(elementSort(made.sort)) && !['float64[]', 'number[]', 'bigint[]', 'string[]'].includes(made.sort))
     fail(d, 'A local array that changes needs elements of a numeric, bigint or string type');
   if (!annotation) countElements(lowering, d, name, made.sort);
   else refuseAny(d, checker, made.sort);

@@ -374,6 +374,8 @@ class Validator {
     switch (e.kind) {
       case 'external':
         return this.external(e, scope);
+      case 'symbol':
+        return 'unknown';
       case 'literal':
         if (e.value === null) return 'null';
         if (typeof e.value === 'number') return e.floating ? 'float64' : 'number';
@@ -539,6 +541,9 @@ class Validator {
       case 'matches':
         this.expect(e.operand, 'string', scope, 'a text');
         return 'string[]';
+      case 'segments':
+        this.expect(e.operand, 'string', scope, 'a text');
+        return 'unknown[]';
       case 'parts':
         this.expect(e.operand, 'string', scope, 'a text');
         this.expect(e.separator, 'string', scope, 'a separator');

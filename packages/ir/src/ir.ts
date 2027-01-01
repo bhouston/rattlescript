@@ -278,6 +278,7 @@ export interface ExternalCall {
  */
 export type Guard = string[];
 export type Expr = { loc: Location } & (
+  | { kind: 'symbol'; id: string; binding: string }
   | ExternalCall
   | {
       kind: 'literal';
@@ -413,6 +414,8 @@ export type Expr = { loc: Location } & (
   | { kind: 'matchLengths'; operand: Expr; regex: string; floating: boolean }
   // The texts of all matches in a string, as `s.match(/a/g)` gives them. Without a match there are none.
   | { kind: 'matches'; operand: Expr; regex: string }
+  // Array.from(segmenter.segment(text)) gives opaque records. Only the array length bounds are known.
+  | { kind: 'segments'; operand: Expr }
   // The parts of a string between the matches of a separator, which is the literal of a RegExp if `regex` is given.
   // At most `limit` parts are kept, modulo 2^32.
   | { kind: 'parts'; operand: Expr; separator: Expr; regex?: string; limit?: Expr }
@@ -451,6 +454,7 @@ export type Expr = { loc: Location } & (
  */
 export function mapChildren(e: Expr, f: (child: Expr) => Expr): Expr {
   switch (e.kind) {
+    case 'symbol':
     case 'literal':
     case 'var':
     case 'length':
@@ -507,6 +511,7 @@ export function mapChildren(e: Expr, f: (child: Expr) => Expr): Expr {
     case 'increase':
     case 'matchLengths':
     case 'matches':
+    case 'segments':
       return { ...e, operand: f(e.operand) };
     case 'parts':
       return {
@@ -769,6 +774,8 @@ export type Shape = {
   nil?: Nullable;
   /** A key of an index signature. TypeScript leaves the undefined of an absent one out of its type. */
   indexed?: true;
+  /** An untagged object union has a member that permits omitting this field. */
+  absentInMember?: true;
   tag?: true;
   when?: When;
   cases?: { refinement: string; when: When }[];
@@ -820,6 +827,8 @@ export interface FunctionType {
   /** The sort of a collection stands for a Map parameter. */
   params: (Sort | ArraySort | CollectionSort)[];
   sort: Sort;
+  /** For a readonly pair, sort describes the first item. */
+  second?: Sort;
   /** The generic alternatives for a callback argument such as T | U. */
   alternatives?: Record<number, Sort[]>;
   void?: true;
@@ -887,7 +896,8 @@ export interface Fn {
   // if there is an object, and `fields` has the scalars in the object by their paths. The arrays in it are the others,
   // each with a length of its own. `made` has the paths to those that a caller could change, which are always new.
   // With `kinds`, it can be a scalar instead of an object. `sort` is then 'unknown', and `kinds` are all of these.
-  object?: { sort: Shape; nil?: Presence; kinds?: string; made?: string[] };
+  // With keys, the boolean fields record membership of these names in a fresh object literal.
+  object?: { sort: Shape; nil?: Presence; kinds?: string; made?: string[]; keys?: string[] };
   // A concrete callback owes this proof even if it has no declared postcondition.
   growthObligation?: Location;
   spec?: boolean;
@@ -935,6 +945,8 @@ export interface Fn {
   asks?: string[];
   /** Why this proof cannot be made. It matters only if a call relies on it. */
   refused?: string;
+  /** Check explicit postconditions for feedback, but never publish a proof of this guard. */
+  unprovedPredicate?: { loc: Location; message: string };
   // A constructor. Its first parameter is a new object, whose invariants hold once the body has run.
   constructs?: boolean;
   /** Whether the object that a method returns can be null. */
@@ -943,6 +955,8 @@ export interface Fn {
   inline?: boolean;
   // Returns nothing. The sort is then 'boolean', and the value says only that the function returned.
   void?: boolean;
+  /** A synchronous throw helper declared to return never. Check its explicit false guarantee. */
+  noReturn?: true;
   // Declared by a library or marked with `@trusted`. Calls assume its contract, and its body is never checked.
   trusted?: boolean;
   /** Marked with `@fresh`: each call makes the object that it returns, and nothing else holds it. */

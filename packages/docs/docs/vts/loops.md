@@ -134,10 +134,10 @@ The loop can also assign a local from above it, as in `let i; for (i = 0; i < n;
 **Limits.**
 
 - The update of a counted `for` loop runs after the body, also where a `continue` ends it and after any `finally` block. It is `i++`, `i--`, `i += c`, `i -= c` or any assignment to a `let` local. A loop without an update fails the progress check.
-- `for...of` visits a readonly array parameter, a `const` array local such as a `map` result, [`Object.keys(o)`](records.md#visit-the-keys-of-an-object), a [local `Map` or `Set`](collections.md#visit-a-local-map-or-set) a [`Set` or `Map` parameter](collections.md#read-a-set-parameter) or [a string](../strings.md#visit-each-character).
+- `for...of` visits a nonempty array literal of scalars, a module constant with known array contents, a readonly array parameter, a `const` array local such as a `map` result, [`Object.keys(o)`](records.md#visit-the-keys-of-an-object), a [local `Map` or `Set`](collections.md#visit-a-local-map-or-set), a [`Set` or `Map` parameter](collections.md#read-a-set-parameter) or [a string](../strings.md#visit-each-character).
 - The element is bound after the invariants, so an invariant cannot mention `x`. The index `i` cannot be assigned.
 - Both forms of `for...of` assume the standard iterator of an array or a string.
-- `for...of` over array literals or other iterables, `for...in` and `for await` are rejected. An `Iterable<T>` can be endless, so take a `readonly T[]` and let callers write `[...items]`.
+- `for...of` over other iterables, `for...in` and `for await` are rejected. An `Iterable<T>` can be endless, so take a `readonly T[]` and let callers write `[...items]`.
 
 ## Run the body first with do and while
 

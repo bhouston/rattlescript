@@ -31,6 +31,7 @@ import {
 } from './records.js';
 import { numeric } from './scalar.js';
 import { fail } from './unsupported.js';
+import { marker } from './contract-expression.js';
 import { commentType } from './syntax.js';
 
 // A parameter such as `{ kind: 'square'; side: bigint } | { kind: 'none' }` has an input for each field of each member.
@@ -72,7 +73,14 @@ const mixed = (shapes: Shape[], names: string[], policy: Policy): Shape =>
     if (fields.some((f) => f && typeof f.sort !== 'string')) return [];
     const all = fields.map((f) => f && !f.optional && kinds(f, policy));
     const refinement = all.every(Boolean) && [...new Set(all)].join('|');
-    return [{ name, sort: 'unknown', ...(refinement ? { refinement } : { optional: true }) }];
+    return [
+      {
+        name,
+        sort: 'unknown',
+        ...(refinement ? { refinement } : { optional: true }),
+        ...(fields.some((field) => !field || field.optional) && { absentInMember: true as const }),
+      },
+    ];
   });
 
 /** The fields of a tagged union of object types, or undefined for any other type. With `nil`, null and undefined can be beside them. */
@@ -243,14 +251,22 @@ function ruledOut(node: ts.Expression, checker: ts.TypeChecker): boolean {
 }
 
 /** A call to a plain throwing helper must be proved unreachable, like an explicit throw. */
-export function throwingHelper(node: ts.Node): boolean {
+export function throwingHelper(node: ts.Node, checker: ts.TypeChecker): boolean {
   return (
     ts.isFunctionDeclaration(node) &&
     !node.asteriskToken &&
     !node.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword) &&
     node.type?.kind === ts.SyntaxKind.NeverKeyword &&
-    node.body?.statements.length === 1 &&
-    ts.isThrowStatement(node.body.statements[0]!)
+    !!node.body?.statements.length &&
+    ts.isThrowStatement(node.body.statements.at(-1)!) &&
+    node.body.statements
+      .slice(0, -1)
+      .every(
+        (s) =>
+          ts.isExpressionStatement(s) &&
+          ts.isCallExpression(s.expression) &&
+          marker(checker, s.expression) === 'ensures',
+      )
   );
 }
 
@@ -268,7 +284,7 @@ function saysNever(node: ts.Expression, checker: ts.TypeChecker): boolean {
   if (ts.isPropertyAccessExpression(node)) return ruledOut(node.expression, checker);
   if ((!ts.isCallExpression(node) && !ts.isNewExpression(node)) || ts.isOptionalChain(node)) return false;
   const declaration = checker.getResolvedSignature(node)?.declaration;
-  if (declaration && throwingHelper(declaration)) return true;
+  if (declaration && throwingHelper(declaration, checker)) return true;
   const parameters = declaration?.parameters;
   // The code of a class does not know the types of the functions outside it.
   const anyway = !parameters || node.expression.getText() === 'JSON.stringify';
@@ -313,9 +329,11 @@ export function wherePresent(when: When | undefined, condition: Expr, inputs: re
 /** The values of a tag, for a message. */
 export const tagValues = ({ sort, values }: When) =>
   sort === 'unknown'
-    ? values === 'object'
-      ? 'an object'
-      : 'an array'
+    ? values === 'NonCallableObject'
+      ? 'a non-callable object'
+      : values === 'object'
+        ? 'an object'
+        : 'an array'
     : listed(values)!
         .map((value) => (typeof value === 'bigint' ? value + 'n' : JSON.stringify(value)))
         .join(' or ');

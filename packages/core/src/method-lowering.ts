@@ -901,14 +901,16 @@ function lowerWith(
       const { declaration, checker } = withContract(sources, method);
       return runsAtOnce(declaration, checker);
     };
+    const ref = param && ts.isFunctionDeclaration(method) && namedType(node);
+    const shape = (ref && methods.importedRecord(ref)) || node;
     const inline =
       param &&
       (ts.isMethodDeclaration(method) || ts.isFunctionDeclaration(method)) &&
       (!isAsync(method) || atOnce()) &&
-      ts.isTypeLiteralNode(node) &&
+      ts.isTypeLiteralNode(shape) &&
       !defaultOf(method, param) &&
       !canBeOmitted(param) &&
-      parameterRecord(node);
+      parameterRecord(shape);
     if (inline) {
       const type = inline;
       // Use the ordinary object heap so the argument can alias the receiver.
@@ -2495,6 +2497,10 @@ function lowerWith(
         isStaticMember(declaration);
       if (own && ts.isClassDeclaration(declaration.parent) && declaration.parent.name)
         return { file, name: declaration.parent.name.text };
+      if (ts.isIdentifier(expression) && checker.getSymbolAtLocation(expression)?.declarations?.some(importsOne)) {
+        const ref = { file, name: expression.text };
+        if (methods.classDeclaration(ref)) return ref;
+      }
       if (
         !ts.isIdentifier(expression) ||
         !ts.isClassDeclaration(declaration.parent) ||
@@ -4654,7 +4660,10 @@ function lowerWith(
       if (ts.isBinaryExpression(effect))
         return declare(lowering, effect, scope, node.parent) ?? store(lowering, effect, scope);
       if (!ts.isCallExpression(effect)) return;
-      if (!marker(checker, effect) && isHelper(effect)) {
+      if (
+        !marker(checker, effect) &&
+        (isHelper(effect) || (ts.isPropertyAccessExpression(effect.expression) && staticOwner(effect.expression)))
+      ) {
         const { expr } = call(lowering, effect, scope, {}, true);
         return [{ kind: 'const', name: '#call' + temporaries++, expr, loc }];
       }

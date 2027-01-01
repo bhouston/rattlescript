@@ -142,6 +142,17 @@ export function age(name: string, ages?: ReadonlyMap<string, bigint>): bigint {
 - A contract can compare `result === item` when every return gives that same required, nonnullable parameter directly or gives `null` or `undefined`, as in `return found ? item : null`. Reassignment, a `finally` block, a new object and a choice between different parameters rule out this comparison.
 - If the result type has no `null`, the result is an [element of an array](../vts/collections.md#read-an-array-of-records) or a new object, which a contract can compare with an element. A contract that reads [an array in the result](../vts/records.md#return-an-object-with-an-array) has rules of its own.
 
+### Optional dictionaries
+
+When the keys are known, list them in the parameter type. The optional read skips the lookup if the dictionary is missing. The fallback also handles a missing entry in a dictionary that was supplied.
+
+```ts
+/** @ensures implies(types === undefined, result === '') */
+export const typeOf = (name: 'js' | 'ts', types?: Record<string, string>): string => types?.[name] ?? '';
+```
+
+An unrestricted `string` could name an inherited property. For example, `{}['toString']` is a function, so `?? ''` would leave that function in the result. For arbitrary keys, use a `ReadonlyMap` and `types?.get(name) ?? ''`.
+
 ## Literal types
 
 A type that lists strings, numbers, bigints or booleans, such as `'up' | 'down'`, `0 | 1` or `true`, is a precondition of a parameter. A caller proves it, and the body can rely on it:
@@ -281,13 +292,14 @@ export function pointFor(n: number): { x: number } | false {
 }
 ```
 
+- **A function or a record.** A required parameter can have a type such as `{ readonly context?: number } | (() => void)`. Test `typeof options === 'function'` and read the record in the other branch. The record needs scalar fields and must exclude primitive values. Calling the function is unsupported.
 - **Functions.** TypeScript also accepts a function or a class that has the fields. So test for the scalars, as in `typeof range === 'number'`. After `typeof range !== 'object'` the value can still be a function, unless a precondition such as `@requires typeof range !== 'function'` excludes it.
 - **Tests.** Use `typeof x`, a comparison or `if (x)`. Each read of a field needs a proof that there is an object, and reports `range.min can be read only if range is an object` otherwise.
 - **Calls.** A checked function can pass a scalar, a record, a fresh literal or a parameter of its own with such a type.
 
 **Limits.**
 
-- The union has one object type, whose fields follow the rules for [records](../vts/records.md#pass-a-record). It needs a required field, and TypeScript must accept no scalar for it, as it does for `{ length: number }`.
+- The union has one object type, whose fields follow the rules for [records](../vts/records.md#pass-a-record). TypeScript must accept no scalar for it. For example, a string fits `{ length: number }`, which rules that type out. The record needs a required field except in an optional parameter such as `options?: boolean | { interactive?: boolean }`.
 - The parameter cannot have a default or be assigned, and it cannot be in an async function or in a function that changes an object.
 - Fields, elements of an array, parameters of methods, functions with `@trusted` and [runtime checks](../jsdoc.md#check-calls-at-run-time) do not support such a type.
 
@@ -463,6 +475,7 @@ export function assertText(x: unknown): asserts x is string {
 - A filter can satisfy its `@ensures` and still fail the predicate. A check that excludes `NaN` rejects a number. A check that accepts `Object(Symbol())` accepts an object as well as primitive symbols. When callers need those runtime checks, keep the precise condition in `@ensures` and return `boolean`.
 - After `asserts x is T`, `x` has to be a `T`. For a scalar parameter, `asserts x` requires a truthy value on return. The function can throw for other values too.
 - The type can consist of `number`, `string`, `boolean`, `bigint`, `symbol`, `null`, `undefined`, `object`, `{}`, `Function`, literal strings and booleans, `any[]`, and classes of the platform such as `Date`, `Uint8Array` and `Map<any, any>`, for which `instanceof` decides.
+- A predicate can narrow required fields of a record to readonly properties declared as `number`, `string`, `boolean` or `bigint`. For example, `size.width !== undefined` proves `size is { readonly width: number }` when the input field has type `number | undefined`.
 - It can also be any part of the type of the parameter that a test for the other parts tells apart, as in `x is T` for `x: T | null` and `x is Point` for `x: Point | number`.
 
 **Limits.**
