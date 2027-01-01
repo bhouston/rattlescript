@@ -212,6 +212,8 @@ test('an imported union with an Error permits a type test but keeps the error op
   const testString = "typeof x === 'string'";
   expect(await run("result === (typeof x === 'string')", testString)).toEqual({ verified: ['f'], messages: [] });
   expect(await run('result', testString)).toEqual({ verified: [], messages: ['Postcondition failed'] });
+  // TypeScript also accepts a plain object with a name and a message.
+  expect((await run('result', "typeof x === 'string' || x instanceof Error")).verified).toEqual([]);
   expect((await run('true', "typeof x === 'string' || x.message === ''")).verified).toEqual([]);
 });
 

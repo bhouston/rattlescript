@@ -203,6 +203,102 @@ function isPlain(type: ts.Type): boolean {
   );
 }
 
+/** An async function with scalar inputs and one additional parameter whose state is never assumed. */
+export function opaqueAsyncInput(param: ts.ParameterDeclaration, checker: ts.TypeChecker) {
+  const fn = param.parent;
+  if (
+    !ts.isFunctionDeclaration(fn) ||
+    !fn.body ||
+    !isAsync(fn) ||
+    isGenerator(fn) ||
+    !ts.isIdentifier(param.name) ||
+    param.initializer ||
+    param.questionToken ||
+    param.dotDotDotToken ||
+    fn.parameters.some((p) => p !== param && !immutable(checker.getTypeAtLocation(p)))
+  )
+    return;
+  const platform = (type: ts.Type, name: string) => {
+    const symbol = type.getSymbol();
+    return symbol?.name === name && symbol.declarations?.some(builtIn);
+  };
+  const input = checker.getTypeAtLocation(param);
+  const signal = platform(input, 'AbortSignal');
+  const union =
+    input.isUnion() &&
+    input.types.some((t) => platform(t, 'Uint8Array')) &&
+    input.types.every((t) => t.flags & ts.TypeFlags.String || platform(t, 'Uint8Array'));
+  const type = param.type;
+  const callback =
+    type &&
+    ts.isFunctionTypeNode(type) &&
+    type.parameters.length === 1 &&
+    type.parameters[0]?.type?.kind === ts.SyntaxKind.StringKeyword &&
+    fulfilled(checker.getTypeFromTypeNode(type.type), checker)?.flags === ts.TypeFlags.Void;
+  if (!signal && !union && !callback) return;
+  // The statement is the entire observation. A signal has no stable value and a callback can reject or throw.
+  const uses = new Map<ts.Statement, ts.Expression | undefined>();
+  const accepts = (id: ts.Node): boolean => {
+    if (!ts.isIdentifier(id) || valueSymbol(id, checker)?.valueDeclaration !== param)
+      return !ts.forEachChild(id, (part) => !accepts(part));
+    const read = id.parent;
+    if (
+      signal &&
+      ts.isPropertyAccessExpression(read) &&
+      read.expression === id &&
+      !read.questionDotToken &&
+      read.name.text === 'aborted' &&
+      ts.isIfStatement(read.parent) &&
+      read.parent.expression === read
+    ) {
+      uses.set(read.parent, undefined);
+      return true;
+    }
+    if (
+      callback &&
+      ts.isCallExpression(read) &&
+      !ts.isOptionalChain(read) &&
+      read.expression === id &&
+      read.arguments.length === 1 &&
+      !ts.isSpreadElement(read.arguments[0]!) &&
+      ts.isAwaitExpression(read.parent) &&
+      ts.isExpressionStatement(read.parent.parent)
+    ) {
+      uses.set(read.parent.parent, read.arguments[0]);
+      return true;
+    }
+    return false;
+  };
+  if (accepts(fn.body) && (uses.size || union)) return uses;
+}
+
+/** Each observation may throw. A normal signal read makes an independent choice of branch. */
+export function opaqueAsyncStatement(
+  lowering: Lowering,
+  node: ts.Statement,
+  scope: Scope,
+  mode: Mode,
+): Stmt[] | undefined {
+  const uses = lowering.signatures.get(lowering.fn.name)?.opaqueAsync;
+  if (!uses?.has(node)) return;
+  const loc = location(node);
+  const fresh = (): Expr => ({ kind: 'apply', name: '#asyncInput', args: [], fresh: true, sort: 'boolean', loc });
+  const failure: Stmt = { kind: 'if', test: fresh(), yes: [{ kind: 'throw', values: [], loc }], else: [], loc };
+  if (ts.isIfStatement(node))
+    return [
+      failure,
+      {
+        kind: 'if',
+        test: fresh(),
+        yes: lowering.statement(node.thenStatement, new Map(scope)),
+        else: node.elseStatement ? lowering.statement(node.elseStatement, new Map(scope)) : [],
+        loc,
+      },
+    ];
+  const expr = lowering.expected(uses.get(node)!, scope, mode, 'string');
+  return [{ kind: 'const', name: lowering.freshCallbackBinding(), expr, loc }, failure];
+}
+
 /** The parameters of an async function that stand for an object of the caller, which other code can change. */
 const shared = (node: ts.SignatureDeclaration, checker: ts.TypeChecker) =>
   node.parameters.filter((p) => {
@@ -495,7 +591,8 @@ export function checkAsync(
             fulfilled(type, checker) ||
             asyncElement(param, checker) ||
             isPlain(type) ||
-            unreadInstance(param, checker))
+            unreadInstance(param, checker) ||
+            (!trusted && !method && opaqueAsyncInput(param, checker)))
         )
       )
         fail(

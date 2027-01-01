@@ -182,7 +182,7 @@ module.exports = {
       type: 'category',
       label: 'Troubleshooting',
       collapsed: false,
-      items: ['diagnostics', 'supported/rejections', 'unsupported', 'supported/older-javascript'],
+      items: ['diagnostics', 'patterns', 'supported/rejections', 'unsupported', 'supported/older-javascript'],
     },
     {
       type: 'category',
