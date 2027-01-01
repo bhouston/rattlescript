@@ -289,6 +289,8 @@ For a local array copy, `checkArrayBinding` checks assignments to the binding be
 
 A numeric key followed by `localeCompare` on two text fields uses only the permutation of source indices. Sorting may reorder equal numeric keys, so the verifier makes no stability or locale-order assumption for the pair.
 
+`created` in `record-results.ts` can sort a fresh spread copy of a record array. The sorted indices select the same source row for each field, leaving the original order intact.
+
 For dense arrays with the standard iterator, `arrayValue` in [lower-arrays.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/lower-arrays.ts) translates `Array.from(xs)` to a full slice. With a mapper, it uses the same iteration as `xs.map`. Each index yields one element, and both operations allocate a fresh result. A `reverse()` on the fresh unmapped copy becomes a map from each position to the element at the opposite position.
 
 For a local `xs[Symbol.iterator]()`, `matchLocal` saves the remaining count, initially the parameter's length. `matchReads` saves whether the count is zero before each `next().done` and decrements a positive count. The iterator cannot escape, and the same checks as for `matchAll` reject a call that the statement might skip.
