@@ -2950,6 +2950,24 @@ function lowerWith(
 
     /** `m.size`, `m.has(k)` or a comparison with `m.get(k)`. */
     function mapValue(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+      // The literal null here is a scalar fallback, even though the receiver is a heap object.
+      if (
+        ts.isBinaryExpression(node) &&
+        node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken &&
+        node.right.kind === ts.SyntaxKind.NullKeyword
+      ) {
+        const call = node.left;
+        if (
+          ts.isCallExpression(call) &&
+          ts.isPropertyAccessExpression(call.expression) &&
+          call.expression.name.text === 'get' &&
+          !call.questionDotToken &&
+          !lowering.skips(call.expression)
+        ) {
+          const map = mapOf(lowering, call.expression.expression, scope, mode);
+          if (map) return mapGet(mapEntry(mapUse(lowering, scope, call), call, map, mode), null);
+        }
+      }
       const compared = compareEntry(lowering, node, scope, mode);
       if (compared) return compared;
       const access = ts.isCallExpression(node) ? node.expression : node;
