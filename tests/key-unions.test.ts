@@ -157,3 +157,21 @@ test.each(['this.state[k] = v;', 'this.state = { ...this.state, [k]: v };'])(
     ]);
   },
 );
+
+test.each([
+  ['`aria-${k}`', false],
+  ["`aria-${k === 'label' ? 'labelledby' : 'describedby'}`", false],
+  ['`wi${k}x`', false],
+  ['`wid${k}dth`', false],
+  ['`wi${k}th`', true],
+  ['`w${k}${k.slice(0, 0)}h`', true],
+  ["'on' + k", false],
+  ["k + 'px'", false],
+  ["'wi' + k", true],
+  ["k + 'th'", true],
+])('checks whether %s can name width (#3856)', async (index, possible) => {
+  const code = size + `export function put(s: Size, k: string): Size { return { ...s, [${index}]: 'x' }; }`;
+  const result = await check(code);
+  if (possible) expect(result.diagnostics[0]!.message).toContain('Field width is given a value of another type');
+  else expect(result.verified).toEqual(['claim']);
+});
