@@ -165,3 +165,20 @@ test('a static TypeScript method sees numeric constants of its module', async ()
   });
   expect((await run(source.replace('const', 'let') + '\nSECOND = 0;')).verified).toEqual([]);
 });
+
+test('a computed field can be named by a literal constant', async () => {
+  const source = `const key = 'json';
+  export class Registry {
+    size = 1;
+    [key] = new Map<string,string>();
+    /** @ensures same: Object.is(result,this.size) */
+    getSize(): number { return this.size; }
+  }`;
+  const run = (code: string) => check(code, false, 'ts');
+  expect(await run(source)).toMatchObject({ verified: ['Registry.getSize'], diagnostics: [] });
+  expect((await run(source.replace('Object.is', '!Object.is'))).diagnostics).toMatchObject([
+    { clause: 'same', message: 'Postcondition failed', counterexample: expect.any(Object) },
+  ]);
+  for (const bad of ["'size'", "'getSize'", "'constructor'", "'json'.trim()"])
+    expect((await run(source.replace("'json'", bad))).verified).toEqual([]);
+});
