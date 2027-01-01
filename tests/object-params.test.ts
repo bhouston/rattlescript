@@ -933,9 +933,9 @@ test.each([
   for (const o of inputs) expect(new Function('o', 'result', `return ${post}`)(o, f(o))).toBe(true);
 });
 
-test('a contract cannot ask whether an object has a member', async () => {
+test('a contract cannot use hasOwnProperty on a record', async () => {
   const report = await verify([
-    save("/** @requires 'a' in o */\nexport function f(o: { a?: number }): number { return 0; }"),
+    save("/** @requires o.hasOwnProperty('a') */\nexport function f(o: { a?: number }): number { return 0; }"),
   ]);
   expect(messages(report).join('\n')).toContain('A test whether an object has a member is unsupported in a contract');
 });
@@ -985,6 +985,39 @@ test('checks a Boolean disjunction and remembers which branch picked a nullable 
     (await verify([save(source.replace(' || usage.weekly !== null', '').replace('result === 0', 'result === 1'))]))
       .diagnostics.length,
   ).toBeGreaterThanOrEqual(2);
+});
+
+test('an optional property may exist with the value undefined', async () => {
+  const source = `/** @ensures target: !result || 'name' in value */
+export function hasName(value: { name?: string | undefined }): boolean {
+  return 'name' in value;
+}`;
+  expect(await verify([save(source)])).toMatchObject({ verified: ['hasName'], diagnostics: [] });
+  for (const claim of ['!result || value.name !== undefined', "result || 'name' in value"]) {
+    const r = await verify([save(source.replace("!result || 'name' in value", claim))]);
+    expect(r.diagnostics).toMatchObject([
+      { line: 1, clause: 'target', message: 'Postcondition failed', counterexample: { 'value.name': 'undefined' } },
+    ]);
+  }
+});
+test('a requirement on presence does not imply a defined value', async () => {
+  const source = `/** @requires 'a' in o
+ * @ensures target: result */
+export function f(o:{a?:string | undefined}): boolean{return 'a' in o;}`;
+  expect(await verify([save(source)])).toMatchObject({ verified: ['f'], diagnostics: [] });
+  expect(
+    (await verify([save(source.replace("return 'a' in o", 'return o.a !== undefined'))])).diagnostics,
+  ).toMatchObject([{ line: 2, clause: 'target', message: 'Postcondition failed' }]);
+});
+
+test('two calls cannot assume the same presence for fields with equal values', async () => {
+  const source = `/** @ensures result === ('a' in o) */
+function has(o: {a?:string | undefined}):boolean { return 'a' in o; }
+/** @ensures target: result */
+export function compare():boolean { return has({}) === has({a:undefined}); }`;
+  expect((await verify([save(source)])).diagnostics).toMatchObject([
+    { line: 3, clause: 'target', message: 'Postcondition failed' },
+  ]);
 });
 
 test('a text key may be present or absent in an indexed record', async () => {

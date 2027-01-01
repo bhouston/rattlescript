@@ -201,16 +201,19 @@ test.each([
     `${count}/** @pure g */\nfunction apply(g: (x: int) => int): int { return g(1); }\nexport function probe(): int { return apply(count); }`,
     'needs simple required parameters, and xs is optional, a rest parameter',
   ],
-  [
-    'a rest parameter in the type of a function parameter',
-    '/** @pure g */\nexport function probe(g: (...xs: int[]) => int): int { return g(1); }',
-    'Only simple required parameters are supported',
-  ],
 ])('refuses %s', async (_, code, message) => {
   const { verified, messages } = await check(int + code + '\n');
   expect(verified).not.toContain('probe');
   expect(verified).not.toContain('C.m');
   expect(messages).toContain(message);
+});
+
+test('a pure callback can take an integer rest argument', async () => {
+  const code = `${int}/** @pure g
+ * @ensures result === g(1) */
+export function probe(g: (...xs: int[]) => int): int { return g(1); }`;
+  expect(await check(code)).toEqual({ verified: ['probe'], messages: '' });
+  expect((await check(code.replace('return g(1)', 'return g()'))).messages).toContain('Postcondition failed');
 });
 
 test('a rest spread copies an arbitrary number of arguments and checks the precondition', async () => {

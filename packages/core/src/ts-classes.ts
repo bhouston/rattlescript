@@ -1,3 +1,4 @@
+import { typescriptFile } from './extensions.js';
 import ts from 'typescript';
 import { numericConstructor, numericGetters } from './untrusted.js';
 import { commentText as type } from './contract-docs.js';
@@ -7,7 +8,7 @@ import { knownNumericType, numericAnnotationName } from './jsdoc-numeric.js';
 import { hasContractTag, trustedBody } from './contract-expression.js';
 import { contractClass, isStaticMember, otherClass, plainClass } from './methods.js';
 import { memberKey, moduleWrites, returnsOnly, storing } from './module-writes.js';
-import { boundArrow, resolveSymbol } from './module-scope.js';
+import { boundArrow, resolveSymbol, importsOne } from './module-scope.js';
 import { mayDerive } from './patches.js';
 import { viewNamed } from './lower-views.js';
 import { platformFile } from './library.js';
@@ -253,6 +254,7 @@ function context(
   kept: ReadonlySet<string>,
   importClass: ImportClass,
   classArrays: ReadonlySet<ts.TypeAliasDeclaration>,
+  callers: ReadonlySet<ts.FunctionDeclaration>,
 ) {
   let text = '';
   const unresolved = new Set<string>();
@@ -336,7 +338,7 @@ function context(
   // The ordinary pass checks the functions of the file, and calls link to them.
   for (const s of source.statements) {
     const name = ts.isFunctionDeclaration(s) ? s.name : boundArrow(s)?.name;
-    if (ts.isFunctionDeclaration(s) && classCaller(s)) continue;
+    if (ts.isFunctionDeclaration(s) && callers.has(s)) continue;
     if (name && !trustedBody(s) && !ts.getJSDocTags(s).some(({ tagName }) => /^(?:lemma|spec)$/.test(tagName.text)))
       unresolved.add(name.text);
   }
@@ -390,6 +392,33 @@ function context(
     ...[...bindings].filter((name) => kept.has(name)).map((name) => name + ' = 0'),
   ];
   return text + writes.map((line) => line + ';\n').join('');
+}
+
+/** A direct return of a scalar or field from a static call on an imported contract class. */
+export function staticCaller(fn: ts.FunctionDeclaration, checker: ts.TypeChecker) {
+  if (
+    !fn.name ||
+    !fn.body ||
+    fn.parameters.length ||
+    fn.asteriskToken ||
+    fn.typeParameters ||
+    !fn.type ||
+    !/^(number|string|boolean|bigint)$/.test(fn.type.getText()) ||
+    fn.modifiers?.some((m) => m.kind !== ts.SyntaxKind.ExportKeyword) ||
+    !ts.getJSDocTags(fn).some((tag) => tag.tagName.text === 'ensures') ||
+    trustedBody(fn) ||
+    !typescriptFile.test(fn.getSourceFile().fileName)
+  )
+    return false;
+  const last = fn.body.statements.at(-1);
+  if (!last || !ts.isReturnStatement(last) || !last.expression) return false;
+  const call = ts.isPropertyAccessExpression(last.expression) ? last.expression.expression : last.expression;
+  if (!ts.isCallExpression(call) || !ts.isPropertyAccessExpression(call.expression)) return false;
+  const receiver = call.expression.expression;
+  if (!ts.isIdentifier(receiver) || !checker.getSymbolAtLocation(receiver)?.declarations?.some(importsOne))
+    return false;
+  const cls = resolveSymbol(receiver, checker)?.valueDeclaration;
+  return !!cls && contractClass(cls) && !cls.getSourceFile().isDeclarationFile;
 }
 
 /** A function calling a method of its one local class parameter needs the same heap as the method. */
@@ -707,11 +736,21 @@ export function classesAsJavaScript(
       document(method, tags);
     }
   }
-  const callers: ts.FunctionDeclaration[] = [];
-  for (const fn of source.statements.filter(ts.isFunctionDeclaration)) {
+  const callers = new Set<ts.FunctionDeclaration>();
+  for (const [i, fn] of source.statements.entries()) {
+    if (!ts.isFunctionDeclaration(fn)) continue;
     const caller = classCaller(fn);
-    if (!caller) continue;
-    callers.push(fn);
+    if (!caller) {
+      const typed = program.statements[i]!;
+      if (ts.isFunctionDeclaration(typed) && staticCaller(typed, checker)) {
+        callers.add(fn);
+        ignoreTypes(fn);
+        document(fn, ['@returns {' + fn.type!.getText() + '}']);
+        remove(fn.type!, fn.type!.getFullStart() - 1);
+      }
+      continue;
+    }
+    callers.add(fn);
     ignoreTypes(fn);
     document(fn, [
       '@param {' + caller.name + '} ' + caller.param.name.getText(),
@@ -743,12 +782,12 @@ export function classesAsJavaScript(
   segments.push({ from: text.length, origin: source.getStart(), span: 0 });
   // Another file imports each class by its own name.
   if (kept.size) text += `export { ${[...kept].join(', ')} };\n`;
-  text += context(source, program, checker, kept, importClass, classArrays);
+  text += context(source, program, checker, kept, importClass, classArrays, callers);
   return {
     text,
     emitterBases: emitterBases(program, checker),
     problems,
-    hasContracts: classes.some(contractClass),
+    hasContracts: classes.some(contractClass) || callers.size > 0,
     origin(offset: number) {
       const segment = segments.findLast((s) => s.from <= offset)!;
       return segment.origin + Math.min(offset - segment.from, segment.span);

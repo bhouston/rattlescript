@@ -83,7 +83,7 @@ import { calledParameter, functionType, parameterCall } from './function-paramet
 import { genericField, resultField, projectedIdentity, indexedProjection } from './generic-fields.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { commonJs, commonJsUnsupported, replacedExports, standardCalls } from './isolated.js';
-import { classCaller } from './ts-classes.js';
+import { classCaller, staticCaller } from './ts-classes.js';
 import { classInvariants, contractClass, inert, uncheckedPart } from './methods.js';
 import { classStandIns, standInForClass } from './class-types.js';
 import {
@@ -168,6 +168,7 @@ import {
   presence,
   whole,
 } from './lower-objects.js';
+import { counterCache } from './module-cache.js';
 import { forgetPage } from './page-state.js';
 import { matchRead, matchReads, patternArgument } from './lower-matches.js';
 import { matchTest, optionalRead, stringChain, text } from './lower-strings.js';
@@ -257,7 +258,7 @@ import { tableRead, wholeTable } from './lower-tables.js';
 import { conversion, mathCall, moduleVariable, numberConstant } from './lower-math.js';
 import { switchStatement } from './lower-switch.js';
 import { dateArgument, dateUse, dateUpdate, dateValue, isResult, madeDate, refuseShared } from './lower-dates.js';
-import { asksTypeof, known, typeTest, unknownRead } from './lower-unknown.js';
+import { dynamicConstruction, constructedValue, asksTypeof, known, typeTest, unknownRead } from './lower-unknown.js';
 import { byteInput, viewOf } from './lower-views.js';
 import { elementSearch } from './record-search.js';
 import { search, searchLiteral } from './value-search.js';
@@ -2549,7 +2550,14 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
   };
   // Each @requires with the number of requirements before it.
   const clauses: [number, ts.Expression][] = [];
+  const cache = !fn.trusted && !methods ? counterCache(declaration, checker) : undefined;
   for (const node of implementation.statements) {
+    if (cache && node === cache.test) {
+      const value = moduleVariable(lowering, cache.step, locals, executable);
+      if (!value || value.sort !== fn.sort) fail(cache.step, 'A module counter needs a float64 result');
+      lowering.updates.set(cache.ret.expression!, value);
+      continue;
+    }
     if (inPrologue && methods && ts.isVariableStatement(node)) {
       const { initializer } = node.declarationList.declarations[0]!;
       if (initializer && ts.isCallExpression(initializer) && marker(checker, initializer) === 'snapshot') {
@@ -2646,6 +2654,9 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
               ...resultPath(result, fn.recordResult, param, inner),
               ...(fn.collectionResult && { map: true }),
             });
+          // There are no writes between returning this entry and evaluating the guarantee.
+          for (const read of cache?.reads ?? [])
+            lowering.updates.set(read, { sort: fn.sort, expr: { kind: 'var', name: result, loc: location(read) } });
           if (fn.rows) rowReads(lowering, arg.body, param, result, inner, fn.rows);
           if (fn.buckets) bucketReads(checker, arg.body, param);
           if (signature.jsxFactory) checkJsxResult(arg.body, param, checker);
@@ -2713,6 +2724,10 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
     inPrologue = false;
     // The rest of the body is trusted, or only checks the types in the tags of a package.
     if (fn.trusted || methods?.instead) break;
+    if (signature.dynamicConstruction && node === signature.dynamicConstruction) {
+      fn.body.push(...constructedValue(lowering, signature.dynamicConstruction));
+      break;
+    }
     if (fn.rows) {
       fn.body.push(
         ...rowBody(lowering, locals, implementation.statements.slice(implementation.statements.indexOf(node)), fn.rows),
@@ -3153,6 +3168,38 @@ export function lower(
       }
   // A package function has a name of its own, whatever the project calls its functions.
   const names = new Map(allNames);
+  // A const that takes a function from a module namespace calls the same checked declaration.
+  // A property of an arbitrary object can be a getter or change before the initializer runs.
+  const aliasesOfFunctions = new Set<ts.Declaration>();
+  for (const file of sources)
+    for (const statement of file.statements) {
+      if (
+        !ts.isVariableStatement(statement) ||
+        (statement.declarationList.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const ||
+        untrusted.has(statement)
+      )
+        continue;
+      for (const d of statement.declarationList.declarations) {
+        const value = d.initializer;
+        if (
+          !ts.isIdentifier(d.name) ||
+          d.type ||
+          !value ||
+          !ts.isPropertyAccessExpression(value) ||
+          !ts.isIdentifier(value.expression) ||
+          !checker.getSymbolAtLocation(value.expression)?.declarations?.some(ts.isNamespaceImport)
+        )
+          continue;
+        const target = resolveSymbol(value, checker)?.valueDeclaration;
+        if (!target || !ts.isFunctionDeclaration(target) || !target.body || !files.has(target.getSourceFile()))
+          continue;
+        const name = allNames.get(target);
+        if (name) {
+          names.set(d, name);
+          aliasesOfFunctions.add(d);
+        }
+      }
+    }
   // The files behind type imports. They are not checked, but their types are read.
   const types = library?.types ?? [];
   const noTypeError = (d: ts.Declaration) => {
@@ -3243,6 +3290,7 @@ export function lower(
         !writeOnlyMap(node, checker) &&
         sources.includes(d.getSourceFile()) &&
         isModuleValue(d) &&
+        !aliasesOfFunctions.has(d) &&
         !constants.has(d) &&
         numberVariable(d, checker) !== undefined &&
         (projected || !moduleRecord(d, checker))
@@ -3251,6 +3299,7 @@ export function lower(
           !ts.findAncestor(node, ts.isTypeNode) &&
           !parse &&
           !namesType(node) &&
+          counterCache(ts.findAncestor(node, ts.isFunctionDeclaration) ?? node, checker)?.d !== d &&
           (projected || !usesPage(node, checker))
         )
           fail(node, moduleValue(node.text, d, false, checker, constants, running, closedRegexImports));
@@ -3521,7 +3570,12 @@ export function lower(
           return fail(node, unsupportedStatement(node, isNative(file)));
         }
         if (!external) checkOverloads(node, checker);
-        if (!external && !isNative(file) && ts.isFunctionDeclaration(node) && classCaller(node)) {
+        if (
+          !external &&
+          !isNative(file) &&
+          ts.isFunctionDeclaration(node) &&
+          (classCaller(node) || staticCaller(node, checker))
+        ) {
           classes = true;
           unread.add(file);
           return;
@@ -3827,6 +3881,11 @@ export function lower(
               functionType(param, checker, general));
           if (called) {
             firstOrder(param, 'Function parameters');
+            if (called.nullable) {
+              fixed(param, 'A nullable callback');
+              if (called.second) fail(param, 'A nullable callback cannot return a pair');
+              params.push({ name: id, sort: 'unknown' });
+            }
             functions[id] = called;
             continue;
           }
@@ -4348,8 +4407,17 @@ export function lower(
         const changing = !trusted && !uncallable && writes.signature(node, name, numericPolicy);
         if (changing && identity?.maps.size)
           fail(node, 'Object map parameters require a function that does not change its arguments');
+        const construction =
+          plain &&
+          !external &&
+          !givesPromise(node) &&
+          !isGenerator(node) &&
+          sort === 'unknown' &&
+          !!(result.flags & ts.TypeFlags.Unknown) &&
+          dynamicConstruction(node, checker);
         signatures.set(name, {
           declaration: node,
+          ...(construction && { dynamicConstruction: construction }),
           policy: numericPolicy,
           returnsVoid,
           ...(uncallable && { uncallable }),
@@ -4895,6 +4963,8 @@ export function lower(
       if (text && !isModule(declaration.getSourceFile(), checker))
         fail(declaration, `${declaredName(fn.name)} ${mayReplace(text)}`);
       const parts = readParts(declaration);
+      if ((unknown || replaced.has('Object') || replaced.has('create')) && counterCache(declaration, checker))
+        fail(declaration, 'Other code may replace Object.create before the cache is initialized');
       if (unknown || replaced.has('Symbol')) {
         const check = (node: ts.Node): void => {
           const d = ts.isIdentifier(node) && namedConstant(node, checker, constants);
