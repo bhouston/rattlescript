@@ -62,6 +62,11 @@ export function sourceOptions(parser: Argv, describe: string) {
       type: 'boolean',
       describe: 'Expand direct calls to verified functions without a decreases clause',
     },
+    'query-timeout-ms': {
+      type: 'number',
+      requiresArg: true,
+      describe: 'Limit processor time per solver attempt in milliseconds (10000 by default)',
+    },
     'query-resource-limit': {
       type: 'number',
       requiresArg: true,
@@ -134,6 +139,7 @@ export function verificationOptions(args: SourceArguments) {
     requireCertificates: args.requireCertificates,
     inlineCalls: args.inlineCalls,
     queryResourceLimit: args.queryResourceLimit,
+    queryTimeoutMs: args.queryTimeoutMs,
     failFast: args.failFast,
   };
   return { options, summaries };

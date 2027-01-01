@@ -33,6 +33,7 @@ const shared = {
   requireCertificates: flag,
   requirePostconditions: flag,
   queryResourceLimit: z.int().positive().optional(),
+  queryTimeoutMs: z.int().positive().optional(),
 };
 
 export const sharedOptions = Object.keys(shared);

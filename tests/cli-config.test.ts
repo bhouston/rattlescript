@@ -247,3 +247,17 @@ test('limit the worker heap to 1 GiB by default and respect explicit Node limits
   expect(heap(['--max-old-space-size=8192'])).toBeGreaterThanOrEqual(8192);
   expect(heap([], '--max-old-space-size=2048')).toBeGreaterThanOrEqual(2048);
 }, 60000);
+
+test('solver attempts default to ten seconds and CLI timeouts override the project setting', () => {
+  const { run, write } = fixture();
+  function timeout(...args: string[]) {
+    const result = run('check', '--trace-solver', ...args, 'discount.js');
+    expect(result.status, result.stderr).toBe(0);
+    return JSON.parse(result.stderr.split('\n')[0]).timeoutMs;
+  }
+  expect(timeout()).toBe(10_000);
+  write('verify.config.js', 'export default { queryTimeoutMs: 30000 }');
+  expect(timeout()).toBe(30_000);
+  expect(timeout('--query-timeout-ms', '15000')).toBe(15_000);
+  expect(run('check', '--query-timeout-ms', '0', 'discount.js').status).toBe(2);
+}, 60000);

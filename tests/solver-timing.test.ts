@@ -66,7 +66,7 @@ test('reports attempts and reuses completed proofs even with a different trace l
   expect(events.some((event) => event.outcome === 'unsat' && event.category === 'obligation')).toBe(true);
   for (const event of events) {
     expect(event.elapsedMs).toBeGreaterThanOrEqual(0);
-    expect(event.timeoutMs).toBeGreaterThan(0);
+    expect(event.timeoutMs).toBe(10_000);
   }
   const warm = await session.verify(paths, {
     onQuery: () => {
@@ -114,7 +114,7 @@ test('explicit solver limits apply to main queries and invalidate session reuse'
     const result = await session.verify(paths, { ...options, onQuery: (e) => events.push(e) });
     expect(result.diagnostics).toEqual([]);
     expect(result.reused).toBe(0);
-    const { queryTimeoutMs: timeoutMs = 60000, queryResourceLimit: resourceLimit = 8000000 } = options as Options;
+    const { queryTimeoutMs: timeoutMs = 10000, queryResourceLimit: resourceLimit = 8000000 } = options as Options;
     expect(events).toContainEqual(expect.objectContaining({ strategy: 'solver', timeoutMs, resourceLimit }));
   }
   for (const name of ['queryTimeoutMs', 'queryResourceLimit'])

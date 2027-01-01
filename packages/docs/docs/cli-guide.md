@@ -36,6 +36,7 @@ vsc check search.js
 - Without files or a configured selection, it checks the project of the [nearest `tsconfig.json`](tsconfig.md).
 - `--isolated` checks only the annotated functions and instance methods of a JavaScript file.
 - `--json` prints the report as JSON.
+- Each solver attempt gets 10 seconds of processor time by default. Use `vsc check --query-timeout-ms 30000` to allow 30 seconds per attempt. A function can require several attempts. If the solver cannot settle a query, the check reports an inconclusive result and continues with other functions.
 - The CLI worker defaults to a 1 GiB JavaScript heap. Native allocations, solver memory and the parent process can bring total memory use above that limit. For a large project, you can set a different Node limit with `NODE_OPTIONS=--max-old-space-size=4096 vsc check`.
 - If the verifier stops early, `vsc` and `vsc check` print partial results and exit with code 2. With `--json`, look for `complete: false` and an `outcomes` array of provisional function results. It can be empty if checking stopped before the first proof. Only a complete report includes full diagnostics and proof assumptions. Run the command again to start a fresh check.
 - [`--clause-coverage`](diagnostics.md#find-clauses-that-did-not-get-a-proof) prints the status of each clause, including any the checker could not reach.

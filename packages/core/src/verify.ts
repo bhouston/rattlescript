@@ -54,7 +54,7 @@ export interface Options {
    */
   queryResourceLimit?: number;
   /**
-   * Limit of processor time per solver attempt in milliseconds. Defaults to 60000. This is a backstop for a solver
+   * Limit of processor time per solver attempt in milliseconds. Defaults to 10000. This is a backstop for a solver
    * that hangs. A low value makes the result depend on the machine, so use `queryResourceLimit` to limit work.
    */
   queryTimeoutMs?: number;
