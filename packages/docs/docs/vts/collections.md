@@ -435,5 +435,5 @@ A postcondition describes the entries at return. The result type can be mutable 
 
 **Limits.**
 
-- A returned parameter still refers to the caller's collection, so calls to functions that return collections are rejected. Calls to functions that read a collection field and checked exports with these fields or results are also unsupported.
+- A returned parameter still refers to the caller's collection, so calls to functions that return collections are rejected. A call can forward a record parameter with required Set fields of the same element type. Other collection fields in calls and checked exports with these fields or results are unsupported.
 - In an array of collections only the size is available, as in `sets[i].size`. To read entries, pass a collection separately.
