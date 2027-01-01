@@ -618,11 +618,51 @@ export function tagWarnings(source: ts.SourceFile) {
 }
 
 /**
+ * A trailing contract comment can hide the types in the preceding JSDoc. Attach its
+ * clauses to that comment before normalizing the spelling. Never join two signatures.
+ */
+function typedClauses(source: ts.SourceFile): string | undefined {
+  const { text } = source;
+  let chars: string[] | undefined;
+  for (const statement of source.statements) {
+    if (!(ts.isFunctionDeclaration(statement) && statement.body) && !boundArrow(statement)) continue;
+    const ranges = ts.getLeadingCommentRanges(text, statement.pos);
+    if (!ranges || ranges.length < 2) continue;
+    const docs = (statement as ts.Statement & { jsDoc?: readonly ts.JSDoc[] }).jsDoc;
+    const last = ranges.at(-1)!;
+    let end = statement.getStart();
+    for (const range of ranges.toReversed()) {
+      if (!/^\s*$/.test(text.slice(range.end, end))) break;
+      const doc = docs?.find((d) => d.pos === range.pos);
+      if (doc?.tags?.length && doc.tags.every((t) => ts.isJSDocParameterTag(t) || ts.isJSDocReturnTag(t))) {
+        if (range === last) break;
+        chars ??= text.split('');
+        chars.fill(' ', range.end - 2, range.end);
+        for (const clause of ranges.filter((r) => r.pos > range.pos)) {
+          chars.fill(' ', clause.pos, clause.pos + (text.startsWith('/**', clause.pos) ? 3 : 2));
+          if (clause.kind === ts.SyntaxKind.SingleLineCommentTrivia) {
+            if (clause === last) chars[clause.end - 1] += '*/';
+          } else if (clause !== last) chars.fill(' ', clause.end - 2, clause.end);
+        }
+        break;
+      }
+      const line = range.kind === ts.SyntaxKind.SingleLineCommentTrivia;
+      const body = text.slice(range.pos + 2, range.end - (line ? 0 : 2));
+      if (!/^[\s*]*@(?:requires|ensures)\b[^@]*$/i.test(body) || body.includes('*/')) break;
+      end = range.pos;
+    }
+  }
+  return chars?.join('');
+}
+
+/**
  * Normalize only attached preconditions and postconditions. Keep the width of
  * each tag so type errors and counterexamples still point into the input.
  */
-export function contractSpelling(source: ts.SourceFile): string | undefined {
-  if (!/@(?:requires|ensures)\b/i.test(source.text)) return;
+export function contractSpelling(input: ts.SourceFile): string | undefined {
+  if (!/@(?:requires|ensures)\b/i.test(input.text)) return;
+  const typed = typedClauses(input);
+  const source = typed ? ts.createSourceFile(input.fileName, typed, ts.ScriptTarget.ES2022, true) : input;
   let chars: string[] | undefined;
   for (const statement of source.statements) {
     if (!(ts.isFunctionDeclaration(statement) && statement.body) && !boundArrow(statement)) continue;
@@ -637,7 +677,7 @@ export function contractSpelling(source: ts.SourceFile): string | undefined {
       if (colon) chars[word.end + colon[0].length - 1] = ' ';
     }
   }
-  return chars?.join('');
+  return chars?.join('') ?? typed;
 }
 
 // The members of these objects do not use `this`.
