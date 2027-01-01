@@ -38,3 +38,28 @@ export function read():boolean { return typeof flag === 'boolean'; }`,
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test.each([
+  ['const x=set(JSON.parse("7"));', false],
+  ['const x=set(7 as any);', true],
+  ['const a={v:true};const b:{v:boolean|number}=a;const x=(b.v=1);const y=set(a.v);', false],
+] as const)('reject an unchecked setter call %s', async (call, imported) => {
+  const dir = mkdtempSync(join(tmpdir(), 'scalar-call-'));
+  try {
+    const file = join(dir, 'subject.ts');
+    const state = 'export let flag=false; export function set(value:boolean):void {flag=value;}';
+    if (imported) writeFileSync(join(dir, 'state.ts'), state);
+    writeFileSync(
+      file,
+      `${imported ? "import {flag,set as change} from './state.js';" : state}
+${imported ? call.replace('set(', 'change(') : call}
+/** @ensures result */
+export function read():boolean {return typeof flag === 'boolean';}`,
+    );
+    const report = await verify([file]);
+    expect(report.verified).not.toContain('read');
+    expect(report.diagnostics.map((d) => d.message).join(' ')).toContain('variable that can change');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

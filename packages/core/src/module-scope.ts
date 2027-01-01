@@ -649,8 +649,8 @@ function regexProblem(
 }
 
 /** A use of a constant in any of the files that may be more than a read, also under a name that a module gives it. */
-function otherUse(
-  d: ts.VariableDeclaration,
+export function otherUse(
+  d: ts.VariableDeclaration | ts.FunctionDeclaration,
   checker: ts.TypeChecker,
   files: readonly ts.SourceFile[],
   reads: (node: ts.Node) => boolean,
@@ -663,6 +663,7 @@ function otherUse(
     const module = checker.getSymbolAtLocation(node);
     return module && module.flags & ts.SymbolFlags.Module ? checker.getExportsOfModule(module).filter(isIt) : [];
   };
+  if (!d.name) return d;
   const names = new Set([d.name.getText(), ...files.flatMap(exportsOf).map((symbol) => symbol.name)]);
   const typeOnly = (node: ts.Node) =>
     !!ts.findAncestor(node, (n) => ts.isTypeNode(n) && !ts.isExpressionWithTypeArguments(n));

@@ -348,6 +348,7 @@ import {
   writeOnlyMap,
   loadsNothing,
   moduleValue,
+  otherUse,
   constantText,
   namedConstant,
   symbolConstant,
@@ -3830,6 +3831,22 @@ export function lower(
   const initialized = new Set<ts.Node>();
   const files = new Set(sources);
   const running = [...sources, ...loaded, ...elsewhere];
+  // An unchecked caller can pass any or a value hidden by an alias. Inspect calls before relying on a setter.
+  const safeSetter = (fn: ts.FunctionDeclaration, sort: 'string' | 'boolean') =>
+    !otherUse(
+      fn,
+      checker,
+      running,
+      (use) => {
+        const call = use.parent;
+        if (!ts.isCallExpression(call) || call.expression !== use || call.arguments.length !== 1) return false;
+        const arg = call.arguments[0]!;
+        return sort === 'string'
+          ? ts.isStringLiteralLike(arg)
+          : arg.kind === ts.SyntaxKind.TrueKeyword || arg.kind === ts.SyntaxKind.FalseKeyword;
+      },
+      true,
+    );
   let skipped = 0;
   // Files with code that this check does not read.
   const unread = new Set<ts.SourceFile>();
@@ -4032,7 +4049,7 @@ export function lower(
         !constants.has(d) &&
         numberVariable(d, checker) !== undefined &&
         !stringDefault(node, checker) &&
-        (projected || !moduleScalar(d, checker)) &&
+        (projected || !moduleScalar(d, checker, safeSetter)) &&
         (projected || !moduleRecord(d, checker))
       )
         if (
@@ -4141,7 +4158,7 @@ export function lower(
           (!projected &&
             use.node === node &&
             sources.includes(declaration.getSourceFile()) &&
-            moduleScalar(declaration, checker)))
+            moduleScalar(declaration, checker, safeSetter)))
         ? undefined
         : fail(
             use.node,

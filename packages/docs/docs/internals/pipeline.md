@@ -480,7 +480,7 @@ For an empty array default, `functionCall` supplies an empty array of the parame
 
 A default can call a checked scalar helper on earlier parameters. `lowerBody` checks the call on a separate path at entry so that a throwing default cannot remove executions with an explicit argument. At a call, `defaultOf` lowers the helper on the supplied values only for a missing or undefined argument.
 
-For a TypeScript module `let` initialized with a boolean or string literal, `moduleScalar` checks every write in the defining file. It accepts literals of the same kind and direct assignments from a single required parameter in a typed setter. Each local or named imported read gets an independent unknown value of that kind. This relies on callers respecting the setter parameter type.
+For a TypeScript module `let` initialized with a boolean or string literal, `moduleScalar` checks every write in the defining file. It accepts literals of the same kind and direct assignments from a single required parameter in a typed setter. Each local or named imported read gets an independent unknown value of that kind. Within the project, `otherUse` requires each use of the setter to be a direct call with a literal of that kind. External callers must respect its parameter type.
 
 A string parameter can default to a module `let` initialized and reassigned only with string literals. `var-scope.ts` checks every write. The body sees the bound parameter and an omitted argument gets an independent arbitrary string at the call.
 

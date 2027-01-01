@@ -646,7 +646,11 @@ export function snapshotReads(local: ts.Identifier, body: ts.Node, checker: ts.T
 }
 
 /** A module boolean or string. Like moduleRecord, accept a direct store from a required setter parameter. */
-export function moduleScalar(d: ts.Node, checker: ts.TypeChecker) {
+export function moduleScalar(
+  d: ts.Node,
+  checker: ts.TypeChecker,
+  checkSetter?: (fn: ts.FunctionDeclaration, sort: 'string' | 'boolean') => boolean,
+) {
   if (
     !ts.isVariableDeclaration(d) ||
     !ts.isIdentifier(d.name) ||
@@ -691,6 +695,7 @@ export function moduleScalar(d: ts.Node, checker: ts.TypeChecker) {
       return;
     const param = block.parent.parameters[0]!;
     if (
+      (checkSetter && !checkSetter(block.parent, sort)) ||
       param.type?.kind !== kind ||
       param.initializer ||
       param.questionToken ||
