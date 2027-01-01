@@ -574,3 +574,13 @@ test('a caller cannot use the entry state it has overwritten to discharge a snap
   );
   expect((await check(source, { isolated: true })).messages.join(' ')).toMatch(/Precondition failed/);
 });
+
+test('renaming a view in a binding pattern still checks the index', async () => {
+  const result = await check(
+    cls(
+      'a = new Uint32Array(4);',
+      '/** @ensures result >= 0 */\nfirst(): number { const { a: b } = this; return b[0]!; }',
+    ),
+  );
+  expect(result.messages).toEqual(['Array index out of bounds']);
+});
