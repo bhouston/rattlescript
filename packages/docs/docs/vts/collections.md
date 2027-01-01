@@ -9,6 +9,8 @@ sidebar_label: Arrays, Map and Set
 
 ## Check array callbacks
 
+On a string array, `words.filter(Boolean)` drops empty strings. It keeps whitespace and the text `"0"`. The checker treats the global `Boolean` here as `word => word !== ""`.
+
 `every`, `some`, `find`, `findIndex`, `findLast`, `findLastIndex`, `map` and `filter` take inline arrow callbacks, in code and in contracts. [arrays.vts](https://github.com/bhouston/verifyscript/blob/main/examples/native/arrays.vts) uses three of them.
 
 ```ts

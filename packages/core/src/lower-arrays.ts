@@ -485,6 +485,28 @@ export function iterate(
     fail(node, unsupportedMethod(method));
   const arrow = callbackArgument(lowering, node.arguments[from ? 1 : 0], scope);
   if (
+    method === 'filter' &&
+    !records &&
+    !node.typeArguments &&
+    node.arguments.length === 1 &&
+    arrow &&
+    ts.isIdentifier(arrow) &&
+    arrow.text === 'Boolean' &&
+    builtIn(lowering.checker.getSymbolAtLocation(arrow)?.valueDeclaration) &&
+    elementSort(sort) === 'string'
+  ) {
+    const element = lowering.freshCallbackBinding();
+    const body: Expr = {
+      kind: 'binary',
+      op: '!==',
+      loc,
+      left: { kind: 'var', name: element, loc },
+      right: { kind: 'literal', value: '', loc },
+    };
+    const expr: Expr = { kind: 'iterate', method, name, element, body, sort, loc };
+    return { sort, expr };
+  }
+  if (
     node.typeArguments ||
     node.arguments.length !== (from ? 2 : 1) ||
     !arrow ||
