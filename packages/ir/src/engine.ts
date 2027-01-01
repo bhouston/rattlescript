@@ -1915,7 +1915,10 @@ class Execution {
   }
 
   /** The time value of `new Date(x)` for a literal or an integer. */
-  private clipped({ z, integer }: fp.FloatTerm): fp.Whole | undefined {
+  private clipped({ z, integer, whole }: fp.FloatTerm): fp.Whole | undefined {
+    // An exact integral shift of a date only needs the range check. TimeClip turns either zero into +0.
+    if (whole && whole.limit <= Number.MAX_SAFE_INTEGER)
+      return { valid: whole.valid.and(inRange(whole.z)), z: whole.z, limit: maxTime };
     const literal = fp.constant(z);
     const { Int, Bool } = this.ctx;
     if (literal === undefined) return integer && { valid: inRange(integer.z), z: integer.z, limit: maxTime };

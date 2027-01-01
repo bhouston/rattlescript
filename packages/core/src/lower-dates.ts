@@ -144,7 +144,15 @@ function direct(use: ts.Identifier, lowering: Lowering): boolean {
   if (ts.isPropertyAccessExpression(parent))
     return !parent.questionDotToken && ts.isCallExpression(parent.parent) && parent.parent.expression === parent;
   if (ts.isPrefixUnaryExpression(parent)) return parent.operator === ts.SyntaxKind.PlusToken;
-  if (ts.isBinaryExpression(parent)) return /^[<>]=?$/.test(parent.operatorToken.getText());
+  if (ts.isBinaryExpression(parent)) {
+    if (
+      parent.left === use &&
+      parent.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+      ts.isExpressionStatement(parent.parent)
+    )
+      return isDateCall(parent.right, checker);
+    return /^[<>]=?$/.test(parent.operatorToken.getText());
+  }
   return isDateCall(parent as ts.Expression, checker);
 }
 
@@ -166,7 +174,8 @@ export function newDate(lowering: Lowering, d: ts.VariableDeclaration, name: str
   const { checker, mixed, float64 } = lowering;
   const init = d.initializer!;
   if (!lowering.nullable || !(isDateCall(init, checker) || owns(lowering, d, name))) return;
-  if (!(d.parent.flags & ts.NodeFlags.Const) || !ts.isVariableStatement(d.parent.parent))
+  const reassignable = !!(d.parent.flags & ts.NodeFlags.Let) && isDateCall(init, checker);
+  if ((!reassignable && !(d.parent.flags & ts.NodeFlags.Const)) || !ts.isVariableStatement(d.parent.parent))
     fail(d, 'A local for new Date(x) must be a const in a statement of its own');
   if (!mixed && !float64) fail(d, 'A local for new Date(x) requires float64 mode');
   if (!isDate(checker.getTypeAtLocation(d.name))) fail(d, 'A local for new Date(x) must have the type Date');
@@ -182,6 +191,14 @@ export function newDate(lowering: Lowering, d: ts.VariableDeclaration, name: str
   scope.set(name, 'float64');
   lowering.dates.set(name, isDateCall(init, checker));
   return [{ loc, kind: 'const', name, expr }];
+}
+
+// Replace a local Date by a new, unaliased one. Compute its time before overwriting the old time.
+export function replaceDate(lowering: Lowering, name: string, right: ts.Expression, scope: Scope): Stmt {
+  if (!isDateCall(right, lowering.checker)) return fail(right, 'Assign a new Date to a Date local');
+  const loc = location(right);
+  const expr: Expr = { kind: 'date', of: 'own', operand: timeValue(lowering, right, scope, executable)!, loc };
+  return { kind: 'assign', name, expr, loc };
 }
 
 /** `d.setHours(0, 0, 0, 0)` as a statement, for a Date that the function makes. */
