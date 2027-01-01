@@ -1613,9 +1613,20 @@ test('an isolated function can call a local expression arrow', async () => {
   expect((await check(captured, 'js', true)).verified).toEqual(['f']);
   const writes = source.replace('k + 1n', '(n += k)');
   expect((await check(writes, 'js', true)).verified).toEqual([]);
-  const statements = await check(source.replace('(k) => k + 1n', '(k) => { const t = k + 1n; return t; }'), 'js', true);
-  expect(statements.verified).toEqual([]);
-  expect(statements.messages).toContain('checked with --isolated is unsupported');
+  const statements = source.replace('(k) => k + 1n', '(k) => { const t = k + 1n; return t; }');
+  const success = await check(statements, 'js', true);
+  expect(success.diagnostics).toEqual([]);
+  expect(success.verified).toEqual(['f']);
+  const negative = statements.replace('k + 1n', 'k + 2n');
+  const failure = await check(negative, 'js', true);
+  expect(failure.diagnostics).toMatchObject([
+    { line: 4, message: 'Postcondition failed', counterexample: { n: expect.any(String) } },
+  ]);
+  expect(run(negative).f(0n)).toBe(2n);
+  const effect = statements.replace('const t = k + 1n;', 'n++; const t = k + 1n;');
+  expect((await check(effect, 'js', true)).messages).toContain('Use only constants');
+  const unsafe = statements.replace('const t = k + 1n;', 'const unused = 1n / k; const t = k + 1n;');
+  expect((await check(unsafe, 'js', true)).messages).toContain('Division by zero');
 });
 
 test('a passed function can compose exact Math operations on scalars', async () => {
