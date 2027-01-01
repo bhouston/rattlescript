@@ -1,3 +1,4 @@
+import { fillLoop } from './refused-features.js';
 import { checkArrayBinding } from './var-scope.js';
 import ts from 'typescript';
 import { aliased, allKinds, arraySort, arrayType, nilOf, scalarSort, type Policy } from './declared-sorts.js';
@@ -1577,6 +1578,60 @@ export function createdLocal(lowering: Lowering, d: ts.VariableDeclaration, scop
   const symbol = ts.isIdentifier(d.name) ? checker.getSymbolAtLocation(d.name) : undefined;
   const changes = !!symbol && lowering.mutated.has(symbol) && ts.isArrayLiteralExpression(init);
   const name = named ? lowering.introduce(d.name as ts.Identifier, scope) : `#made${d.pos}`;
+  const fill = fillLoop(init, checker);
+  const declaredFill = fill && declaredObjects(lowering, d);
+  if (fill && declaredFill && symbol && ts.isIdentifier(d.name)) {
+    const visit = (node: ts.Node) => {
+      if (ts.isIdentifier(node) && checker.getSymbolAtLocation(node) === symbol) {
+        const target = node.parent;
+        if (
+          !ts.isElementAccessExpression(target) ||
+          target.expression !== node ||
+          !ts.isBinaryExpression(target.parent) ||
+          target.parent.left !== target ||
+          target.parent.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+          !ts.isIdentifier(target.argumentExpression)
+        )
+          fail(node, 'Write only indexed elements until the array is filled');
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(fill.loop);
+    const loc = location(init);
+    const capacity = lowering.freshCallbackBinding();
+    const value = lowering.expected(fill.capacity, scope, executable, 'number');
+    const size: Expr = { kind: 'var', name: capacity, loc };
+    const bound = (op: string, n: number): Expr => ({
+      kind: 'binary',
+      op,
+      left: size,
+      right: { kind: 'literal', value: n, loc },
+      loc,
+    });
+    const before: Stmt[] = [
+      { kind: 'const', name: capacity, expr: value, loc },
+      {
+        kind: 'assert',
+        expr: { kind: 'binary', op: '&&', left: bound('>=', 0), right: bound('<=', 4294967295), loc },
+        refinement: 'uint32',
+        loc,
+      },
+    ];
+    const empty = listed(
+      lowering,
+      [],
+      init,
+      name + 'first',
+      scope,
+      chained(lowering, scope, before),
+      before,
+      declaredFill,
+    );
+    const { path, made } = growing(lowering, empty, 0, name, d, scope);
+    bindPath(lowering, d.name, path, scope);
+    lowering.filling.set(fill.loop, { name: firstField(path).name, capacity });
+    return [...before, ...made];
+  }
   // The type of any other value can have fields that are unsupported here.
   const maps =
     ts.isCallExpression(init) && ts.isPropertyAccessExpression(init.expression) && init.expression.name.text === 'map';
@@ -1717,6 +1772,41 @@ function movingLocal(
 /** `best = ys[i]` for a let that `movingLocal` declares. Undefined for any other assignment. */
 export function moveLocal(lowering: Lowering, node: ts.BinaryExpression, scope: Scope): Stmt[] | undefined {
   const { left, right } = node;
+  if (lowering.filling.size && ts.isElementAccessExpression(left) && ts.isIdentifier(left.expression)) {
+    const path = recordPath(lowering, left.expression, scope, executable);
+    if (path?.array && [...lowering.filling.values()].some((fill) => fill.name === firstField(path).name)) {
+      const loc = location(node);
+      const index = lowering.expected(left.argumentExpression, scope, executable, 'number');
+      const d = lowering.checker.getSymbolAtLocation(left.expression)!.valueDeclaration as ts.VariableDeclaration;
+      const made: Stmt[] = [];
+      const row = listed(
+        lowering,
+        [right],
+        node,
+        hidden(lowering, 'row'),
+        scope,
+        chained(lowering, scope, made),
+        made,
+        declaredObjects(lowering, d),
+        path.name,
+      );
+      const source = fieldArrays(row.name, row.sort as Shape);
+      const stores = fieldArrays(path.name, path.sort as Shape).map(({ name }, i): Stmt => ({
+        kind: 'assign',
+        name,
+        expr: {
+          kind: 'store',
+          name,
+          index,
+          value: read(source[i]!.name, { kind: 'literal', value: 0, loc }, loc),
+          append: true,
+          loc,
+        },
+        loc,
+      }));
+      return [...made, ...stores];
+    }
+  }
   const symbol = ts.isIdentifier(left) ? lowering.checker.getSymbolAtLocation(left) : undefined;
   const name = symbol && lowering.nameOf(left);
   if (name && lowering.reboundArrays.has(name)) {

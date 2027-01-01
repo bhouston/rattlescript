@@ -291,6 +291,8 @@ A numeric key followed by `localeCompare` on two text fields uses only the permu
 
 `created` in `record-results.ts` can sort a fresh spread copy of a record array. The sorted indices select the same source row for each field, leaving the original order intact.
 
+When `Array(n)` is filled with records, `createdLocal` creates one initially empty column per field and one for identity. During the fill loop, the allocation can appear only as an indexed store. The same index updates all columns. The loop must prove the initialized prefix reaches the allocated length before later reads.
+
 For dense arrays with the standard iterator, `arrayValue` in [lower-arrays.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/lower-arrays.ts) translates `Array.from(xs)` to a full slice. With a mapper, it uses the same iteration as `xs.map`. Each index yields one element, and both operations allocate a fresh result. A `reverse()` on the fresh unmapped copy becomes a map from each position to the element at the opposite position.
 
 For a local `xs[Symbol.iterator]()`, `matchLocal` saves the remaining count, initially the parameter's length. `matchReads` saves whether the count is zero before each `next().done` and decrements a positive count. The iterator cannot escape, and the same checks as for `matchAll` reject a call that the statement might skip.
