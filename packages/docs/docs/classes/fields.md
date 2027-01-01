@@ -266,7 +266,7 @@ The numbers in a pushed object literal must fit the declared types of its fields
 
 - The elements are unknown after a `push` of objects, or of values of a type such as `string | null`. A method that adds these, and every method that it calls, cannot read elements of arrays.
 - A method that changes a length cannot use an element at a constant index of an array whose length is stated with `===`. State a limit instead, such as `@requires this.scores.length >= 2`.
-- Elements cannot be read in a loop.
+- A loop can read a scalar array field at a calculated index. Prove the index in bounds from the loop invariant. For a binary search, use `low + ((high - low) >>> 1)`. The sum in `(low + high) >>> 1` wraps at 2³² and can give an index below `low`.
 - The method cannot have a parameter that is a read-only array, because it can be the array in the field.
 - The result of `push` or `pop`, a spread such as `push(...xs)`, and other methods that change an array, such as `shift`, are unsupported.
 

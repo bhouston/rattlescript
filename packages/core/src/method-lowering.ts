@@ -2636,7 +2636,7 @@ function lowerWith(
         (kind === 'read' || numericParameter) &&
         !code &&
         (object.object?.array || scalar) &&
-        !inLoop(node) &&
+        (!inLoop(node) || (kind === 'read' && annotation && !type && !items)) &&
         ((annotation && width === undefined) ||
           (index === undefined &&
             (annotation ?? parameter) &&
@@ -2669,7 +2669,7 @@ function lowerWith(
         field('length', lengthField, node);
         const key = field(cellsOf(declared.sort), declared, node);
         onPage(object, key, node);
-        if (!mode.inContract) accesses.push({ root: path, key, kind, array: { field: arrayField } });
+        if (!mode.inContract || inLoop(node)) accesses.push({ root: path, key, kind, array: { field: arrayField } });
         return { object, key, declared, index: at };
       }
       fixedCell = node;
