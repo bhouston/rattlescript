@@ -92,7 +92,7 @@ import {
 import { genericField, resultField, projectedIdentity, indexedProjection } from './generic-fields.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { commonJs, commonJsUnsupported, replacedExports, standardCalls } from './isolated.js';
-import { getterCaller, classCaller, staticCaller } from './ts-classes.js';
+import { getterCaller, classCaller, scalarClassCaller } from './ts-classes.js';
 import { classInvariants, contractClass, inert, uncheckedPart } from './methods.js';
 import { classStandIns, standInForClass } from './class-types.js';
 import {
@@ -123,6 +123,7 @@ import {
   typedLength,
   usedClasses,
   webAttribute,
+  webDeclaration,
 } from './patches.js';
 import {
   either,
@@ -187,7 +188,7 @@ import {
 import { nodeClass, nodeImport, nodeObject } from './lower-node-classes.js';
 import { socketImport } from './lower-socket.js';
 import { pathMember, pathValue } from './lower-path.js';
-import { counterCache } from './module-cache.js';
+import { counterCache, moduleReset } from './module-cache.js';
 import { forgetPage } from './page-state.js';
 import { utf8 } from './lower-utf8.js';
 import { matchRead, matchReads, matchValue, patternArgument, someValue } from './lower-matches.js';
@@ -296,6 +297,7 @@ import {
   constructedValue,
   asksTypeof,
   known,
+  markerClass,
   messageOf,
   typeTest,
   unknownRead,
@@ -1891,6 +1893,18 @@ function forwardsMessage(cls: ts.ClassDeclaration, call: ts.NewExpression, check
   );
 }
 
+// A literal name initializes an own data property without invoking user code.
+function errorName(member: ts.ClassElement) {
+  return (
+    ts.isPropertyDeclaration(member) &&
+    ts.isIdentifier(member.name) &&
+    member.name.text === 'name' &&
+    !!member.initializer &&
+    ts.isStringLiteral(member.initializer) &&
+    !member.modifiers?.some((m) => m.kind !== ts.SyntaxKind.OverrideKeyword && m.kind !== ts.SyntaxKind.ReadonlyKeyword)
+  );
+}
+
 // Plain static methods do not change the inherited constructor or run on the throw path.
 function inheritedError(node: ts.Identifier, checker: ts.TypeChecker) {
   const call = node.parent;
@@ -1905,10 +1919,11 @@ function inheritedError(node: ts.Identifier, checker: ts.TypeChecker) {
     (!forwardsMessage(cls, call, checker) &&
       cls.members.some(
         (m) =>
-          !ts.isMethodDeclaration(m) ||
-          !ts.isIdentifier(m.name) ||
-          !m.modifiers?.some((x) => x.kind === ts.SyntaxKind.StaticKeyword) ||
-          ts.getDecorators(m)?.length,
+          !errorName(m) &&
+          (!ts.isMethodDeclaration(m) ||
+            !ts.isIdentifier(m.name) ||
+            !m.modifiers?.some((x) => x.kind === ts.SyntaxKind.StaticKeyword) ||
+            ts.getDecorators(m)?.length),
       )) ||
     ts.getDecorators(cls)?.length ||
     cls.modifiers?.some((m) => m.kind === ts.SyntaxKind.DeclareKeyword)
@@ -3219,7 +3234,11 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
   // Each @requires with the number of requirements before it.
   const clauses: [number, ts.Expression][] = [];
   const cache = !fn.trusted && !methods ? counterCache(declaration, checker) : undefined;
+  const reset = !fn.trusted && !methods && !lowering.projected ? moduleReset(declaration, checker) : undefined;
+  for (const [read, literal] of reset?.reads ?? [])
+    lowering.updates.set(read, lowering.expression(literal, locals, executable));
   for (const node of implementation.statements) {
+    if (reset?.writes.has(node)) continue;
     if (cache && node === cache.test) {
       const value = moduleVariable(lowering, cache.step, locals, executable);
       if (!value || value.sort !== fn.sort) fail(cache.step, 'A module counter needs a float64 result');
@@ -3280,7 +3299,7 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
           );
         } else if (kind === 'decreases') {
           if (fn.decreases) fail(call, 'Only one decreases measure per function is supported');
-          fn.decreases = measure(lowering, arg, params);
+          fn.decreases = measure(lowering, arg, params, !!lowering.policy.method);
         } else {
           if (
             !ts.isArrowFunction(arg) ||
@@ -3958,6 +3977,7 @@ export function lower(
       fail(node.parent, `Cannot use ${node.text}.${parse.method}: the contracts of ${parse.from} are not approved`);
     // The function of the package that makes a decoder. `readParse` reads its call.
     if (parse?.callee) return;
+    if (markerClass(node, checker)) return;
     const typeOf = (d: ts.Declaration | undefined) => {
       if (!d || seen.has(d)) return;
       const cls = ts.isClassDeclaration(d);
@@ -4038,6 +4058,7 @@ export function lower(
           !parse &&
           !namesType(node) &&
           counterCache(ts.findAncestor(node, ts.isFunctionDeclaration) ?? node, checker)?.d !== d &&
+          (projected || moduleReset(ts.findAncestor(node, ts.isFunctionDeclaration) ?? node, checker)?.d !== d) &&
           (projected || !usesPage(node, checker))
         )
           fail(node, moduleValue(node.text, d, false, checker, constants, running, closedRegexImports));
@@ -4362,7 +4383,7 @@ export function lower(
           !external &&
           !isNative(file) &&
           (ts.isFunctionDeclaration(node)
-            ? classCaller(node) || staticCaller(node, checker)
+            ? classCaller(node) || scalarClassCaller(node, checker)
             : getterCaller(topLevel(node)))
         ) {
           classes = true;
@@ -5441,8 +5462,8 @@ export function lower(
           !givesPromise(node) &&
           !isGenerator(node) &&
           sort === 'unknown' &&
-          !!(result.flags & ts.TypeFlags.Unknown) &&
-          dynamicConstruction(node, checker);
+          !!(result.flags & (ts.TypeFlags.Unknown | ts.TypeFlags.Any)) &&
+          dynamicConstruction(node, checker, !!(result.flags & ts.TypeFlags.Unknown));
         signatures.set(name, {
           declaration: node,
           ...(changedMap && { changedMap }),
@@ -5773,6 +5794,33 @@ export function lower(
     if (code)
       return (ts.isClassLike(code) && !!code.heritageClauses) || prototypes.some((other) => !other || other === code);
     const declared = ts.isIdentifier(object) && resolveSymbol(object, checker)?.valueDeclaration;
+    // The DOM exposes style.filter as text. Keep counting aliases, casts, user-defined
+    // style members and programs that can pass a built-in prototype to the writer.
+    if (
+      key === 'filter' &&
+      ts.isPropertyAccessExpression(given) &&
+      given.name.text === 'style' &&
+      ts.isIdentifier(given.expression) &&
+      ts.isPropertyAccessExpression(given.parent) &&
+      ts.isBinaryExpression(given.parent.parent) &&
+      given.parent.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+      given.parent.parent.left === given.parent
+    ) {
+      const owner = resolveSymbol(given.expression, checker)?.valueDeclaration;
+      const style = checker.getSymbolAtLocation(given.name);
+      const filter = checker.getSymbolAtLocation(given.parent.name);
+      if (
+        owner &&
+        ts.isParameter(owner) &&
+        owner.type &&
+        style?.declarations?.every(webDeclaration) &&
+        filter?.declarations?.every(webDeclaration) &&
+        checker.getTypeAtLocation(given).getSymbol()?.name === 'CSSStyleDeclaration' &&
+        checker.getTypeAtLocation(given.parent.parent.right).flags & ts.TypeFlags.StringLike &&
+        ![...all].some(mentionsPrototype)
+      )
+        return false;
+    }
     // A typed receiver can be supplied by call or apply. Keep the write if the project
     // can pass the prototype under a different type or the declared type admits strings.
     if (key === 'match' && given.kind === ts.SyntaxKind.ThisKeyword) {

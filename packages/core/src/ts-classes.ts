@@ -84,19 +84,31 @@ const numberLike = (t: ts.Type): boolean =>
 // Only the scalar shape matters. The method makes the object itself, so no accessor can come from the caller.
 function freshResult(method: ts.MethodDeclaration, checker: ts.TypeChecker) {
   const node = method.type;
-  if (!node || !ts.isTypeReferenceNode(node) || !method.body || !returnsOnly(method.body, ts.isObjectLiteralExpression))
-    return;
+  if (!node || !ts.isTypeReferenceNode(node) || !method.body) return;
   const declarations = resolveSymbol(node.typeName, checker)?.declarations;
   if (declarations?.length !== 1) return;
   const alias = declarations[0]!;
   if (!ts.isTypeAliasDeclaration(alias)) return;
+  const nullable =
+    ts.isUnionTypeNode(alias.type) &&
+    alias.type.types.length === 2 &&
+    alias.type.types.some(ts.isTypeLiteralNode) &&
+    alias.type.types.some((t) => ts.isLiteralTypeNode(t) && t.literal.kind === ts.SyntaxKind.NullKeyword);
+  if (
+    !returnsOnly(
+      method.body,
+      (value) => ts.isObjectLiteralExpression(value) || (nullable && value.kind === ts.SyntaxKind.NullKeyword),
+    )
+  )
+    return;
   // Preserve written field types for a direct scalar record. Parameters and methods
   // that can return their input keep the named type for identity checks.
-  if (alias.getSourceFile() === method.getSourceFile()) {
+  if (!nullable && alias.getSourceFile() === method.getSourceFile()) {
     if (!alias.typeParameters && jsdocFields(alias.type, 'float64')) return type(alias.type);
     return;
   }
-  const result = checker.getTypeFromTypeNode(node);
+  const whole = checker.getTypeFromTypeNode(node);
+  const result = nullable ? checker.getNonNullableType(whole) : whole;
   if (
     !(result.flags & ts.TypeFlags.Object) ||
     result.getCallSignatures().length ||
@@ -118,7 +130,7 @@ function freshResult(method: ts.MethodDeclaration, checker: ts.TypeChecker) {
       return;
     fields.push(field.name + ': ' + checker.typeToString(value));
   }
-  if (fields.length) return '{ ' + fields.join(', ') + ' }';
+  if (fields.length) return '{ ' + fields.join(', ') + ' }' + (nullable ? '|null' : '');
 }
 
 // The members of an interface or object type as a class of data fields. The
@@ -402,8 +414,8 @@ function context(
   return text + writes.map((line) => line + ';\n').join('');
 }
 
-/** A direct return of a scalar or field from a static call on an imported contract class. */
-export function staticCaller(fn: ts.FunctionDeclaration, checker: ts.TypeChecker) {
+/** A scalar from a static call on an imported class or a field of a newly constructed local class. */
+export function scalarClassCaller(fn: ts.FunctionDeclaration, checker: ts.TypeChecker) {
   if (
     !fn.name ||
     !fn.body ||
@@ -421,6 +433,22 @@ export function staticCaller(fn: ts.FunctionDeclaration, checker: ts.TypeChecker
   const last = fn.body.statements.at(-1);
   if (!last || !ts.isReturnStatement(last) || !last.expression) return false;
   const call = ts.isPropertyAccessExpression(last.expression) ? last.expression.expression : last.expression;
+  if (ts.isPropertyAccessExpression(last.expression) && !last.expression.questionDotToken) {
+    const local = ts.isIdentifier(call) && checker.getSymbolAtLocation(call)?.valueDeclaration;
+    const made =
+      local &&
+      ts.isVariableDeclaration(local) &&
+      ts.isIdentifier(local.name) &&
+      ts.isVariableDeclarationList(local.parent) &&
+      local.parent.flags & ts.NodeFlags.Const &&
+      local.parent.parent.parent === fn.body
+        ? local.initializer
+        : call;
+    if (made && ts.isNewExpression(made) && ts.isIdentifier(made.expression)) {
+      const target = checker.getSymbolAtLocation(made.expression)?.valueDeclaration;
+      return !!target && target.parent === fn.parent && plainClass(target) && !unsupportedMember(target);
+    }
+  }
   if (!ts.isCallExpression(call) || !ts.isPropertyAccessExpression(call.expression)) return false;
   const receiver = call.expression.expression;
   if (!ts.isIdentifier(receiver) || !checker.getSymbolAtLocation(receiver)?.declarations?.some(importsOne))
@@ -724,7 +752,17 @@ export function classesAsJavaScript(
       // The value of a static field is code of the module, which `context` restates.
       const dropped = ts.isPropertyDeclaration(member) && isStaticMember(member) && member.initializer;
       if (!dropped) typeSyntax(member, twin.members[cls.members.indexOf(member)]!);
-      if (ts.isPropertyDeclaration(member)) {
+      // Contracted arrow fields keep their own initializer. Document their signatures
+      // just like methods so the JavaScript projection can check their bodies.
+      const arrow =
+        ts.isPropertyDeclaration(member) &&
+        !dropped &&
+        member.initializer &&
+        ts.isArrowFunction(member.initializer) &&
+        hasContractTag(member)
+          ? member.initializer
+          : undefined;
+      if (ts.isPropertyDeclaration(member) && !arrow) {
         const last = source.text[member.end - 1] === ';' ? member.end - 1 : member.end;
         const start = dropped ? (member.type ?? member.exclamationToken ?? member.name).end : last;
         // Without it, a field named `get` or `set` would join the next member.
@@ -782,11 +820,12 @@ export function classesAsJavaScript(
         continue;
       }
       // A plain class has only fields, methods, constructors and accessors.
-      const method = member as ts.MethodDeclaration | ts.ConstructorDeclaration | ts.AccessorDeclaration;
+      const method = arrow ?? (member as ts.MethodDeclaration | ts.ConstructorDeclaration | ts.AccessorDeclaration);
       const tags: string[] = [];
-      const same = twin.members[cls.members.indexOf(member)] as typeof method;
+      const original = twin.members[cls.members.indexOf(member)]!;
+      const same = (ts.isPropertyDeclaration(original) ? original.initializer : original) as typeof method;
       for (const [i, param] of method.parameters.entries()) {
-        if (ts.isParameterPropertyDeclaration(param, method)) {
+        if (ts.isConstructorDeclaration(method) && ts.isParameterPropertyDeclaration(param, method)) {
           // Instance field initializers run before the constructor assigns these
           // properties. The default belongs to the parameter, not the field.
           modifiers(param);
@@ -817,7 +856,7 @@ export function classesAsJavaScript(
         tags.push('@returns {' + (record ?? numericArray(same.type) ?? annotation(method.type, same.type)) + '}');
         remove(method.type, method.type.getFullStart() - 1);
       }
-      document(method, tags);
+      document(member, tags);
     }
   }
   const callers = new Set<ts.FunctionDeclaration | ts.VariableStatement>();
@@ -840,7 +879,7 @@ export function classesAsJavaScript(
     const caller = classCaller(fn);
     if (!caller) {
       const typed = program.statements[i]!;
-      if (ts.isFunctionDeclaration(typed) && staticCaller(typed, checker)) {
+      if (ts.isFunctionDeclaration(typed) && scalarClassCaller(typed, checker)) {
         callers.add(fn);
         ignoreTypes(fn);
         document(fn, ['@returns {' + fn.type!.getText() + '}']);
@@ -878,8 +917,15 @@ export function classesAsJavaScript(
     if (ts.isClassDeclaration(cls) && cls.name) kept.add(cls.name.text);
   }
   segments.push({ from: text.length, origin: source.getStart(), span: 0 });
-  // Another file imports each class by its own name.
-  if (kept.size) text += `export { ${[...kept].join(', ')} };\n`;
+  // Another file imports each class by its own name. Re-exporting a named export
+  // gives its symbol a second declaration, so classProblem cannot identify its fields.
+  const missing = new Set(kept);
+  for (const cls of classes) {
+    const flags = ts.getCombinedModifierFlags(cls);
+    if (cls.name && flags & ts.ModifierFlags.Export && !(flags & ts.ModifierFlags.Default))
+      missing.delete(cls.name.text);
+  }
+  if (missing.size) text += `export { ${[...missing].join(', ')} };\n`;
   text += context(source, program, checker, kept, importClass, classArrays, callers);
   return {
     text,

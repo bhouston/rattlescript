@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import ts from 'typescript';
 import { afterAll, expect, test } from 'vitest';
+import { expectProofPair } from './proof-pair.js';
 import { compile, verify, verifyWithTests, type Options } from '../packages/core/src/verify.js';
 
 // Values of type unknown and any (#390).
@@ -386,7 +387,7 @@ test.each([
 ])('rejects %s: %s', async (result, body, message) => {
   const { verified, messages } = await check(`
 function takes(n: number): number { return n; }
-${body.includes('Own') ? 'class Own {}' : ''}
+${body.includes('Own') ? 'export class Own {}' : ''}
 export function f(x: any, y: any): ${result} { ${body} }`);
   expect(verified).not.toContain('f');
   expect(messages.at(-1)).toContain(message);
@@ -1581,4 +1582,18 @@ test('refuses a guard for a type of the project that has the name of an array', 
     'interface ReadonlyArray<T> { x: T }\n' +
     guard(['(v: unknown)', 'v is ReadonlyArray<any>', 'return Array.isArray(v);']);
   expect(await check('export {};\n' + own)).toMatchObject({ verified: [], messages: [unproved] });
+});
+
+test('null cannot match an unexposed marker class', async () => {
+  const source = `class Marker {}
+    /** @ensures target: value !== null || !result */
+    export function subject(value: unknown): boolean { return value instanceof Marker; }`;
+  await expectProofPair({
+    source,
+    property: 'value !== null || !result',
+    replacement: 'value !== null || result',
+    witness: { value: 'null' },
+  });
+  for (const change of ['export { Marker };', 'const alias = Marker;', 'Object.setPrototypeOf(Marker, {});'])
+    expect((await check(source + '\n' + change)).verified).not.toContain('subject');
 });
