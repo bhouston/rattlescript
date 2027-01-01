@@ -443,3 +443,30 @@ export class Cart {
   },
   200_000,
 );
+
+test('an isolated method reads the length of Array<Object> without assuming an element type', async () => {
+  const source = `export class Pool {
+  constructor() { this.size = 0; }
+  /** @param {Array<Object>} items
+   * @ensures count: this.size === items.length */
+  measure(items) { this.size = items.length; }
+}`;
+  const path = join(dir, 'pool.js');
+  const run = (text: string) => {
+    writeFileSync(path, text);
+    return verify([path], { isolated: true, numericMode: 'float64' });
+  };
+  expect(await run(source)).toMatchObject({ verified: ['Pool.measure'], diagnostics: [] });
+  expect((await run(source.replace('===', '!=='))).diagnostics).toMatchObject([
+    {
+      clause: 'count',
+      line: 4,
+      message: 'Postcondition failed',
+      counterexample: expect.any(Object),
+    },
+  ]);
+  for (const usage of ['items[0]', 'items.length = 0']) {
+    const rejected = await run(source.replace('this.size = items.length;', usage + ';'));
+    expect(rejected.diagnostics[0]?.message).toMatch(/Object is a built-in object/);
+  }
+});

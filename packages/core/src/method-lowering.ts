@@ -605,6 +605,24 @@ function looserField(
 /** The hidden field with the elements of the arrays of one sort. An array of numbers is never one of strings. */
 const cellsOf = (sort: Sort) => '#array cells' + (sort === 'number' || sort === 'float64' ? '' : ' ' + sort);
 
+function onlyReadsLength(declaration: ts.MethodDeclaration, param: ts.ParameterDeclaration) {
+  return (
+    !!declaration.body &&
+    !some(
+      declaration.body,
+      (n) =>
+        ts.isIdentifier(n) &&
+        n.text === param.name.getText() &&
+        !(
+          ts.isPropertyAccessExpression(n.parent) &&
+          n.parent.expression === n &&
+          n.parent.name.text === 'length' &&
+          !isWritten(n.parent)
+        ),
+    )
+  );
+}
+
 const isLength = (node: ts.Node) => ts.isPropertyAccessExpression(node) && node.name.text === 'length';
 
 /** `xs.push(x)` or `xs.pop()` as a statement. */
@@ -1024,14 +1042,7 @@ function lowerWith(
       ts.isClassDeclaration(declaration.parent) &&
       !!declaration.parent.typeParameters?.length &&
       !!(checker.getTypeFromTypeNode(element).flags & ts.TypeFlags.TypeParameter) &&
-      !!declaration.body &&
-      !some(
-        declaration.body,
-        (n) =>
-          ts.isIdentifier(n) &&
-          n.text === param.name.getText() &&
-          !(ts.isPropertyAccessExpression(n.parent) && n.parent.expression === n && n.parent.name.text === 'length'),
-      );
+      onlyReadsLength(declaration, param);
     const scalar = !!numeric || scalars.has(element.kind) || generic;
     const named = namedType(element);
     const objects =
@@ -1753,6 +1764,7 @@ function lowerWith(
     // An array of plain objects that the method only reads is an array of each field, as in a function.
     // An expanded constructor may only store the fresh array literal it receives. Its cells remain unknown.
     const arrayLengths = new Set<string>();
+    const opaqueArrays = new Set<string>();
     const records: NonNullable<Fn['records']> = [];
     // The copy of a TypeScript class has other declarations.
     const instances = !sources.generated?.has(resolve(file.fileName));
@@ -1766,7 +1778,21 @@ function lowerWith(
       }
       const given = annotated(method, param);
       if (!given || given.supported || given.declared || param.initializer || canBeOmitted(param)) continue;
-      const shape = plainElements(commentType(declaration.parameters[i]!), checker, policy, file, instances);
+      const annotation = commentType(declaration.parameters[i]!);
+      // Object admits primitives too. No information about the elements is needed for the length.
+      if (
+        !expanded &&
+        !part &&
+        !waits &&
+        ts.isMethodDeclaration(declaration) &&
+        arrayType(annotation, checker)?.element.getText() === 'Object' &&
+        onlyReadsLength(declaration, param)
+      ) {
+        opaqueArrays.add(param.name.getText());
+        stableKeys.add('length');
+        continue;
+      }
+      const shape = plainElements(annotation, checker, policy, file, instances);
       if (
         shape &&
         constructs &&
@@ -1959,6 +1985,10 @@ function lowerWith(
         const name = param.name.getText();
         graphics.set(name, library);
         params.push(...libraryInputs(name, library, true, param));
+        continue;
+      }
+      if (opaqueArrays.has(param.name.getText())) {
+        params.push({ name: param.name.getText(), sort: 'unknown[]' });
         continue;
       }
       if (arrayLengths.has(param.name.getText())) {
