@@ -1621,8 +1621,8 @@ function targetType(node: ts.Expression, checker: ts.TypeChecker): ts.Type | und
   return property ? checker.getTypeOfSymbol(property) : checker.getIndexTypeOfType(object, ts.IndexKind.Number);
 }
 
-/** A prior unconditional member read would have thrown before a missing call result could reach this argument. */
-function dereferencedArgument(value: ts.Expression, call: ts.CallExpression, checker: ts.TypeChecker): boolean {
+/** A prior unconditional member read would have thrown before a missing call result could reach this store or argument. */
+function dereferencedValue(value: ts.Expression, call: ts.CallExpression, checker: ts.TypeChecker): boolean {
   if (!ts.isIdentifier(value)) return false;
   const symbol = checker.getSymbolAtLocation(value);
   const d = symbol?.valueDeclaration;
@@ -1635,15 +1635,18 @@ function dereferencedArgument(value: ts.Expression, call: ts.CallExpression, che
     d.initializer !== call
   )
     return false;
+  const member = (test: ts.Expression): boolean =>
+    ts.isPropertyAccessExpression(test) &&
+    !test.questionDotToken &&
+    ts.isIdentifier(test.expression) &&
+    checker.getSymbolAtLocation(test.expression) === symbol;
   const reads = (test: ts.Expression): boolean => {
     if (ts.isBinaryExpression(test) && test.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken)
       return reads(test.left);
-    return (
-      ts.isPropertyAccessExpression(test) &&
-      !test.questionDotToken &&
-      ts.isIdentifier(test.expression) &&
-      checker.getSymbolAtLocation(test.expression) === symbol
-    );
+    // A call like intersects(line.extent(), bounds) must evaluate the argument.
+    if (ts.isCallExpression(test) && ts.isIdentifier(test.expression) && !test.questionDotToken)
+      return test.arguments.some((arg) => ts.isCallExpression(arg) && member(arg.expression));
+    return member(test);
   };
   // Do not cross a function declaration. Its body can run before a preceding statement.
   for (let at: ts.Node = value; !ts.isSourceFile(at) && !ts.isFunctionLike(at); at = at.parent) {
@@ -1667,10 +1670,7 @@ const wrongResults = (
   target?: ts.Type,
 ): HiddenMisfit[] =>
   results(value, context.checker, { defined: added, awaited: false }).flatMap((result) => {
-    const read =
-      store === value &&
-      ts.isCallExpression(result.value) &&
-      dereferencedArgument(value, result.value, context.checker);
+    const read = ts.isCallExpression(result.value) && dereferencedValue(value, result.value, context.checker);
     const type = wrongResult(result, context, [], read);
     if (!type) return [];
     if (type === anything)
