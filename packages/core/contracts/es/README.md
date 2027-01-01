@@ -59,7 +59,7 @@ In float64 and mixed mode, VerifyScript checks these additional calls in executa
 | `sin(x)`, `cos(x)`              | Finite                  | Between −1 and 1 inclusive. Exactly 0 and 1 at zero.                                                   |
 | `tan(x)`                        | Any binary64 value      | Zero at either signed zero. Finite for finite `x`. Has the sign of `x` from −1.57 to 1.57.             |
 | `asin(x)`                       | `-1 <= x && x <= 1`     | Has the sign of `x`. Strictly between −2 and 2 radians.                                                |
-| `acos(x)`                       | `-1 <= x && x <= 1`     | At least 0 and below 4 radians. Below 2 for `x >= 0`, above 1 for `x <= 0`, 0 at 1.                    |
+| `acos(x)`                       | `-1 <= x && x <= 1`     | From 0 to Math.PI inclusive. Below 2 for `x >= 0`, above 1 for `x <= 0`, 0 at 1.                       |
 | `atan(x)`                       | Any non-NaN value       | Has the sign of `x`. Strictly between −2 and 2 radians.                                                |
 | `atan2(y, x)`                   | Two non-NaN values      | Strictly between −4 and 4 radians. Has the sign of a nonzero `y`. Within 2 for `x > 0`.                |
 | `sinh(x)`, `asinh(x)`           | Any non-NaN value       | Has the sign of `x`. Finite up to 709 and 1e150 in size.                                               |
@@ -73,6 +73,8 @@ In float64 and mixed mode, VerifyScript checks these additional calls in executa
 [ECMAScript Math functions](https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-function-properties-of-the-math-object) can use implementation-dependent approximations. The specification fixes only special cases, such as [Math.exp](https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-math.exp) at zero and at the infinities. Elsewhere these contracts trust the host's approximation to preserve the listed ranges, which follow from the mathematical function and mostly leave room for error. The exact limits at 0, 1 and −1 leave none. The contracts assume no monotonicity or accuracy beyond those bounds. A bound that approximation could cross from above, such as `Math.exp(x) >= 1` for positive `x`, is widened to 0.5.
 
 [Math.atan2](https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-math.atan2) returns zero for a zero first argument and a positive second argument. The contract leaves the sign of that zero open.
+
+The pack trusts [Math.acos](https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-math.acos) to stay at or below `Math.PI` and [Math.cos](https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-math.cos) to be nonnegative from `-Math.PI / 2` to `Math.PI / 2` inclusive. For [Math.log10](https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-math.log10) of an argument from 0 to 1,000, it assumes a result below 4.
 
 For a positive normal `x`, the checker also bounds [Math.log2](https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-math.log2) by the exponent of `x`. For example, for `1024 <= x && x < 1536` it assumes a result strictly between 9 and 11.
 
