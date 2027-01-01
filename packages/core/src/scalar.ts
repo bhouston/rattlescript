@@ -538,6 +538,8 @@ export function binary(
         if (mask >= 0n && (mask & (mask + 1n)) === 0n)
           return { sort: 'bigint', expr: { loc, kind: 'binary', op, left: a.expr, right: b.expr } };
       }
+      if (op === '|' || op === '^')
+        return { sort: 'bigint', expr: { loc, kind: 'binary', op, left: a.expr, right: b.expr } };
       if (op === '>>>') fail(node, '>>> throws a TypeError for a bigint. Use >>');
       if (op === '<<' || op === '>>') {
         const count = b.expr.kind === 'literal' ? b.expr.value : undefined;
