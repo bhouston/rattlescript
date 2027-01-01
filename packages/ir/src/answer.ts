@@ -909,7 +909,26 @@ export class Answering {
           continue;
         }
         const earlier = [...solver.assertions()];
+        // Saving assertions with push() can already expand a square root inside a call.
+        // Add those assumptions inside the scope of the goal instead. This lets the
+        // order proof and concrete samples run before the solver needs the circuit.
+        const deferAssumptions =
+          !tape &&
+          !q.expectSat &&
+          !q.library &&
+          !requireCertificates &&
+          problem.hasExpensiveMath &&
+          rootInCall(earlier);
+        if (deferAssumptions) {
+          solver.reset();
+          limitSolver(solver, budget, timeoutMs);
+        }
         solver.push();
+        if (deferAssumptions) solver.add(...earlier);
+        const popGoal = () => {
+          solver.pop();
+          if (deferAssumptions) solver.add(...earlier);
+        };
         // Simplify repeated FP expressions before bit-blasting. Certificate
         // checking below always uses the original obligation.
         solver.add(
@@ -1026,7 +1045,7 @@ export class Answering {
           }
           if (found) {
             if (goals || q.coverage) await record(q);
-            solver.pop();
+            popGoal();
             continue;
           }
         }
@@ -1162,7 +1181,7 @@ export class Answering {
         // A timeout shows no contradiction, and an unreachable call satisfies no contract.
         let skipped = !!(q.library ?? q.optional) && status === 'unknown';
         if (q.library && status === 'unsat') {
-          solver.pop();
+          popGoal();
           solver.push();
           solver.add(q.library);
           skipped = (await attempt('solver', budget, () => solver.check())) === 'unsat';
@@ -1177,7 +1196,7 @@ export class Answering {
         }
         if (guessed && status !== 'unsat') {
           problem.refuted.set(...q.candidate!);
-          solver.pop();
+          popGoal();
           continue;
         }
         // Without an answer, try a concrete violation at unit inputs or at the
@@ -1656,7 +1675,7 @@ export class Answering {
             `The solver rules out "${q.message}", but this proof has no certificate that the independent checker can check`,
           );
         if ((goals || q.coverage) && !skipped) await record(q);
-        solver.pop();
+        popGoal();
       }
     } finally {
       witness?.release();

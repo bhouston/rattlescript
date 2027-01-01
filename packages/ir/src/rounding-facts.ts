@@ -36,6 +36,19 @@ export const rootOfSquare = (z: Arith, sum: Arith, square: Arith, x: Arith): Boo
     .and(sum.ge(square))
     .implies(z.ge(size(x)));
 
+/**
+ * For |x| <= d in this interval, rounding the normal reciprocal of d incurs
+ * relative error at most 2^-53. The product before rounding has magnitude
+ * at most 1 + 2^-53, so the next number above 1 is a conservative bound.
+ */
+export function scaledByReciprocal(z: Arith, x: Arith, d: Arith): Bool {
+  return size(x)
+    .le(d)
+    .and(d.ge(leastFactor))
+    .and(d.le(0x5fe0000000000000n))
+    .implies(size(z).le(one + 1n));
+}
+
 /** True facts about `z = x op y`, or about `z = Math.sqrt(x)`. */
 export function roundingFacts(op: Operation, z: Arith, x: Arith, y: Arith): Bool[] {
   const { ctx } = z;
