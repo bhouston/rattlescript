@@ -131,7 +131,7 @@ test('runs the methods of an imported class', async () => {
 test('reports a problem of an imported class in its TypeScript file', async () => {
   const { verified, messages, places } = await check({
     'a.ts': calls(point),
-    'point.ts': 'const K = 2;\nexport class Point {\n  x: number = 0;\n  len(): number { return K; }\n}',
+    'point.ts': 'const K = Date.now();\nexport class Point {\n  x: number = 0;\n  len(): number { return K; }\n}',
   });
   expect(verified).toEqual([]);
   expect(places[messages.indexOf("Unknown or unsupported variable 'K'")]).toEqual([

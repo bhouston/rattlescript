@@ -409,6 +409,19 @@ function entryPoints(path: string): unknown[] {
   return [json.main, json.module, json.browser, main].filter((value) => value !== undefined).flatMap(leaves);
 }
 
+// A literal local entry must name exactly the file being checked. A condition, wildcard or
+// extension substitution could select a different implementation when the program runs.
+function localImport(name: string, source: ts.SourceFile, target: string, host: ts.CompilerHost) {
+  if (!/^#[\w./-]+$/.test(name)) return false;
+  const manifest = ts.findConfigFile(dirname(source.fileName), (path) => host.fileExists(path), 'package.json');
+  if (!manifest) return false;
+  const { config, error } = ts.parseConfigFileTextToJson(manifest, host.readFile(manifest) ?? '');
+  const path = config?.imports?.[name];
+  if (error || typeof path !== 'string' || !/^\.\/[\w./-]+$/.test(path) || path.split('/').includes('..')) return false;
+  if (['browser', 'react-native', 'alias'].some((key) => config[key]?.[name] !== undefined)) return false;
+  return resolve(dirname(manifest), path) === resolve(target);
+}
+
 /**
  * Explain why an import that is not relative may load another file than the one TypeScript reads.
  * `paths` and `baseUrl` only describe what a bundler does, so a name that also resolves without
@@ -423,6 +436,7 @@ export function aliasProblem(
 ): string | undefined {
   const name = specifier.text;
   const direct = isBuiltin(name) ? 'a Node.js module' : withoutAliases(specifier, source, options, host);
+  if (direct === target && !aliasPaths(name, options).length && localImport(name, source, target, host)) return;
   if (direct)
     return direct === target ? ownPackage(name) : `Ambiguous import. Without paths and baseUrl, '${name}' is ${direct}`;
   const stem = target.replace(/\.\w+$/, '');
