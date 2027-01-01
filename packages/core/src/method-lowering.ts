@@ -2260,6 +2260,7 @@ function lowerWith(
     /** Note that the code or a contract reads or writes a field. Only a write can use a field without a value. */
     function access(owner: Typed, key: string, kind: Access['kind'], node: ts.Node, mode: Mode) {
       const { object } = owner;
+      const ready = scratchFields.get(owner.expr) === key || (object?.path === 'this' && initialized === key);
       // A postcondition can say what the method stores.
       const stored =
         object?.path === 'this' &&
@@ -2267,10 +2268,9 @@ function lowerWith(
         (mode.inContract && !inLoop(node)
           ? mode.post && setsField(declaration.body, key, undefined, (call) => callsStore(call, key))
           : setsField(declaration.body, key, node));
-      const ready = scratchFields.get(owner.expr) === key || (object?.path === 'this' && initialized === key);
-      if (kind === 'read' && !stored && !ready)
+      if (kind === 'read' && !stored)
         for (const cls of object?.union ?? [object?.type ?? (object?.field && container(object.field))])
-          if (cls) needsValue(cls, key, node);
+          if (cls && !ready) needsValue(cls, key, node);
       if (kind === 'write' && object?.type && object.path !== fresh && !isMade(object.path)) {
         const problem = methods.narrowerField(node as ts.AccessExpression, key, object.type);
         if (problem) fail(node, problem);
