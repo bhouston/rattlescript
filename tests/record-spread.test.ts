@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { expectProofPair } from './proof-pair.js';
-import { verify } from '../packages/core/src/verify.js';
+import { compile, verify } from '../packages/core/src/verify.js';
 
 const directory = mkdtempSync(join(tmpdir(), 'float-ranges-'));
 afterAll(() => rmSync(directory, { force: true, recursive: true }));
@@ -101,4 +101,50 @@ test('a nested conditional spread adds a field only on the selected branch', asy
 test('a conditional spread cannot silently overwrite an existing field', async () => {
   const result = await check(readingProgram.replace('...(', "proof: 'default', ...("));
   expect(result.map((d) => d.message).join()).toMatch(/Spread, methods and computed names/);
+});
+
+test('an object rest pattern copies the remaining scalar fields of a parameter', async () => {
+  await expectProofPair({
+    source: `interface Props { readonly domain:number; readonly size:number; readonly gap:number }
+    /** @ensures target: Object.is(result, props.gap) */
+    export function subject(props:Props): number {
+      const { domain, ...rest } = props;
+      return rest.gap;
+    }`,
+    property: 'Object.is(result, props.gap)',
+    replacement: 'Object.is(result, props.domain)',
+    witness: { 'props.gap': expect.any(String), 'props.domain': expect.any(String) },
+  });
+});
+
+test('a rest excludes the original key of a renamed binding', async () => {
+  const source = `/** @ensures result === '12' */
+  export function read(p:{x:string;y:string}): string {
+    const {x:first, ...tail} = p;
+    return first+tail.y;
+  }`;
+  expect((await check(source))[0]?.message).toBe('Postcondition failed');
+  expect(await check(source.replace("'12'", 'p.x+p.y'))).toEqual([]);
+});
+
+test('a type parameter can have inherited properties that rest would leave out', async () => {
+  expect(
+    (
+      await check(`/** @ensures true */
+   export function read<T extends {x:string;y:string}>(p:T): string {
+     const {x,...tail} = p;
+     return tail.y;
+   }`)
+    ).length,
+  ).toBeGreaterThan(0);
+});
+
+test('checked exports refuse the enumerability assumption of object rest', async () => {
+  const file = join(directory, 'export.ts');
+  writeFileSync(
+    file,
+    `/** @ensures result === p.y */
+    export function read(p:{x:string;y:string}):string { const {x,...tail}=p;return tail.y; }`,
+  );
+  expect((await compile([file], { checkedExports: true })).diagnostics[0]?.message).toMatch(/enumerable spread fields/);
 });
