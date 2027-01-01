@@ -734,6 +734,19 @@ test('a finite guard restricts only its own branch and operand', () => {
   });
 });
 
+test('a conditional gives only bounds that both arms require with the same polarity', () => {
+  const upper = x.le(4);
+  const lower = y.ge(0);
+  const yes = upper.and(lower);
+  const no = upper.and(lower.not());
+  const range = rangesOf(parts(ctx.If(c, yes, no) as Bool));
+  expect(range(x)).toEqual({ min: -Infinity, max: 4, mayNaN: false });
+  expect(range(y)).toEqual({ min: -Infinity, max: Infinity, mayNaN: true });
+  const negated = rangesOf(parts(ctx.If(c, upper.not().or(lower), upper.not().or(lower.not())) as Bool, false));
+  expect(negated(x)).toEqual(range(x));
+  expect(negated(y)).toEqual(range(y));
+});
+
 test('a range uses an implication only if the ranges decide its condition', () => {
   type Claim = [formula: Bool, holds: (a: number, b: number) => boolean];
   const not = ([formula, holds]: Claim): Claim => [formula.not(), (a, b) => !holds(a, b)];
