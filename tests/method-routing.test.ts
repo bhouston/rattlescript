@@ -620,3 +620,33 @@ test('a constructor supplied predicate can short circuit or return either boolea
     expect((await check(cls(other))).verified, other).toEqual([]);
   }
 });
+
+test('renaming a view in a binding pattern still checks the index', async () => {
+  const result = await check(
+    cls(
+      'a = new Uint32Array(4);',
+      '/** @ensures result >= 0 */\nfirst(): number { const { a: b } = this; return b[0]!; }',
+    ),
+  );
+  expect(result.messages).toEqual(['Array index out of bounds']);
+});
+
+test('a private static method and its caller each check the body', async () => {
+  const source = `export class Limits {
+    /** @requires !Number.isNaN(value)
+     * @ensures result >= 0 */
+    static #clamp(value: number): number { return Math.max(0, value); }
+    /** @requires !Number.isNaN(value)
+     * @ensures result >= 0 */
+    static limit(value: number): number { return Limits.#clamp(value); }
+  }`;
+  const run = (text: string) => check({ 'limits.ts': text });
+  const result = await run(source);
+  expect(result.messages).toEqual([]);
+  expect(result.verified).toEqual(['Limits.#clamp', 'Limits.limit']);
+  const bad = await run(source.replace('Math.max', 'Math.min'));
+  expect(bad.verified).toEqual([]);
+  expect(bad.messages).toEqual(['Postcondition failed', 'Postcondition failed']);
+  const inherited = await run(source.replace('Limits.#clamp', 'this.#clamp'));
+  expect(inherited.messages).toEqual(['Call the private static method through its declaring class']);
+});
