@@ -216,6 +216,7 @@ A method can read `size` and `has(k)`, call `set`, `add`, `delete` and `clear` a
 - A `WeakMap` or `WeakSet` has object keys and no `size` or `clear`.
 - Two fields can hold the same collection, also in two objects. After `this.names.set(k, v)`, a claim about `other.names` needs `@requires this.names !== other.names`.
 - Code that is not checked can change the map between two calls. So a method knows about its content only what its `@requires` says, and a class `@invariant` can only compare a map, as in `this.names === null`.
+- For a `Map` of class instances without invariants, `this.pools.forEach(pool => { pool.size = 0; })` can assign a numeric literal to one plain numeric field. The map keeps its entries. The checker forgets the previous values of that field on all objects because they could also be in the map.
 - After a loop that changes a map, only the loop `@invariant` says what any map contains. Repeat there what the method needs afterwards, such as `this.names.has(id)`.
 - Unsupported: the result of `set` and `add`, chained calls such as `this.names.set('a', 1).set('b', 2)`, iteration, `forEach`, `keys`, `values` and `entries`.
 - A map stays in its field. It cannot be an argument, a local, a result or a condition, and it cannot come from elsewhere, as in `this.names = names` or `new Map(entries)`. It can be compared with another map or with `null`.

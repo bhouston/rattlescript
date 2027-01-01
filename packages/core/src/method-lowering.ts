@@ -86,6 +86,7 @@ import {
   mapRead,
   mapType,
   mapUpdate,
+  sizeOf as mapSize,
   newMap,
   type MapUse,
 } from './lower-maps.js';
@@ -4758,9 +4759,83 @@ function lowerWith(
           },
         ];
       const map = (!optional || !lowering.skips(callee)) && mapOf(lowering, callee.expression, scope, {});
+      if (map && !optional && callee.name.text === 'forEach' && map.object?.map?.name === 'Map')
+        return resetValues(lowering, effect, map, scope);
       if (map) return changeMap(lowering, effect, map, scope);
       const { expr } = call(lowering, effect, scope, {}, true);
       return [{ kind: 'const', name: '#call' + temporaries++, expr, loc }];
+    }
+
+    /** A callback that only assigns a numeric literal cannot change the set of entries.
+     * Model one arbitrary value for each iteration. The loop forgets the field on all aliases. */
+    function resetValues(lowering: Lowering, node: ts.CallExpression, map: Typed, scope: Scope): Stmt[] {
+      const value = map.object!.map!.value;
+      const type = value?.type;
+      const [callback] = node.arguments;
+      if (
+        !type ||
+        !methods.classDeclaration(type) ||
+        classOf(type, node) ||
+        node.arguments.length !== 1 ||
+        !callback ||
+        !ts.isArrowFunction(callback) ||
+        isAsync(callback) ||
+        callback.parameters.length !== 1
+      )
+        return fail(node, 'Expected a Map of class instances and a synchronous callback with one parameter');
+      const [parameter] = callback.parameters;
+      const body = callback.body;
+      const write = ts.isBlock(body)
+        ? body.statements.length === 1 &&
+          ts.isExpressionStatement(body.statements[0]!) &&
+          body.statements[0]!.expression
+        : body;
+      if (
+        !parameter ||
+        parameter.initializer ||
+        parameter.dotDotDotToken ||
+        !ts.isIdentifier(parameter.name) ||
+        !write ||
+        !ts.isBinaryExpression(write) ||
+        write.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+        !ts.isPropertyAccessExpression(write.left) ||
+        !ts.isIdentifier(write.left.expression) ||
+        write.left.expression.text !== parameter.name.text ||
+        !ts.isNumericLiteral(write.right)
+      )
+        return fail(callback, 'Expected a callback such as item => { item.size = 0; }');
+      const key = write.left.name.text;
+      if (methods.setter(type, key) || methods.accessor(type, key, true)) return fail(write, 'Expected a plain field');
+      const loc = location(node);
+      const name = '#remaining' + temporaries++;
+      const index: Expr = { kind: 'var', name, loc };
+      const zero = integer(0, loc).expr;
+      const count: Expr = { kind: 'field', field: mapSize(slot(node)), object: map.expr, loc };
+      const each = field('#map iteration ' + name, { sort: 'object', keys: 'number' }, node);
+      const expr: Expr = { kind: 'field', object: map.expr, field: each, index, loc };
+      const item: Typed = { sort: 'object', object: { type }, expr };
+      access(item, key, 'write', write.left, {});
+      const declared = use(item, key, write.left);
+      if (!isPlain(declared)) return fail(write.left, 'Expected a plain numeric field');
+      const assignedValue = assigned(lowering.expression(write.right, scope, {}), declared, write.right);
+      const binary = (op: string, right: Expr): Expr => ({ kind: 'binary', op, left: index, right, loc });
+      found.numeric = true;
+      return [
+        { kind: 'let', name, expr: count, loc },
+        {
+          kind: 'while',
+          test: binary('>', zero),
+          invariants: [binary('>=', zero)],
+          decreases: index,
+          inferred: {},
+          body: [
+            { kind: 'write', object: expr, field: key, value: assignedValue, loc },
+            { kind: 'assign', name, expr: binary('-', integer(1, loc).expr), loc },
+          ],
+          update: [],
+          loc,
+        },
+      ];
     }
 
     function changeMap(lowering: Lowering, node: ts.CallExpression, map: Typed, scope: Scope, result?: string): Stmt[] {
