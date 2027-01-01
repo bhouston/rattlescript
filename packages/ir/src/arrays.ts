@@ -269,6 +269,7 @@ export function sorted(
   { length, read }: ArrayValue,
   id: number,
   descending: boolean,
+  unordered = false,
 ): { at: (i: Arith) => Arith; facts: Bool } {
   // oxlint-disable-next-line unicorn/no-array-sort
   const intSort = ctx.Int.sort();
@@ -277,6 +278,14 @@ export function sorted(
   const place = (i: Arith) => rank!.select(i) as Arith;
   const [i, j] = ['i', 'j'].map((name) => ctx.Int.const(`bound ${name}${id}`)) as [Arith, Arith];
   const inside = (index: Arith) => index.ge(0).and(index.lt(length));
+  if (unordered)
+    return {
+      at,
+      facts: ctx.And(
+        ctx.ForAll([i], inside(i).implies(inside(at(i)).and(place(at(i)).eq(i)))),
+        ctx.ForAll([i], inside(i).implies(inside(place(i)).and(at(place(i)).eq(i)))),
+      ),
+    };
   const value = (index: Arith) => (read(index) as Term).z as FP;
   const [low, high] = descending ? [j, i] : [i, j];
   const [a, b] = [value(at(low)), value(at(high))];

@@ -246,7 +246,7 @@ describe('a caller of a function with the result T[]', () => {
       'Only an array literal or a copy such as xs.slice()',
     ],
     ['const r = tail(xs); r.reverse(); return r.length;', 'Unsupported array method reverse'],
-    ['const r = tail(xs); r.length = 0; return r.length;', 'Assignment only supported for let locals'],
+    ['const r = tail(xs); r.length = r.length + 1; return r.length;', 'Array length must stay between zero'],
     ['tail(xs).push(1); return 0;', 'push is supported only on a local array'],
     ['tail(xs)[0] = 1; return 0;', 'Index assignment is supported only on a local array'],
     ['const a = [1]; const r = tail(a); a.push(2); return r.length;', 'cannot be passed to a function that returns'],

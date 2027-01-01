@@ -1,0 +1,27 @@
+diff --git a/electron/ipc/captions/parser.ts b/electron/ipc/captions/parser.ts
+index c2d51ec..69fd7d9 100644
+--- a/electron/ipc/captions/parser.ts
++++ b/electron/ipc/captions/parser.ts
+@@ -10,3 +10,3 @@ import type {
+  */
+-function isFiniteNumber(value: unknown): value is number {
++function isFiniteNumber(value: unknown): boolean {
+ 	return typeof value === "number" && Number.isFinite(value);
+@@ -68,6 +68,6 @@ export function parseWhisperJsonWords(tokens: unknown): CaptionWordPayload[] {
+ 
+-		const tokenStartMs = isFiniteNumber(tokenData.offsets?.from)
++		const tokenStartMs = isFiniteNumber(tokenData.offsets?.from) && typeof tokenData.offsets?.from === "number"
+ 			? Math.round(tokenData.offsets.from)
+ 			: null;
+-		const tokenEndMs = isFiniteNumber(tokenData.offsets?.to)
++		const tokenEndMs = isFiniteNumber(tokenData.offsets?.to) && typeof tokenData.offsets?.to === "number"
+ 			? Math.round(tokenData.offsets.to)
+@@ -127,6 +127,6 @@ export function parseWhisperJsonCues(content: string): CaptionCuePayload[] {
+ 				const segmentData = segment as WhisperJsonSegment;
+-				const startMs = isFiniteNumber(segmentData.offsets?.from)
++				const startMs = isFiniteNumber(segmentData.offsets?.from) && typeof segmentData.offsets?.from === "number"
+ 					? Math.round(segmentData.offsets.from)
+ 					: null;
+-				const endMs = isFiniteNumber(segmentData.offsets?.to)
++				const endMs = isFiniteNumber(segmentData.offsets?.to) && typeof segmentData.offsets?.to === "number"
+ 					? Math.round(segmentData.offsets.to)

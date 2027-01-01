@@ -26,6 +26,7 @@ import {
   mutableLocal,
   noteArrays,
   noteElements,
+  spliceLocal,
 } from './lower-arrays.js';
 import {
   checkLocal,
@@ -41,7 +42,7 @@ import {
   unwrap,
 } from './lower-await.js';
 import { newCollection } from './lower-collections.js';
-import { newDate } from './lower-dates.js';
+import { newDate, replaceDate } from './lower-dates.js';
 import { fieldPath, guardOf, input, measurement, objectPath, presence, setField } from './lower-objects.js';
 import { genericPattern, heldRecord } from './generic-fields.js';
 import { lastIndexStore, matchLocal } from './lower-matches.js';
@@ -372,6 +373,15 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
       scalarOnly(false);
       return mutableLocal(lowering, d, name, scope);
     }
+    if (!ghost && ts.isCallExpression(d.initializer)) {
+      const removed = spliceLocal(lowering, d.initializer, scope, name);
+      if (removed) {
+        scalarOnly(false);
+        checkArrayBinding(d);
+        refuseAny(d, checker, scope.get(name) as ArraySort);
+        return removed;
+      }
+    }
     const date = !ghost && newDate(lowering, d, name, scope);
     if (date) return date;
     const collection = !ghost && newCollection(lowering, d, name, scope);
@@ -393,7 +403,7 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
         isNullable(elementSort(plain)));
     const replaceable =
       flags === ts.NodeFlags.Let &&
-      ts.isArrayLiteralExpression(unwrap(d.initializer)) &&
+      (ts.isArrayLiteralExpression(unwrap(d.initializer)) || ts.isCallExpression(unwrap(d.initializer))) &&
       symbol &&
       lowering.assigned(symbol).length > 0;
     const target =
@@ -405,7 +415,7 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
     if (array) {
       scalarOnly(false);
       if (!replaceable) checkArrayBinding(d);
-      else lowering.newArrays.add(name);
+      else if (makesNewArray(lowering, array.expr)) lowering.newArrays.add(name);
       const { expr } = array;
       const counts =
         expr.kind === 'elements' || ('name' in expr && [...lowering.numbers.names.values()].includes(expr.name));
@@ -755,6 +765,13 @@ export function assign(
   };
   const set = setField(lowering, left, newValue, scope, saved ? undefined : plain);
   if (set) return set;
+  if (plain && ts.isPropertyAccessExpression(left) && left.name.text === 'length' && ts.isIdentifier(left.expression)) {
+    const name = lowering.irName(left.expression);
+    if (mutable.has(name)) {
+      const length = lowering.expected(plain, scope, executable, 'number');
+      return [{ kind: 'assign', name, expr: { kind: 'truncate', loc, name, length }, loc }];
+    }
+  }
   if (ts.isElementAccessExpression(left)) {
     const receiver = left.expression;
     const name = ts.isIdentifier(receiver) ? lowering.irName(receiver) : '';
@@ -816,13 +833,15 @@ export function assign(
     ts.isVariableDeclarationList(binding.parent) &&
     binding.parent.flags & ts.NodeFlags.Let &&
     binding.initializer &&
-    ts.isArrayLiteralExpression(unwrap(binding.initializer)) &&
+    (ts.isArrayLiteralExpression(unwrap(binding.initializer)) || ts.isCallExpression(unwrap(binding.initializer))) &&
     !saved &&
     assignment &&
-    assignment.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-    ts.isArrayLiteralExpression(unwrap(assignment.right))
+    assignment.operatorToken.kind === ts.SyntaxKind.EqualsToken
   ) {
-    const value = arrayValue(lowering, assignment.right, scope, executable, sort)!;
+    const value = arrayValue(lowering, assignment.right, scope, executable, sort);
+    // Later returns may rely on the original binding owning its array.
+    if (!value || !makesNewArray(lowering, value.expr))
+      return fail(assignment.right, 'Reassign an array local with a new array, as in xs = xs.filter(predicate)');
     if (value.expr.kind === 'elements') noteElements(lowering, name, value.expr.values);
     return [{ kind: 'assign', name, expr: value.expr, loc }];
   }
@@ -839,6 +858,16 @@ export function assign(
         !!(owner.parent.flags & ts.NodeFlags.Const)))
   )
     fail(left, unsupportedStyle(left, lowering.checker) ?? 'Assignment only supported for let locals and parameters');
+  if (lowering.dates.has(name)) {
+    if (
+      !assignment ||
+      saved ||
+      assignment.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+      !ts.isExpressionStatement(node)
+    )
+      return fail(left, 'Assign a new Date to a Date local in a statement of its own');
+    return [replaceDate(lowering, name, assignment.right, scope)];
+  }
   let expr: Expr;
   let value: Typed;
   if (assignment && (logical || assignment.operatorToken.kind === ts.SyntaxKind.EqualsToken)) {

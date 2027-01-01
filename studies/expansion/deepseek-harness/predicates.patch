@@ -1,0 +1,99 @@
+diff --git a/packages/schedule/schedule/src/domain.ts b/packages/schedule/schedule/src/domain.ts
+index 8b4b9ed6..f9352753 100644
+--- a/packages/schedule/schedule/src/domain.ts
++++ b/packages/schedule/schedule/src/domain.ts
+@@ -112,3 +112,3 @@ export function ScheduleId(value: string): ScheduleIdType {
+  */
+-export function isRecord(value: unknown): value is Record<string, unknown> {
++export function isRecord(value: unknown): boolean {
+   return typeof value === 'object' && value !== null && !Array.isArray(value)
+@@ -362,3 +362,3 @@ function decodeAfterRecord(value: Record<string, unknown>): AfterScheduleRecord
+   )
+-  const prompt = value['prompt']
++  const prompt = (value as Record<string, unknown>)['prompt']
+   if (typeof prompt !== 'string' || prompt.length === 0 || prompt.trim() !== prompt) {
+@@ -387,3 +387,3 @@ function decodeAtRecord(value: Record<string, unknown>): AtScheduleRecord {
+   )
+-  const prompt = value['prompt']
++  const prompt = (value as Record<string, unknown>)['prompt']
+   if (typeof prompt !== 'string' || prompt.length === 0 || prompt.trim() !== prompt) {
+@@ -407,3 +407,3 @@ function decodeEveryRecord(value: Record<string, unknown>): EveryScheduleRecord
+   )
+-  const prompt = value['prompt']
++  const prompt = (value as Record<string, unknown>)['prompt']
+   if (typeof prompt !== 'string' || prompt.length === 0 || prompt.trim() !== prompt) {
+@@ -470,3 +470,3 @@ function decodeDailyRecord(value: Record<string, unknown>): DailyScheduleRecord
+   )
+-  const prompt = value['prompt']
++  const prompt = (value as Record<string, unknown>)['prompt']
+   if (typeof prompt !== 'string' || prompt.length === 0 || prompt.trim() !== prompt) {
+@@ -529,3 +529,3 @@ function decodeWeeklyRecord(value: Record<string, unknown>): WeeklyScheduleRecor
+   )
+-  const prompt = value['prompt']
++  const prompt = (value as Record<string, unknown>)['prompt']
+   if (typeof prompt !== 'string' || prompt.length === 0 || prompt.trim() !== prompt) {
+@@ -578,3 +578,3 @@ function decodeCronRecord(value: Record<string, unknown>): CronScheduleRecord {
+   )
+-  const prompt = value['prompt']
++  const prompt = (value as Record<string, unknown>)['prompt']
+   if (typeof prompt !== 'string' || prompt.length === 0 || prompt.trim() !== prompt) {
+@@ -612,9 +612,9 @@ export function decodeScheduleRecord(value: unknown): ScheduleRecord {
+   if (!isRecord(value)) throw new ScheduleLogError('schedule record must be an object')
+-  switch (value['kind']) {
+-    case 'after': return decodeAfterRecord(value)
+-    case 'at': return decodeAtRecord(value)
+-    case 'every': return decodeEveryRecord(value)
+-    case 'daily': return decodeDailyRecord(value)
+-    case 'weekly': return decodeWeeklyRecord(value)
+-    case 'cron': return decodeCronRecord(value)
++  switch ((value as Record<string, unknown>)['kind']) {
++    case 'after': return decodeAfterRecord(value as Record<string, unknown>)
++    case 'at': return decodeAtRecord(value as Record<string, unknown>)
++    case 'every': return decodeEveryRecord(value as Record<string, unknown>)
++    case 'daily': return decodeDailyRecord(value as Record<string, unknown>)
++    case 'weekly': return decodeWeeklyRecord(value as Record<string, unknown>)
++    case 'cron': return decodeCronRecord(value as Record<string, unknown>)
+     case 'rrule': return decodeRRuleScheduleRecord(value)
+@@ -916,3 +916,3 @@ export function parseAtInput(at: AtInput): number {
+   } else if (isRecord(at)) {
+-    if (!hasExactKeys(at, ['date', 'time', 'time_zone'])) {
++    if (!hasExactKeys((at as LocalAtInput & Record<string, unknown>), ['date', 'time', 'time_zone'])) {
+       throw new ScheduleInputError('invalid_rule', 'Local at must contain exactly date, time, and time_zone.')
+@@ -1019,3 +1019,3 @@ export function createDailyScheduleRecord(
+ export function parseDailyInput(daily: DailyInput): { readonly time: string; readonly timeZone: string } {
+-  if (!isRecord(daily) || !hasExactKeys(daily, ['time', 'time_zone']) || typeof daily['time'] !== 'string') {
++  if (!isRecord(daily) || !hasExactKeys((daily as DailyInput & Record<string, unknown>), ['time', 'time_zone']) || typeof daily['time'] !== 'string') {
+     throw new ScheduleInputError(
+@@ -1109,3 +1109,3 @@ export function parseWeeklyInput(
+   if (!isRecord(weekly)
+-    || !hasExactKeys(weekly, ['time', 'time_zone', 'weekdays'])
++    || !hasExactKeys((weekly as WeeklyInput & Record<string, unknown>), ['time', 'time_zone', 'weekdays'])
+     || typeof weekly['time'] !== 'string') {
+@@ -1148,3 +1148,3 @@ export function canonicalizeCronExpression(expression: string): string {
+ export function parseCronInput(cron: CronInput): { readonly expression: string; readonly timeZone: string } {
+-  if (!isRecord(cron) || !hasExactKeys(cron, ['expression', 'time_zone']) || typeof cron['expression'] !== 'string') {
++  if (!isRecord(cron) || !hasExactKeys((cron as CronInput & Record<string, unknown>), ['expression', 'time_zone']) || typeof cron['expression'] !== 'string') {
+     throw new ScheduleInputError(
+@@ -1292,8 +1292,8 @@ export function resolveRRuleOccurrence(record: RRuleScheduleRecord, acceptedAt:
+ export function decodeRRuleScheduleRecord(value: unknown): RRuleScheduleRecord {
+-  if (!isRecord(value) || value['kind'] !== 'rrule' || !hasExactKeys(value, ['id', 'kind', 'title', 'prompt', 'rrule', 'scheduledAt'])) {
++  if (!isRecord(value) || (value as Record<string, unknown>)['kind'] !== 'rrule' || !hasExactKeys(value as Record<string, unknown>, ['id', 'kind', 'title', 'prompt', 'rrule', 'scheduledAt'])) {
+     throw new ScheduleLogError('rrule schedule must contain exactly id, kind, title, prompt, rrule, and scheduledAt')
+   }
+-  const title = decodeStoredTitle(value['title'])
+-  const prompt = value['prompt']
+-  const rrule = value['rrule']
++  const title = decodeStoredTitle((value as Record<string, unknown>)['title'])
++  const prompt = (value as Record<string, unknown>)['prompt']
++  const rrule = (value as Record<string, unknown>)['rrule']
+   if (typeof prompt !== 'string' || prompt.length === 0 || prompt.trim() !== prompt) {
+@@ -1310,3 +1310,3 @@ export function decodeRRuleScheduleRecord(value: unknown): RRuleScheduleRecord {
+   return Object.freeze({
+-    id: decodeId(value['id']),
++    id: decodeId((value as Record<string, unknown>)['id']),
+     kind: 'rrule',
+@@ -1315,3 +1315,3 @@ export function decodeRRuleScheduleRecord(value: unknown): RRuleScheduleRecord {
+     rrule,
+-    scheduledAt: decodeInstant(value['scheduledAt']),
++    scheduledAt: decodeInstant((value as Record<string, unknown>)['scheduledAt']),
+   })

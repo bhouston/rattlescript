@@ -633,11 +633,11 @@ function libraryField(
     const own = lowering.guards.get(path)?.includes(name.replace(input, path));
     return own ? { kind: 'var', name: path + ' !== null', loc, ...checked } : { kind: 'literal', value: true, loc };
   }
-  const selector = /^(?:(.*?)\.)??matches\((".*")\)$/.exec(name.slice(input.length + 1));
+  const selector = /^(?:(.*?)\.)??(matches|has)\((".*")\)$/s.exec(name.slice(input.length + 1));
   if (selector) {
     let owner = path;
     for (const key of selector[1]?.split('.') ?? []) owner = nestedPath(lowering, owner, key, arg);
-    const match = matchInput(lowering, owner, JSON.parse(selector[2]!) as string);
+    const match = matchInput(lowering, owner, JSON.parse(selector[3]!) as string, selector[2]);
     lowering.fieldsRead.add(match);
     return { kind: 'var', name: match, loc, ...checked };
   }
