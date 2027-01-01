@@ -263,6 +263,8 @@ The type can be `Float64Array`, `Float32Array`, `Int8Array`, `Uint8Array`, `Uint
 
 A method or a constructor can also make a new typed array, as in `this.items = new Uint32Array(n)`. The method has to prove that `n` is an integer from 0.
 
+In a TypeScript class, a declaration such as `private readonly low = new Uint32Array(4)` can establish `this.low.length === 4` as a checked class invariant. This requires a literal length, a contract on every method and a class without a base, an explicit constructor or a written invariant. As with a written invariant, callers outside the checked program must preserve the length.
+
 Two typed arrays can share memory. After a write to one array, VerifyScript knows an element of another array only if the two cannot share memory at that place. An array that the method made shares memory with no other array.
 
 **Limits.**
