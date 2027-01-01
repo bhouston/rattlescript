@@ -775,6 +775,8 @@ function attachedClauses(source: ts.SourceFile): string | undefined {
   return chars?.join('');
 }
 
+const signature = (tag: ts.JSDocTag) => ts.isJSDocParameterTag(tag) || ts.isJSDocReturnTag(tag);
+
 /**
  * A trailing contract comment can hide the types in the preceding JSDoc. Attach its
  * clauses to that comment before normalizing the spelling. Never join two signatures.
@@ -792,7 +794,14 @@ function typedClauses(source: ts.SourceFile): string | undefined {
     for (const range of ranges.toReversed()) {
       if (!/^\s*$/.test(text.slice(range.end, end))) break;
       const doc = docs?.find((d) => d.pos === range.pos);
-      if (doc?.tags?.length && doc.tags.every((t) => ts.isJSDocParameterTag(t) || ts.isJSDocReturnTag(t))) {
+      // Prose alongside a signature does not supply types or change the contract.
+      // Leave a second signature, a trust marker or another directive separate.
+      if (
+        doc?.tags?.some(signature) &&
+        doc.tags.every(
+          (tag) => signature(tag) || /^(?:author|example|remarks|description|summary)$/.test(tag.tagName.text),
+        )
+      ) {
         if (range === last) break;
         chars ??= text.split('');
         chars.fill(' ', range.end - 2, range.end);
