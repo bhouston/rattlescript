@@ -32,6 +32,7 @@ import ts from 'typescript';
 import { rowSort } from './lower-records.js';
 import { collectionFields, maybeOf, unreadFields } from './records.js';
 import { present } from './tagged-unions.js';
+import { functionStrings } from './module-scope.js';
 import { hasContractTag } from './contract-expression.js';
 import { defaultArrowName, defaultDeclarationName } from './jsdoc.js';
 import { hasIdentityMap, isDate, nilOf } from './declared-sorts.js';
@@ -86,6 +87,8 @@ function predicate(e: Expr): string | undefined {
       if (Object.is(e.value, -0)) return '(-0)';
       if (typeof e.value === 'string') return JSON.stringify(e.value);
       return String(e.value) + (typeof e.value === 'bigint' ? 'n' : '');
+    case 'apply':
+      return /^#function-field ([a-zA-Z_$][\w$]*\.[a-zA-Z_$][\w$]*)$/.exec(e.name)?.[1];
     case 'var':
       return written(e.name);
     case 'array':
@@ -498,6 +501,7 @@ export function guardExports(
             message: 'Checked exports cannot rule out getters on extra fields. Use Object.keys and read named fields',
           }),
         );
+  const declarations = new Map(original && exportedFunctions(original.source).map(({ name, fn }) => [name, fn]));
   for (const fn of functions) {
     const name = declaredName(fn.name);
     if (name.startsWith('default.'))
@@ -534,6 +538,10 @@ export function guardExports(
       return `throw new globalThis.TypeError(${JSON.stringify(`${basename(d.file)}:${d.line}:${d.column} ${name === defaultArrowName || name === defaultDeclarationName ? exported : name} ${message}${label}`)});`;
     };
     // The guards run at once and would read the promise, not the value that the contract describes.
+    if (fn.generator) {
+      diagnostics.push(error(fn.loc, 'Checked exports do not support generators'));
+      continue;
+    }
     if (fn.promise) {
       diagnostics.push(
         error(fn.loc, 'Checked exports do not support async functions. Check it without --checked-exports'),
@@ -642,7 +650,13 @@ export function guardExports(
     const argument = (path: string) => failure(fn.loc, 'invalid argument ' + path);
     const record = (input: string) => fn.records?.find((r) => r.name === input);
     const values = [...(fn.records ?? []), ...fn.params.filter((p) => !/[.[#]/.test(p.name) && !record(p.name))];
+    const self = declarations.get(name);
+    const fields = self && original && functionStrings(self, original.checker);
     const checks = [
+      ...[...(fields?.keys() ?? [])].map((key) => {
+        const field = `globalThis.Object.getOwnPropertyDescriptor(${name}, ${JSON.stringify(key)})`;
+        return `if (!${field} || !globalThis.Object.hasOwn(${field}, "value") || typeof ${field}.value !== "string") ${argument(name + '.' + key)}`;
+      }),
       ...[...factories].map(
         ([input, { optional }]) =>
           `if (${optional ? input + ' !== undefined && ' : ''}typeof ${input} !== "function") ${argument(input)}`,

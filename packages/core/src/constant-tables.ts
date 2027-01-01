@@ -1,4 +1,5 @@
 import ts from 'typescript';
+import { commentReturnType } from './syntax.js';
 import { memberKey, reflected, usesEval, wrapper } from './module-writes.js';
 import { bindingOf, bindingsOf, isGlobal, namesOf } from './scopes.js';
 import { assigned } from './untrusted.js';
@@ -40,6 +41,38 @@ export function frozenValue(initializer: ts.Expression) {
   if (reflected(node) !== 'freeze') return { node, frozen: false };
   const { expression, arguments: args } = node as ts.CallExpression;
   return ofObject(expression) && args.length === 1 ? { node: unwrap(args[0]!), frozen: true } : undefined;
+}
+
+// The same method must always give the same function. The inliner uses
+// identity to detect a call back into a function it is already lowering.
+const methods = new WeakMap<ts.MethodDeclaration, ts.ArrowFunction>();
+
+/** A method can use the arrow inliner only if nothing can observe its receiver. */
+function methodArrow(field: ts.MethodDeclaration) {
+  const existing = methods.get(field);
+  if (existing) return existing;
+  const observesCall = (node: ts.Node): boolean =>
+    node.kind === ts.SyntaxKind.ThisKeyword ||
+    node.kind === ts.SyntaxKind.SuperKeyword ||
+    ts.isMetaProperty(node) ||
+    (ts.isIdentifier(node) && (node.text === 'arguments' || node.text === 'eval')) ||
+    !!ts.forEachChild(node, observesCall);
+  if (!field.body || field.modifiers?.length || field.asteriskToken || field.typeParameters || observesCall(field))
+    return;
+  // Keep the parsed parameters, body, positions and bindings. Only the function
+  // node needs to be an expression in the table, like an arrow field.
+  const arrow = ts.factory.createArrowFunction(
+    undefined,
+    undefined,
+    field.parameters,
+    field.type ?? commentReturnType(field),
+    undefined,
+    field.body,
+  );
+  ts.setTextRange(arrow, field);
+  Object.assign(arrow, { parent: field.parent });
+  methods.set(field, arrow);
+  return arrow;
 }
 
 // A literal matrix mapped to frozen records by a destructuring arrow.
@@ -155,6 +188,10 @@ export function tableOf(
         if (typeof copied === 'string')
           reason ??= `The contents of ${field.expression.getText()} are unknown. ${copied}`;
         return typeof copied === 'object' && copied.kind === 'object' ? copied.entries : undefined;
+      }
+      if (ts.isMethodDeclaration(field) && ts.isIdentifier(field.name) && field.name.text !== '__proto__') {
+        const value = methodArrow(field);
+        return value && [{ name: field.name.text, value }];
       }
       // `__proto__: x` sets the prototype.
       if (!ts.isPropertyAssignment(field)) return;
@@ -503,6 +540,70 @@ export function isLabel(id: ts.Identifier) {
   if (ts.isShorthandPropertyAssignment(parent)) return false;
   if (ts.isExportSpecifier(parent)) return !!parent.propertyName && parent.name === id;
   return (parent as ts.NamedDeclaration).name === id;
+}
+
+/** Recognize a private list whose only readers bind and immediately test or call each entry. */
+export function iterationTable(d: ts.VariableDeclaration, table: Table) {
+  const file = d.getSourceFile();
+  if (
+    table.kind !== 'array' ||
+    table.entries.length > 16 ||
+    !table.entries.length ||
+    !ts.isIdentifier(d.name) ||
+    !(ts.getCombinedNodeFlags(d) & ts.NodeFlags.Const) ||
+    ts.getCombinedModifierFlags(d) & ts.ModifierFlags.Export ||
+    !ts.isExternalModule(file) ||
+    usesEval(file)
+  )
+    return;
+  const values = table.entries.map((e) => e.value);
+  const functions = values.every(ts.isArrowFunction);
+  const rows: { label: ts.StringLiteral; pattern: ts.RegularExpressionLiteral }[] = [];
+  if (!functions)
+    for (const value of values) {
+      if (!ts.isArrayLiteralExpression(value) || value.elements.length !== 2) return;
+      const [label, pattern] = value.elements;
+      if (
+        !label ||
+        !ts.isStringLiteral(label) ||
+        !pattern ||
+        !ts.isRegularExpressionLiteral(pattern) ||
+        /[gy]/.test(pattern.text.slice(pattern.text.lastIndexOf('/') + 1))
+      )
+        return;
+      rows.push({ label, pattern });
+    }
+  const names = namesOf(file);
+  for (const id of names.get(d.name.text)!) {
+    if (id === d.name || isLabel(id) || !bindingsOf(id).includes(d.name)) continue;
+    const loop = id.parent;
+    if (
+      !ts.isForOfStatement(loop) ||
+      loop.expression !== id ||
+      loop.awaitModifier ||
+      !ts.isVariableDeclarationList(loop.initializer) ||
+      !(loop.initializer.flags & ts.NodeFlags.Const)
+    )
+      return;
+    const binding = loop.initializer.declarations[0]!.name;
+    let item: ts.Identifier;
+    if (functions && ts.isIdentifier(binding)) item = binding;
+    else if (
+      !functions &&
+      ts.isArrayBindingPattern(binding) &&
+      binding.elements.length === 2 &&
+      binding.elements.every(
+        (e) => ts.isBindingElement(e) && ts.isIdentifier(e.name) && !e.initializer && !e.dotDotDotToken,
+      )
+    )
+      item = (binding.elements[1] as ts.BindingElement).name as ts.Identifier;
+    else return;
+    for (const use of names.get(item.text)!) {
+      if (use === item || isLabel(use) || !bindingsOf(use).includes(item)) continue;
+      if (functions ? !ts.isCallExpression(use.parent) || use.parent.expression !== use : !onlyTested(use)) return;
+    }
+  }
+  return functions ? { functions: values } : { rows };
 }
 
 // A shallow freeze allows writes through aliases of a row. Check every use in

@@ -235,7 +235,7 @@ class Validator {
         this.returned(s, scope);
         return;
       case 'yield':
-        this.expect(s.expr, fn.sort, scope, 'the result');
+        this.returned(s, scope);
         return;
       case 'while': {
         const head = () => {
@@ -290,12 +290,15 @@ class Validator {
     }
   }
 
-  private returned({ expr, fields = [], loc }: Extract<Stmt, { kind: 'return' | 'assert' }>, scope: Scope) {
+  private returned(
+    { kind, expr, fields = [], loc }: Extract<Stmt, { kind: 'return' | 'assert' | 'yield' }>,
+    scope: Scope,
+  ) {
     const { fn } = this;
     const sort = this.expr(expr, scope);
     const sorts = fields.map((e) => this.expr(e, scope));
     // A return of a generator only ends its body.
-    if (fn.generator) return;
+    if (fn.generator && kind === 'return') return;
     const wanted = sort && isArray(sort) ? fn.arrayResult : fn.sort;
     if (!agree(sort, wanted ?? fn.sort)) refuse(expr.loc, `Expected ${wanted ?? fn.sort} for the result, got ${sort}`);
     // The sorts of what a refused function gives are not known.
