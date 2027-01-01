@@ -366,7 +366,7 @@ export function f(x: any, y: any): ${result} { ${body} }`);
 
 test.each([
   ['x: readonly { readonly a: unknown }[]', 'x[0].a === 1', 'of the type unknown or any, or with only null'],
-  ['x: readonly unknown[][]', 'x.length > 0', 'Array parameters need elements that are scalars'],
+  ['x: readonly unknown[][]', 'x[0][0] === 1', 'only the length can be read'],
   ['x: ReadonlyMap<string, unknown>', 'x.size > 0', 'Map and Set keys and values of type unknown are unsupported'],
   ['x: unknown = 1', 'x === 1', 'A parameter of type unknown or any cannot have a default. Write x ?? value'],
 ])('rejects a parameter %s', async (parameter, body, message) => {

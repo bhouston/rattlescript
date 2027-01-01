@@ -1659,7 +1659,12 @@ export function elementShape(
  * The shape of the elements of a parameter that is an array of arrays, as in `ring: number[][]`: the length of each.
  * What a row holds follows from which array it is. See `cellOf`.
  */
-export function rowShape(type: ts.TypeNode | undefined, checker: ts.TypeChecker, policy: Policy): Shape | undefined {
+export function rowShape(
+  type: ts.TypeNode | undefined,
+  checker: ts.TypeChecker,
+  policy: Policy,
+  allowLengths = false,
+): Shape | undefined {
   const row = arrayType(type, checker)?.element;
   if (row) {
     const given = checker.getTypeFromTypeNode(row);
@@ -1681,6 +1686,11 @@ export function rowShape(type: ts.TypeNode | undefined, checker: ts.TypeChecker,
     unsupported(element, `The numbers in an array of arrays need the type number or int, not ${range}`);
   const sort = arraySort(row, checker, policy, 'parameter');
   const of = sort && (elementSort(sort) as Exclude<Sort, 'object'>);
+  // Rows of unknown values and records still have a length. Without a row sort
+  // the checker cannot lower an indexed cell read.
+  const item = checker.getTypeFromTypeNode(element);
+  if (allowLengths && (of === 'unknown' || (!of && !checker.isArrayType(item) && item.flags & ts.TypeFlags.Object)))
+    return [{ name: 'length', sort: 'number', refinement: 'NonNegativeInteger' }];
   if (!of || of === 'unknown' || of === 'float32' || isNullable(of)) return;
   return [{ name: 'length', sort: 'number', refinement: 'NonNegativeInteger', row: of }];
 }
