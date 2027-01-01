@@ -1,6 +1,6 @@
 import { bucketStep } from './bucket-results.js';
 import ts from 'typescript';
-import { iterationTable, tableOf } from './constant-tables.js';
+import { frozenValue, iterationTable, tableOf } from './constant-tables.js';
 import type { Expr, Scalar, Sort, Stmt } from '@verifyscript/ir';
 import {
   arrayName,
@@ -17,7 +17,6 @@ import { literalValues } from './declared-sorts.js';
 import { assignments } from './patches.js';
 import { guess, inferLoop, type Scope } from './loop-inference.js';
 import { afterWait } from './lower-await.js';
-import { frozenValue } from './constant-tables.js';
 import { namedConstant, constantTable } from './module-scope.js';
 import { arrayValue, setUses } from './lower-arrays.js';
 import { assign, variables } from './lower-locals.js';
