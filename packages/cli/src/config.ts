@@ -48,6 +48,7 @@ export const schema = z
     all: flag,
     strictStores: flag,
     closedRegexImports: flag,
+    inverseTrigImplementation: text.optional(),
     warnNumberTypes: flag,
     traceSolver: flag,
     evidence: flag,
