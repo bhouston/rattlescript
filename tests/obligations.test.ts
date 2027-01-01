@@ -1,3 +1,5 @@
+import ts from 'typescript';
+import { exportClauses } from '../packages/core/src/jsdoc.js';
 import { watchCLI } from './watch-cli.js';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -217,4 +219,19 @@ test('every clause survives joining into a typed JSDoc', async () => {
 test('compact clauses preserve original columns even after a second clause', async () => {
   const code = '/*@requires true */ /*@ensures result !== x */ export function f(x:string):string {return x;}';
   expect(await messages(fixture(code, '.ts'))).toEqual([`1:${code.indexOf('result') + 1} Postcondition failed`]);
+});
+
+test('compact comments map both host and compiler file names on Windows', () => {
+  const input = ts.createSourceFile(
+    'C:/src/check.ts',
+    '//@ensures false\nexport function f() {}',
+    ts.ScriptTarget.ES2022,
+    true,
+  );
+  const path = 'C:\\src\\check.ts';
+  const moved = exportClauses(input, path)!;
+  for (const file of [input.fileName, path, 'C:/src/other.ts']) {
+    const diagnostic = { file, line: 1, column: 13, message: 'Postcondition failed' };
+    expect(moved.back(diagnostic)).toEqual({ ...diagnostic, column: file.endsWith('other.ts') ? 13 : 12 });
+  }
 });

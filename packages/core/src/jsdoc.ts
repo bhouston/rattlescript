@@ -603,7 +603,7 @@ const tagColon = (source: ts.SourceFile, tag: ts.JSDocTag) =>
   /^[ \t]*:/.exec(source.text.slice(tag.tagName.end, tag.end));
 
 /** Prepare attached clauses that need column mapping before the type and proof passes. */
-export function exportClauses(source: ts.SourceFile) {
+export function exportClauses(source: ts.SourceFile, path = source.fileName) {
   const { text } = source;
   const compact = /\/[/*]@(?:requires|ensures)\b/i.test(text);
   if (!compact && !/export[ \t]*\/\*\*/.test(text)) return;
@@ -665,8 +665,11 @@ export function exportClauses(source: ts.SourceFile) {
     for (let i = 0; i < width; i++) chars[end - width + i] = 'export'[i]!;
   }
   if (!chars) return;
+  // TypeScript can normalize the separators in source.fileName on Windows.
+  // Annotations retain the path supplied to the host, and warnings use the parsed file name.
+  const files = new Set([path, methodFile(path), source.fileName, methodFile(source.fileName)]);
   const back = <T extends Diagnostic>(d: T): T => {
-    if (d.file !== source.fileName && d.file !== methodFile(source.fileName)) return d;
+    if (!files.has(d.file)) return d;
     const spacesBefore = spaces.get(d.line)?.filter((position) => position < d.column).length ?? 0;
     const here = d.column - spacesBefore;
     const range = moved.find((r) => r.line === d.line && r.start <= here && here < r.end);
