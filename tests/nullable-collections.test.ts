@@ -532,3 +532,21 @@ test.each([
   expect(await run(branches, 'result === 1')).toEqual({ ok: false, messages: ['Postcondition failed'] });
   expect((await run(`let x!: ${type}; if(b)x=${yes};`, 'true')).ok).toBe(false);
 });
+
+test.each(['starts', 'starts: items'])('destructure an optional Set as %s', async (binding) => {
+  const name = binding.split(': ').at(-1);
+  const source = `type File = { path: string; starts: ReadonlySet<number> | undefined }
+  /** @ensures missing: implies(${name} === undefined, result === false) */
+  export function isStart({ ${binding} }: File, at: number): boolean {
+    return ${name}?.has(at) ?? false;
+  }`;
+  const checked = await verify([save(source)]);
+  expect(checked.diagnostics).toEqual([]);
+  expect(checked.verified).toEqual(['isStart']);
+  expect((await verify([save(source.replace('result === false', 'result === true'))])).diagnostics).toMatchObject([
+    { line: 2, clause: 'missing', message: 'Postcondition failed', counterexample: expect.any(Object) },
+  ]);
+  expect((await verify([save(source.replace('?.has(at) ?? false', '!.has(at)'))])).diagnostics[0]?.message).toContain(
+    'can be undefined',
+  );
+});
