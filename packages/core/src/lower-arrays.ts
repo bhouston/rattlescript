@@ -1169,6 +1169,24 @@ export function arrayValue(
         loc,
       },
     };
+  } else if (
+    ts.isCallExpression(node) &&
+    !ts.isOptionalChain(node) &&
+    ts.isPropertyAccessExpression(node.expression) &&
+    node.expression.name.text === 'concat' &&
+    node.arguments.length === 1 &&
+    !node.typeArguments &&
+    ts.isIdentifier(node.expression.expression) &&
+    ts.isIdentifier(node.arguments[0]!) &&
+    lowering.checker.isArrayType(lowering.checker.getTypeAtLocation(node.expression.expression)) &&
+    lowering.checker.isArrayType(lowering.checker.getTypeAtLocation(node.arguments[0]!)) &&
+    builtIn(lowering.checker.getResolvedSignature(node)?.declaration)
+  ) {
+    const left = arrayValue(lowering, node.expression.expression, scope, mode);
+    const right = arrayValue(lowering, node.arguments[0]!, scope, mode);
+    if (!left || !right || left.sort !== right.sort) return;
+    const sort = left.sort;
+    result = { sort, expr: { kind: 'join', loc, sort, arrays: [left.expr, right.expr] } };
   } else if (isArrayFrom(node, lowering.checker)) {
     const [input, mapper, extra] = node.arguments;
     if (!input || extra || node.typeArguments || node.arguments.some(ts.isSpreadElement))
