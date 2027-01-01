@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
+import { expectProofPair } from './proof-pair.js';
 import {
   verify,
   compile,
@@ -188,7 +189,6 @@ test('explicit safe-integer and float64 modes differ on NaN and fractional liter
 });
 
 test.each([
-  ['function f(x:number):number {return Math.clz32(x);}', /Math.clz32/],
   ['function f(x:readonly number[]):number {return x[0];}', /Array parameters/],
   ['function f(x:DataView):number {return x.byteLength;}', /Library object/],
   ['function f(x:number):number decreases x; {return x;}', /bigint termination/],
@@ -551,4 +551,23 @@ test('a normalized range still excludes NaN, a negative quotient and an outlier'
   `);
   expect(report.verified).toEqual([]);
   expect(report.diagnostics.map((d) => d.counterexample?.$result)).toEqual(['NaN', '-1', '2', '2', 'Infinity']);
+});
+
+test('Math.clz32 reads the low 32 bits after truncation', async () => {
+  const property = '0 <= result && result <= 32';
+  await expectProofPair({
+    source: `/** @requires Number.isInteger(value) && 0 <= value && value <= 4294967295
+ * @ensures target: ${property} */
+export const subject = (value: number) => 32 - Math.clz32(value);`,
+    property,
+    replacement: 'value !== 1 || result !== 1',
+    witness: { value: '1' },
+  });
+  const values = [NaN, Infinity, -Infinity, -0, 0.99, 1.5, -1.5, 4294967296.25, 2 ** 31];
+  const cases = values.map(
+    (x, i) => `function f${i}():number ensures result === ${Math.clz32(x)}; {return Math.clz32(${literal(x)});}`,
+  );
+  const report = await check(cases.join('\n'));
+  expect(report.diagnostics).toEqual([]);
+  expect(report.verified).toHaveLength(values.length);
 });

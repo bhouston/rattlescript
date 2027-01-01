@@ -362,3 +362,21 @@ export function stretch(x, scale) {
     message: expect.stringContaining('scale is assigned or declared again'),
   });
 });
+
+test('a constant computed with a common logarithm in isolated JavaScript', async () => {
+  expect(
+    await check(
+      `const MAXIMUM = 1000;
+const LOG_MAX = Math.log10(MAXIMUM);
+/** @param {number} value
+ * @returns {number}
+ * @ensures result <= 1
+ * @ensures value >= 1 || result === 0 */
+export function position(value) {
+ if (!Number.isFinite(value) || value < 1) return 0;
+ return Math.min(1, Math.log10(value) / LOG_MAX);
+}`,
+      true,
+    ),
+  ).toEqual({ verified: ['position'] });
+});

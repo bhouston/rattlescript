@@ -228,7 +228,9 @@ export function entities(text) {
     verified: [],
     diagnostics: [{ message: 'Postcondition failed' }],
   });
-  expect((await check(source.replace('(\\d+)', '(?:\\d+)'))).diagnostics[0]?.message).toContain('one captured run');
+  expect((await check(source.replace('(\\d+)', '(?:\\d+)'))).diagnostics[0]?.message).toContain(
+    'only the match and the groups',
+  );
 });
 
 test('hexadecimal integer literals use the supplied radix', async () => {

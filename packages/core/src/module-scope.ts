@@ -4,6 +4,7 @@ import ts from 'typescript';
 import { mapEntries } from './module-maps.js';
 import { proofImport } from './proof-imports.js';
 import {
+  iterationTable,
   arrowIn,
   filledTable,
   frozenValue,
@@ -245,6 +246,7 @@ function keyNames(key: ts.Expression, checker: ts.TypeChecker, seen: readonly ts
 
 /** Why the contents of a lookup table are unknown, or undefined if they are known. */
 function unknownTable(d: ts.VariableDeclaration, table: Table | string, checker: ts.TypeChecker, constants: Constants) {
+  if (typeof table === 'object' && iterationTable(d, table)) return;
   return typeof table === 'string'
     ? table
     : tableProblem(
@@ -377,7 +379,7 @@ const regexConstant = (d: ts.VariableDeclaration, checker: ts.TypeChecker, const
 
 /** Methods of a string whose result is a string. */
 const textMethods = new Set(
-  'charAt concat normalize padEnd padStart repeat replace replaceAll slice substr substring toLowerCase toUpperCase trim trimEnd trimStart'.split(
+  'charAt concat normalize padEnd padStart repeat replace replaceAll slice substr substring toLocaleLowerCase toLocaleUpperCase toLowerCase toUpperCase trim trimEnd trimStart'.split(
     ' ',
   ),
 );
@@ -823,7 +825,7 @@ export function exponentOfTwo(node: ts.Expression, checker: ts.TypeChecker, cons
 /** Say which power in an initializer has no known value. */
 export function inexactPower(node: ts.Node, checker: ts.TypeChecker, constants: Constants): string | undefined {
   if (powerOperands(node, checker) && constantPower(node as ts.Expression, checker, constants) === undefined)
-    return `${node.getText()} is unsupported. A power works only on integer constants of type number, with a result that is a safe integer, or in a function with the base 2 or the exponent 2. Write the value or a product instead`;
+    return `${node.getText()} is unsupported. A power works only on integer constants of type number, with a result that is a safe integer, or in a function with a finite literal base above 1 or the exponent 2 or 3. Write the value or a product instead`;
   return ts.forEachChild(node, (child) => inexactPower(child, checker, constants));
 }
 
@@ -848,7 +850,7 @@ function importedLiteral(node: ts.Identifier, checker: ts.TypeChecker, files: Re
 /**
  * `imports` admits imported constants in a function. In a module initializer a set of files limits it
  * to imported numeric literals from modules with no dependencies. A cycle can otherwise read a name too early.
- * `earlier` admits a read of these parameters, and the length or an element of an array, for the default of a later one.
+ * `earlier` admits a read of these parameters, their scalar fields and array reads in the default of a later one.
  */
 export function closed(
   node: ts.Expression,
@@ -861,10 +863,7 @@ export function closed(
   const recurse = (child: ts.Expression) => closed(child, checker, constants, imports, earlier);
   if (ts.isNonNullExpression(node) && ts.isElementAccessExpression(node.expression) && earlier?.length)
     return recurse(node.expression);
-  const read =
-    (ts.isPropertyAccessExpression(node) && node.name.text === 'length') || ts.isElementAccessExpression(node)
-      ? node.expression
-      : node;
+  const read = ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node) ? node.expression : node;
   const declared = ts.isIdentifier(read) && checker.getSymbolAtLocation(read)?.valueDeclaration;
   if (declared && earlier?.includes(declared)) {
     const scalar = (type: ts.Type): boolean =>
@@ -891,6 +890,17 @@ export function closed(
       );
     }
     if (read === node) return scalar(type);
+    if (ts.isPropertyAccessExpression(node) && !checker.isArrayType(checker.getNonNullableType(type))) {
+      const property = type.getProperty(node.name.text);
+      return (
+        !!(type.flags & ts.TypeFlags.Object) &&
+        !node.questionDotToken &&
+        !!property &&
+        scalar(checker.getTypeOfSymbol(property)) &&
+        !!property.declarations?.every(ts.isPropertySignature)
+      );
+    }
+    if (ts.isPropertyAccessExpression(node) && node.name.text !== 'length') return false;
     if (ts.isPropertyAccessExpression(node) && node.questionDotToken)
       return (
         checker.isArrayType(checker.getNonNullableType(type)) &&
@@ -988,9 +998,21 @@ export function closed(
       node.expression.expression.getText() === 'Math' &&
       global(node.expression.expression) &&
       // Deterministic functions only: inlining repeats the call at every use.
-      (['abs', 'sign', 'min', 'max', 'floor', 'ceil', 'round', 'trunc', 'fround', 'imul', 'clz32', 'sqrt'].includes(
-        node.expression.name.text,
-      ) ||
+      ([
+        'abs',
+        'sign',
+        'min',
+        'max',
+        'floor',
+        'ceil',
+        'round',
+        'trunc',
+        'fround',
+        'imul',
+        'clz32',
+        'sqrt',
+        'log10',
+      ].includes(node.expression.name.text) ||
         constantPower(node, checker, constants) !== undefined) &&
       node.arguments.every(recurse)
     );
@@ -1103,6 +1125,84 @@ export function* declarations(file: ts.SourceFile) {
   }
 }
 
+/**
+ * An exported function can read its own string data. An importer can replace
+ * the values, so the initializers establish their types but never their values.
+ * Only direct reads in a synchronous body are stable for the duration of a call.
+ */
+export function functionStrings(fn: ts.Node, checker: ts.TypeChecker) {
+  if (
+    !ts.isFunctionDeclaration(fn) ||
+    !fn.name ||
+    !fn.body ||
+    !ts.isSourceFile(fn.parent) ||
+    !(fn.flags & ts.NodeFlags.JavaScriptFile) ||
+    fn.asteriskToken ||
+    fn.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword)
+  )
+    return;
+  const file = fn.getSourceFile();
+  const fields = new Map<string, ts.ExpressionStatement>();
+  const reads = new Set<string>();
+  for (const id of namesOf(file).get(fn.name.text) ?? []) {
+    if (id === fn.name || valueSymbol(id, checker)?.valueDeclaration !== fn) continue;
+    const access = id.parent;
+    if (
+      !ts.isPropertyAccessExpression(access) ||
+      access.expression !== id ||
+      !ts.isIdentifier(access.name) ||
+      access.name.text in Function.prototype ||
+      access.name.text === 'prototype'
+    )
+      return;
+    const key = access.name.text;
+    if (access.pos >= fn.body.pos && access.end <= fn.body.end) {
+      if (assigned(access) || ts.isDeleteExpression(access.parent)) return;
+      reads.add(key);
+      continue;
+    }
+    const store = access.parent;
+    if (
+      !ts.isBinaryExpression(store) ||
+      store.left !== access ||
+      store.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+      !ts.isStringLiteralLike(store.right) ||
+      !ts.isExpressionStatement(store.parent) ||
+      store.parent.parent !== file ||
+      fields.has(key)
+    )
+      return;
+    fields.set(key, store.parent);
+  }
+  if (!fields.size || !reads.size || !isModule(file, checker) || [...reads].some((key) => !fields.has(key))) return;
+  // A callback, getter on an argument or call into the project could change a
+  // property between reads. Only scalar inputs and primitive string tests here.
+  if (
+    fn.parameters.some((p) => !(checker.getTypeAtLocation(p).flags & ts.TypeFlags.String) || p.initializer) ||
+    contains(fn.body, (node) => {
+      if (ts.isAwaitExpression(node) || ts.isNewExpression(node)) return true;
+      if (!ts.isCallExpression(node) || marker(checker, node)) return false;
+      const call = node.expression;
+      return (
+        !ts.isPropertyAccessExpression(call) ||
+        !['startsWith', 'endsWith', 'includes'].includes(call.name.text) ||
+        !(checker.getTypeAtLocation(call.expression).flags & ts.TypeFlags.String)
+      );
+    })
+  )
+    return;
+  return fields;
+}
+
+/** A literal initializer of a property that the function reads. */
+export function functionStringStore(node: ts.Node, checker: ts.TypeChecker) {
+  if (!ts.isExpressionStatement(node) || !ts.isBinaryExpression(node.expression)) return false;
+  const access = node.expression.left;
+  if (!ts.isPropertyAccessExpression(access) || !ts.isIdentifier(access.expression)) return false;
+  const fn = valueSymbol(access.expression, checker)?.valueDeclaration;
+  return fn && functionStrings(fn, checker)?.get(access.name.text) === node;
+}
+
 export function symbolConstant(d: ts.VariableDeclaration, checker: ts.TypeChecker) {
   const call = d.initializer;
   return (
@@ -1115,6 +1215,19 @@ export function symbolConstant(d: ts.VariableDeclaration, checker: ts.TypeChecke
     call.arguments.every(ts.isStringLiteral) &&
     !!(checker.getTypeAtLocation(d).flags & ts.TypeFlags.UniqueESSymbol)
   );
+}
+
+/** A stable record key, distinct from a string field of the same spelling. */
+export function symbolField(key: ts.Expression, checker: ts.TypeChecker, constants: Constants) {
+  if (!ts.isIdentifier(key)) return;
+  const declaration = namedConstant(key, checker, constants);
+  if (
+    declaration &&
+    declaration.end < key.pos &&
+    declaration.getSourceFile() === key.getSourceFile() &&
+    symbolConstant(declaration, checker)
+  )
+    return '#symbol:' + key.text;
 }
 
 // Only the canonical UTC format has a portable round trip, independent
@@ -1227,7 +1340,14 @@ export function constant(
       unknown(d, 'Only top-level const declarations are supported');
     else if (!kind && varProblem(d, checker)) unknown(d, varProblem(d, checker)!);
     else if (lost) unknown(d, lost);
-    else if (kind === ts.NodeFlags.Const && !type && (symbolConstant(d, checker) || privateSegmenter(d, checker)))
+    else if (
+      kind === ts.NodeFlags.Const &&
+      (!type ||
+        (ts.isTypeOperatorNode(type) &&
+          type.operator === ts.SyntaxKind.UniqueKeyword &&
+          type.type.kind === ts.SyntaxKind.SymbolKeyword)) &&
+      (symbolConstant(d, checker) || (!type && privateSegmenter(d, checker)))
+    )
       constants.add(d);
     else if (regex) {
       const problem = regexProblem(d, regex, checker, running, closedImports);
