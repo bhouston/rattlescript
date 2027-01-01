@@ -1766,7 +1766,11 @@ export function rowShape(
   requireReadonly = false,
   allowLengths = false,
 ): Shape | undefined {
-  const row = type && ts.isJSDocVariadicType(type) ? type.type : arrayType(type, checker)?.element;
+  const outer = arrayType(type, checker);
+  // A bare JSDoc Array uses its own type node as the placeholder for any.
+  // It gives no evidence that the elements are themselves arrays.
+  if (outer && outer.type === outer.element) return;
+  const row = type && ts.isJSDocVariadicType(type) ? type.type : outer?.element;
   if (requireReadonly && !arrayType(row, checker)?.readonly) return;
   if (row) {
     const given = checker.getTypeFromTypeNode(row);
