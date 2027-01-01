@@ -415,8 +415,18 @@ function insertClauses(file: string, input: string, functions: readonly Contract
     }
     for (const tag of tags) {
       const kind = cls ? 'requires' : tag.tagName.text;
-      const raw = comment ? bodyClause(tag) : input.slice(tag.tagName.end, tag.end);
-      const value = comment ? raw.trim() : typeof tag.comment === 'string' ? tag.comment.trim() : '';
+      const after = input.slice(tag.tagName.end, tag.end);
+      // A declaration clause can continue on another line. Keep the start on the tag's line,
+      // and the width of each line break and decoration for the map back to the source.
+      const continued =
+        !method &&
+        !comment &&
+        (kind === 'requires' || kind === 'ensures') &&
+        typeof tag.comment === 'string' &&
+        /^[ \t]+\S/.test(after) &&
+        lineBreak.test(after.trim());
+      const raw = comment || continued ? bodyClause(tag) : after;
+      const value = comment || continued ? raw.trim() : typeof tag.comment === 'string' ? tag.comment.trim() : '';
       const assigned = kind === 'snapshot' ? (/^[A-Za-z_]\w*\s*=(?!=)\s*/.exec(value)?.[0] ?? '') : '';
       let clause = clauseSyntax(normalizeClause(value.slice(assigned.length)), tag);
       const leading = /^[ \t]+/.exec(raw)?.[0] ?? '';
