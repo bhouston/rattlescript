@@ -37,8 +37,31 @@ jobs:
             --jq '.workflow_runs[0].id // empty')
           test -n "$run" || { echo "::error::No CI run on next for $GITHUB_SHA"; exit 1; }
           gh run download "$run" --repo "$GITHUB_REPOSITORY" --name self-coverage --dir "$RUNNER_TEMP/inventory"
-          jq -er '.coverage | numbers | "coverage=\(.)"' "$RUNNER_TEMP/inventory/report.json" >> "$GITHUB_OUTPUT"
+          for field in coverage coreCoverage conditionalCoverage independentShare
+          do
+            jq -er --arg field "$field" '.[$field] | numbers | "\($field)=\(.)"' \
+              "$RUNNER_TEMP/inventory/report.json" >> "$GITHUB_OUTPUT"
+          done
       - uses: ./badge
         with:
           branch: main
+          label: total verified
           coverage: ${{ steps.inventory.outputs.coverage }}
+      - uses: ./badge
+        with:
+          branch: main
+          label: core
+          file: core.svg
+          coverage: ${{ steps.inventory.outputs.coreCoverage }}
+      - uses: ./badge
+        with:
+          branch: main
+          label: under assumptions
+          file: conditional.svg
+          coverage: ${{ steps.inventory.outputs.conditionalCoverage }}
+      - uses: ./badge
+        with:
+          branch: main
+          label: exact independent
+          file: strength.svg
+          coverage: ${{ steps.inventory.outputs.independentShare }}

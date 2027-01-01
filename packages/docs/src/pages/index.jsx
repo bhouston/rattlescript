@@ -198,6 +198,10 @@ const featureDocs = {
 
 const issue = (number, label) => [`${label} #${number}`, `https://github.com/bhouston/verifyscript/issues/${number}`];
 const featureLinks = {
+  'Counterexample replay in JS': [
+    ['Compare a model with Node', '/docs/cli-guide#compare-a-replacement-with-its-model'],
+    ['Replay a default export', '/docs/cli-guide#replay-a-default-export'],
+  ],
   'Library contracts': [['Inverse angles on a known runtime', '/docs/numbers#inverse-angles-on-a-known-runtime']],
   'Floating-point rounding': [
     ['Rounding near powers of two', '/docs/case-studies/threeify#rounding-near-powers-of-two'],
@@ -207,7 +211,7 @@ const featureLinks = {
   Classes: [issue(3110, 'Sharing partially initialized instances'), issue(3322, 'Early reads in imported classes')],
   'Proofs checked without the solver': [issue(503, 'Rounded arithmetic')],
   'Writes to object parameters': [issue(3108, 'Unrelated writes'), issue(4017, 'Fields preserved across loops')],
-  'Arrays of objects': [issue(1628, 'Element writes in loops')],
+  'Arrays of objects': [issue(2679, 'Unions of array types')],
   'Closures and function parameters': [issue(491, 'Writes to captured variables')],
 };
 

@@ -62,16 +62,55 @@
     "added": []
   },
   "ies-tools": {
-    "ref": "3db48131128e742ecf8a8bf72e93a4697838a55b",
+    "ref": "3db6f9fbe17464b6859ea6bac7b1cb36a37b43a6",
     "manager": "pnpm@11.27.0",
     "args": ["--project", "packages/core"],
-    "added": ["choice", "wrapped", "scaledDimensions", "flat", "spacing", "endRange"]
+    "upstreamProofs": [
+      "autoExposureValue",
+      "bracket",
+      "checkProfileAngles",
+      "choice",
+      "coneDiameter",
+      "count",
+      "detectPhotometricFormat",
+      "endRange",
+      "finite",
+      "flat",
+      "formatGraphValue",
+      "formatLength",
+      "getPhotometricTypeSupport",
+      "iesSecondFieldDescription",
+      "illuminanceInUnits",
+      "illuminanceRampRgb",
+      "illuminanceUnit",
+      "inputFormat",
+      "lengthFromUnits",
+      "lengthInUnits",
+      "lengthUnit",
+      "lerp",
+      "lineRange",
+      "logRadius",
+      "packed",
+      "percent",
+      "radians",
+      "ratio",
+      "same",
+      "saturationLuminance",
+      "scaledDimensions",
+      "segmentIntegral",
+      "sign",
+      "sourceType",
+      "spacing",
+      "typeC",
+      "warning",
+      "wrapped"
+    ]
   },
   "tanstack-router-ga4": {
-    "ref": "79051b8a8253adbebafbad1c73675822cb5a55e2",
+    "ref": "0dd6c00cbee576987d9599bb57f2beb885d6174f",
     "manager": "pnpm@12.16.1",
     "args": ["--project", "packages/tanstack-router-ga4"],
-    "added": []
+    "upstreamProofs": ["gtag", "isDuplicatePageView", "isGtagLoader", "loaderUrl", "pageViewParams"]
   },
   "yargs-file-commands": {
     "ref": "7f8e848b91e8345f2bb59ea1a1da993ebe454db8",
@@ -92,10 +131,17 @@
     "added": []
   },
   "jest-gpu": {
-    "ref": "f85b4220c9b70fd04e5f3faaaacd515738c6cd7a",
+    "ref": "ee2a76eef9fa1534c316bbc8837bd4e2ee0f4ad4",
     "manager": "pnpm@12.16.1",
     "args": ["--safe-integer", "--project", "packages/jest-environment-webgpu-node"],
-    "added": []
+    "upstreamProofs": [
+      "HeadlessCanvas.get.clientHeight",
+      "HeadlessCanvas.get.clientWidth",
+      "HeadlessCanvas.getBoundingClientRect",
+      "canvasUsage",
+      "readbackOrder",
+      "rowLayout"
+    ]
   },
   "behave-graph": {
     "ref": "c2da84f1d74e241fc67fed7de531413a6f1601bb",
@@ -146,10 +192,17 @@
     "added": ["makeDomainFinite"]
   },
   "vitest-gpu": {
-    "ref": "5de69e8404c1ab07b880d69bbc192fce8adec37b",
+    "ref": "718b3e646888aaa5f0cd760d2ead779da8ed3be7",
     "manager": "pnpm@12.16.1",
     "args": ["--safe-integer", "--project", "packages/vitest-environment-webgpu-node"],
-    "added": []
+    "upstreamProofs": [
+      "HeadlessCanvas.get.clientHeight",
+      "HeadlessCanvas.get.clientWidth",
+      "HeadlessCanvas.getBoundingClientRect",
+      "canvasUsage",
+      "readbackOrder",
+      "rowLayout"
+    ]
   },
   "axios": {
     "upstream": "axios/axios",
