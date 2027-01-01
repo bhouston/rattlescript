@@ -4329,6 +4329,10 @@ class Execution {
               this.fresh++;
               return fp.literalPower(literalBase, b);
             }
+            if (floatingLiteral(e.right) === 3 && floatingLiteral(e.left) !== 2) {
+              this.fresh++;
+              return fp.cube(a);
+            }
             const square = floatingLiteral(e.right) === 2;
             if (!square && floatingLiteral(e.left) !== 2)
               throw new Unsupported(loc, 'Unsupported floating-point operation **');

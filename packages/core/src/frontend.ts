@@ -952,10 +952,16 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       }
     }
     const exponent = float64 && lowering.expression(node.right, scope, mode).expr;
-    if (!base || !exponent || !numeric(base.sort) || exponent.kind !== 'literal' || exponent.value !== 2)
+    if (
+      !base ||
+      !exponent ||
+      !numeric(base.sort) ||
+      exponent.kind !== 'literal' ||
+      (exponent.value !== 2 && exponent.value !== 3)
+    )
       return fail(node, inexactPower(node, checker, constants)!);
     const left = convert(base, 'float64', node.left);
-    const right: Expr = { kind: 'literal', value: 2, floating: true, loc: exponent.loc };
+    const right: Expr = { kind: 'literal', value: exponent.value, floating: true, loc: exponent.loc };
     return { sort: 'float64', expr: { kind: 'binary', op: '**', left, right, loc } };
   }
   const match = matchTest(lowering, node, scope, mode, use.condition);
