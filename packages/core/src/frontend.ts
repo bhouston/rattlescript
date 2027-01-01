@@ -3279,7 +3279,7 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
           );
         } else if (kind === 'decreases') {
           if (fn.decreases) fail(call, 'Only one decreases measure per function is supported');
-          fn.decreases = measure(lowering, arg, params);
+          fn.decreases = measure(lowering, arg, params, !!lowering.policy.method);
         } else {
           if (
             !ts.isArrowFunction(arg) ||

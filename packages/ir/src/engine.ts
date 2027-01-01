@@ -8337,7 +8337,7 @@ async function solveAlone(
               !observed.writes.every((path) => frame.writes.includes(path))
             )
               throw new Unsupported(fn.loc, 'Cannot confirm the field effects of ' + shown(name));
-          } else if (target.unlisted) throw new Unsupported(fn.loc, target.unlisted);
+          } else if (!fn.recursive && target.unlisted) throw new Unsupported(fn.loc, target.unlisted);
           if (throws.has(name))
             throw new Unsupported(
               fn.loc,
