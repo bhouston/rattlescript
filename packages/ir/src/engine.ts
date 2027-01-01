@@ -1091,6 +1091,8 @@ class Execution {
   private heap?: Heap;
   /** Field names for which a loop lost track of the owners. Only for failure hints. */
   private readonly loopFields = new Set<string>();
+  /** Returned string terms that approximate a replacement, for failure hints only. */
+  private readonly approximateReplacements = new WeakSet<Seq>();
   private invariants: NonNullable<Fn['invariants']> = [];
   /** The objects whose class has invariants, in the order that the method reaches or makes them. */
   private readonly live: Live[] = [];
@@ -5726,8 +5728,10 @@ class Execution {
         // The same holds for the index of a match that is only known to be there.
         if (e.method === 'search' && !exactMatch(e.regex!)) this.fresh++;
         // The same holds for a replacement whose text is unknown.
-        if ((e.method === 'replace' || e.method === 'replaceAll') && !exactReplacement(e.method, args, e.regex))
+        if ((e.method === 'replace' || e.method === 'replaceAll') && !exactReplacement(e.method, args, e.regex)) {
           this.fresh++;
+          if (result.sort === 'string') this.approximateReplacements.add(result.z);
+        }
         if ((e.method === 'replaceBy' || e.method === 'match') && e.regex && !exactMatch(e.regex)) this.fresh++;
         if (missing.length)
           return {
@@ -7423,6 +7427,10 @@ class Execution {
           fieldsRead(post.expr).find((field) => this.loopFields.has(field));
         this.queries.push({
           loc: post.expr.loc,
+          ...(exit.result.sort === 'string' &&
+            this.approximateReplacements.has(exit.result.z) && {
+              hint: 'The model approximates the replacement text. On trusted code, run vsc replay to compare the actual return value with the model',
+            }),
           ...(forgotten && {
             hint: `A loop can change ${forgotten} through another reference. State what stays unchanged in a loop invariant, or compute the new value in a helper and assign it after the loop`,
           }),

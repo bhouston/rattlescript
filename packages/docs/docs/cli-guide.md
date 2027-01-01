@@ -128,12 +128,53 @@ Run `vsc replay next.ts`. The checker reports the failed `grows` clause at zero.
 | `error`               | A loading error, a missing name or a failure evaluating the contract |
 | `timeout`             | The child exceeded `--timeout` (default 5000 milliseconds)           |
 
-- Replay supports synchronous named function exports. The arguments can be scalars and one dense array of up to eight scalars or plain records with scalar fields. TypeScript must run under Node's built-in type stripping.
+- Replay supports synchronous named function exports and named declarations such as `export default function label(s)`. The arguments can be scalars and one dense array of up to eight scalars or plain records with scalar fields. TypeScript must run under Node's built-in type stripping.
 - With `--isolated`, replay checks the file as `vsc check --isolated` does. It also accepts a CommonJS export and a method of an exported class.
 - A case that replay cannot run is `skipped` with a reason, such as `incomplete-model` for a partial array or `unknown-aliasing` for several input arrays.
 - After it confirms a failure on an array, replay tries up to 48 smaller inputs, each in a fresh Node process, so your module can load many times. A `Reduced` line shows a call that you can copy into a test. It may not be the smallest example.
 - `--json` adds a `replays` array. Each entry's `diagnostic` is a zero-based index into `diagnostics`, and `shrink` has the reduced call.
 - A verifier diagnostic gives exit code 1 for every replay outcome.
+
+### Compare a replacement with its model
+
+Save this as `unpad.ts` and run `vsc replay --no-config unpad.ts`.
+
+```ts
+/** @ensures implies(s === "001", result === "1") */
+export function unpad(s: string): string {
+  return s.replace(/^0+(?=\d)/u, '');
+}
+```
+
+| Input   | Solver `$result` | Node result | Replay           |
+| ------- | ---------------- | ----------- | ---------------- |
+| `"001"` | `"01"`           | `"1"`       | `not-reproduced` |
+
+The solver approximates the replacement. In Node the pattern consumes both leading zeros because a digit follows them. The actual return value satisfies the clause, so this example fails to show a bug. A single run cannot prove the function correct.
+
+### Replay a default export
+
+Save this as `label.mjs` and run `vsc replay --no-config --isolated label.mjs`.
+
+```js
+/**
+ * @param {string} s
+ * @ensures result.length > 0
+ */
+export default function label(s) {
+  return s.trim();
+}
+```
+
+The declaration names the function `label`, and the module exports it as `default`. Replay calls that export with a tab and prints `confirmed  result = ''`. Removing just `default` gives a named export with the same outcome. Removing both `export` and `default` makes the function private. Replay prints `skipped  not-named-export` and makes no call, so the skip gives no evidence either way.
+
+To check the original public entry point without changing its exports, keep the default declaration and run this in the same directory on trusted code.
+
+```sh
+node --input-type=module -e 'import label from "./label.mjs"; console.log(JSON.stringify(label("\t")))'
+```
+
+Node prints `""` and exits with 0. Both `vsc replay` examples exit with 1, even for `not-reproduced` or `skipped`, because the diagnostic remains. Add `--json` to either replay command to match each observation to its diagnostic using `diagnostics[replays[i].diagnostic]`.
 
 ## Check a package with TLA-ts
 

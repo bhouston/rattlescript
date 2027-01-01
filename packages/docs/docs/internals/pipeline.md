@@ -1019,6 +1019,8 @@ For `s.startsWith(part)`, `startOf` recognizes a prefix when every branch of `pa
 
 For an implication whose guard fixes a string to a literal, `specializeText` substitutes that value into the consequent. For a short disjunction it does this separately under each alternative and keeps all the guards. The solver can then simplify a lookup and its fallback before reasoning about replacements, or decide regular expression membership on each concrete string. The engine looks for a comparison with a literal or a regular expression test directly on that string.
 
+When `exactReplacement` cannot determine the replacement text, the engine remembers the resulting string term. A failed postcondition on a function returning that term suggests comparing the model with the actual result using `vsc replay` on trusted code. This hint adds no solver constraints.
+
 The solver does not connect a suffix with the slice of the same length. For a string variable and a suffix that is not a literal, `endsWith` is therefore that slice compared with the suffix.
 
 ## 5. Ask Z3
@@ -1138,7 +1140,7 @@ A floating-point remainder is exact where the encoding is small: for literal pow
 
 The failing formula has the location of the `ensures` expression in the rewritten text, on the function's line. `checkProgram` passes it through `original`, giving `clamp.js:7:22` and `[inRange]`. For a group stopped before solving, `stoppedFunctions` maps the cause quoted in the message. It leaves each caller’s location for `checkProgram` to map once. [cli-shared.ts](https://github.com/bhouston/verifyscript/blob/main/packages/cli/src/cli-shared.ts) prints the report and sets the exit code to 1.
 
-For `vsc replay`, `pipeline` requests concrete inputs. While Z3's model is still available, `replay-arrays` reads the field values and identities for supported arrays. `regression` finds the export, prepares the preconditions and the failed clause, and for an isolated check reads the original file, because the projection has no CommonJS exports. `method-replay` makes the objects for an isolated method and prints its clauses. `replay` runs them against a trusted export in a child process. After a confirmed failure, `replay-shrink` proposes smaller inputs. Each attempt must pass the preconditions and fail the same clause in a fresh child. A timeout stops the search. The original diagnostic stays in the report.
+For `vsc replay`, `pipeline` requests concrete inputs. While Z3's model is still available, `replay-arrays` reads the field values and identities for supported arrays. `regression` finds the export, prepares the preconditions and the failed clause, and for an isolated check reads the original file, because the projection has no CommonJS exports. A named `export default function` uses the namespace’s `default` property. Replay checks the function’s name or its original JavaScript source before calling it. Generated tests still require a named export. `method-replay` makes the objects for an isolated method and prints its clauses. `replay` runs them against a trusted export in a child process. After a confirmed failure, `replay-shrink` proposes smaller inputs. Each attempt must pass the preconditions and fail the same clause in a fresh child. A timeout stops the search. The original diagnostic stays in the report.
 
 The [property testing helpers](../comparisons/fast-check.md) run trusted callbacks in the caller's process. Input generators, model commands and scheduled promises can demonstrate a failing case. They never contribute a proof to `analyze`.
 
