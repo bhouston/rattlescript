@@ -533,6 +533,49 @@ test.each([
   expect((await run(`let x!: ${type}; if(b)x=${yes};`, 'true')).ok).toBe(false);
 });
 
+test.each(['starts', 'starts: items'])('destructure an optional Set as %s', async (binding) => {
+  const name = binding.split(': ').at(-1);
+  const source = `type File = { path: string; starts: ReadonlySet<number> | undefined }
+  /** @ensures missing: implies(${name} === undefined, result === false) */
+  export function isStart({ ${binding} }: File, at: number): boolean {
+    return ${name}?.has(at) ?? false;
+  }`;
+  const checked = await verify([save(source)]);
+  expect(checked.diagnostics).toEqual([]);
+  expect(checked.verified).toEqual(['isStart']);
+  expect((await verify([save(source.replace('result === false', 'result === true'))])).diagnostics).toMatchObject([
+    { line: 2, clause: 'missing', message: 'Postcondition failed', counterexample: expect.any(Object) },
+  ]);
+  expect((await verify([save(source.replace('?.has(at) ?? false', '!.has(at)'))])).diagnostics[0]?.message).toContain(
+    'can be undefined',
+  );
+});
+
+test('a local name for a nullable Map field keeps its presence flag in isolated JS', async () => {
+  const source = `/**
+ * @param {{chunks: ReadonlyMap<string, string> | null}} store
+ * @param {string} key
+ * @returns {string | undefined}
+ * @ensures missing: implies(store.chunks === null, result === undefined)
+ */
+export function get(store, key) {
+  const chunks = store.chunks;
+  return chunks === null ? undefined : chunks.get(key);
+}`;
+  const run = (text: string) => verify([save(text, '.js')], { isolated: true });
+  const good = await run(source);
+  expect(good.diagnostics).toEqual([]);
+  expect(good.verified).toEqual(['get']);
+  expect((await run(source.replace('result === undefined', 'result !== undefined'))).diagnostics).toMatchObject([
+    { line: 5, clause: 'missing', message: 'Postcondition failed', counterexample: expect.any(Object) },
+  ]);
+  const unguarded = `/** @ensures true */
+    export function get(store: { chunks: ReadonlyMap<string, string> | null }, key: string): string | undefined {
+      const chunks = store.chunks;
+      return chunks!.get(key);
+    }`;
+  expect((await verify([save(unguarded)])).diagnostics[0]?.message).toContain('can be null');
+});
 test('an optional collection allocated once on a branch retains presence and contents', async () => {
   const code = `/** @ensures missing: (text === '') === (result === undefined)
  * @ensures text === '' || result?.size === 1 */
