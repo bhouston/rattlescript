@@ -128,6 +128,9 @@ function dictionary(param: ts.ParameterDeclaration, checker: ts.TypeChecker): So
   const actual = checker.getTypeAtLocation(param);
   if (!actual.getStringIndexType() || actual.getProperties().length) return;
   switch (type.typeArguments[1]!.kind) {
+    case ts.SyntaxKind.AnyKeyword:
+    case ts.SyntaxKind.UnknownKeyword:
+      return 'unknown';
     case ts.SyntaxKind.NumberKeyword:
       return 'float64';
     case ts.SyntaxKind.StringKeyword:
@@ -640,7 +643,10 @@ export class ObjectWrites {
       const type = constrained?.type ?? checker.getTypeAtLocation(param);
       // An unknown input carries only a tag and scalar views. It contributes no
       // field facts to the heap, even when it aliases an object being updated.
-      if (type.flags & ts.TypeFlags.Unknown) {
+      if (
+        type.flags & ts.TypeFlags.Unknown ||
+        (type.flags & ts.TypeFlags.Any && node.parameters.some((p) => dictionary(p, checker) === 'unknown'))
+      ) {
         params.push({ name: id, sort: 'unknown' });
         continue;
       }
