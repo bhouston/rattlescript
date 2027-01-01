@@ -114,7 +114,7 @@ export interface FloatTerm {
   /** The floor of a whole number divided by a positive safe integer. */
   floor?: Whole;
   /** The value is a remainder of a division by `±divisor`. `rest` is its size where the dividend is not smaller. */
-  remainder?: { divisor: FP; applies: Bool; rest: FP };
+  remainder?: { dividend: FP; divisor: FP; applies: Bool; rest: FP };
   /** The value is this safe integer, and not -0, if the text that it comes from has only digits. */
   digits?: { when: Bool; z: Arith };
   /** The value is `Number(s)` of a string, so its text can be any number. */
@@ -830,7 +830,7 @@ function remainder(left: FloatTerm, right: FloatTerm): FloatTerm {
     nanCondition: defined.not(),
     finiteCondition: defined,
     ...(zeroCondition && { zeroCondition }),
-    remainder: { divisor, applies: positive ? reached : reached.and(right.z.isZero().not()), rest },
+    remainder: { dividend: x, divisor, applies: positive ? reached : reached.and(right.z.isZero().not()), rest },
   };
 }
 
@@ -841,6 +841,13 @@ export function remainderFacts({ divisor, applies, rest }: NonNullable<FloatTerm
 
 /** Bounds of a remainder plus or minus a finite number, from its rounded endpoints. Rounding is monotone. */
 export function shiftedRemainder(op: string, a: FloatTerm, b: FloatTerm, z: FP): Bool[] | undefined {
+  if (op === '-' && b.remainder?.dividend.eqIdentity(a.z)) {
+    // A defined remainder has the dividend's sign and at most its magnitude. Subtracting it
+    // moves the dividend toward zero. Both endpoints are representable, so rounding cannot pass them.
+    const x = a.z;
+    const defined = classify('isFinite', b);
+    return [defined.and(x.ge(0)).implies(z.ge(0).and(z.le(x))), defined.and(x.le(0)).implies(z.le(0).and(z.ge(x)))];
+  }
   const apply = op === '+' || op === '-' ? operations.get(op)! : undefined;
   const [term, other] = a.remainder ? [a, b] : [b, a];
   const step = constant(other.z);
