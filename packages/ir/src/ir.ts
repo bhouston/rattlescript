@@ -930,7 +930,7 @@ export interface Fn {
   inline?: boolean;
   // Returns nothing. The sort is then 'boolean', and the value says only that the function returned.
   void?: boolean;
-  /** A synchronous throw helper declared to return never. Check its explicit false guarantee. */
+  /** A synchronous throw helper declared to return never. Check its literal boolean guarantee. */
   noReturn?: true;
   // Declared by a library or marked with `@trusted`. Calls assume its contract, and its body is never checked.
   trusted?: boolean;
