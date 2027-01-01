@@ -1,0 +1,102 @@
+diff --git a/packages/common/src/constants.ts b/packages/common/src/constants.ts
+index 3a074ec..b829834 100644
+--- a/packages/common/src/constants.ts
++++ b/packages/common/src/constants.ts
+@@ -227,3 +227,3 @@ export const isProviderQualifiedFontFamily = (
+   fontFamily: string,
+-): fontFamily is CustomFontFamily => {
++): boolean => {
+   const parsed = parseProviderFontFamily(fontFamily);
+diff --git a/packages/element/src/transform.ts b/packages/element/src/transform.ts
+index caeddb8..2874a51 100644
+--- a/packages/element/src/transform.ts
++++ b/packages/element/src/transform.ts
+@@ -345,3 +345,3 @@ const bindTextToContainer = (
+       ? isFiniteNumber(textProps.labelPosition)
+-        ? clamp(textProps.labelPosition, 0, 1)
++        ? clamp(textProps.labelPosition as number, 0, 1)
+         : DEFAULT_BOUND_TEXT_LABEL_POSITION
+diff --git a/packages/element/src/zindex.ts b/packages/element/src/zindex.ts
+index 0b67858..ed862f1 100644
+--- a/packages/element/src/zindex.ts
++++ b/packages/element/src/zindex.ts
+@@ -453,3 +453,3 @@ const shiftElementsToEnd = (
+   const isValidIndex = (index: number | undefined): index is number => {
+-    return isFiniteNumber(index) && index >= 0;
++    return isFiniteNumber(index) && (index as number) >= 0;
+   };
+diff --git a/packages/excalidraw/components/TTDDialog/hooks/useTextGeneration.ts b/packages/excalidraw/components/TTDDialog/hooks/useTextGeneration.ts
+index 4667292..b885415 100644
+--- a/packages/excalidraw/components/TTDDialog/hooks/useTextGeneration.ts
++++ b/packages/excalidraw/components/TTDDialog/hooks/useTextGeneration.ts
+@@ -206,3 +206,3 @@ export const useTextGeneration = ({
+       if (isFiniteNumber(rateLimit) && isFiniteNumber(rateLimitRemaining)) {
+-        setRateLimits({ rateLimit, rateLimitRemaining });
++        setRateLimits({ rateLimit: rateLimit as number, rateLimitRemaining: rateLimitRemaining as number });
+       }
+diff --git a/packages/excalidraw/data/restore.ts b/packages/excalidraw/data/restore.ts
+index 8c81b8a..fd88f5e 100644
+--- a/packages/excalidraw/data/restore.ts
++++ b/packages/excalidraw/data/restore.ts
+@@ -173,4 +173,4 @@ const restoreLinearElementPoints = (
+         pointFrom<LocalPoint>(
+-          isFiniteNumber(width) ? width : 0,
+-          isFiniteNumber(height) ? height : 0,
++          isFiniteNumber(width) ? (width as number) : 0,
++          isFiniteNumber(height) ? (height as number) : 0,
+         ),
+@@ -205,3 +205,3 @@ const restoreFreedrawPoints = (
+         const pressure = pressureValues[index];
+-        restoredPressures.push(isFiniteNumber(pressure) ? pressure : 0.5);
++        restoredPressures.push(isFiniteNumber(pressure) ? (pressure as number) : 0.5);
+       }
+@@ -280,3 +280,3 @@ const restoreFreedrawStrokeOptions = (
+     streamline: isFiniteNumber(options?.streamline)
+-      ? options?.streamline
++      ? (options?.streamline as number)
+       : DEFAULT_STROKE_STREAMLINE,
+@@ -322,3 +322,3 @@ const restoreCurrentItemFontFamily = (fontFamily: unknown): FontFamily => {
+ 
+-  return isFiniteNumber(fontFamily) ? fontFamily : DEFAULT_FONT_FAMILY;
++  return isFiniteNumber(fontFamily) ? (fontFamily as number) : DEFAULT_FONT_FAMILY;
+ };
+@@ -340,4 +340,4 @@ const restoreLineHeight = (
+ 
+-  return isFiniteNumber(detected) && detected > 0
+-    ? detected
++  return isFiniteNumber(detected) && (detected as number) > 0
++    ? (detected as number)
+     : getLineHeight(element.fontFamily);
+@@ -615,3 +615,3 @@ export const restoreElement = (
+         labelPosition: isFiniteNumber(element.labelPosition)
+-          ? clamp(element.labelPosition, 0, 1)
++          ? clamp(element.labelPosition as number, 0, 1)
+           : null,
+@@ -620,3 +620,3 @@ export const restoreElement = (
+         baseFontSize: isFiniteNumber(element.baseFontSize)
+-          ? normalizeStickyNoteFontSize(element.baseFontSize)
++          ? normalizeStickyNoteFontSize(element.baseFontSize as number)
+           : null,
+@@ -1401,3 +1401,3 @@ export const restoreAppState = (
+         isFiniteNumber(appState.zoom)
+-          ? appState.zoom
++          ? (appState.zoom as unknown as number)
+           : appState.zoom?.value ?? defaultAppState.zoom.value,
+@@ -1411,6 +1411,6 @@ export const restoreAppState = (
+     gridSize: getNormalizedGridSize(
+-      isFiniteNumber(appState.gridSize) ? appState.gridSize : DEFAULT_GRID_SIZE,
++      isFiniteNumber(appState.gridSize) ? (appState.gridSize as number) : DEFAULT_GRID_SIZE,
+     ),
+     gridStep: getNormalizedGridStep(
+-      isFiniteNumber(appState.gridStep) ? appState.gridStep : DEFAULT_GRID_STEP,
++      isFiniteNumber(appState.gridStep) ? (appState.gridStep as number) : DEFAULT_GRID_STEP,
+     ),
+diff --git a/packages/math/src/utils.ts b/packages/math/src/utils.ts
+index 3d165c4..c9c40b8 100644
+--- a/packages/math/src/utils.ts
++++ b/packages/math/src/utils.ts
+@@ -52,3 +52,3 @@ export const average = (a: number, b: number) => (a + b) / 2;
+ /** @ensures finite: result === (typeof value === "number" && Number.isFinite(value)) */
+-export const isFiniteNumber = (value: any): value is number => {
++export const isFiniteNumber = (value: any): boolean => {
+   return typeof value === "number" && Number.isFinite(value);

@@ -5,6 +5,10 @@ sidebar_label: Dates
 
 # Dates
 
+## Read a weekday
+
+With the `esnext` library, a top-level function can read `date.dayOfWeek` from a `Temporal.ZonedDateTime` parameter. Code and contracts see the same nonnegative integer. Other Temporal fields and methods are unsupported.
+
 ## Read a Date
 
 A parameter of a top-level function can be a `Date`, alone or in a union with scalar types, `null` and `undefined`:
@@ -33,7 +37,8 @@ export function timeOf(date: Date | null): number {
 - **Getters** such as `getMonth()`, `getUTCDay()` and `getTimezoneOffset()` are supported. Each result is in [its range](https://github.com/bhouston/verifyscript/blob/main/packages/core/contracts/es/README.md#dates), and is `NaN` exactly if the time value is. For a `Date` you construct, UTC getters follow the time value exactly. For example, `new Date('2024-02-29').getUTCDate()` is 29. Local getters of such a `Date` give the same result for the same time value, because one time zone holds for the whole run. This also holds in contracts. Nothing else relates them to the time value, not even that `getHours()` is close to `getUTCHours()`. A `Date` from a parameter or a call might be one of a subclass with a time zone of its own. Its getters are supported only in executable code and give independent results, so keep the result in a local.
 - **Results.** A top-level function can return a `Date`: one from a parameter or a call, such as `date` or `toDate(date)`, a `new Date(x)`, or one that it [makes and changes](#change-a-date). Declare the result type. The caller can read the `Date`, and can change it only if the function has [`@fresh`](#return-a-new-date).
 - **`Date.UTC(year, ...)`** accepts one to seven numeric arguments in executable code. It gives a whole time value or `NaN`. With a year from 1970 through 275759 and the remaining components in their [usual ranges](https://github.com/bhouston/verifyscript/blob/main/packages/core/contracts/es/README.md#dates), the result is nonnegative. The exact timestamp is unknown.
-- **`Date.now()`** gives a whole number of at most 8.64e15 in size, which can be assigned to an `int`. Nothing else is assumed: the result can be negative, and a later call can give a smaller number. Keep it in a local to use the same time twice.
+- **ISO text.** `new Date(time).toISOString()` returns a nonempty string. Prove the date is valid first, for example with `@requires Number.isInteger(time) && Math.abs(time) <= 8.64e15`. Only executable code can use this method, on a date constructed here or stored in a local from `new Date`. The exact text is unknown.
+- **`Date.now()` and `new Date()`** read the host clock. The ES pack assumes the clock stays at least four days inside both time limits so that setting local midnight keeps the date valid. The time in milliseconds is a whole number that fits in an `int`. The result can be negative, and a later call can give a smaller number. Keep it in a local to use the same time twice.
 - **Strings.** A valid UTC date such as `'2024-02-29'` or `'2024-02-29T03:02:01.987Z'` has a known time. The verifier recognizes up to four distinct literals in these exact formats in the function and its contracts, including comparisons with string inputs. Any other string gives `NaN` or any time value, because a local time without an offset uses the time zone of the host. Equal strings give the same time everywhere, in code and in contracts, because a proof [assumes](../verification.md#what-you-still-have-to-trust) that the time zone stays the same for a whole run. So `implies(a === b, !result)` holds for `+new Date(a) < +new Date(b)`. Nothing relates the times of two different strings, such as a local time and the same time in UTC.
 - **Arrays and records.** A top-level function can read an array of dates or a required field like `interval.start` of type `Date` or `Date | number | string`. It can return dates from its parameters in an array or a record. Compare objects with `===` for identity and use `getTime()` to compare their times.
 - **Comparisons.** For two `Date | number | string` inputs, `typeof a !== 'string' && typeof b !== 'string'` covers both dates and numbers. Compare `+new Date(a)` and `+new Date(b)` to account for fractional and out-of-range numbers. For a difference, use `Object.is(result, +new Date(a) - +new Date(b))` to include invalid dates.
@@ -44,7 +49,7 @@ export function timeOf(date: Date | null): number {
 
 - A checked function can change only a `Date` that it [makes itself](#change-a-date).
 - A module constant such as `const start = Date.parse('0001-01-01T00:00:00.000Z')` has its exact timestamp when the literal is in the UTC format that `toISOString()` produces.
-- Unsupported are `new Date()`, other uses of `Date.parse`, a `new Date(x)` as an argument, methods that give text, and `Date.now()` in contracts.
+- Unsupported are other uses of `Date.parse`, a `new Date(x)` as an argument, other methods that give text, and either clock read in contracts.
 - A `Date` is unsupported in a class method, for a type parameter without a `Date` constraint, and for a function of a package. Pass the time as a number there.
 - `new Date(year, month)` is unsupported in an array callback and in a `spec` function.
 - Getters such as `getMonth()` are unsupported in a quantifier, an array callback and a `spec` function. `getTime()` and `+new Date(x)` work there.
@@ -72,7 +77,7 @@ export function startOfYear(year) {
 
 ## Change a Date
 
-A function can make a `Date` in a `const`, and call setters on it as statements:
+A function can make a `Date` in a `const` or `let` and call setters on it as statements. A `let` initialized with `new Date` can also be assigned another new date in a statement such as `day = new Date(+day + 1)`. Assigning an existing date would share the object and is unsupported.
 
 ```ts
 /** @ensures Number.isNaN(result) || (result <= +date && +date - result < 86400000) */
@@ -91,8 +96,8 @@ export function startOfUTCDay(date: Date): number {
 
 **Limits.**
 
-- A second name for the local, a use in a nested function, a call to a trusted function and putting the date in another value are rejected. Pass `d.getTime()` instead.
-- A call that returns a `Date` can share the same object. Use it directly in a final `return read(d)` outside a block such as `try`.
+- A second name for the local, a use in a nested function and putting the date in another value are rejected. Pass `d.getTime()` instead.
+- A function returning a `Date` with `@fresh` can take a local date even after a setter. This includes trusted functions that neither retain nor change the argument. A call that returns a `Date` without this tag can share the same object. Use it directly in a final `return read(d)` outside a block such as `try`.
 - The result of a setter is unsupported. A function that returns the `Date` cannot change it in a `finally` block.
 - In a `try` block, a setter can reach the handler even with a literal argument, as in `e.setTime(8)`, because the proof covers a full stack, as with [other calls](statements.md#try-catch-and-finally). The date keeps its previous time on that path, and an abstract counterexample identifies the interrupted setter and line under `$throw`. A call such as `e.setTime(compute())` can also stop while evaluating the argument.
 - Only the range of the new time is known for a year or a month above one million in size, and for another argument above one billion.

@@ -2,6 +2,7 @@ import ts from 'typescript';
 import { ambient } from './class-fields.js';
 import { tableOf, tableProblem, unwrap } from './constant-tables.js';
 import { platformFile } from './library.js';
+import { isStaticMember } from './methods.js';
 import { isAccess, memberKey } from './module-writes.js';
 import { resolveSymbol } from './module-scope.js';
 
@@ -15,14 +16,18 @@ export interface FieldRead {
   node: ts.Node;
   key?: string;
   type: ts.Type;
+  /** The object that a function which is not found gets here. It can read any member. */
+  given?: ts.Expression;
 }
 export interface Step {
   code: Body[];
   reads: FieldRead[];
   /** Whether any function of the project can run. */
   unknown?: boolean;
-  /** The parameters of a function that run or that another function gets. Who calls the function knows their code. */
+  /** The parameters of a function that run. Who calls the function knows their code. */
   given?: ts.Expression[];
+  /** What a function or a constructor of the project gets as arguments: functions, and parameters that can be one. */
+  handed?: { code: Body[]; unknown: boolean; given: ts.Expression[] };
 }
 interface Definition {
   /** The class, the object literal or the object of a store. */
@@ -55,6 +60,10 @@ const stores =
 /** Built-in functions that run what they get only after the code that runs now. */
 const later =
   /^(setTimeout|setInterval|setImmediate|requestAnimationFrame|requestIdleCallback|queueMicrotask|then|catch|finally|addEventListener|removeEventListener)$/;
+/** Those that store or compare their second argument. */
+const keepsSecond = /^(push|unshift|add|set|delete|bind|is|assign|setPrototypeOf)$/;
+/** Methods of a list that convert its elements. */
+const convertsItems = /^(join|sort|toSorted|toString|toLocaleString)$/;
 const conversions = ['toString', 'valueOf', '[Symbol.toPrimitive]'];
 /** The operators that give one of their operands, or that compare without a conversion. The others convert objects. */
 const { SyntaxKind } = ts;
@@ -123,7 +132,8 @@ export function reachedCode(files: Iterable<ts.SourceFile>, checker: ts.TypeChec
   const typeOf = (node: ts.Node) => checker.getTypeAtLocation(node);
   /** Whether a type says nothing about an object, as any and an unlimited type parameter. */
   const anyObject = (type: ts.Type): boolean => {
-    const base = checker.getBaseConstraintOfType(type);
+    // Only a type parameter can lack a constraint. TypeScript gives none for an object type either.
+    const base = checker.getBaseConstraintOfType(type) ?? (type.flags & ts.TypeFlags.Instantiable ? undefined : type);
     if (!base || base.flags & (Any | Unknown | ts.TypeFlags.NonPrimitive)) return true;
     return !base.isUnion() && !!checker.getIndexInfosOfType(base).length && !checker.getPropertiesOfType(base).length;
   };
@@ -136,6 +146,22 @@ export function reachedCode(files: Iterable<ts.SourceFile>, checker: ts.TypeChec
     return checker.isTypeAssignableTo(x, y) || checker.isTypeAssignableTo(y, x);
   };
 
+  const loose = ({ owner }: Definition) => !!owner && anyObject(typeOf(owner));
+  /** Whether an object of a type can have a member. A static member is one of the class itself. */
+  const canHave = (type: ts.Type, { owner, code, value }: Definition): boolean => {
+    if (!owner) return true;
+    const member = code ?? value?.parent;
+    if (!ts.isClassLike(owner) || !member || !ts.isClassElement(member) || !isStaticMember(member))
+      return related(typeOf(owner), type);
+    if (type.isUnion()) return type.types.some((one) => canHave(one, { owner, code, value }));
+    const made = type.getConstructSignatures()[0]?.getReturnType();
+    if (made) return related(typeOf(owner), made);
+    const symbol = checker.getSymbolAtLocation(owner.name ?? owner);
+    return !symbol || related(checker.getTypeOfSymbolAtLocation(symbol, owner), type);
+  };
+
+  /** The functions that a call can run. A callee without a function type holds one of type any, which fits each type. */
+  const callees = (callee: ts.Expression) => (isValue(typeOf(callee)) ? undefined : functions(callee));
   /** The functions that a value can be, or undefined if it can be one that is not found. */
   function functions(given: ts.Expression, seen = new Set<ts.Node>()): Body[] | undefined {
     const node = unwrap(given);
@@ -156,7 +182,7 @@ export function reachedCode(files: Iterable<ts.SourceFile>, checker: ts.TypeChec
       const module = ts.isIdentifier(of) && checker.getSymbolAtLocation(of)?.declarations?.some(ts.isNamespaceImport);
       const key = keyOf(node);
       if (key === undefined) return;
-      if (!module) return members(typeOf(of), key, node, seen);
+      if (!module) return called(typeOf(of), key, node, seen);
       const member = checker.getSymbolAtLocation(ts.isPropertyAccessExpression(node) ? node.name : node);
       symbol = member && member.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(member) : member;
     }
@@ -181,8 +207,7 @@ export function reachedCode(files: Iterable<ts.SourceFile>, checker: ts.TypeChec
     // `const { take } = U`
     if (d && ts.isBindingElement(d) && ts.isObjectBindingPattern(d.parent) && !d.initializer && !d.dotDotDotToken) {
       const key = patternKey(d);
-      if (key !== undefined && !writesOf(d.getSourceFile()).get(symbol!))
-        return members(typeOf(d.parent), key, d, seen);
+      if (key !== undefined && !writesOf(d.getSourceFile()).get(symbol!)) return called(typeOf(d.parent), key, d, seen);
     }
     // An object that no code can call.
     const signatures = [type, ...(type.isUnion() ? type.types : [])].flatMap((one) => one.getCallSignatures());
@@ -241,6 +266,9 @@ export function reachedCode(files: Iterable<ts.SourceFile>, checker: ts.TypeChec
       return table.entries.map(({ name }) => name!);
   };
 
+  /** As `members`, for a call. An object of type any can come from other code, with another function of that name. */
+  const called = (type: ts.Type, key: string, node: ts.Node, seen: Set<ts.Node>) =>
+    anyObject(type) ? undefined : members(type, key, node, seen);
   /** The functions that a member of an object can be. */
   function members(type: ts.Type, key: string, node?: ts.Node, seen = new Set<ts.Node>()): Body[] | undefined {
     const found: Body[] = [];
@@ -251,10 +279,10 @@ export function reachedCode(files: Iterable<ts.SourceFile>, checker: ts.TypeChec
     // Code that replaces the method of a class under a key known only at run time is not supported. If the type of its
     // object names no class, this does not count as such code.
     const method = platform || (!!d && ts.isMethodDeclaration(d) && ts.isClassLike(d.parent));
-    const loose = ({ owner }: Definition) => !!owner && anyObject(typeOf(owner));
     const calculated = (byName.get('()') ?? []).filter((one) => !method || !loose(one));
-    for (const { owner, code, value, accessor } of [...(byName.get(key) ?? []), ...calculated]) {
-      if (accessor || (owner && !related(typeOf(owner), type))) continue;
+    for (const one of [...(byName.get(key) ?? []), ...calculated]) {
+      const { code, value, accessor } = one;
+      if (accessor || !canHave(type, one)) continue;
       const functionsOf = code ? [code] : value && functions(value, seen);
       if (!functionsOf) return;
       known = true;
@@ -264,7 +292,7 @@ export function reachedCode(files: Iterable<ts.SourceFile>, checker: ts.TypeChec
     return platform ? found : undefined;
   }
   const find = (found: Definition[], type: ts.Type): Body[] | undefined => {
-    const all = found.filter(({ owner }) => !owner || related(typeOf(owner), type));
+    const all = found.filter((one) => canHave(type, one));
     return all.some(({ made }) => made) ? undefined : all.flatMap(({ code }) => code ?? []);
   };
   const allAccessors = [...byName].flatMap(([name, all]) =>
@@ -295,8 +323,14 @@ export function reachedCode(files: Iterable<ts.SourceFile>, checker: ts.TypeChec
           (ts.isMethodDeclaration(code) ? code : (code.parent as ts.PropertyAssignment)).name.getText();
   const isGetter = ({ code, made }: Definition) => made || (!!code && kindOf(code) !== 'set');
   const isSetter = ({ code, made }: Definition) => made || (!!code && kindOf(code) !== 'get');
-  const methods = (type: ts.Type, keys: string[]) =>
-    isValue(type) ? [] : keys.flatMap((key) => (byName.get(key)?.length ? (members(type, key) ?? []) : []));
+  /** The methods with some names that the project defines, or undefined if the function in such a field is not found. */
+  function methods(type: ts.Type, keys: string[]): Body[] | undefined {
+    if (isValue(type)) return [];
+    const all = keys.map((key) =>
+      byName.get(key)?.some(({ owner }) => !owner || related(typeOf(owner), type)) ? members(type, key) : [],
+    );
+    return all.every((code) => code) ? (all as Body[][]).flat() : undefined;
+  }
 
   /** The types of a value and of the objects in it: the elements of a list, and with `deep` also those of the members. */
   function inner(from: ts.Type, deep: boolean): ts.Type[] {
@@ -369,6 +403,19 @@ export function reachedCode(files: Iterable<ts.SourceFile>, checker: ts.TypeChec
       );
   }
 
+  /** Whether a use of `this` can give it to other code, as `list.push(this)`, `helper(this)` and `return this` do. */
+  function gives(node: ts.Node): boolean {
+    const { parent } = node;
+    if (ts.isParenthesizedExpression(parent) || ts.isAsExpression(parent) || ts.isNonNullExpression(parent))
+      return gives(parent);
+    if (ts.isBinaryExpression(parent)) return keeping.has(parent.operatorToken.kind) && parent.right === node;
+    return !(
+      isAccess(parent) ||
+      ts.isExpressionStatement(parent) ||
+      ts.isTypeOfExpression(parent) ||
+      ts.isVariableDeclaration(parent)
+    );
+  }
   const steps = new Map<ts.Node, Step>();
   /** What the evaluation of one node runs and reads, apart from its parts. */
   function step(node: ts.Node): Step {
@@ -377,15 +424,50 @@ export function reachedCode(files: Iterable<ts.SourceFile>, checker: ts.TypeChec
     const code: Body[] = [];
     const reads: FieldRead[] = [];
     const given: ts.Expression[] = [];
+    const handed = { code: [] as Body[], unknown: false, given: [] as ts.Expression[] };
     let unknown = false;
     const add = (found: Body[] | undefined) => {
       if (found) code.push(...found);
       else unknown = true;
     };
-    const runs = (part: ts.Expression) => (isParameter(part) ? given.push(part) : add(functions(part)));
+    const runs = (part: ts.Expression) => {
+      if (isParameter(part)) return given.push(part);
+      const found = callees(part);
+      // A function of the project with that name can still be the one that runs.
+      const key = !found && isAccess(part) && keyOf(part);
+      if (key) code.push(...(members(typeOf((part as ts.PropertyAccessExpression).expression), key) ?? []));
+      // That function can read any member of its receiver.
+      if (!found && isAccess(part)) {
+        const given = (part as ts.PropertyAccessExpression).expression;
+        reads.push({ node, type: typeOf(given), given });
+      }
+      add(found);
+    };
     const converts = (part: ts.Expression, deep = false) =>
       inner(typeOf(part), deep).forEach((type) => add(methods(type, deep ? [...conversions, 'toJSON'] : conversions)));
-    const iterates = (part: ts.Node) => add(methods(typeOf(part), ['[Symbol.iterator]', '[Symbol.asyncIterator]']));
+    const iterates = (type: ts.Type) => add(methods(type, ['[Symbol.iterator]', '[Symbol.asyncIterator]']));
+    const itemOf = (type: ts.Type) => checker.getIndexTypeOfType(type, ts.IndexKind.Number) ?? checker.getAnyType();
+    /** Follow `[a, b] = list` and `({ size: this.size } = options)`, where the right side has the type. */
+    const takesApart = (to: ts.Node, type: ts.Type): void => {
+      if (ts.isBinaryExpression(to)) return takesApart(to.left, type);
+      if (ts.isArrayLiteralExpression(to)) {
+        iterates(type);
+        for (const one of to.elements) takesApart(ts.isSpreadElement(one) ? one.expression : one, itemOf(type));
+      }
+      if (!ts.isObjectLiteralExpression(to)) return;
+      for (const p of to.properties) {
+        const key = p.name && memberKey(p.name);
+        add(key === undefined ? anyAccessor(type, p.name ? isGetter : isOwn) : accessors(type, key));
+        // A default takes the place of a missing value.
+        const hasDefault = ts.isShorthandPropertyAssignment(p)
+          ? p.objectAssignmentInitializer
+          : ts.isPropertyAssignment(p) && ts.isBinaryExpression(p.initializer);
+        if (!hasDefault) reads.push({ node: p, type, ...(key !== undefined && { key }) });
+        const member = key !== undefined && checker.getPropertyOfType(type, key);
+        if (ts.isPropertyAssignment(p))
+          takesApart(p.initializer, member ? checker.getTypeOfSymbol(member) : checker.getAnyType());
+      }
+    };
     if (ts.isCallExpression(node) || ts.isNewExpression(node) || ts.isTaggedTemplateExpression(node)) {
       const callee = unwrap(ts.isTaggedTemplateExpression(node) ? node.tag : node.expression);
       const d = checker.getResolvedSignature(node)?.declaration;
@@ -410,6 +492,8 @@ export function reachedCode(files: Iterable<ts.SourceFile>, checker: ts.TypeChec
       if (platform && args[0] && callee.getText() === 'Object.assign') add(anyAccessor(typeOf(args[0]), isSetter));
       const built = platform ? (isAccess(callee) ? (keyOf(callee) ?? '') : callee.getText()) : '';
       if (runsKept.test(built)) unknown = true;
+      if (isAccess(callee) && convertsItems.test(built)) converts(callee.expression);
+      if (callee.getText() === 'Reflect.apply' && args[0]) runs(args[0]);
       // An element of the page can run these at once.
       if (platform)
         for (const name of ['connectedCallback', 'disconnectedCallback', 'attributeChangedCallback'])
@@ -423,20 +507,41 @@ export function reachedCode(files: Iterable<ts.SourceFile>, checker: ts.TypeChec
           const deep = /^(JSON\.stringify|structuredClone|Response\.json)$/.test(name);
           // `JSON.stringify` leaves out a missing field, so without its result only the code that it runs counts.
           const unused = name === 'JSON.stringify' && ts.isExpressionStatement(node.parent);
+          if (name === 'Array.from') add(accessors(type, 'length'));
           // `Object.assign` does not read its first argument.
           if (readsAll.test(name) && !(name === 'Object.assign' && arg === args[0]))
             for (const one of inner(type, deep)) {
               add(anyAccessor(one, isOwn));
               if (!unused) reads.push({ node: arg, type: one });
             }
-          if (!stores.test(built)) {
+          // Some of these convert a key or an index, as in `Reflect.has(o, key)` and `'text'.includes(part)`.
+          const text = isAccess(callee) && isValue(typeOf(callee.expression));
+          const isKey =
+            arg === args[1] && (/^(Object|Reflect)\.(?!assign|is\b|set)/.test(name) || !keepsSecond.test(built));
+          if (text || isKey || name === 'Reflect.set' || !stores.test(built)) {
             converts(part, deep);
-            iterates(part);
+            iterates(typeOf(part));
           }
         }
-        const called = [type, ...(type.isUnion() ? type.types : [])].some((one) => one.getCallSignatures().length);
-        if (called && built !== 'bind' && !later.test(built)) runs(part);
+        const callable = (one: ts.Type | undefined) => !!one?.getNonNullableType().getCallSignatures().length;
+        // A value of type any can be a function where a built-in function takes one.
+        const called =
+          callable(type) ||
+          (type.isUnion() && type.types.some(callable)) ||
+          (platform && !!(type.flags & Any) && callable(checker.getContextualType(part)));
+        if (!called || built === 'bind' || later.test(built)) continue;
+        // `console` writes the text of a function.
+        if (platform && isAccess(callee) && callee.expression.getText() === 'console') continue;
+        if (platform) runs(part);
+        else if (isParameter(part)) handed.given.push(part);
+        else {
+          const found = functions(part);
+          handed.code.push(...(found ?? []));
+          handed.unknown ||= !found;
+        }
       }
+    } else if (node.kind === ts.SyntaxKind.ThisKeyword) {
+      if (gives(node)) reads.push({ node, type: typeOf(node), given: node as ts.Expression });
     } else if (isAccess(node)) {
       const type = typeOf(node.expression);
       const key = keyOf(node);
@@ -471,22 +576,37 @@ export function reachedCode(files: Iterable<ts.SourceFile>, checker: ts.TypeChec
           add(anyAccessor(type, isOwn));
           reads.push({ node, type });
         }
-      } else iterates(node.parent);
+      } else iterates(typeOf(node.parent));
     } else if (ts.isSpreadAssignment(node)) {
       add(anyAccessor(typeOf(node.expression), isOwn));
       reads.push({ node, type: typeOf(node.expression) });
-    } else if (ts.isSpreadElement(node)) iterates(node.expression);
-    else if (ts.isForOfStatement(node)) iterates(node.expression);
-    else if (ts.isTemplateSpan(node) || ts.isComputedPropertyName(node)) converts(node.expression);
+    } else if (ts.isSpreadElement(node)) iterates(typeOf(node.expression));
+    else if (ts.isForOfStatement(node)) {
+      iterates(typeOf(node.expression));
+      takesApart(node.initializer, itemOf(typeOf(node.expression)));
+    } else if (ts.isYieldExpression(node)) {
+      if (node.asteriskToken) iterates(typeOf(node.expression!));
+    } else if (ts.isAwaitExpression(node)) add(methods(typeOf(node.expression), ['then']));
+    else if (ts.isDeleteExpression(node)) {
+      const of = unwrap(node.expression);
+      if (ts.isElementAccessExpression(of)) converts(of.argumentExpression);
+    } else if (ts.isTemplateSpan(node) || ts.isComputedPropertyName(node)) converts(node.expression);
     else if (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) {
       if (node.operator !== SyntaxKind.ExclamationToken) converts(node.operand);
     } else if (ts.isBinaryExpression(node)) {
       const { kind } = node.operatorToken;
       if (!keeping.has(kind) && !comparing.has(kind)) for (const part of [node.left, node.right]) converts(part);
+      if (kind === SyntaxKind.InKeyword) converts(node.left);
+      if (kind === SyntaxKind.EqualsToken) {
+        takesApart(node.left, typeOf(node.right));
+        // A typed array converts what it gets.
+        if (ts.isElementAccessExpression(node.left) && /.Array$/.test(typeOf(node.left.expression).symbol?.name ?? ''))
+          converts(node.right);
+      }
       if (kind === ts.SyntaxKind.InstanceOfKeyword)
         for (const { code: test } of byName.get('[Symbol.hasInstance]') ?? []) add(test && [test]);
     }
-    const result = { code, reads, ...(unknown && { unknown }), ...(given.length && { given }) };
+    const result = { code, reads, ...(unknown && { unknown }), ...(given.length && { given }), handed };
     steps.set(node, result);
     return result;
   }
@@ -508,10 +628,10 @@ export function reachedCode(files: Iterable<ts.SourceFile>, checker: ts.TypeChec
     inside.set(body, result);
     const visit = (node: ts.Node): void => {
       if (ts.isTypeNode(node)) return;
-      const { code, reads, unknown } = step(node);
-      result.code.push(...code);
+      const { code, reads, unknown, handed } = step(node);
+      result.code.push(...code, ...handed!.code);
       result.reads.push(...reads);
-      result.unknown ||= unknown ?? false;
+      result.unknown ||= unknown || handed!.unknown;
       ts.forEachChild(node, visit);
     };
     ts.forEachChild(body, visit);
@@ -531,8 +651,9 @@ export function reachedCode(files: Iterable<ts.SourceFile>, checker: ts.TypeChec
     return { code: [...seen], reads, unknown };
   }
   // Even a helper with no reference to the new object can interrupt its construction.
-  const throws = new Map<Body, { direct: boolean; calls: Body[] }>();
-  function canThrow(from: Body[]): boolean {
+  const throws = new Map<Body, { direct: boolean; notFound: boolean; calls: Body[] }>();
+  /** Whether code has a `throw` that leaves it or, with `any`, runs a function that is not found. */
+  function canThrow(from: Body[], any = false): boolean {
     if (!from.length) return false;
     const seen = new Set(from);
     for (const body of seen) {
@@ -540,21 +661,25 @@ export function reachedCode(files: Iterable<ts.SourceFile>, checker: ts.TypeChec
       let cached = throws.get(body);
       if (!cached) {
         const calls: Body[] = [];
+        let notFound = false;
         const visit = (node: ts.Node): boolean => {
           if (ts.isTypeNode(node) || ts.isFunctionLike(node)) return false;
           if (ts.isThrowStatement(node)) return true;
           if (ts.isTryStatement(node) && node.catchClause)
             return visit(node.catchClause) || (!!node.finallyBlock && visit(node.finallyBlock));
-          calls.push(...step(node).code);
+          const { code, unknown, given, handed } = step(node);
+          notFound ||= !!(unknown || given?.length || handed!.unknown);
+          calls.push(...code, ...handed!.code);
           return !!ts.forEachChild(node, visit);
         };
-        cached = { direct: !!ts.forEachChild(body, visit), calls };
+        const direct = !!ts.forEachChild(body, visit);
+        cached = { direct, notFound, calls };
         throws.set(body, cached);
       }
-      if (cached.direct) return true;
+      if (cached.direct || (any && cached.notFound)) return true;
       for (const call of cached.calls) seen.add(call);
     }
     return false;
   }
-  return { step, reach, overrides, functions, canThrow };
+  return { step, reach, overrides, functions: callees, canThrow };
 }

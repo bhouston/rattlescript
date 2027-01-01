@@ -330,7 +330,7 @@ Omitting `@writes` promises no visible writes. Omitting `@reads` allows any read
 - Such a parameter can have other types too: a function, as in `context?: (value: Date) => Date`, a union with one, an object with fields that are not `readonly`, `unknown` or `any`.
 - The proof knows nothing about it, so the contract has to hold for every value that TypeScript accepts there. TypeScript accepts any number for a name such as `uint8`. For an object, a call proves such a type only for the fields that are `readonly` and not optional.
 - A call can pass any value of a supported type, a parameter of the caller such as `options`, a field of one such as `options.in`, a choice such as `options?.in || date`, or a new object of these, as in `{ in: options?.in }`. It can also pass [a checked function by its name](#pass-a-named-function) and [a function literal](#pass-a-function-literal) that changes nothing.
-- A `Date`, array or collection that the caller makes itself is an error. So is an object that the caller [changes](vts/records.md#change-a-record), also inside a new object.
+- A `Date`, array or collection that the caller makes itself is an error, except for a `Date` passed to a function returning a new `Date` with `@fresh`. So is an object that the caller [changes](vts/records.md#change-a-record), also inside a new object.
 
 **The body**
 
