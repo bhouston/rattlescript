@@ -283,3 +283,25 @@ test.each<[string, string, string]>([
   expect(wrong.errors.map(({ messageText }) => messageText)).toEqual([]);
   expect(wrong.verified, wrong.messages).not.toContain('minOf');
 });
+
+test.each(['?', ''])('a dictionary returned as T can supply min%s', async (optional) => {
+  const source = `type O = { min${optional}: number };
+/** @ensures result === undefined || typeof result === "number" */
+export function min(o: O): number | undefined { return o.min; }
+function make<T>(k: string): T { const d: Record<string, unknown> = {}; d[k] = 'x'; return d as T; }
+export const run = () => min(make<O>('min'));`;
+  const file = join(dir, `generic${++index}.ts`);
+  writeFileSync(file, source);
+  const { verified, diagnostics } = await verify([file]);
+  expect(verified).not.toContain('min');
+  expect(diagnostics.map((diagnostic) => diagnostic.message).join(' ')).toContain(
+    'Field min can have a value of another type',
+  );
+});
+
+test('a dictionary returned as an unrelated type does not supply min', async () => {
+  const { verified, messages } = await check(`
+function make<T>(): T { return build('other', 'x') as T; }
+export const other = make<{other: string}>();`);
+  expect(verified, messages).toContain('minOf');
+});

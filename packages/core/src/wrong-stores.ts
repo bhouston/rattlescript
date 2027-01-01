@@ -2382,6 +2382,37 @@ export function wrongStores(
       if (!isEmpty(to)) for (const use of held.get(emptyKey(from)) ?? []) found.push({ ...use, node, to });
     return found;
   };
+  // A cast to T in a return hides the dictionary until a call chooses a concrete result type.
+  const genericDictionaries = () => {
+    const returns = new Map<ts.Node, ts.Type[]>();
+    const calls: ts.CallExpression[] = [];
+    for (const source of [...files, ...apart])
+      visitAll(source, (node) => {
+        if (ts.isCallExpression(node)) calls.push(node);
+        if (!ts.isAsExpression(node) && !ts.isTypeAssertionExpression(node)) return;
+        const value = outermost(node);
+        const parent = value.parent;
+        const fn = ts.isReturnStatement(parent)
+          ? ts.findAncestor(parent, ts.isFunctionLike)
+          : ts.isArrowFunction(parent) && parent.body === value
+            ? parent
+            : undefined;
+        if (!fn || !(checker.getTypeAtLocation(node).flags & ts.TypeFlags.TypeParameter)) return;
+        const given = checker.getTypeAtLocation(unwrap(node.expression));
+        for (const part of partsOf(given))
+          if (part.getStringIndexType()) returns.set(fn, [...(returns.get(fn) ?? []), part]);
+      });
+    const uses: ReturnType<typeof dictionaryUses> = [];
+    if (returns.size)
+      for (const node of calls) {
+        const declaration = checker.getResolvedSignature(node)?.declaration;
+        if (!declaration) continue;
+        for (const from of returns.get(declaration) ?? [])
+          uses.push({ node, from, values: from.getStringIndexType()!, to: checker.getTypeAtLocation(node) });
+      }
+    return uses;
+  };
+  let genericPlaces: ReturnType<typeof genericDictionaries> | undefined;
   let dictionaryPlaces: ReturnType<typeof dictionaryUses> | undefined;
   /** Assignments to a descriptor map after its declaration do not change the type of the map. */
   const addedAccessor = (map: ts.Expression, key: string) => {
@@ -2899,14 +2930,23 @@ export function wrongStores(
         return `Field ${key} is given a value of another type in line ${place.line} of ${basename(place.file)}: ${message}`;
       }
     }
-    if (literal && target && property && property.flags & ts.SymbolFlags.Optional && !generic)
-      for (const { node, from: dictionary, values, to } of (dictionaryPlaces ??= dictionaryUses())) {
+    if (literal && target && property && !generic) {
+      const places = (genericPlaces ??= genericDictionaries());
+      const isOptionalField = property.flags & ts.SymbolFlags.Optional;
+      for (const { node, from: dictionary, values, to } of isOptionalField
+        ? (dictionaryPlaces ??= places.concat(dictionaryUses()))
+        : places) {
         if (checker.getPropertyOfType(dictionary, key) || !mayFitType(to, literal, true)) continue;
-        const problem = mismatchAt(values, target, from ?? []);
+        const problem =
+          mismatchAt(values, target, from ?? []) ??
+          (!isOptionalField && !checker.isTypeAssignableTo(checker.getUndefinedType(), target)
+            ? { message: 'The dictionary can lack this member' }
+            : undefined);
         if (!problem) continue;
         const given = checker.typeToString(dictionary);
         return `Field ${key} can have a value of another type, because a ${given} becomes an object with this field ${whereOf(node)}: ${problem.message}. Check the value of ${key} and put it in a new object`;
       }
+    }
     for (const type of target ? literals(target, seen) : [])
       for (const { name: member } of checker.getPropertiesOfType(type)) {
         if (path && member !== path[0]) continue;
