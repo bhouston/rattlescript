@@ -1,7 +1,7 @@
 import { builtIn } from './extensions.js';
 import ts from 'typescript';
 import type { Expr, Sort } from '@verifyscript/ir';
-import { trigArity, isGeneric, isNullable, nullable, sortParts } from '@verifyscript/ir';
+import { abstractMathArity, isGeneric, isNullable, nullable, sortParts } from '@verifyscript/ir';
 import type { Scope } from './loop-inference.js';
 import { arrayValue } from './lower-arrays.js';
 import { guardedPrimitive } from './lower-unknown.js';
@@ -237,10 +237,10 @@ export function mathCall(
   const name = receiver.getText();
   // Specifications can refer to deterministic results. Executable calls still
   // go through the ES pack's domain obligation.
-  if (float64 && lowering.proofContext(mode) && name === 'Math' && (method === 'sqrt' || trigArity(method))) {
+  if (float64 && lowering.proofContext(mode) && name === 'Math' && (method === 'sqrt' || abstractMathArity(method))) {
     if (!builtIn(checker.getSymbolAtLocation(receiver)?.valueDeclaration))
       fail(node, 'Expected the global Math object');
-    if (node.arguments.length !== (trigArity(method) || 1)) fail(node, 'Incorrect arity for Math.' + method);
+    if (node.arguments.length !== (abstractMathArity(method) || 1)) fail(node, 'Incorrect arity for Math.' + method);
     const args = node.arguments.map((arg) => lowering.expected(arg, scope, mode, 'float64'));
     return { sort: 'float64', expr: { kind: 'math', loc, method, args } };
   }

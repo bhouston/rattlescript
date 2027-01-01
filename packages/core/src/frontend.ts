@@ -957,11 +957,25 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   }
   if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.AsteriskAsteriskToken) {
     const base = float64 && lowering.expression(node.left, scope, mode);
+    if (base && ts.isNumericLiteral(node.left)) {
+      const value = Number(node.left.text);
+      if (Number.isFinite(value) && value > 1 && value !== 2) {
+        const left = convert(base, 'float64', node.left);
+        const right = lowering.expected(node.right, scope, mode, 'float64');
+        return { sort: 'float64', expr: { kind: 'binary', op: '**', left, right, loc } };
+      }
+    }
     const exponent = float64 && lowering.expression(node.right, scope, mode).expr;
-    if (!base || !exponent || !numeric(base.sort) || exponent.kind !== 'literal' || exponent.value !== 2)
+    if (
+      !base ||
+      !exponent ||
+      !numeric(base.sort) ||
+      exponent.kind !== 'literal' ||
+      (exponent.value !== 2 && exponent.value !== 3)
+    )
       return fail(node, inexactPower(node, checker, constants)!);
     const left = convert(base, 'float64', node.left);
-    const right: Expr = { kind: 'literal', value: 2, floating: true, loc: exponent.loc };
+    const right: Expr = { kind: 'literal', value: exponent.value, floating: true, loc: exponent.loc };
     return { sort: 'float64', expr: { kind: 'binary', op: '**', left, right, loc } };
   }
   const match = matchTest(lowering, node, scope, mode, use.condition);
