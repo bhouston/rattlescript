@@ -763,3 +763,31 @@ export function wrong() { return count; }
   });
   expect((await run('count = x;')).verified).toEqual([]);
 });
+
+test('an optional module record can be read through a local snapshot', async () => {
+  const run = (claim: string, extra = '', body = `policy !== undefined && name !== '' && policy.name === name`) =>
+    check(
+      `interface Policy { readonly name:string; }
+let active: Policy | undefined;
+export function install(policy: Policy): void { active = policy; }
+${extra}
+/** @ensures ${claim} */
+export function isActive(name: string): boolean {
+ const policy = active;
+ return ${body};
+}`,
+      'mixed',
+    );
+  expect(await run("implies(result, name !== '')")).toEqual({
+    verified: expect.arrayContaining(['isActive']),
+    messages: [],
+  });
+  expect((await run('!result')).messages.join()).toContain('Postcondition failed');
+  expect((await run('!result', '', 'policy === undefined || policy.name === policy.name')).messages.join()).toContain(
+    'read each field once',
+  );
+  expect((await run('!result', '', 'policy === undefined')).messages.join()).toContain('Postcondition failed');
+  expect((await run('!result', 'export function bad(value:any):void { active = value; }')).messages.join()).toContain(
+    'module variable',
+  );
+});

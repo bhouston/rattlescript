@@ -272,6 +272,23 @@ declare module 'acme' {
 
 describe('Node.js modules', () => {
   const types = { 'node_modules/@types/node': resolve('node_modules/@types/node') };
+  test('a subclass of EventEmitter can read its own fields', async () => {
+    const text = `import { EventEmitter } from 'node:events';
+      export class Source extends EventEmitter {
+        private open: boolean = true;
+        /** @ensures result === this.open */
+        isOpen(): boolean { return this.open; }
+      }`;
+    const run = (code: string) => check({ 'tsconfig.json': config({ types: ['node'] }), 'main.ts': code }, {}, types);
+    expect(await run(text)).toEqual({ verified: ['Source.isOpen'], messages: [] });
+    expect((await run(text.replace('===', '!=='))).messages).toContain('Postcondition failed');
+    expect((await run(text.replaceAll('open', '_events'))).messages.join()).toContain('Cannot override');
+    const collision = text.replace('private open', 'getMaxListeners(): number { return 1; } private open');
+    expect((await run(collision)).messages.join()).toContain(
+      'Cannot override a member of EventEmitter: getMaxListeners',
+    );
+    expect((await run(text.replace('this.open;', 'this.getMaxListeners() > 0;'))).verified).toEqual([]);
+  });
   const random = (module: string) => `import { randomInt } from '${module}';
 /** @ensures result < 10 */
 export function f(): number { return randomInt(10); }
@@ -314,6 +331,47 @@ export function f(): number { return randomInt(10); }
   });
 
   const node = { 'tsconfig.json': config({ types: ['node'], module: 'nodenext', moduleResolution: 'nodenext' }) };
+  test('an explicit project contract can cover a call to an overloaded Node function', async () => {
+    const files = {
+      ...node,
+      'main.ts': `import {exec} from 'child_process';
+        /** @ensures result === command */
+        export function f(command: string): string { exec(command); return command; }`,
+      'own.d.ts': `declare module 'verifyscript:child_process' {
+        /** @requires true */
+        export function exec(command: string): void;
+      }`,
+    };
+    expect(await check(files, {}, types)).toEqual(accepted);
+    const js = {
+      'main.js': `import {exec} from 'child_process';
+        /** @param {string} command
+         * @returns {string}
+         * @ensures result === command */
+        export function f(command) { exec(command); return command; }`,
+      'tsconfig.json': config(
+        { types: ['node'], module: 'nodenext', moduleResolution: 'nodenext', allowJs: true, checkJs: true },
+        { include: ['main.js', '*.d.ts'] },
+      ),
+      'own.d.ts': files['own.d.ts'],
+    };
+    expect(await check(js, {}, types)).toEqual(accepted);
+    await rejected({ ...files, 'other.d.ts': files['own.d.ts'] }, 'several declarations', {}, types);
+    await rejected({ ...files, 'main.ts': files['main.ts'].replace('===', '!==') }, 'Postcondition failed', {}, types);
+    await rejected(
+      { ...files, 'own.d.ts': files['own.d.ts'].replace('true', 'command.length > 0') },
+      'Precondition failed',
+      {},
+      types,
+    );
+    await rejected(files, 'not approved', { approvedContracts: ['es'] }, types);
+    await rejected(
+      { ...files, 'main.ts': files['main.ts'].replace('exec(command)', 'exec(command, {})') },
+      'argument',
+      {},
+      types,
+    );
+  });
   const exists = (body: string, claim = 'result >= 0') => `import fs, { existsSync, statSync } from 'node:fs';
 import * as all from 'fs';
 /** @ensures ${claim} */

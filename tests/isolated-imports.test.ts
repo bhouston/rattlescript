@@ -56,6 +56,36 @@ test.each([
   expect(diagnostics[0]?.message).toBe('Postcondition failed');
 });
 
+test('isolated functions read an imported frozen object of literals', async () => {
+  const source = `import { limits as bounds, isServer } from './constants.js';
+    /** @param {number} a
+     * @returns {boolean}
+     * @ensures implies(a < 0, !result) */
+    export function isAllowed(a) { return isServer || (a >= bounds.low && a <= bounds.high); }`;
+  const run = (text: string, value = 'Object.freeze({ low: 0, high: 10 })') =>
+    check({ 'main.js': text, 'constants.js': 'export const isServer = false; export const limits = ' + value + ';' });
+  expect(await run(source)).toMatchObject({ verified: ['isAllowed'], diagnostics: [] });
+  expect((await run(source.replace('a < 0', 'a <= 0'))).diagnostics[0]).toMatchObject({
+    message: 'Postcondition failed',
+    line: 4,
+    counterexample: expect.anything(),
+  });
+  expect((await run(source, '{ low: 0, high: 10 }')).verified).toEqual([]);
+  expect((await run(source, 'Object.freeze({ get low() { return 0; }, high: 10 })')).verified).toEqual([]);
+});
+
+test('an imported pattern can be changed outside the isolated check', async () => {
+  const result = await check({
+    'constants.js': 'export const digits = /^[0-9]+$/;',
+    'main.js': `import { digits } from './constants.js';
+     /** @param {string} text
+      * @returns {boolean}
+      * @ensures implies(text.length === 0, !result) */
+     export function isDigits(text) { return digits.test(text); }`,
+  });
+  expect(result.diagnostics[0]?.message).toContain('Other code can change the imported regular expression');
+});
+
 test('getters return imported numeric constants', async () => {
   expect(await check({ 'constants.js': constants, 'main.js': backends })).toEqual({
     verified: ['WebGLBackend.get.coordinateSystem', 'WebGPUBackend.get.coordinateSystem'],
