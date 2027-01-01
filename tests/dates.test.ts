@@ -36,6 +36,29 @@ const before = 'return +new Date(d) < +new Date(e);';
 const both = 'd: DateArg<Date> & {}, e: DateArg<Date> & {}';
 
 // Each contract with a wrong one for the same code.
+test('omitted duration fields leave a date unchanged', async () => {
+  const source = `interface Duration {
+  hours?: number;
+  minutes?: number;
+  seconds?: number;
+}
+
+/** @ensures implies(duration.hours === undefined && duration.minutes === undefined && duration.seconds === undefined, Number.isNaN(+date) || +result === +date) */
+export function add(date: Date, duration: Duration): Date {
+  const { hours = 0, minutes = 0, seconds = 0 } = duration;
+  const minutesToAdd = minutes + hours * 60;
+  const secondsToAdd = seconds + minutesToAdd * 60;
+  return new Date(+date + secondsToAdd * 1000);
+}
+`;
+  expect(await check(source)).toEqual({ verified: ['add'], messages: [] });
+  const wrong = source.replace('+result === +date', '+result !== +date');
+  const result = await verify(save({ 'offset.ts': wrong }));
+  expect(result.diagnostics).toMatchObject([
+    { message: 'Postcondition failed', line: 7, counterexample: { 'duration.seconds': 'undefined' } },
+  ]);
+});
+
 test.each([
   ['d: Date', 'return +d;', 'Object.is(result, d.getTime())', 'result === d.getTime()'],
   ['d: Date', 'return d.valueOf();', 'Object.is(result, +d) && !Object.is(result, -0)', 'result >= 0'],

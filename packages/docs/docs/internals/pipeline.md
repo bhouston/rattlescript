@@ -147,6 +147,8 @@ When a call in a projection refers to a missing name, `typeError` uses `isolated
 
 **Resolved record types.** In `records.ts`, `members` asks TypeScript for the selected declaration behind an indexed access, `Extract` or `NonNullable`. The instantiated fields keep their source declarations for the checks on numeric types and getters. `presentRecordShape` can also inspect a single object literal type beside null or undefined when the caller records absence separately.
 
+**Adding optional offsets to a date.** `zeroOffset` in `float64.ts` finds conditions under which zero defaults, their sums and their products by finite constants give zero. Under those conditions, constructing a date from a time plus the offset preserves the time, including an invalid date. Other paths use the usual time clipping.
+
 **Boolean operands.** In `scalar.ts`, unary plus on a boolean evaluates its operand once. A conditional gives 1 for true and 0 for false, with a conversion to binary64 in float64 mode.
 
 **Generic setters.** In `object-writes.ts`, `writerConstraint` uses a named type parameter’s record constraint for a synchronous void function whose only operation assigns its scalar argument to a field of its object argument. The ordinary field checks still reject writes that can invalidate a narrower type in the caller.
@@ -703,6 +705,10 @@ For a sum returned on a path that requires an input to be zero, `specializeZero`
 
 For an integer bound `k` with `|k| < 2^52`, `roundedComparison` in `float64.ts` compares the input of `Math.round` directly to an exact half-integer. For example, `Math.round(x) < 60` becomes `x < 59.5`. Ties go toward positive infinity, and either comparison is false for `NaN`. Other bounds keep the full floating-point operation.
 
+**Guarded ranges.** In `rangesOf`, a known branch condition can exclude an alternative and expose the bounds for that branch. A strict ordering gives a positive lower bound on the larger operand minus the smaller one. For a conditional that exactly matches the encoding of `Math.min` or `Math.max`, the range comes from applying the operation to the input ranges, including NaN and signed zeros.
+
+**Padded spans.** When both endpoints have magnitude at most `2 ** 48` and a constant padding is between 1 and `2 ** 48`, the expression `left + ((right - left) + padding)` exceeds `right`. Each of the three roundings to nearest contributes at most 1/8 of absolute error. The ordered proof checks the origin and width even when a conditional selects a field of a returned object.
+
 **Arrays of a known length.** A rule for all digits of a number with 11 digits is only 11 facts. While Z3 looks for these, sums and remainders of the digits can take all the steps. So if the main solver gives no answer to a query with such a rule and a constant length, [known-lengths.ts](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/known-lengths.ts) writes the facts out, gives each element a name and settles each comparison that the ranges of the integers decide. A remainder in a sum under the same remainder also goes. A context of its own then gets up to 250,000 steps for this form. It can establish a proof, and the rules in it are trusted. It gives no counterexamples. A query that asks for an input that satisfies it gets up to a million steps. The values found count only if the original formulas are true for them, which needs no search.
 
 **Rounded results by their order.** Before the fifth form, a separate proof attempt keeps the integer places of form 4 and replaces each other operation by a fresh function of its operands (`ordered` with `abstract` in `restate.ts`). Equal operands in the same order give the same result, with distinct places for the two zeros. For a sum, difference, product, quotient or square root that rounds to nearest, [rounding-facts.ts](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/rounding-facts.ts) adds facts that hold for every pair of operands:
@@ -733,6 +739,8 @@ Both attempts run on a copy of the facts in a Z3 context of their own (`contexts
 A test of a calculated float64 for zero is first tried on its operands (`zeroTest` in [float64.ts](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/float64.ts)). For example, a sum of squares is zero if each squared value is, and `x - y` is zero exactly if `x` is finite and `x === y`. Whether another product underflows to zero stays open there, so this form alone can only establish a proof. The inputs of its model are then tried on the original query. Like the rest of the encoding, these rules are trusted. `--require-certificates` does not use them.
 
 A comparison in the body of a loop can use the same integer approximation of a floating limit as the loop condition. The engine tries this form early for a counter that can trigger a return inside the loop.
+
+To pass a product of two safe integers to an integer parameter, `engine.ts` checks the range of the exact integer product. In range, multiplication in binary64 gives the same integer. Outside that range, rounding cannot make the result safe. The sign of zero still comes from the floating-point operation.
 
 A quotient of safe integers with a nonzero divisor rounds to an integer exactly when the remainder is zero. Otherwise the distance to any integer is at least the reciprocal of the divisor’s magnitude, greater than the binary64 rounding error. The engine uses this test when converting the quotient to an integer and keeps the sign of zero. For `~~`, or as the left operand of another 32-bit operator, it truncates the quotient toward zero and wraps to 32 bits. A zero divisor gives a nonfinite quotient, which these operators map to zero.
 
