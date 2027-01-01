@@ -667,13 +667,19 @@ export class Answering {
           }
           const all = this.ctx.And(...premises, q.formula, ...problem.relaxFacts, ...limits.map(({ facts }) => facts));
           const tests = limits.flatMap(({ tests: each }) => each);
-          const relaxed = this.ctx.substitute(all, ...problem.relaxed, ...forms(tests));
-          if ((await apart([relaxed as Bool])) === 'unsat') return 'unsat';
+          // A guard can compare the integer projection while a bound compares the original float.
+          // Restate both together before replacing the comparisons by their integer forms.
+          const original =
+            problem.hasGuardedIntegers && (limits.length || problem.relaxFacts.length)
+              ? (restate(this.ctx, [all])?.formulas[0] ?? all)
+              : all;
+          const relaxed = this.ctx.substitute(original, ...problem.relaxed, ...forms(tests)) as Bool;
+          if ((await apart([relaxed])) === 'unsat') return 'unsat';
           const unit = new this.ctx.Solver();
           try {
             const steps = problem.relaxFacts.length ? resourceLimits.quotient : resourceLimits.unit;
             limitSolver(unit, steps, timeoutMs);
-            unit.add(relaxed as Bool);
+            unit.add(relaxed);
             const outcome = await attempt('boolean', steps, () => unit.check(), unit);
             if (outcome === 'unsat') return outcome;
             const model = outcome === 'sat' && limits.length && !tape ? modelOf(unit) : undefined;
@@ -899,6 +905,22 @@ export class Answering {
           limit = originalLimit;
           return answer;
         };
+        // Expanding a quotient in a trigonometric domain check can exhaust memory
+        // even during the search for a simple input. Try the order proof first.
+        if (
+          !tape &&
+          !q.expectSat &&
+          !requireCertificates &&
+          problem.hasExpensiveMath &&
+          budget > resourceLimits.quick &&
+          q.formula.sexpr().includes('(fp.div ') &&
+          (await this.aside([...solver.assertions(), q.formula], (copies, ctx) =>
+            weaker(ordered(ctx, copies, true)?.formulas, 'restated'),
+          )) === 'unsat'
+        ) {
+          if (goals || q.coverage) await record(q);
+          continue;
+        }
         const { eager, limits } = problem;
         let first = (await sample(false)) || (await equal()) ? 'sat' : await zeros();
         if (first === 'unknown') first = await integers();

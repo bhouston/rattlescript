@@ -388,3 +388,21 @@ export function f(): number { const t = new Own(); return sizeOf(t); }`);
   expect(report.verified).toEqual(['sizeOf']);
   expect(report.diagnostics.map((d) => d.message)).toContain('Own must be a supplied function declaration or constant');
 });
+
+test('a Set of unknown values retains size and element identity', async () => {
+  const source = `/** @ensures size: result === cache.size */
+export const size = (cache: Set<unknown>): number => cache.size;`;
+  expect(await check(source)).toMatchObject({ verified: ['size'], diagnostics: [] });
+  expect(
+    (await check(source.replace('result === cache.size', 'cache.size !== 0 || result > 0'))).diagnostics,
+  ).toMatchObject([{ line: 1, clause: 'size', message: 'Postcondition failed', counterexample: { cache: '[]' } }]);
+  const has = `/** @ensures result */
+export function all(cache: ReadonlySet<unknown>): boolean {
+  for (const value of cache) if (!cache.has(value)) return false;
+  return true;
+}`;
+  expect(await check(has)).toMatchObject({ verified: ['all'], diagnostics: [] });
+  expect(
+    (await check(source.replace('=> cache.size;', '=> { cache.clear(); return cache.size; }'))).diagnostics[0]?.message,
+  ).toContain('supports only size');
+});
