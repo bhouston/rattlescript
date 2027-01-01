@@ -590,31 +590,38 @@ export function canBeFalse(type: ts.Type, checker: ts.TypeChecker): boolean {
   );
 }
 
+const scalarTypes = (checker: ts.TypeChecker) => [
+  checker.getNumberType(),
+  checker.getStringType(),
+  checker.getBigIntType(),
+  checker.getFalseType(),
+  checker.getTrueType(),
+  checker.getESSymbolType(),
+];
+
 /** Whether TypeScript accepts a scalar for an object type, as a string for `{ length: number }`. */
 export const takesScalar = (type: ts.Type, checker: ts.TypeChecker): boolean =>
-  [
-    checker.getStringType(),
-    checker.getNumberType(),
-    checker.getBigIntType(),
-    checker.getFalseType(),
-    checker.getESSymbolType(),
-  ].some((value) => checker.isTypeAssignableTo(value, type));
+  scalarTypes(checker).some((value) => checker.isTypeAssignableTo(value, type));
 
 /**
  * Whether TypeScript lets a scalar have an object type, and whether that can be a number. Such a value can be false, and
  * NaN does not equal itself. A type without required fields gets any scalar by way of `{}`.
+ * At a call, leave out scalars that the parameter accepts in their own right.
  */
-export function scalarIn(type: ts.Type, checker: ts.TypeChecker): 'number' | 'other' | undefined {
+export function scalarIn(type: ts.Type, checker: ts.TypeChecker, accepted?: ts.Type): 'number' | 'other' | undefined {
   const objects = (type.isUnion() ? type.types : [type]).filter(
     (member) =>
       member.flags & (ts.TypeFlags.Object | ts.TypeFlags.Intersection) &&
       !member.getCallSignatures().length &&
       !member.getConstructSignatures().length,
   );
-  const open = (member: ts.Type) => member.getProperties().every((field) => field.flags & ts.SymbolFlags.Optional);
-  if (objects.some((member) => open(member) || checker.isTypeAssignableTo(checker.getNumberType(), member)))
-    return 'number';
-  return objects.some((member) => takesScalar(member, checker)) ? 'other' : undefined;
+  if (!objects.length) return;
+  const open = objects.some((member) => member.getProperties().every((field) => field.flags & ts.SymbolFlags.Optional));
+  for (const scalar of scalarTypes(checker)) {
+    if (accepted && checker.isTypeAssignableTo(scalar, accepted)) continue;
+    if (open || objects.some((member) => checker.isTypeAssignableTo(scalar, member)))
+      return scalar === checker.getNumberType() ? 'number' : 'other';
+  }
 }
 
 export const generic = (type: ts.Type): boolean =>

@@ -331,6 +331,8 @@ export interface RecordPath {
   index?: Expr;
   /** The position in the element, for an element that is an array itself. See `cellOf`. */
   cell?: Expr;
+  /** For a nested list, the required field of the enclosing record. */
+  cellField?: string;
   /** The array itself. */
   array?: true;
   /** The entries of a local Map, or one of them. */

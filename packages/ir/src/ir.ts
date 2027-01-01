@@ -824,7 +824,8 @@ export const numberOnly =
 export function displayName(name: string, { methodNames }: { methodNames?: boolean }) {
   if (!methodNames) return name;
   const method = declaredName(name);
-  return method.replaceAll('$', '.') + name.slice(method.length);
+  // In Day$$time only the first dollar separates the class from its method.
+  return method.replace(/(?<!\$)\$/g, '.') + name.slice(method.length);
 }
 
 /** The input for the array that a parameter such as `x: string | readonly string[]` can be. `x` itself has any value. */

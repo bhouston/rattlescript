@@ -397,7 +397,7 @@ function duplicate(cls: ts.ClassDeclaration, member: ts.MethodDeclaration | ts.A
     (m) =>
       m !== member &&
       m.name &&
-      !isStaticMember(m) &&
+      isStaticMember(m) === isStaticMember(member) &&
       couldBe(m.name, memberKey(member.name)!) &&
       !(ts.isAccessor(member) && ts.isAccessor(m) && m.kind !== member.kind),
   );
@@ -2260,11 +2260,13 @@ export class Methods {
     const label = type.name + '.' + key;
     if (
       !ts.isMethodDeclaration(member) ||
-      !ts.isIdentifier(member.name) ||
+      !(ts.isIdentifier(member.name) || ts.isPrivateIdentifier(member.name)) ||
       !member.body ||
       member.asteriskToken ||
       member.modifiers?.some(({ kind }) => kind !== ts.SyntaxKind.StaticKeyword) ||
-      cls.members.some((m) => m !== member && m.name && couldBe(m.name, key)) ||
+      cls.members.some(
+        (m) => m !== member && (isStaticMember(m) || !ts.isMethodDeclaration(m)) && m.name && couldBe(m.name, key),
+      ) ||
       cls.members.some(ts.isClassStaticBlockDeclaration) ||
       ts.getDecorators(cls)?.length ||
       reserved(member) ||
@@ -3736,8 +3738,8 @@ function outerName(node: ts.LiteralExpression | ts.MemberName, code: ts.Node): b
 }
 
 /**
- * Whether code has a member name with a `$`, or an escape in a name or a comment. The paths of fields use only word
- * characters, the name of a method in a proof uses `$`, and an escape can spell any name. The names of locals and
+ * Whether a name can collide with a generated one. A leading dollar on a method or a direct
+ * receiver member is distinct from the separator in a method name and from an accessor prefix. The names of locals and
  * parameters are resolved by symbol. In the text of a string, a template or a regular expression both are harmless,
  * unless a string names a member.
  */
@@ -3747,7 +3749,17 @@ export function reserved(code: ts.Node): boolean {
   let found = generatedName.test(code.getFullText());
   const visit = (node: ts.Node): void => {
     const key = (ts.isLiteralExpression(node) || ts.isMemberName(node)) && outerName(node, code);
-    if (key && node.text.includes('$')) found = true;
+    if (key && node.text.includes('$')) {
+      const receiver =
+        ts.isPropertyAccessExpression(node.parent) && node.parent.expression.kind === ts.SyntaxKind.ThisKeyword;
+      if (
+        !ts.isMethodDeclaration(code) ||
+        !ts.isIdentifier(node) ||
+        !/^\$\w+$/.test(node.text) ||
+        !(receiver || code.name === node)
+      )
+        found = true;
+    }
     if ((ts.isLiteralExpression(node) && !key) || ts.isTemplateMiddleOrTemplateTail(node) || ts.isTemplateHead(node))
       chars.fill('', node.getStart() - start, node.end - start);
     ts.forEachChild(node, visit);
@@ -3960,6 +3972,39 @@ export function storesFirst(node: ts.Node, key: string): boolean {
   );
 }
 
+/** A reader and its contracts must use only known members, without passing the record on. */
+export function readsOnly(checking: ts.Node, key: string, safe: (member: string) => boolean) {
+  if (
+    !(ts.isMethodDeclaration(checking) || ts.isGetAccessorDeclaration(checking)) ||
+    !checking.body ||
+    checking.parameters.length ||
+    !ts.isClassDeclaration(checking.parent) ||
+    checking.parent.heritageClauses ||
+    classInvariants(checking.parent).length ||
+    isStaticMember(checking)
+  )
+    return false;
+  const [line, ...rest] = checking.body.statements;
+  if (rest.length || !line || !ts.isReturnStatement(line) || !line.expression) return false;
+  const read = (node: ts.Node) =>
+    ts.isPropertyAccessExpression(node) &&
+    safe(node.name.text) &&
+    ts.isPropertyAccessExpression(node.expression) &&
+    node.expression.name.text === key &&
+    node.expression.expression.kind === ts.SyntaxKind.ThisKeyword;
+  if (!read(line.expression)) return false;
+  const usesMore = (node: ts.Node): boolean =>
+    !read(node) && (node.kind === ts.SyntaxKind.ThisKeyword || !!ts.forEachChild(node, usesMore));
+  const tags = ts.getJSDocTags(checking);
+  if (!tags.some((tag) => tag.tagName.text === 'ensures')) return false;
+  return tags.every((tag) => {
+    if (['returns', 'return', 'type'].includes(tag.tagName.text)) return true;
+    if (tag.tagName.text !== 'ensures' || typeof tag.comment !== 'string') return false;
+    const clause = clauseSyntax(tag.comment, tag);
+    return !clause.diagnostics.length && !usesMore(clause.source);
+  });
+}
+
 /**
  * An error in the code around a store, or where a variable that this code uses gets a wrong value. Set `value` to follow
  * only the variables in it. With `passed`, a call gives the value to a parameter of the code.
@@ -4049,6 +4094,15 @@ export function misfitOf(
   const throws = scalar && ![whole, ...givers].some(skips);
   const found = misfits.find(
     (misfit) =>
+      !(
+        misfit.unaffected &&
+        checking &&
+        key &&
+        !misfit.argument &&
+        node.getStart() === misfit.start &&
+        node.end === misfit.end &&
+        readsOnly(checking, key, (name) => misfit.unaffected!.includes(name))
+      ) &&
       !(proven && misfit.provable) &&
       !(throws && misfit.argument && misfit.missing) &&
       !(alias && misfit.parameter) &&
