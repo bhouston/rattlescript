@@ -112,3 +112,34 @@ export function good(): Answer {return true;}`,
     expect.objectContaining({ line: 3, column: 5, message: expect.stringContaining('Unknown contract tag') }),
   ]);
 });
+
+test.each(['ts', 'js', 'isolated'])('malformed clauses on arrows stay local in %s', async (mode) => {
+  const code = `/** @returns {boolean}
+ * @ensures result */
+export const valid = () => true;
+/** @returns {boolean}
+ * @ensures result
+ * @ensure false */
+export const bad = () => true;
+/** @returns {boolean}
+ * @ensures result */
+export function caller(){return bad();}
+/** @returns {boolean}
+ * @ensures result */
+export const indirect = () => caller();`;
+  for (const text of [code, code.replace('@ensure false', '@ensures result ===')]) {
+    const report = await check(text, mode);
+    expect(report.verified).toEqual(['valid']);
+    expect(report.diagnostics).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          line: 6,
+          column: 4,
+          message: expect.stringMatching(/Unknown contract tag|Expected one expression/),
+        }),
+        expect.objectContaining({ message: 'Unverified callee bad' }),
+        expect.objectContaining({ message: 'Unverified callee caller' }),
+      ]),
+    );
+  }
+});
