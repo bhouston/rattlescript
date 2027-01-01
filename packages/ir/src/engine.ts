@@ -3882,6 +3882,12 @@ class Execution {
       // The low 32 bits are those of ToInt32. The mask excludes the sign bit.
       if (Number.isInteger(Math.log2(literal + 1)))
         return { sort: 'number', z: low.mod(literal + 1), ...bits('int32') };
+      // A contiguous field is one residue shifted into position. This
+      // keeps the relation to a quotient when the next shift extracts it.
+      const unit = literal & -literal;
+      const range = literal / unit + 1;
+      if (Number.isInteger(Math.log2(range)))
+        return { sort: 'number', z: a.z.div(unit).mod(range).mul(unit), ...bits('int32') };
       let z: Arith = this.ctx.Int.val(0);
       for (let bit = 0; bit < 31; bit++) {
         const power = 2 ** bit;
