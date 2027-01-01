@@ -1040,6 +1040,8 @@ Grouping files for a call can introduce nullable parameters in unrelated methods
 
 **Primitive types in JSDoc.** In `records.ts`, `members` skips record lookup when TypeScript gives a JSDoc type reference a primitive number, string or boolean type. The symbol of `Number` alone could lead to the boxed interface even when the annotation means `number`.
 
+**Copying a record with `Object.assign`.** For `this.options = Object.assign({}, this.options, { size })`, `copiedRecord` in `methods.ts` checks that the field starts as a literal with primitive data properties and only receives this copy. It rejects possible accessor definitions and writes to the members. In `method-lowering.ts`, `assignCopy` evaluates the source, fills the new record with the old values and shorthand replacements, then stores its reference.
+
 **Setter inputs.** In `method-lowering.ts`, `annotated` first looks for the parameter's own annotation. If missing, it accepts a primitive `@type` on the setter as an input assumption unless that excludes values of an inferred getter type. A checked assignment to the setter has to satisfy that input type.
 
 **Non-null JSDoc primitives.** `declaredType` in `method-lowering.ts` treats `!string`, `!number`, `!boolean` and `!bigint` as the corresponding primitive in a method signature. It keeps the checks for nullable types and unions.
