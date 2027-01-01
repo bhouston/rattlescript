@@ -268,7 +268,11 @@ test('mutation that could be observed through another reference is rejected', as
       'export function g(xs: readonly int[]): readonly int[] { const r = xs.length > 3 ? xs.slice() : [1]; r.push(1); return r; }',
       'Only an array literal or a copy such as xs.slice() assigned to a local can be mutated',
     ],
-    ['export function g(): readonly int[] { const r = [1]; r[0] += 1; return r; }', 'Only r[i] = e is supported'],
+    [
+      'export function g(): readonly int[] { const r = [1]; r.push(2); r[0]++; return r; }',
+      'Only r[i] = e or an arithmetic compound assignment',
+    ],
+    ['export function g(): readonly int[] { const r = [1]; r[r.length] += 1; return r; }', 'Array index out of bounds'],
     [
       'export function g(): readonly int[] { let r = [1]; r.push(2); r = [3]; return r; }',
       'A mutable local array cannot be reassigned',

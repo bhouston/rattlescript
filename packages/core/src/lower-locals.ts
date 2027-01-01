@@ -69,7 +69,7 @@ import {
 } from './record-results.js';
 import { patternLocal, splitLocal, splitPattern } from './lower-strings.js';
 import { storedTypeof, typeofLocal } from './lower-unknown.js';
-import { contract, convert, executable, isUndefined, nothing, type Lowering } from './lowering.js';
+import { contract, convert, executable, isUndefined, nothing, plainName, type Lowering } from './lowering.js';
 import { binary as scalarBinary, common, compoundOperator, numeric, truth, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 import { unsupportedStyle } from './unsupported-styles.js';
@@ -596,7 +596,9 @@ export function assign(
   // The expression can still have calls and obligations.
   if (ofModule) return [{ kind: 'const', name: lowering.freshCallbackBinding(), expr: ofModule.expr, loc }];
   if (!assignment && !step) return;
-  const left = target ?? (assignment ? assignment.left : step!.operand);
+  const given = target ?? (assignment ? assignment.left : step!.operand);
+  const element = plainName(given);
+  const left = ts.isElementAccessExpression(element) ? element : given;
   if (!saved && assignment && ts.isExpressionStatement(node)) {
     if (
       ts.isElementAccessExpression(left) &&
@@ -723,15 +725,22 @@ export function assign(
     const receiver = left.expression;
     const name = ts.isIdentifier(receiver) ? lowering.irName(receiver) : '';
     if (!mutable.has(name)) fail(left, aliasing('Index assignment'));
-    if (assignment?.operatorToken.kind !== ts.SyntaxKind.EqualsToken)
-      fail(update, 'Only r[i] = e is supported on a local array. Write r[i] = r[i] + e instead');
-    const sort = scope.get(name) as ArraySort;
-    const index = lowering.expected(left.argumentExpression, scope, executable, 'number');
-    const value = saved
-      ? convert(saved, elementSort(sort), left)
-      : lowering.expected(assignment.right, scope, executable, elementSort(sort));
+    if (!assignment || (!plain && !compound))
+      fail(update, 'Only r[i] = e or an arithmetic compound assignment is supported on a local array');
+    const sort = elementSort(scope.get(name) as ArraySort);
+    const at = lowering.expected(left.argumentExpression, scope, executable, 'number');
+    // Read and write the same index even if computing it calls a function.
+    const before: Stmt[] = [];
+    let index = at;
+    if (compound) {
+      const key = lowering.freshCallbackBinding();
+      before.push({ kind: 'const', name: key, expr: at, loc });
+      index = { kind: 'var', name: key, loc };
+    }
+    const value = newValue(sort, () => ({ sort, expr: { kind: 'index', name, index, loc } }));
     noteElements(lowering, name, [value]);
     return [
+      ...before,
       {
         loc,
         kind: 'assign',
