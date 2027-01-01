@@ -2838,7 +2838,10 @@ function walk(
         !(own && chain.includes(one.parent as ts.ClassLikeDeclaration)) &&
         !(ts.isConstructorDeclaration(one) && args.some(Boolean)),
     );
-    possible(node, rest, (unknown && !exact) || given?.some(isGiven));
+    const any = (unknown && !exact) || given?.some(isGiven);
+    // If a function that is not found throws, the callbacks that wait for a promise still run.
+    const waiting = scheduled && !caught && (any || reached().canThrow(code, true));
+    possible(node, rest, any || waiting, waiting);
   }
   function expose(node: ts.Node, keys: string[]) {
     const { file, line } = location(node);
@@ -2849,11 +2852,11 @@ function walk(
       );
   }
   /** Look at code that possibly runs, and if it can be any function, also at each one that uses the object. */
-  function possible(node: ts.Node, others: ts.Node[], any = false) {
+  function possible(node: ts.Node, others: ts.Node[], any = false, waiting = false) {
     const unset = unseen();
     if (!reached || !unset.length || !(any || others.length)) return;
     // Each function that uses the object is still where only the walk finds it.
-    if (!leaked && !released) return;
+    if (!leaked && !released && !waiting) return;
     const all = reached().reach(others);
     if (leaked && (any || all.unknown)) return expose(node, unset);
     if (!leaked && !any && !all.unknown && !all.code.some((one) => capturing.has(one))) return;

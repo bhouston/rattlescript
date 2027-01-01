@@ -3214,6 +3214,8 @@ describe.each([false, true])('a function of the object that other code does not 
     ['code that only keeps it', 'o.on(() => this.y); o.on = 1;'],
     ['code after an undeclared console', 'all.push(() => this.y); console.warn(a);'],
     ['a conversion', 'use({ f: 1, toString: () => String(this.y) });'],
+    ['a promise before a call that can throw', 'Promise.resolve().then(() => this.y); o.f();'],
+    ['a promise before a helper that can throw', 'Promise.resolve().then(() => this.y); use(o);'],
   ])('refuses a function that leaves through %s', async (_, body, members) => {
     const before = `${reg} let g = /** @type {any} */ (null); function runG() { g(); }
 function use(/** @type {any} */ c) { if (c.f !== 1) c.f(); return String(c); }`;

@@ -523,7 +523,12 @@ export function reachedCode(files: Iterable<ts.SourceFile>, checker: ts.TypeChec
             iterates(typeOf(part));
           }
         }
-        const called = [type, ...(type.isUnion() ? type.types : [])].some((one) => one.getCallSignatures().length);
+        const callable = (one: ts.Type | undefined) => !!one?.getNonNullableType().getCallSignatures().length;
+        // A value of type any can be a function where a built-in function takes one.
+        const called =
+          callable(type) ||
+          (type.isUnion() && type.types.some(callable)) ||
+          (platform && !!(type.flags & Any) && callable(checker.getContextualType(part)));
         if (!called || built === 'bind' || later.test(built)) continue;
         // `console` writes the text of a function.
         if (platform && isAccess(callee) && callee.expression.getText() === 'console') continue;
@@ -534,13 +539,6 @@ export function reachedCode(files: Iterable<ts.SourceFile>, checker: ts.TypeChec
           handed.code.push(...(found ?? []));
           handed.unknown ||= !found;
         }
-        const callable = (one: ts.Type | undefined) => !!one?.getNonNullableType().getCallSignatures().length;
-        // A value of type any can be a function where a built-in function takes one.
-        const called =
-          callable(type) ||
-          (type.isUnion() && type.types.some(callable)) ||
-          (platform && !!(type.flags & Any) && callable(checker.getContextualType(part)));
-        if (called && built !== 'bind' && !later.test(built)) runs(part);
       }
     } else if (node.kind === ts.SyntaxKind.ThisKeyword) {
       if (gives(node)) reads.push({ node, type: typeOf(node), given: node as ts.Expression });
@@ -653,8 +651,9 @@ export function reachedCode(files: Iterable<ts.SourceFile>, checker: ts.TypeChec
     return { code: [...seen], reads, unknown };
   }
   // Even a helper with no reference to the new object can interrupt its construction.
-  const throws = new Map<Body, { direct: boolean; calls: Body[] }>();
-  function canThrow(from: Body[]): boolean {
+  const throws = new Map<Body, { direct: boolean; notFound: boolean; calls: Body[] }>();
+  /** Whether code has a `throw` that leaves it or, with `any`, runs a function that is not found. */
+  function canThrow(from: Body[], any = false): boolean {
     if (!from.length) return false;
     const seen = new Set(from);
     for (const body of seen) {
@@ -662,18 +661,22 @@ export function reachedCode(files: Iterable<ts.SourceFile>, checker: ts.TypeChec
       let cached = throws.get(body);
       if (!cached) {
         const calls: Body[] = [];
+        let notFound = false;
         const visit = (node: ts.Node): boolean => {
           if (ts.isTypeNode(node) || ts.isFunctionLike(node)) return false;
           if (ts.isThrowStatement(node)) return true;
           if (ts.isTryStatement(node) && node.catchClause)
             return visit(node.catchClause) || (!!node.finallyBlock && visit(node.finallyBlock));
-          calls.push(...step(node).code, ...step(node).handed!.code);
+          const { code, unknown, given, handed } = step(node);
+          notFound ||= !!(unknown || given?.length || handed!.unknown);
+          calls.push(...code, ...handed!.code);
           return !!ts.forEachChild(node, visit);
         };
-        cached = { direct: !!ts.forEachChild(body, visit), calls };
+        const direct = !!ts.forEachChild(body, visit);
+        cached = { direct, notFound, calls };
         throws.set(body, cached);
       }
-      if (cached.direct) return true;
+      if (cached.direct || (any && cached.notFound)) return true;
       for (const call of cached.calls) seen.add(call);
     }
     return false;
