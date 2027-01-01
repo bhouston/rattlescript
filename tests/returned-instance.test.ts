@@ -136,3 +136,32 @@ test('an instance of a subclass may be one of the base class', async () => {
     );
   }
 });
+
+test('an omitted constructor argument can only be stored unobserved', async () => {
+  const code = `export class Curve {
+    /** @param {float64} size */
+    constructor(size) {
+      this.size = size;
+      this.count = 0;
+    }
+    /** @return {Curve}
+     * @ensures result.count === 0 */
+    clone() { return new this.constructor(); }
+  }`;
+  expect(await check(code, true)).toEqual({ verified: ['Curve.clone'], messages: [] });
+  expect((await check(code.replace('count === 0', 'count === 1'), true)).messages).toEqual(['Postcondition failed']);
+  expect((await check(code.replace('result.count === 0', 'typeof result.size === "number"'), true)).verified).toEqual(
+    [],
+  );
+  expect((await check(code.replace('this.count = 0', 'this.count = size'), true)).messages).toEqual([
+    expect.stringContaining('constructor argument was omitted'),
+  ]);
+  const reader =
+    code.slice(0, code.lastIndexOf('}')) +
+    `
+    /** @return {float64} @ensures Object.is(result, this.size) */
+    read() { return this.size; }
+  }`;
+  expect((await check(reader, true)).verified).not.toContain('Curve.read');
+  expect((await check(code.replace('this.count = 0', 'this.count = size + 1'), true)).verified).toEqual([]);
+});
