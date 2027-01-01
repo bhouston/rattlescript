@@ -495,6 +495,8 @@ export function rangesOf(facts: Part[]): (t: Z3Expr) => Binary64Range {
     const y = rangeOf(part.arg(1));
     const [low, high] = op === '<' || op === '<=' ? [x, y] : [y, x];
     const strict = op === '<' || op === '>';
+    // A domain check may state x === x as x <= x && x >= x.
+    if (!holds && !strict && part.arg(0).eqIdentity(part.arg(1)) && !x.mayNaN) return true;
     // A comparison with NaN does not hold.
     if (holds) return strict ? low.min >= high.max : low.min > high.max;
     return !x.mayNaN && !y.mayNaN && (strict ? low.max < high.min : low.max <= high.min);

@@ -637,6 +637,8 @@ Comparisons with literals that hold for the whole query also give a range for ea
 
 Rounding to an integer in any mode preserves the sign, including that of zero, and leaves integer bounds in place. The order proof uses the integer literals in the query as bounds. For an interval, the real-number proof can bound the result between the floor of the lower end and the ceiling of the upper end. This also bounds the integer that a checked conversion passes to a call.
 
+For an argument whose range excludes NaN, the order proof discards the failure of a comparison like `x <= x` or `x >= x`. This lets a domain check on both inputs of `Math.atan2` establish bounds through a rounded calculation. When a Math call depends on rounding to a whole number the solver tries these bounds before expanding binary64 operations.
+
 An array of float64 values with a changed element, or one that a condition chooses, becomes the array of the places with the same change or choice. So a read next to a changed element, such as `xs[0]` after `xs.push(a + b * i)`, depends only on the integers of the indexes.
 
 The actual calculation is one of the possible functions, so an unsatisfiable query proves the goal. A part of the query without such a form is left out, which only adds models. This attempt never supplies a counterexample.

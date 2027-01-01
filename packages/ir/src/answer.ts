@@ -908,6 +908,9 @@ export class Answering {
           if (goals || q.coverage) await record(q);
           continue;
         }
+        const expensive = (facts: Bool[]) =>
+          rootInCall(facts) ||
+          (problem.hasExpensiveMath && facts.some((f) => f.sexpr().includes('fp.roundToIntegral')));
         const earlier = [...solver.assertions()];
         // Saving assertions with push() can already expand a square root inside a call.
         // Add those assumptions inside the scope of the goal instead. This lets the
@@ -1108,7 +1111,7 @@ export class Answering {
                 return order === 'unknown' ? weaker(approximate(ctx, copies), 'restated') : order;
               });
         // The circuit of a square root in a call can use all the memory, even in the first steps. So the easier forms come first.
-        const early = easier && rootInCall(facts);
+        const early = easier && expensive(facts);
         if (status === 'unknown' && early) status = await rounded();
         if (status === 'unknown' && early) {
           status = await restated(facts);
