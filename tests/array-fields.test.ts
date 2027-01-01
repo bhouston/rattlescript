@@ -222,7 +222,10 @@ test.each([
   ['order.items[0]!.price = 1;', 'Object parameter order.items[0]!.price is changed here'],
   ['order.items.sort((a, b) => a.price - b.price);', 'Array method sort is unsupported'],
   ['order.items.reverse();', 'Array method reverse is unsupported'],
-  ['const clear = () => { order.items.pop(); }; clear();', "Unknown or unsupported variable 'order'"],
+  [
+    'const clear = () => { order.items.pop(); }; clear();',
+    'Capture only a required record with plain scalar fields in a local function',
+  ],
   ['order.id = 1;', 'Use a required array field with scalar elements'],
   ['set(order.items[0]!);', 'Use a required array field with scalar elements'],
 ])('a function with the write %s is rejected', async (body, message) => {
