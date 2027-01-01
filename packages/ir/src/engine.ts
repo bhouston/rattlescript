@@ -4324,6 +4324,11 @@ class Execution {
         if (a.sort === 'float64' || b.sort === 'float64') {
           if (a.sort !== 'float64' || b.sort !== 'float64') throw new Unsupported(loc, 'Expected two floats');
           if (e.op === '**') {
+            const literalBase = floatingLiteral(e.left);
+            if (literalBase !== undefined && Number.isFinite(literalBase) && literalBase > 1 && literalBase !== 2) {
+              this.fresh++;
+              return fp.literalPower(literalBase, b);
+            }
             const square = floatingLiteral(e.right) === 2;
             if (!square && floatingLiteral(e.left) !== 2)
               throw new Unsupported(loc, 'Unsupported floating-point operation **');

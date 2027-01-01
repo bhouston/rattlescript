@@ -902,6 +902,28 @@ export function log2Bounds(x: FP, result: FP): Bool {
     .implies(result.gt(limit(-1)).and(result.lt(limit(1))));
 }
 
+/**
+ * A finite base above one. Keep the result abstract except at zero, NaN and infinities.
+ * The bounds leave room for host approximation, overflow and underflow.
+ */
+export function literalPower(base: number, exponent: FloatTerm): FloatTerm {
+  const x = exponent.z;
+  const { ctx } = x;
+  const sort = ctx.Float.sort64();
+  const val = (n: number) => ctx.Float.val(n, sort);
+  const any = ctx.Function.declare('#literalPower', sort, sort, sort).call(val(base), x) as FP;
+  const threshold = base <= 10 ? 300 : base <= 1e100 ? 3 : 0;
+  const above = any.gt(0.5).and(x.gt(threshold).or(any.lt(1e301)));
+  const below = any
+    .ge(0)
+    .and(any.le(1))
+    .and(x.lt(-threshold).or(any.gt(0)));
+  const approximate = ctx.If(ctx.If(x.gt(0), above, below), any, val(1));
+  const finite = ctx.If(x.isZero(), val(1), approximate);
+  const power = ctx.If(x.isNaN(), x, ctx.If(x.isInf(), ctx.If(x.isNegative(), val(0), val(Infinity)), finite));
+  return { ...floating(power as FP), nonnegativeOrNaN: true, nanCondition: classify('isNaN', exponent) };
+}
+
 /** The binary64 value of 2 ** n for an n from -1074 to 1023. */
 const fromExponent = (n: BitVec<12>): FP => {
   const { ctx } = n;
