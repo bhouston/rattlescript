@@ -92,7 +92,7 @@ import {
 import { genericField, resultField, projectedIdentity, indexedProjection } from './generic-fields.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { commonJs, commonJsUnsupported, replacedExports, standardCalls } from './isolated.js';
-import { classCaller, scalarClassCaller } from './ts-classes.js';
+import { getterCaller, classCaller, scalarClassCaller } from './ts-classes.js';
 import { classInvariants, contractClass, inert, uncheckedPart } from './methods.js';
 import { classStandIns, standInForClass } from './class-types.js';
 import {
@@ -112,6 +112,7 @@ import {
   baseOf,
   classesIn,
   derivedClasses,
+  freshWrapper,
   mayDerive,
   unseenBase,
   mayReplace,
@@ -226,6 +227,7 @@ import {
   mapUses,
   claimAbout,
   recordValue,
+  there as recordPresent,
   relativePosition,
   refuseUnclaimed,
 } from './lower-records.js';
@@ -1742,44 +1744,8 @@ function returned(lowering: Lowering, value: ts.Expression, scope: Scope, loc: L
       },
     ];
   }
-  // The structural ArrayLike type permits a missing index even when
-  // length is positive. An optional numeric result can represent either case.
-  if (
-    (fn.sort === 'number|undefined' || fn.sort === 'float64|undefined') &&
-    ts.isElementAccessExpression(value) &&
-    ts.isIdentifier(value.expression) &&
-    ts.isNumericLiteral(value.argumentExpression)
-  ) {
-    const { checker } = lowering;
-    const source = checker.getSymbolAtLocation(value.expression)?.valueDeclaration;
-    if (
-      source &&
-      ts.isParameter(source) &&
-      source.parent === lowering.declaration &&
-      source.type &&
-      ts.isTypeReferenceNode(source.type) &&
-      !source.questionToken &&
-      arrayLikeShape(source.type, checker, lowering.policy) &&
-      source.type.typeArguments?.[0]?.kind === ts.SyntaxKind.NumberKeyword
-    ) {
-      const sort = fn.sort === 'number|undefined' ? 'number' : 'float64';
-      const read: Typed = { sort, expr: { kind: 'apply', name: '#arrayLikeValue', sort, fresh: true, loc, args: [] } };
-      const test: Expr = { kind: 'apply', name: '#arrayLikePresent', sort: 'boolean', fresh: true, loc, args: [] };
-      return [
-        {
-          kind: 'return',
-          loc,
-          expr: {
-            kind: 'conditional',
-            loc,
-            test,
-            yes: convert(read, fn.sort, value),
-            else: convert(nothing(undefined, loc), fn.sort, value),
-          },
-        },
-      ];
-    }
-  }
+  const indexed = arrayLikeResult(lowering, value, scope, loc);
+  if (indexed) return [{ kind: 'return', loc, expr: indexed }];
   if (fn.fresh) refuseShared(lowering, value, scope);
   return [{ loc, kind: 'return', expr: lowering.expected(value, scope, executable, fn.sort) }];
 }
@@ -3537,6 +3503,71 @@ function trustedDeclaration(node: CheckedFunction, name: string): TrustedDeclara
   return { ...location(statement), name: declaredName(name), declaration: text };
 }
 
+// ArrayLike has two independent questions. The receiver must be present, but
+// a missing element can be returned as undefined or replaced by a default.
+function arrayLikeResult(lowering: Lowering, value: ts.Expression, scope: Scope, loc: Location): Expr | undefined {
+  const { checker, fn } = lowering;
+  const fallback =
+    ts.isBinaryExpression(value) && value.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken
+      ? value
+      : undefined;
+  const index = fallback?.left ?? value;
+  if (
+    !ts.isElementAccessExpression(index) ||
+    ts.isOptionalChain(index) ||
+    !ts.isNumericLiteral(index.argumentExpression)
+  )
+    return;
+  const receiver = ts.isNonNullExpression(index.expression) ? index.expression.expression : index.expression;
+  if (!ts.isIdentifier(receiver)) return;
+  const symbol = checker.getSymbolAtLocation(receiver);
+  const source = symbol?.valueDeclaration;
+  const path = symbol && lowering.recordParams.get(symbol);
+  if (!source || !ts.isParameter(source) || source.parent !== lowering.declaration || !source.type || !path) return;
+  const parts = ts.isUnionTypeNode(source.type) ? source.type.types : [source.type];
+  const types = parts.filter(
+    (t) => !(checker.getTypeFromTypeNode(t).flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined)),
+  );
+  const [type] = types;
+  if (
+    types.length !== 1 ||
+    !type ||
+    !ts.isTypeReferenceNode(type) ||
+    !arrayLikeShape(type, checker, lowering.policy) ||
+    type.typeArguments?.[0]?.kind !== ts.SyntaxKind.NumberKeyword
+  )
+    return;
+  if (!fallback && !sortParts(fn.sort).undefined)
+    fail(
+      index,
+      'ArrayLike can have a missing index even when length is positive. Return number | undefined or supply a fallback with ??',
+    );
+  const sort = lowering.policy.defaultSort;
+  const read: Typed = {
+    sort,
+    expr: { kind: 'apply', name: '#arrayLikeValue', sort, fresh: true, loc, args: [] },
+  };
+  const test: Expr = { kind: 'apply', name: '#arrayLikePresent', sort: 'boolean', fresh: true, loc, args: [] };
+  const result: Expr = {
+    kind: 'conditional',
+    loc,
+    test,
+    yes: convert(read, fn.sort, index),
+    else: fallback
+      ? lowering.expected(fallback.right, scope, executable, fn.sort)
+      : convert(nothing(undefined, loc), fn.sort, index),
+  };
+  return path.nil
+    ? checked(
+        lowering.freshCallbackBinding(),
+        result,
+        recordPresent(lowering, path, loc),
+        'The ArrayLike parameter can be missing',
+        loc,
+      )
+    : result;
+}
+
 // ArrayLike promises a numeric length, not array bounds, integer length or a value at any index.
 // Keep only its named data field. Strings satisfy ArrayLike<string> too.
 function arrayLikeShape(type: ts.TypeNode | undefined, checker: ts.TypeChecker, policy: Policy): Shape | undefined {
@@ -3993,6 +4024,20 @@ export function lower(
       // The methods of a class do not matter to a function that reads its fields.
       for (const part of cls ? classFieldTypes(d, checker) : all) checkNames(part, seen);
     };
+    if (ts.isNewExpression(node.parent) && node.parent.expression === node) {
+      const cls = checker.getSymbolAtLocation(node)?.valueDeclaration;
+      if (cls && ts.isClassDeclaration(cls) && cls.parent === node.getSourceFile()) {
+        const key = freshWrapper(cls);
+        if (
+          key &&
+          [...sources, ...loaded, ...elsewhere].every((file) => {
+            const writes = foreignWrites(file);
+            return !writes.changesPrototype && !writes.accessors.has(key) && !writes.redefined.has(key);
+          })
+        )
+          return;
+      }
+    }
     const error = inheritedError(node, checker);
     if (error && files.has(error.getSourceFile())) {
       // Changing the class's prototype can replace the constructor that super calls.
@@ -4385,8 +4430,9 @@ export function lower(
         if (
           !external &&
           !isNative(file) &&
-          ts.isFunctionDeclaration(node) &&
-          (classCaller(node) || scalarClassCaller(node, checker))
+          (ts.isFunctionDeclaration(node)
+            ? classCaller(node) || scalarClassCaller(node, checker)
+            : getterCaller(topLevel(node)))
         ) {
           classes = true;
           unread.add(file);
@@ -4729,6 +4775,16 @@ export function lower(
               opaqueAsync = uses;
               continue;
             }
+          }
+          if (
+            !external &&
+            !trusted &&
+            param.type &&
+            ts.isConstructorTypeNode(param.type) &&
+            dynamicConstruction(node, checker)
+          ) {
+            params.push({ name: id, sort: 'unknown' });
+            continue;
           }
           if (!external && unreadParameter(param, checker)) {
             firstOrder(param, 'Function parameters');
@@ -5464,8 +5520,17 @@ export function lower(
           !givesPromise(node) &&
           !isGenerator(node) &&
           sort === 'unknown' &&
-          !!(result.flags & (ts.TypeFlags.Unknown | ts.TypeFlags.Any)) &&
-          dynamicConstruction(node, checker, !!(result.flags & ts.TypeFlags.Unknown));
+          (!!(result.flags & (ts.TypeFlags.Unknown | ts.TypeFlags.Any)) ||
+            (!fresh &&
+              isDate(result) &&
+              node.parameters[0]?.type &&
+              (ts.isConstructorTypeNode(node.parameters[0].type) ||
+                isDate(checker.getTypeAtLocation(node.parameters[0]))))) &&
+          dynamicConstruction(
+            node,
+            checker,
+            result.flags & ts.TypeFlags.Unknown ? 'unknown' : result.flags & ts.TypeFlags.Any ? 'any' : 'date',
+          );
         signatures.set(name, {
           declaration: node,
           ...(changedMap && { changedMap }),

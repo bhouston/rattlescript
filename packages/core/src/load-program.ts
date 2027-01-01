@@ -69,6 +69,8 @@ import { wrongStores, type BrowserObject, type OtherMap, type SeenAs, type Wrong
 export interface ClassProjection {
   /** Private readonly fields whose typed array length gets a checked invariant, by class. */
   fixedViews: ReadonlyMap<string, readonly string[]>;
+  /** Optional outputs whose first assignment supplies a checked zero literal. */
+  outputDefaults: ReadonlySet<number>;
   emitterBases: ReadonlyMap<string, ReadonlySet<string>>;
   text: string;
   origin: (offset: number) => number;
@@ -495,6 +497,7 @@ function rewriteProgram(
     classes?.replacedNames,
     config.useFrames ? config : undefined,
     projected && !classes && inputs.others.length ? [...inputs.files, ...inputs.others] : undefined,
+    () => (written ??= sourceProgram(inputs.files, options, sourceHost)),
   );
   // Functions that contracts call by name. Native clauses read only `implies` that way.
   const calls = new Set(native.size ? ['implies'] : []);

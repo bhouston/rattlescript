@@ -64,7 +64,14 @@ import { regressionCase, replayPath, replayPlan } from './regression.js';
 import { classInvariants, contractClass, isStaticMember } from './methods.js';
 import { schemaNames } from './schemas.js';
 import { taggedShape } from './tagged-unions.js';
-import { classCaller, scalarClassCaller, classesAsJavaScript, keptClasses, type ImportClass } from './ts-classes.js';
+import {
+  getterCaller,
+  classCaller,
+  scalarClassCaller,
+  classesAsJavaScript,
+  keptClasses,
+  type ImportClass,
+} from './ts-classes.js';
 import { declaresType, importsHelper, leaveCallers, wordsOf } from './isolated.js';
 import {
   acceptedErrors,
@@ -565,9 +572,10 @@ function checkTypes(
     }
     for (const invalid of parsedSource(file)?.invalidContracts ?? []) {
       diagnostics.push(invalid.problem);
-      for (const statement of source.statements)
-        if ((ts.isFunctionDeclaration(statement) ? statement.name : boundArrow(statement)?.name)?.text === invalid.name)
-          untrusted.set(statement, () => invalid.problem);
+      for (const statement of source.statements) {
+        const name = ts.isFunctionDeclaration(statement) ? statement.name?.text : boundArrow(statement)?.name.text;
+        if (name && (name === invalid.name || name === invalid.other)) untrusted.set(statement, () => invalid.problem);
+      }
     }
     if (!contained) continue;
     sources.push(source);
@@ -1619,6 +1627,11 @@ function classInputs(
     const names = new Set<string>();
     const checked = program.getSourceFile(file)!;
     for (const node of checked.statements) {
+      const getter = getterCaller(node);
+      if (getter && untrusted.has(node)) {
+        names.add(getter.name);
+        continue;
+      }
       if (
         ts.isFunctionDeclaration(node) &&
         node.name &&

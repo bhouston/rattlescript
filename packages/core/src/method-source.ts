@@ -1,3 +1,4 @@
+import { MethodSymbols } from './method-symbols.js';
 import { basename, resolve } from 'node:path';
 import ts from 'typescript';
 import { declarationFile, describedScript, javascriptFile, mapped, methodFile } from './extensions.js';
@@ -91,6 +92,7 @@ function valueAt(source: ts.SourceFile, start: number, end: number): ts.Expressi
   const visit = (node: ts.Node): ts.Expression | undefined => {
     if (node.pos > start || node.end < end) return;
     if (ts.isObjectLiteralExpression(node) && at(node)) return node;
+    if (ts.isParameter(node) && at(node) && ts.isConstructorDeclaration(node.parent)) return node.initializer;
     // TypeScript reports a missing field at the target.
     if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken && at(node.left))
       return node.right;
@@ -174,6 +176,7 @@ const parseScript = (path: string, text: string) =>
 
 /** The files of the classes, read before the program of the run exists. */
 export class MethodSources {
+  readonly symbols: MethodSymbols;
   private readonly files = new WeakMap<ts.SourceFile, MethodSource>();
   /** Library types that the rejected methods use. */
   readonly unmodeled = new Set<string>();
@@ -225,7 +228,11 @@ export class MethodSources {
     readonly frames?: Pick<Options, 'onCheckedFrame'>,
     /** Include skipped files in isolated source audits without making them proof roots. */
     readonly auditInputs: readonly string[] = inputs,
-  ) {}
+    /** The program before the class projection inserts the contracts. */
+    written?: () => ts.Program,
+  ) {
+    this.symbols = new MethodSymbols(written);
+  }
 
   /** The files that the method checker has parsed, for every method. */
   readonly parsed = new Map<string, ts.SourceFile>();
