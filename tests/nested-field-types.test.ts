@@ -841,3 +841,44 @@ export class C {
   expect(verified).toEqual([]);
   expect(messages.join()).toMatch(/Field t\S*\.v is given a value of another type/);
 });
+
+test('a derived constructor initializes an array declared without a value by the base', async () => {
+  const base = `export default class Shape {
+  constructor() {
+    /** @type {Array<number>} */
+    this.values;
+  }
+}
+`;
+  const source = `import Shape from './shape.js';
+
+export class Segment extends Shape {
+  /** @param {number} a Value. */
+  constructor(a) {
+    super();
+    this.setValues(a);
+  }
+
+  /** @param {number} a Value. */
+  setValues(a) {
+    this.values = [a];
+  }
+
+  /**
+   * @return {number} The number of values.
+   * @ensures result === this.values.length
+   */
+  size() {
+    return this.values.length;
+  }
+}
+`;
+  const run = (code: string) => check(code, true, 'js', { 'shape.js': base });
+  expect(await run(source)).toEqual({ verified: ['Segment.size'], messages: [] });
+  const wrong = await run(source.replace('result ===', 'result !=='));
+  expect(wrong.messages).toEqual(['Postcondition failed']);
+  const missing = await run(source.replace('this.setValues(a);', ''));
+  expect(missing.verified).not.toContain('Segment.size');
+  const bad = await run(source.replace('= [a];', '= a;'));
+  expect(bad.verified).not.toContain('Segment.size');
+});
