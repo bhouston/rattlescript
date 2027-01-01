@@ -154,7 +154,9 @@ test('reviews a reduce whose alternatives differ only in the abstract accumulato
 });
 
 test('a function in the result of a JSDoc function is not a record', async () => {
-  const callable = fixture(fn('number', '() => number', 'true', 'return () => 1;'));
+  const direct = fixture(fn('number', '() => number', "typeof result === 'function'", 'return () => 1;'));
+  expect(await messages(direct)).toEqual([]);
+  const callable = fixture(fn('number', '() => number', 'true', 'const f = () => 1; return f;'));
   expect((await messages(callable))[0]).toMatch(
     /^A function inside a function .* cannot be stored in another way or returned/,
   );
