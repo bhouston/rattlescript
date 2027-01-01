@@ -2149,3 +2149,67 @@ export const tiling = ${call ?? 'new Tiling(rect)'};`,
     if (!safe) expect(messages.join()).toContain('Field width');
   },
 );
+
+test('Object.assign on a dictionary only invalidates a nested field when the dictionary can receive it (#2740)', async () => {
+  const checkRoot = (comparison: string, change = '') =>
+    fieldProject({
+      'main.ts': `export function merge(target: Record<string, unknown>, extra: Record<string, unknown>): void {
+  Object.assign(target, extra);
+}
+interface Input { root: string; store?: { id: string; folder?: string } }
+/** @ensures fallback: input.store !== undefined || result ${comparison} input.root */
+export function editRoot(input: Input): string {
+  if (!input.store) return input.root;
+  const { id, folder } = input.store;
+  return folder ?? id;
+}
+${change}`,
+    });
+  expect((await checkRoot('===')).verified).toContain('editRoot');
+  const wrong = await checkRoot('!==');
+  expect(wrong.diagnostics).toContainEqual(
+    expect.objectContaining({
+      line: 5,
+      clause: 'fallback',
+      message: 'Postcondition failed',
+      counterexample: expect.anything(),
+    }),
+  );
+  const aliased = await checkRoot(
+    '===',
+    'export function change(input: Input) { if (input.store) merge(input.store, { id: 1 }); }',
+  );
+  expect(aliased.verified).not.toContain('editRoot');
+  expect(aliased.diagnostics.some((d) => d.message.includes('Field store.id is given a value of another type'))).toBe(
+    true,
+  );
+});
+
+test.each([
+  ['export function inspect(o: Record<string, string[]>, k: string) { const list = o[k]; return list.length; }', true],
+  ['export function expose(r: Renderer) { const found: any = r.runners; return found; }', false],
+  [
+    'export function expose(r: Renderer, k: string) { const o: Record<string, Runners> = {runners:r.runners}; const found = o[k]; return found as any; }',
+    false,
+  ],
+  [
+    'export function expose(r: Renderer, k: string) { const o: Record<string, any> = r; const found = o[k]; return found; }',
+    false,
+  ],
+])('a runner dictionary and a texture object (#3108): %s', async (use, safe) => {
+  const result = await run({
+    'main.ts': `import './renderer.js';
+type Texture = { classId: number; format: number };
+/** @ensures result === true */
+export function claim(t: Texture): boolean { return typeof t.classId === 'number'; }`,
+    'renderer.ts': `class Runner { constructor(public name: string) {} }
+type Runners = { [key in "start"|"stop"]: Runner } & { [key: ({} & string) | ({} & symbol)]: Runner };
+export class Renderer {
+  readonly runners: Runners = Object.create(null) as Runners;
+  add(...keys: string[]) { keys.forEach(k => { this.runners[k] = new Runner(k); }); }
+  clear() { Object.values(this.runners).forEach(r => r.name = ""); }
+}
+${use}`,
+  });
+  expect(result.verified.includes('claim'), result.messages.join('\n')).toBe(safe);
+});

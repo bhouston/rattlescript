@@ -60,6 +60,11 @@ export function evaluate(e: Expr, env: Scope, arrays?: Arrays, budget?: Budget):
       const n = read(e.operand);
       return typeof n === 'number' && Number.isSafeInteger(n) ? n : undefined;
     }
+    // The host's approximation can suggest a counterexample, never prove a claim.
+    if (e.kind === 'external' && e.spec.name === 'Math.log2' && e.args.length === 1) {
+      const value = read(e.args[0]!);
+      return typeof value === 'number' ? Math.log2(value) : undefined;
+    }
     if (e.kind === 'math' && !e.spread && Object.hasOwn(exact, e.method)) {
       const values = e.args.map(read);
       return values.every((x) => typeof x === 'number') ? exact[e.method]!(...values) : undefined;
@@ -123,6 +128,8 @@ export function evaluate(e: Expr, env: Scope, arrays?: Arrays, budget?: Budget):
       return a - b;
     case '*':
       return a * b;
+    case '**':
+      return a ** b;
     case '/':
       return a / b;
     case '<':
@@ -144,6 +151,16 @@ function* samples(count: number) {
   }
 }
 
+// Immediately below and above a normal power of two the spacing differs by
+// a factor of two. Math.log2 can round either neighbour to the same exponent.
+function* powerSamples() {
+  for (let k = 0; k <= 53; k++) {
+    const power = 2 ** k;
+    yield [power * (1 - Number.EPSILON / 2)];
+    yield [power * (1 + Number.EPSILON)];
+  }
+}
+
 export function numericSample(fn: Fn) {
   const post = fn.ensures[0],
     ret = fn.body[0];
@@ -157,15 +174,17 @@ export function numericSample(fn: Fn) {
     fn.params.some((p) => p.sort !== 'float64')
   )
     return;
-  if (ret.expr.kind !== 'binary' || !['+', '-', '*', '/'].includes(ret.expr.op)) return;
+  if (ret.expr.kind !== 'binary') return;
+  const power = ret.expr.op === '**' && fn.params.length === 1;
+  if (!power && !['+', '-', '*', '/'].includes(ret.expr.op)) return;
   const env = new Map<string, number>();
-  for (const values of samples(fn.params.length)) {
+  for (const values of power ? powerSamples() : samples(fn.params.length)) {
     fn.params.forEach(({ name }, i) => env.set(name, values[i]!));
     if (!fn.requires.every((e) => evaluate(e, env) === true)) continue;
-    const result = evaluate(ret.expr, env);
+    const result = evaluate(ret.expr, env, power ? new Map() : undefined);
     if (typeof result !== 'number') return;
     env.set(post.result, result);
-    if (evaluate(post.expr, env) === false) return values;
+    if (evaluate(post.expr, env) === false) return { row: values, result: power ? result : undefined };
   }
 }
 

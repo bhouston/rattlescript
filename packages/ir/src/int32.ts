@@ -279,3 +279,21 @@ export function compareWords(op: string, a: IntegerTerm, b: IntegerTerm, prefer:
       return x.sge(y);
   }
 }
+
+/** Decrementing a positive uint32 is exact, so the same subtraction relates the two words. */
+export function consecutiveWords(x: FP, y: FP, a: BitVec<32>, b: BitVec<32>, relaxed: Relaxed): Bool[] {
+  const { ctx } = x;
+  if (
+    !ctx.isConst(x) ||
+    !ctx.isApp(y) ||
+    y.decl().kind() !== Op.Z3_OP_FPA_SUB ||
+    !x.eqIdentity(y.arg(1)) ||
+    constant(y.arg(2) as FP) !== 1
+  )
+    return [];
+  relaxed.push(freed(a), freed(b));
+  const whole = classify('isInteger', floating(x))
+    .and(x.ge(0))
+    .and(x.le(2 ** 32 - 1));
+  return [whole.implies(b.eq(a.sub(1)).and(x.gt(1).eq(a.ugt(1))))];
+}

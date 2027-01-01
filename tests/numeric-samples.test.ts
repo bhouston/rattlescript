@@ -151,3 +151,36 @@ test('narrows a sum and a scaled parameter, then checks the original rounded exp
   expect(x > 0.99 && Math.abs(x) < 1 && x + y <= 10 && y * 2 >= 18).toBe(true);
   expect(boundedSamples({ ...fn, requires: [...fn.requires, bin('>', b, literal(20))] }, loc)).toEqual([]);
 });
+
+test.each(['ceil', 'floor'] as const)('rounding a logarithm with %s has a reproducible counterexample', async (op) => {
+  const path = join(directory, op + '.ts');
+  writeFileSync(
+    path,
+    `/** @ensures target: result ${op === 'ceil' ? '>=' : '<='} x
+ * @requires x >= 1 && x <= 2147483648 */
+export function power(x: number) { return 2 ** Math.${op}(Math.log2(x)); }`,
+  );
+  const { diagnostics } = await verify([path]);
+  expect(diagnostics).toMatchObject([
+    { line: 1, clause: 'target', message: expect.stringMatching(/^Postcondition failed/) },
+  ]);
+  const { x, $result } = diagnostics[0]!.counterexample!;
+  expect(Number(x)).toBeGreaterThanOrEqual(1);
+  expect(Number(x)).toBeLessThanOrEqual(2147483648);
+  const actual = 2 ** Math[op](Math.log2(Number(x)));
+  expect(Number($result)).toBe(actual);
+  expect(op === 'ceil' ? actual < Number(x) : actual > Number(x)).toBe(true);
+});
+
+test('rounding the log of a number at least one gives a power of at least one', async () => {
+  const path = join(directory, 'positive.ts');
+  writeFileSync(
+    path,
+    `/** @ensures target: result >= 1
+ * @requires x >= 1 && x <= 2147483648 */
+export function power(x: number) { return 2 ** Math.ceil(Math.log2(x)); }`,
+  );
+  const { diagnostics, verified } = await verify([path]);
+  expect(diagnostics).toEqual([]);
+  expect(verified).toEqual(['power']);
+});
