@@ -5,6 +5,7 @@
 // An object attribute is listed under an interface of the pack, which can be a parent of its type.
 // Several types mean that more than one specification declares the member.
 export const webIdl: Record<string, Record<string, string>> = {
+  AbortSignal: { boolean: 'aborted' },
   AbstractRange: {
     boolean: 'collapsed',
     'unsigned long': 'startOffset endOffset',

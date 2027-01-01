@@ -62,3 +62,53 @@ export function good():boolean {return true;}`;
     expect.objectContaining({ line: 1, column: 12, message: expect.stringContaining('Expected one expression') }),
   ]);
 });
+
+test.each(['ts', 'js', 'isolated'])('several bad clauses leave only independent proofs in %s', async (mode) => {
+  const code = `/** @returns {boolean}
+ * @ensures result */
+export function valid(){return true;}
+/** @returns {boolean}
+ * @ensure false */
+export function misspelled(){return true;}
+/** @returns {boolean}
+ * @ensures result === */
+export function malformed(){return true;}
+/** @returns {boolean}
+ * @ensures result */
+export function first(){return misspelled();}
+/** @returns {boolean}
+ * @ensures result */
+export function second(){return malformed();}`;
+  const report = await check(code, mode);
+  expect(report.verified).toEqual(['valid']);
+  expect(report.diagnostics).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ line: 5, column: 4, message: expect.stringContaining('Unknown contract tag') }),
+      expect.objectContaining({ line: 8, column: 4, message: expect.stringContaining('Expected one expression') }),
+      expect.objectContaining({
+        message:
+          mode === 'isolated' ? expect.stringContaining('misspelled has no contract') : 'Unverified callee misspelled',
+      }),
+      expect.objectContaining({
+        message:
+          mode === 'isolated' ? expect.stringContaining('malformed has no contract') : 'Unverified callee malformed',
+      }),
+    ]),
+  );
+});
+
+test('type declarations can accompany functions with bad tags', async () => {
+  const report = await check(
+    `type Answer = boolean;
+interface Options { value: Answer }
+/** @ensure false */
+export function bad(): Answer {return true;}
+/** @ensures result */
+export function good(): Answer {return true;}`,
+    'ts',
+  );
+  expect(report.verified).toEqual(['good']);
+  expect(report.diagnostics).toEqual([
+    expect.objectContaining({ line: 3, column: 5, message: expect.stringContaining('Unknown contract tag') }),
+  ]);
+});

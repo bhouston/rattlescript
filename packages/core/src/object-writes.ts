@@ -385,7 +385,7 @@ function viewCall(node: ts.Expression, checker: ts.TypeChecker) {
 /** The kind of a typed array that `new` or `slice` makes in this expression. */
 function newViewOf(node: ts.Expression, checker: ts.TypeChecker): ViewName | undefined {
   const call = viewCall(node, checker);
-  if (call) return call.method === 'slice' ? call.view : undefined;
+  if (call) return call.method === 'slice' || call.method === 'subarray' ? call.view : undefined;
   return ts.isNewExpression(node) &&
     ts.isIdentifier(node.expression) &&
     builtIn(checker.getSymbolAtLocation(node.expression)?.valueDeclaration)
@@ -875,6 +875,15 @@ export class ObjectWrites {
             { name: writtenKey, sort: 'boolean', keys: 'string' },
           );
         known.set(id, { shape: [], path: id, dictionary: item } as Reference);
+        params.push({ name: id, sort: 'object' });
+        continue;
+      }
+      if (type.symbol?.name === 'ArrayBuffer' && builtIn(type.symbol.declarations?.[0])) {
+        if (async) fail(param, 'Pass the buffer length instead of sharing a buffer across an await');
+        const shape: Shape = [{ name: 'byteLength', ...viewLength }];
+        this.oneType(param, shape);
+        this.declareField('byteLength', viewLength);
+        known.set(id, { shape, path: id } as Reference);
         params.push({ name: id, sort: 'object' });
         continue;
       }
@@ -1785,6 +1794,8 @@ export class ObjectWrites {
     /** Whether the function only reads the result of a slice, and writes to nothing that can share its memory. */
     const onlyRead = (lowering: Lowering, slice: ts.CallExpression) => {
       const { parent } = slice;
+      // Only a checked caller could observe a later write through a directly returned slice.
+      if (ts.isReturnStatement(parent) && !lowering.fn.expanded) return true;
       if (!ts.isVariableDeclaration(parent) || !ts.isIdentifier(parent.name)) return false;
       const symbol = checker.getSymbolAtLocation(parent.name);
       const shares = (node: ts.Expression) => !!viewOf(checker.getTypeAtLocation(node)) && !freshView(node, checker);
@@ -1803,18 +1814,23 @@ export class ObjectWrites {
       });
     };
 
-    /** A new typed array under a name. A buffer to share is unsupported. */
+    /** A new typed array under a name. */
     const create = (lowering: Lowering, name: string, node: ts.Expression, view: ViewName, scope: Scope): Stmt[] => {
       const loc = location(node);
       const { before, save } = steps(loc);
       const made: Expr = { kind: 'var', name, loc };
       const zero: Expr = { kind: 'literal', value: 0, loc };
-      const make = (size: Expr) =>
-        newView(name, view, size, loc, (field, declared) => this.declareField(field, declared));
+      const make = (size: Expr, shared?: { object: Expr; index: Expr }) =>
+        newView(name, view, size, loc, (field, declared) => this.declareField(field, declared), shared);
       const call = viewCall(node, checker);
       if (call) {
         if (call.optional || call.node.arguments.length > 2) fail(node, 'Expected slice(start, end)');
-        if (view === 'Uint8Array' && !freshView(call.owner, checker) && !onlyRead(lowering, call.node))
+        if (
+          call.method === 'slice' &&
+          view === 'Uint8Array' &&
+          !freshView(call.owner, checker) &&
+          !onlyRead(lowering, call.node)
+        )
           fail(
             node,
             'This Uint8Array could be a Buffer. Buffer.slice shares memory instead of copying it. Copy with new Uint8Array(bytes.subarray(start, end))',
@@ -1823,12 +1839,24 @@ export class ObjectWrites {
         const object_ = save(object(lowering, call.owner, scope, {}).value.expr);
         const { from: index, count } = span(lowering, scope, call.node.arguments, save(lengthOf(object_)), save);
         const from = { object: object_, index };
+        if (call.method === 'subarray') return [...before, ...make(count, from)];
         return [...before, ...make(count), { kind: 'write', object: made, field: key, index: zero, count, from, loc }];
       }
       const [given, ...more] = (node as ts.NewExpression).arguments ?? [];
       if (!given) return make(zero);
       if (!more.length && checker.getTypeAtLocation(given).flags & ts.TypeFlags.NumberLike)
         return make(lowering.expected(given, scope, {}, 'number'));
+      const buffer = checker.getTypeAtLocation(given).symbol;
+      if (
+        !more.length &&
+        view === 'Uint8Array' &&
+        buffer?.name === 'ArrayBuffer' &&
+        builtIn(buffer.declarations?.[0])
+      ) {
+        const source = save(object(lowering, given, scope, {}).value.expr);
+        const size: Expr = { kind: 'field', object: source, field: 'byteLength', loc };
+        return [...before, ...make(size, { object: source, index: zero })];
+      }
       const source = more.length ? undefined : copy(lowering, scope, given, view, save);
       if (!source) return fail(node, `Expected new ${view} with a length, an array literal or another ${view}`);
       return [...before, ...make(source.count), ...source.write(made, zero)];
@@ -1935,7 +1963,16 @@ export class ObjectWrites {
           checker.getSymbolAtLocation(target.expression) === checker.getSymbolAtLocation(index.expression);
         if (append && [...known.values()].some((value) => (value as Reference).matrix))
           fail(target, 'With a numeric matrix, write only within the current array length');
-        return writeArray(lowering, scope, owner.expr, dense, from, index, append, (owner.object as Reference).records);
+        return writeArray(
+          lowering,
+          scope,
+          owner.expr,
+          dense,
+          [from],
+          index,
+          append,
+          (owner.object as Reference).records,
+        );
       }
       const place = isPair(shape) && isCalculated(target) ? target.argumentExpression : undefined;
       const key = place ? '0' : keyOf(target);
@@ -2256,14 +2293,13 @@ export class ObjectWrites {
           const optional = effect.questionDotToken ?? effect.expression.questionDotToken;
           if (dense && !optional && arrayChange(effect) !== 'push')
             return moveElements(lowering, scope, value.expr, dense, effect, (value.object as Reference).records);
-          if (!dense || optional || effect.arguments.length !== 1)
-            fail(effect, 'Append one element at a time, as in xs.push(value)');
+          if (!dense || optional) fail(effect, 'Use a direct method call on a dense array parameter');
           return writeArray(
             lowering,
             scope,
             value.expr,
             dense,
-            effect.arguments[0]!,
+            effect.arguments,
             undefined,
             false,
             (value.object as Reference).records,

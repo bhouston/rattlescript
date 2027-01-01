@@ -133,8 +133,8 @@ export interface FloatTerm {
   time?: boolean;
   /** A clipped time plus an offset that vanishes under a sufficient condition. */
   unchangedTime?: { when: Bool; time: FP };
-  /** An enclosure of the value that holds whenever 0 <= unit && unit < 1, and also for unit === 1 if it is `closed`. */
-  scaledUnit?: { unit: FP; range: Binary64Range; closed?: boolean };
+  /** An enclosure of the value that holds whenever 0 <= unit && unit < 1, or over [0, closedLimit] if specified. */
+  scaledUnit?: { unit: FP; range: Binary64Range; closedLimit?: number; directShift?: boolean };
 }
 
 /**
@@ -543,18 +543,29 @@ export function scaleUnit(op: string, left: FloatTerm, right: FloatTerm): FloatT
   const b = constant(right.z);
   if (!apply || (a === undefined) === (b === undefined)) return;
   const term = a === undefined ? left : right;
+  // After shifting a nonnegative remainder, carry its range through later scaling and rounding.
+  const limit = (op === '+' || op === '-') && term.remainder ? constant(term.remainder.divisor) : undefined;
   const input =
     term.scaledUnit ??
+    (limit !== undefined && limit > 0 && Number.isFinite(limit)
+      ? { unit: term.z, range: hull([-0, limit]), closedLimit: limit }
+      : undefined) ??
     (op === '*' && !term.integer ? { unit: term.z, range: hull([-0, 1 - Number.EPSILON / 2]) } : undefined);
   if (!input) return;
   const results = corners(input.range).map((x) => (a === undefined ? apply(x, b!) : apply(a, x)));
-  return { ...input, range: hull(results) };
+  return { ...input, directShift: limit !== undefined, range: hull(results) };
 }
 
 // These functions are monotone, including the order of the two zeros.
 export function roundUnit(method: 'floor' | 'ceil' | 'trunc' | 'round' | 'sign', term: FloatTerm) {
   const { scaledUnit } = term;
-  return scaledUnit && { ...scaledUnit, range: hull(corners(scaledUnit.range).map((x) => Math[method](x))) };
+  return (
+    scaledUnit && {
+      ...scaledUnit,
+      directShift: false,
+      range: hull(corners(scaledUnit.range).map((x) => Math[method](x))),
+    }
+  );
 }
 
 // A safe integer product is exact. Rounding leaves it unchanged, and dividing by its nonzero scale
@@ -590,8 +601,9 @@ export function unchangedInteger(op: string, a: FloatTerm, b: FloatTerm): Bool |
 export function unitImplies(op: string, a: FloatTerm, b: FloatTerm): Bool | undefined {
   const [term, other] = a.scaledUnit ? [a, b] : [b, a];
   const bound = constant(other.z);
-  if (!term.scaledUnit || bound === undefined) return;
-  const { unit, range, closed } = term.scaledUnit;
+  // shiftedRemainder already gives tighter bounds for both signs before any further arithmetic.
+  if (!term.scaledUnit || term.scaledUnit.directShift || bound === undefined) return;
+  const { unit, range, closedLimit } = term.scaledUnit;
   const holds = (value: number) => {
     const [x, y] = term === a ? [value, bound] : [bound, value];
     return op === '<' ? x < y : op === '<=' ? x <= y : op === '>' ? x > y : op === '>=' && x >= y;
@@ -617,7 +629,7 @@ export function unitImplies(op: string, a: FloatTerm, b: FloatTerm): Bool | unde
   const sort = unit.ctx.Float.sort64();
   return unit.ctx.Float.val(0, sort)
     .le(unit)
-    .and(closed ? unit.le(1) : unit.lt(1));
+    .and(closedLimit === undefined ? unit.lt(1) : unit.le(closedLimit));
 }
 
 // Multiplying or dividing by 1 returns every binary64 value unchanged,
@@ -1040,7 +1052,7 @@ export function powerOfTwo(exponent: FloatTerm): FloatTerm {
     }),
     ...floating(power),
     // An exponent that is not positive gives such a power.
-    scaledUnit: { unit: power, range: hull([-0, 1]), closed: true },
+    scaledUnit: { unit: power, range: hull([-0, 1]), closedLimit: 1 },
     nonnegativeOrNaN: true,
     nanCondition: classify('isNaN', exponent),
   };
@@ -1631,6 +1643,48 @@ export function rangeFacts(z: FP, bounds: Iterable<number>): Bool[] {
     const factors = operands(step, Op.Z3_OP_FPA_MUL);
     if (!factors) continue;
     for (const [difference, t] of [factors, [factors[1], factors[0]]] as const) {
+      const choice = arms(difference);
+      const integer = promoted(choice && constant(choice[1]) === 0 ? choice[2] : difference);
+      if (integer && arms(a) && arms(t)) {
+        // An offset and scale selected from the same table share the
+        // branch tests. Follow them together, keeping a guard on each
+        // constant pair. Unrecognized leaves yield no information.
+        const facts: Bool[] = [];
+        let remaining = 32;
+        const visit = (offset: FP, scale: FP, guard: Bool): void => {
+          if (--remaining < 0) return;
+          const x = arms(offset),
+            y = arms(scale);
+          if (x && y && x[0].eqIdentity(y[0])) {
+            visit(x[1], y[1], guard.and(x[0]));
+            visit(x[2], y[2], guard.and(x[0].not()));
+            return;
+          }
+          const start = constant(offset),
+            rate = constant(scale);
+          if (start === undefined || rate === undefined || !(start >= 0) || !(rate > 0)) return;
+          for (const upper of bounds) {
+            const count = Math.floor((upper - start) / rate);
+            // Rounded multiplication and addition are monotone for these
+            // nonnegative operands. Check the rounded endpoint itself.
+            if (
+              !Number.isSafeInteger(upper) ||
+              !Number.isSafeInteger(count) ||
+              count < 0 ||
+              !(start + rate * count <= upper)
+            )
+              continue;
+            facts.push(
+              guard
+                .and(integer.ge(0))
+                .and(integer.le(count))
+                .implies(z.ge(0).and(z.le(upper))),
+            );
+          }
+        };
+        visit(a, t, ctx.Bool.val(true));
+        if (facts.length) return facts;
+      }
       const sub = operands(difference, Op.Z3_OP_FPA_SUB);
       if (!sub || !sub[1].eqIdentity(a)) continue;
       const b = sub[0];

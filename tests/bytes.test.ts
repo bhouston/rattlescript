@@ -573,6 +573,33 @@ export function f(): Uint8Array { return new Uint8Array([1, 256, -1]); }`,
     ['result[1] === 0', 'result[1] === 256'],
   ],
   [
+    'a returned slice',
+    `/** @requires b.length === 4
+ * @ensures result.length === 2 && result[1] === b[1] */
+export function f(b: Uint8Array): Uint8Array { return b.slice(0, 2); }`,
+    ['0, 2', '0, 3'],
+  ],
+  [
+    'nested subarrays sharing writes and reads',
+    `/** @requires b.length === 4
+ * @ensures b[2] === 7 && b[3] === 8 && result === 8 */
+export function f(b: Uint8Array): number { const a=b.subarray(1); const c=a.subarray(1,3); c.fill(7); b[3]=8; return c[1]!; }`,
+    ['b[2] === 7', 'b[2] === 8'],
+  ],
+  [
+    'a subarray of a new allocation',
+    `/** @ensures result === 9 */
+export function f(): number { const b=new Uint8Array(3); const a=b.subarray(-2); b.set([9],1); return a[0]!; }`,
+    ['[9],1', '[9],2'],
+  ],
+  [
+    'two views of a buffer',
+    `/** @requires b.byteLength > 0
+ * @ensures result === 8 */
+export function f(b: ArrayBuffer): number { const a=new Uint8Array(b); const c=new Uint8Array(b); a[0]=8; return c[0]!; }`,
+    ['a[0]=8', 'a[0]=9'],
+  ],
+  [
     'set with a literal',
     `/** @requires b.length > 3
  * @ensures b[0] === old(b[0]) && b[1] === 7 && b[2] === 8 && b[3] === old(b[3]) */
@@ -635,8 +662,12 @@ test('a slice can be read when no write can change its bytes', async () => {
 
 test('a slice of a parameter cannot escape as a fresh copy', async () => {
   const result = await checkPlain(`/** @ensures result.length === b.length */
-    export function f(b: Uint8Array): Uint8Array { return b.slice(); }`);
-  expect(result.messages).toEqual([expect.stringContaining('new Uint8Array(bytes.subarray(start, end))')]);
+    export function f(b: Uint8Array): Uint8Array { return b.slice(); }
+    /** @requires b.length > 0
+     * @ensures result === old(b[0]) */
+    export function caller(b: Uint8Array): number { const copy=f(b); b[0]=1; return copy[0]!; }`);
+  expect(result.verified).not.toContain('caller');
+  expect(result.messages).toContainEqual(expect.stringContaining('new Uint8Array(bytes.subarray(start, end))'));
 });
 
 test('a fresh Uint8Array clamps fill positions and copies sliced bytes', async () => {
