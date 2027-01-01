@@ -2145,7 +2145,7 @@ function lowerWith(
     // Each checked method has its own fields, so it needs its own copy of a callee.
     let id = expanded
       ? type.name + (isMethod ? '.' + (method.name?.getText() ?? 'constructor') : '')
-      : name.replace('.', '$');
+      : name.replaceAll('.', '$');
     // Two files can declare classes of one name.
     while (lowered.some(({ fn }) => declaredName(fn.name) === id)) id += "'";
     // Another file can have a class of the same name.
@@ -5465,7 +5465,10 @@ function lowerWith(
     return entry;
   }
 
-  const [className, methodName] = name.split('.') as [string, string];
+  const [className, part, instance] = name.split('.') as [string, string, string?];
+  if (instance !== undefined && (part !== 'prototype' || !/^[$\w]+$/.test(instance)))
+    throw new Error('Expected a plain instance method name');
+  const methodName = instance ?? part;
   const type = { file: source, name: className };
   function rootDeclaration() {
     if (!methodName) return methods.helper(type);
@@ -5501,7 +5504,9 @@ function lowerWith(
       accessor ??
       (methodName === 'constructor'
         ? methods.creator(type, false)
-        : (methods.staticMethod(type, methodName) ?? methods.method(type, methodName)));
+        : instance
+          ? methods.method(type, methodName)
+          : (methods.staticMethod(type, methodName) ?? methods.method(type, methodName)));
     if (ts.isConstructorDeclaration(member)) rejectLostType(member);
     return member;
   }
