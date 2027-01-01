@@ -87,6 +87,7 @@ function valueAt(source: ts.SourceFile, start: number, end: number): ts.Expressi
   const visit = (node: ts.Node): ts.Expression | undefined => {
     if (node.pos > start || node.end < end) return;
     if (ts.isObjectLiteralExpression(node) && at(node)) return node;
+    if (ts.isParameter(node) && at(node) && ts.isConstructorDeclaration(node.parent)) return node.initializer;
     // TypeScript reports a missing field at the target.
     if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken && at(node.left))
       return node.right;
