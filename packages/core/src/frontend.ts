@@ -3719,6 +3719,7 @@ export function lower(
             params.push({ name: id, sort: 'number[]' });
             continue;
           }
+          if (!external && !trusted && !uncallable && writes.hasViewRecord(node, param)) continue;
           const given = checker.getTypeAtLocation(param);
           if (!external && !trusted && !param.initializer && !param.dotDotDotToken && opaquePlatformInput(given)) {
             params.push({ name: id, sort: 'unknown' });
