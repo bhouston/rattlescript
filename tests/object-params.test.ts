@@ -1,3 +1,4 @@
+import { expectProofPair } from './proof-pair.js';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -1090,4 +1091,49 @@ test('a caller supplies the skipped tuple elements as well', async () => {
   /** @ensures result === x */
   export function read(x:bigint):bigint { return last([42n,x]); }`;
   expect(await verify([save(source)])).toEqual({ verified: ['last', 'read'], diagnostics: [] });
+});
+
+test('a fresh local keeps the fields a loop leaves alone', async () => {
+  await expectProofPair({
+    source: `
+type Item = { rank: number };
+/** @ensures target: result.count === 0 */
+export function subject(items: readonly Item[]): { rank: number; count: number } {
+  const rank = { rank: 0, count: 0 };
+  for (const item of items) rank.rank = item.rank;
+  return rank;
+}`,
+    property: 'result.count === 0',
+    replacement: 'result.count === 1',
+    witness: {},
+  });
+});
+test('a fresh local returns the assigned value in isolated JavaScript', async () => {
+  const source = `/**
+ * @param {string} value
+ * @param {number} quality
+ * @returns {{ value: string, quality: number }}
+ * @ensures kept: result.value === value
+ * @ensures stored: result.quality === quality || Number.isNaN(quality)
+ */
+export function accept(value, quality) {
+  const type = { value: value, quality: 1 };
+  type.quality = quality;
+  return type;
+}`;
+  expect(await verify([save(source, 'js')])).toEqual({ verified: ['accept'], diagnostics: [] });
+  const bad = await verify([save(source.replace('=== quality || Number.isNaN(quality)', '=== 1'), 'js')]);
+  expect(bad.diagnostics).toMatchObject([
+    { clause: 'stored', line: 6, message: 'Postcondition failed', counterexample: { quality: expect.any(String) } },
+  ]);
+});
+test('a fresh local must have no other name when a field changes', async () => {
+  const source = `/** @ensures result === 1 */
+export function f(): number {
+  const item = { rank: 1 };
+  const alias = item;
+  item.rank = 2;
+  return alias.rank;
+}`;
+  expect(messages(await verify([save(source)])).join()).toContain('can only read it');
 });

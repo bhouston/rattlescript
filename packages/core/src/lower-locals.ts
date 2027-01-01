@@ -70,6 +70,7 @@ import { defaultsPattern, localRows } from './lower-tables.js';
 import {
   chained,
   createdLocal,
+  localFieldStore,
   undefinedLocal,
   missingLocal,
   moveLocal,
@@ -772,7 +773,11 @@ export function assign(
     }
   }
   const stored =
-    !target && assignment && (moveLocal(lowering, assignment, scope) ?? elementAssign(lowering, assignment, scope));
+    !target &&
+    assignment &&
+    (localFieldStore(lowering, assignment, scope) ??
+      moveLocal(lowering, assignment, scope) ??
+      elementAssign(lowering, assignment, scope));
   if (stored) return stored;
   if (ofRecord(lowering, left)) changedRecord(left, checker);
   const compound = compoundOperator(assignment ? assignment.operatorToken.kind : step!.operator);

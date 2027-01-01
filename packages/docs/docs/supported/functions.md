@@ -19,7 +19,7 @@ A checked function can call other checked functions. The caller must meet the `@
 | Overload signatures              | Partial     | The [implementation](#overloads) is checked, and its contract applies to every call.                                                                                                                            |
 | Rest parameters                  | Partial     | [Arrays of scalars](#rest-parameters), as in `...xs: number[]`.                                                                                                                                                 |
 | Tagged templates                 | Partial     | [A function of the project as the tag](#tagged-templates), with scalar values.                                                                                                                                  |
-| Function parameters              | Partial     | Functions without effects that the contract names with [`@pure`](#function-parameters). A call can [pass one](#functions-as-arguments).                                                                         |
+| Function parameters              | Partial     | A [function parameter](#function-parameters) can notify a caller or have a contract with `@pure`. A call can [pass one](#functions-as-arguments).                                                               |
 | Closures and nested functions    | Partial     | [Functions inside functions](#functions-inside-functions) read the variables around them. Not as a result or a stored value.                                                                                    |
 | `Math`                           | Partial     | `min`, `max`, `abs`, `sign`, `floor`, `ceil`, `trunc` and `round`. Also others, such as `sqrt`, `sin`, `pow` and `random`.                                                                                      |
 | A constant for a `Math` function | Partial     | `const nativeMax = Math.max` can be called as `nativeMax(a, b)`, except in contracts and `--isolated` functions. Also for `Number`, `parseFloat` and `parseInt`.                                                |
@@ -202,7 +202,20 @@ export function clamp(n: bigint): bigint {
 
 ## Function parameters
 
-A top-level function can take a function and call it, if `@pure` names the parameter.
+A top-level function can notify its caller through a callback that returns `void`.
+
+```ts
+/** @ensures result === n + 1n */
+export function notify(n: bigint, changed: (value: bigint) => void): bigint {
+  const next = n + 1n;
+  changed(next);
+  return next;
+}
+```
+
+The callback can change the caller’s state or throw. The proof covers normal returns. Call it in a statement and use only scalar inputs such as numbers, strings, bigints or booleans for both functions. The proof must be independent of shared state. For example, a callback could change an array parameter even if the call passes no arguments.
+
+To use the result of a function parameter, name it with `@pure`.
 
 ```ts
 /**
@@ -293,7 +306,8 @@ The argument can be:
 - The expression must have a value for every argument that the type allows, not only for the ones that the callee passes. So `(n) => 10n / n` is rejected with `Division by zero`, and `(n) => n + xs[0]` is rejected with `Array index out of bounds` unless the caller knows that `xs` has an element.
 - A named function with `@requires` is an error, because nothing proves it for the calls that the callee makes.
 - Rejected in a passed function: other calls, a read of a nested field or a mutable local collection, a method of an array, an assignment, a function with statements, a function with `@trusted` or of a package, and an expression that chooses between two functions.
-- A function type with an array argument or without a result cannot be passed, and neither can a promise.
+- A `@pure` parameter returning `void` also accepts an empty arrow such as `() => {}`. An expression body still has to be safe for every argument, even though the callee ignores its result. Forwarding a `void` parameter requires `@pure` on both declarations.
+- A function parameter taking an array can only be forwarded with a matching type. Passing promises here is unsupported.
 - In JavaScript, write the type on the parameter, not on the whole function.
 
 ## Rest parameters
