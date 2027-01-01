@@ -1045,6 +1045,15 @@ export function wrongStores(
     types.set(target, paths);
     seen.set(value, types);
     const among = (one: ts.Expression, type = target) => pickedMismatch(one, type, path, seen);
+    // The primitive test applies to the stored constant itself, even if a predicate
+    // supplied the type of the object that its initializer read.
+    if (
+      !path.length &&
+      ts.isIdentifier(value) &&
+      isTested(value, checker) &&
+      checker.isTypeAssignableTo(typeAt(value, checker), target)
+    )
+      return;
     const before = beforeGuard(value, checker);
     if (before) {
       const possible = before.flags & ts.TypeFlags.Any ? checker.getUnknownType() : before;
