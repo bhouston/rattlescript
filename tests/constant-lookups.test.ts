@@ -837,3 +837,39 @@ test('a table method must still be the one the literal created', async () => {
   expect(report.verified).toEqual([]);
   expect(report.messages.join()).toContain('can change it');
 });
+
+test('a constant object keeps a null field', async () => {
+  await expectProofPair({
+    source: `interface Metrics { flux: number | null; reason: string }
+const unsupported: Metrics = { flux: null, reason: 'unsupported' };
+/** @ensures target: supported || result === null */
+export function subject(supported: boolean, value: number): number | null {
+  return supported ? value : unsupported.flux;
+}`,
+    property: 'supported || result === null',
+    replacement: 'supported || result !== null',
+    witness: { supported: 'false' },
+  });
+});
+
+test('a Set spreads a literal string by code point', async () => {
+  await expectProofPair({
+    source: `const letters = new Set([...'A🌻', 'x']);
+/** @ensures target: result === (s === 'A' || s === '🌻' || s === 'x') */
+export function subject(s: string): boolean { return letters.has(s); }`,
+    property: "result === (s === 'A' || s === '🌻' || s === 'x')",
+    replacement: "s !== '🌻' || !result",
+    witness: { s: '"\\ud83c\\udf3b"' },
+  });
+});
+
+test.each([
+  ['const items = ["x"]; const T = new Set([...items]);', /List the elements/],
+  ['const T = new Set([..."' + 'A'.repeat(257) + '"]);', /limit is 256/],
+  ['const T = new Set([..."abc"]); T.add("d");', /can change it/],
+])('refuse unknown or oversized Set contents %s', async (setup, expected) => {
+  const result = await check(`${setup}
+/** @ensures result */
+export function subject(s: string): boolean { return T.has(s); }`);
+  expect(result.messages.join(' ')).toMatch(expected);
+});
