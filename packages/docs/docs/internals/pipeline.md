@@ -1002,6 +1002,8 @@ The program of the run does not exist yet at that point, so [method-source.ts](h
 
 For a readonly array of a type parameter in a generic class, `annotated` in `method-lowering.ts` accepts length reads. It checks uses in the copy of the method that includes the contracts, so a clause cannot rely on an element that the method itself never reads.
 
+`ts-classes.ts` keeps named exports on class declarations. It adds a named export for a local class or a named default class so imports in other files can refer to it. Exporting the same name twice would give TypeScript a second declaration and hide the check for subclass accessors in `class-fields.ts`.
+
 `context` in `ts-classes.ts` retains top-level numeric constants for TypeScript methods, including static methods. Their initializers can use literals and closed arithmetic, the same expressions accepted for helper defaults. A copied initializer cannot depend on a name that the projection drops.
 
 For a TypeScript field or method result written as `Array<D>`, `numericArray` in `ts-classes.ts` uses `Array<number>` if TypeScript resolves `D` to a union of numeric literals. This keeps the identity and length of the array. A read may give any number, so a proof cannot rely on membership in the union.
