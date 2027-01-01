@@ -69,12 +69,29 @@ describe('declarations that no checked function uses', () => {
   test.each([
     ['namespace N { export const x = 1; }', 'a namespace'],
     ['export default { a: 1 };', 'the export of an expression'],
-    ['if (Date.now() > 1) {}', 'IfStatement'],
     ['export function* many() {}', 'a generator function'],
   ])('%s is reported', async (statement, message) => {
     const report = await check(statement + '\n' + good);
     expect(report.verified).toEqual(['same']);
     expect(report.messages).toEqual([expect.stringContaining('Unsupported top-level statement: ' + message)]);
+  });
+
+  test.each([
+    'for (const x of [1n, 2n]) console.log(same(x));',
+    'if (Date.now() > 1) console.log(same(1n));',
+    'for (let i=0; i<2; i++) same(1n);',
+  ])('checks the functions beside %s', async (statement) => {
+    expect(await check(good + wrong + statement, dom)).toEqual({
+      verified: ['same'],
+      unchecked: undefined,
+      messages: ['Postcondition failed'],
+    });
+  });
+
+  test('a top-level branch can still replace a method', async () => {
+    const report = await check(abs + 'if (Date.now()) Math.abs = () => -1;');
+    expect(report.verified).toEqual([]);
+    expect(report.messages.join(' ')).toMatch(/replaced|writes to|redefined/);
   });
 
   test('a contract is never skipped', async () => {
@@ -83,6 +100,7 @@ describe('declarations that no checked function uses', () => {
       'export const f = async (): Promise<number> => 1;',
       'export const f = { m(): number { return 1; } };',
       'namespace N { export function f(): number { return 1; } }',
+      'if (true) {\nclass Example { m(): number { return 1; } } }',
       'export default (): number => 1;',
       'export async function f(): Promise<number> { return 1; }',
     ]) {

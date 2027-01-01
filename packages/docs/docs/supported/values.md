@@ -142,6 +142,17 @@ export function age(name: string, ages?: ReadonlyMap<string, bigint>): bigint {
 - A contract can compare `result === item` when every return gives that same required, nonnullable parameter directly or gives `null` or `undefined`, as in `return found ? item : null`. Reassignment, a `finally` block, a new object and a choice between different parameters rule out this comparison.
 - If the result type has no `null`, the result is an [element of an array](../vts/collections.md#read-an-array-of-records) or a new object, which a contract can compare with an element. A contract that reads [an array in the result](../vts/records.md#return-an-object-with-an-array) has rules of its own.
 
+### Optional dictionaries
+
+When the keys are known, list them in the parameter type. The optional read skips the lookup if the dictionary is missing. The fallback also handles a missing entry in a dictionary that was supplied.
+
+```ts
+/** @ensures implies(types === undefined, result === '') */
+export const typeOf = (name: 'js' | 'ts', types?: Record<string, string>): string => types?.[name] ?? '';
+```
+
+An unrestricted `string` could name an inherited property. For example, `{}['toString']` is a function, so `?? ''` would leave that function in the result. For arbitrary keys, use a `ReadonlyMap` and `types?.get(name) ?? ''`.
+
 ## Literal types
 
 A type that lists strings, numbers, bigints or booleans, such as `'up' | 'down'`, `0 | 1` or `true`, is a precondition of a parameter. A caller proves it, and the body can rely on it:

@@ -14,7 +14,7 @@ import {
 } from '@verifyscript/ir';
 import { literalValues } from './declared-sorts.js';
 import { assignments } from './patches.js';
-import { guess, inferLoop, type Scope } from './loop-inference.js';
+import { guess, inferLoop, unsignedStores, type Scope } from './loop-inference.js';
 import { afterWait } from './lower-await.js';
 import { frozenValue } from './constant-tables.js';
 import { namedConstant, constantTable } from './module-scope.js';
@@ -64,8 +64,8 @@ function leadingUpdate(test: ts.Expression) {
 }
 
 /** The update that a test starts with, and the test after it. */
-function steppedTest(lowering: Lowering, node: ts.WhileStatement | ts.DoStatement, scope: Scope) {
-  const update = leadingUpdate(node.expression);
+function steppedTest(lowering: Lowering, expression: ts.Expression, scope: Scope) {
+  const update = leadingUpdate(expression);
   const step = update ? assign(lowering, update, update, scope)! : [];
   // The calls of the test run after the update.
   for (const stmt of step) stmt.calls = false;
@@ -85,20 +85,36 @@ function steppedTest(lowering: Lowering, node: ts.WhileStatement | ts.DoStatemen
       lowering.updates.set(update, { sort, expr: { kind: 'binary', op, left: value, right: one, loc } });
     }
   }
-  return { step, test: lowering.condition(node.expression, scope, loopTest) };
+  return { step, test: lowering.condition(expression, scope, loopTest) };
+}
+
+// The direction is a boolean local, so it has the same value before and after either numeric update.
+function chosenStep(lowering: Lowering, choice: ts.Expression, scope: Scope) {
+  if (!ts.isConditionalExpression(choice) || !ts.isIdentifier(choice.condition)) return;
+  const a = leadingUpdate(choice.whenTrue);
+  const b = leadingUpdate(choice.whenFalse);
+  if (!a || !b || !ts.isIdentifier(a.operand) || !ts.isIdentifier(b.operand)) return;
+  const direction = lowering.condition(choice.condition, scope, loopTest);
+  if (direction.kind !== 'var' || scope.get(direction.name) !== 'boolean') return;
+  const yes = steppedTest(lowering, choice.whenTrue, scope);
+  const no = steppedTest(lowering, choice.whenFalse, scope);
+  const loc = location(choice);
+  const step: Stmt[] = [{ kind: 'if', test: direction, yes: yes.step, else: no.step, loc, calls: false }];
+  const test: Expr = { kind: 'conditional', test: direction, yes: yes.test, else: no.test, loc };
+  return { step, test };
 }
 
 // `while (++i < n) body` is `i = i + 1; while (i < n) { body; i = i + 1 }`, and a `continue` goes to the update.
 // The update runs before each evaluation of the test, also the last one, and `break` skips it.
 export function whileLoop(lowering: Lowering, node: ts.WhileStatement, scope: Scope): Stmt[] {
-  const { step, test } = steppedTest(lowering, node, scope);
+  const { step, test } = chosenStep(lowering, node.expression, scope) ?? steppedTest(lowering, node.expression, scope);
   return [...step, ...loop(lowering, node, scope, test, undefined, step)];
 }
 
 // `do body while (test)` is `while (true) { body; if (!test) break; }`, and a `continue` goes to the test. So the body
 // exists once, and only a path that starts another pass owes the invariants and progress.
 export function doLoop(lowering: Lowering, node: ts.DoStatement, scope: Scope): Stmt[] {
-  const { step, test } = steppedTest(lowering, node, scope);
+  const { step, test } = steppedTest(lowering, node.expression, scope);
   const loc = location(node.expression);
   const leave: Stmt = { kind: 'if', test, yes: [], else: [{ kind: 'break', loc }], loops: true, loc };
   return loop(
@@ -220,6 +236,7 @@ function loop(
     ...tail,
   ];
   lowering.loops--;
+  const written = invariants.length;
   const inferred: Extract<Stmt, { kind: 'while' }>['inferred'] = {};
   const candidates: Expr[] = [];
   const filled: Expr[] = [];
@@ -288,6 +305,16 @@ function loop(
       inferred.decreases = candidate.distance;
     }
   }
+  if (written) {
+    const loc = location(node);
+    for (const name of unsignedStores(body)) {
+      if (scope.get(name) !== 'number') continue;
+      const value: Expr = { kind: 'var', name, loc };
+      const bound = (n: number): Expr => ({ kind: 'literal', value: n, loc });
+      candidates.push({ kind: 'binary', op: '<=', left: bound(0), right: value, loc });
+      candidates.push({ kind: 'binary', op: '<=', left: value, right: bound(2 ** 32 - 1), loc });
+    }
+  }
   if (after) {
     const again = firstOrAgain(test, scope, body, start);
     before.push(...again.before);
@@ -310,6 +337,27 @@ function loop(
       if (left.kind === 'var' && scope.has(left.name))
         filled.unshift({ kind: 'binary', op: '===', left, right: { kind: 'length', name, loc }, loc });
     }
+  // In a two-way scan try a strict upper bound on the backward pass and a nonnegative index on the forward pass.
+  if (ts.isWhileStatement(node) && tail[0]?.kind === 'if' && test.kind === 'conditional') {
+    const { loc } = test;
+    for (const forward of [test.yes, test.else]) {
+      if (
+        forward.kind !== 'binary' ||
+        forward.op !== '<' ||
+        forward.left.kind !== 'var' ||
+        scope.get(forward.left.name) !== 'number' ||
+        forward.right.kind !== 'length'
+      )
+        continue;
+      const zero: Expr = { kind: 'literal', value: 0, loc };
+      const above: Expr = { kind: 'binary', op: '<=', left: zero, right: forward.left, loc };
+      candidates.push({
+        ...test,
+        yes: test.yes === forward ? above : forward,
+        else: test.else === forward ? above : forward,
+      });
+    }
+  }
   // The value before a postfix update is a safe integer, so the test can compute it from the value after.
   if (update && ts.isPostfixUnaryExpression(update)) {
     const loc = location(update);
