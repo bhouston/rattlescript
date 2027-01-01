@@ -30,6 +30,7 @@ import {
 import { knownNumericType, lostConstantType } from './jsdoc-numeric.js';
 import type { LoweredMethod } from './method-lowering.js';
 import type { LibraryImports } from './library-imports.js';
+import { viewOf } from './lower-views.js';
 import { namedWrites, wrapper } from './module-writes.js';
 import { bindingOf, bindingsOf, namesOf } from './scopes.js';
 import { assigned } from './untrusted.js';
@@ -862,7 +863,8 @@ export function closed(
   if (ts.isNonNullExpression(node) && ts.isElementAccessExpression(node.expression) && earlier?.length)
     return recurse(node.expression);
   const read =
-    (ts.isPropertyAccessExpression(node) && node.name.text === 'length') || ts.isElementAccessExpression(node)
+    (ts.isPropertyAccessExpression(node) && ['length', 'byteLength'].includes(node.name.text)) ||
+    ts.isElementAccessExpression(node)
       ? node.expression
       : node;
   const declared = ts.isIdentifier(read) && checker.getSymbolAtLocation(read)?.valueDeclaration;
@@ -891,6 +893,8 @@ export function closed(
       );
     }
     if (read === node) return scalar(type);
+    if (ts.isPropertyAccessExpression(node) && node.name.text === 'byteLength')
+      return !node.questionDotToken && !!viewOf(type);
     if (ts.isPropertyAccessExpression(node) && node.questionDotToken)
       return (
         checker.isArrayType(checker.getNonNullableType(type)) &&
