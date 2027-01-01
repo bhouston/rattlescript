@@ -452,6 +452,9 @@ For `Array.from(s.matchAll(/a+/g), m => m[0].length)`, `mappedMatchLengths` chec
 
 **Optional callback arguments.** `functionType` in `function-parameters.ts` records only the required parameters of a pure callback. Every application must pass exactly those arguments. When a caller forwards a callback, `functionArgument` in `local-functions.ts` compares the types at these positions. No proof depends on a supplied optional value. A pure callback taking a named array may pass unchanged to a matching pure parameter. Supplying a local function there still requires scalar arguments.
 
+**Rest arguments of a callback.** `FunctionType.rest` marks the final array parameter. `parameterCall` checks each trailing argument at the element sort, then distinguishes pure applications by their arity. The arguments remain separate in the IR.
+
+
 **Array callback proofs.** `callbackBody` in `lower-arrays.ts` sequences a comment calling a lemma as an unused binding. The engine evaluates the initializer as erased proof code. After checking the preconditions, it guards the lemma's guarantee with the path and preconditions and universally quantifies all enclosing array indices. This permits the fact to be used in a callback without leaking a free index. The usual purity checks still reject other calls that introduce assumptions.
 
 **Weighted sums of code units.** In a function that multiplies two values, each `s.charCodeAt(i)` becomes a free function of the text and the index for the attempt that can only prove (`Execution.units`). A regular expression from `^` to `$` that the text passes gives the smallest and the largest value (`Execution.alphabets`). The rest is integer arithmetic.

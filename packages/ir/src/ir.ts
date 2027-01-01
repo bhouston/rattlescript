@@ -799,6 +799,8 @@ export type FunctionArgument = { parameter: string } | { params: { name: string;
 
 /** The type of a parameter that is a function. */
 export interface FunctionType {
+  /** Applications take zero or more arguments of the last parameter's element sort. */
+  rest?: true;
   /** The sort of a collection stands for a Map parameter. */
   params: (Sort | ArraySort | CollectionSort)[];
   sort: Sort;

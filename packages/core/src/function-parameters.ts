@@ -1,6 +1,7 @@
 import ts from 'typescript';
 import { mapShape, parameterSort, scalarSort, type Policy } from './declared-sorts.js';
 import {
+  elementSort,
   isArray,
   isGeneric,
   isCollection,
@@ -88,10 +89,19 @@ export function functionType(
   // trailing arguments, even if their types would otherwise be supported.
   let count = declaration.parameters.length;
   while (declaration.parameters[count - 1]?.questionToken) count--;
+  const rest = !!declaration.parameters.at(-1)?.dotDotDotToken;
+  if (rest && declaration.parameters.some((p) => p.questionToken))
+    fail(param, 'A rest callback cannot have optional parameters');
   const params = declaration.parameters.slice(0, count).map((p, index) => {
     // `function(number): boolean` in a comment has no names.
-    if ((p as { name?: ts.Node }).name) parameterName(p);
+    if ((p as { name?: ts.Node }).name) parameterName(p, !!p.dotDotDotToken);
     else if (p.dotDotDotToken) fail(p, 'Only simple required parameters are supported');
+    if (p.dotDotDotToken) {
+      const sort = parameterSort(p, checker, policy, true);
+      if (!isArray(sort) || !['number', 'float64', 'bigint', 'string', 'boolean'].includes(elementSort(sort)))
+        return fail(p, 'A rest callback requires scalar array elements');
+      return sort;
+    }
     plain(p.type, p);
     const map = mapShape(p.type ?? commentType(p), checker, policy);
     if (map) return mapSort(map);
@@ -114,7 +124,11 @@ export function functionType(
       return refuse(p, sort);
     return sort;
   });
-  const input = { params, ...(Object.keys(alternatives).length && { alternatives }) };
+  const input = {
+    params,
+    ...(rest && { rest: true as const }),
+    ...(Object.keys(alternatives).length && { alternatives }),
+  };
   const result = checker.getReturnTypeOfSignature(signature);
   if (result.flags & ts.TypeFlags.Void) return { ...input, sort: 'boolean', void: true };
   const note = declaration.type;
@@ -171,11 +185,19 @@ export function parameterCall(
   const type = fn.functions![name]!;
   if ((index === undefined) !== (type.second === undefined)) fail(node, 'Read item 0 or 1 of a pure callback pair');
   if (type.void && !statement) fail(node, 'Void functions cannot be used as values');
-  if (node.questionDotToken || node.arguments.length !== type.params.length || node.arguments.some(ts.isSpreadElement))
+  const fixed = type.params.length - Number(!!type.rest);
+  if (type.rest && (node.questionDotToken || node.arguments.length < fixed || node.arguments.some(ts.isSpreadElement)))
+    fail(node, 'Pass each argument of a rest callback separately, including its required prefix');
+  if (
+    !type.rest &&
+    (node.questionDotToken || node.arguments.length !== type.params.length || node.arguments.some(ts.isSpreadElement))
+  )
     fail(node, `Pass exactly the ${type.params.length} required arguments of ${name} and omit optional arguments`);
-  const arrays: string[] = [];
+  // Pure callbacks can distinguish argument counts, even when the rest is empty.
+  const arrays: string[] = type.rest ? ['rest ' + (node.arguments.length - fixed)] : [];
   const args = node.arguments.flatMap((arg, i): Expr[] => {
-    const sort = type.params[i]!;
+    const sort = type.params[Math.min(i, fixed)]!;
+    if (type.rest && i >= fixed && isArray(sort)) return [lowering.expected(arg, scope, mode, elementSort(sort))];
     const choices = type.alternatives?.[i];
     if (choices) {
       const value = lowering.expression(arg, scope, mode);
