@@ -3825,7 +3825,7 @@ export class Methods {
     if (!cls) return;
     const own = this.ownTypeNode(cls, key);
     const base = this.base(cls);
-    const inherited = base && this.initialTypeNode(base, key);
+    const inherited = base && (this.initialTypeNode(base, key) ?? this.baseArrayType(base, key));
     if (own && inherited && !(this.covers(own, inherited) && this.covers(inherited, own)))
       throw new Error(
         `Field ${key} is declared as ${own.getText()} in ${type.name} and as ${inherited.getText()} in a base class. ` +
@@ -3843,6 +3843,24 @@ export class Methods {
       this.stored(type, key).every(booleanStore)
     )
       return inferredBoolean;
+  }
+
+  /** A bare JSDoc declaration in the base gives a type but does not initialize the field. */
+  private baseArrayType(base: ClassRef, key: string) {
+    const cls = this.classDeclaration(base);
+    if (!cls) return;
+    const body = cls.members.find(ts.isConstructorDeclaration)?.body;
+    for (const s of body?.statements ?? []) {
+      if (
+        !ts.isExpressionStatement(s) ||
+        !ts.isPropertyAccessExpression(s.expression) ||
+        s.expression.expression.kind !== ts.SyntaxKind.ThisKeyword ||
+        s.expression.name.text !== key
+      )
+        continue;
+      const type = placeType(s);
+      if (type && containerType(type) === 'Array') return type;
+    }
   }
 
   private sameDeclaredType(a: ts.TypeNode, b: ts.TypeNode) {
