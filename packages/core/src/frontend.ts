@@ -80,7 +80,14 @@ import {
 } from './records.js';
 import { callbackContracts } from './callback-contract.js';
 import { genericStep } from './callback-context.js';
-import { calledParameter, functionText, functionType, parameterCall, refuseFunction } from './function-parameters.js';
+import {
+  calledParameter,
+  functionFields,
+  functionText,
+  functionType,
+  parameterCall,
+  refuseFunction,
+} from './function-parameters.js';
 import { genericField, resultField, projectedIdentity, indexedProjection } from './generic-fields.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { commonJs, commonJsUnsupported, replacedExports, standardCalls } from './isolated.js';
@@ -307,6 +314,7 @@ import {
   declarations,
   functionBinding,
   functionNames,
+  helperObject,
   functionStrings,
   functionStringStore,
   implementation,
@@ -1907,12 +1915,36 @@ function mention(
   return ts.forEachChild(node, (child) => mention(child, name, checker, test));
 }
 
+// Both arms throw. A fresh standard error with a literal message adds no observable evaluation.
+function conditionalRethrow(block: ts.Block, caught: ts.Identifier, checker: ts.TypeChecker): Stmt[] | undefined {
+  const [statement, ...rest] = block.statements;
+  if (rest.length || !statement || !ts.isThrowStatement(statement) || !ts.isConditionalExpression(statement.expression))
+    return;
+  const { condition, whenTrue, whenFalse } = statement.expression;
+  if (
+    !ts.isBinaryExpression(condition) ||
+    condition.operatorToken.kind !== ts.SyntaxKind.InstanceOfKeyword ||
+    !standardError(condition.right, checker)
+  )
+    return;
+  const same = (value: ts.Expression) =>
+    ts.isIdentifier(value) && checker.getSymbolAtLocation(value) === checker.getSymbolAtLocation(caught);
+  if (!same(condition.left)) return;
+  const made = same(whenFalse) ? whenTrue : same(whenTrue) ? whenFalse : undefined;
+  if (!made || !ts.isNewExpression(made) || !standardError(made.expression, checker)) return;
+  const args = made.arguments ?? [];
+  if (args.length > 1 || (args[0] && !ts.isStringLiteralLike(args[0]))) return;
+  return [{ kind: 'throw', values: [], loc: location(statement) }];
+}
+
 function attempt(lowering: Lowering, node: ts.TryStatement, scope: Scope): Stmt {
   const { checker, fn, methods } = lowering;
   if (fn.lemma) fail(node, 'try is unsupported in a lemma');
   const { tryBlock, catchClause, finallyBlock } = node;
   const caught = catchClause?.variableDeclaration?.name;
-  if (caught) {
+  const rethrow =
+    caught && ts.isIdentifier(caught) ? conditionalRethrow(catchClause.block, caught, checker) : undefined;
+  if (caught && !rethrow) {
     if (!ts.isIdentifier(caught)) fail(caught, 'The caught value is unknown, so it has no fields to read');
     const used = mention(catchClause.block, caught, checker, (id) => !ts.isThrowStatement(id.parent));
     if (used) fail(used, `The caught value is unknown. The only use of it is throw ${caught.text}`);
@@ -1938,7 +1970,10 @@ function attempt(lowering: Lowering, node: ts.TryStatement, scope: Scope): Stmt 
     kind: 'try',
     body: branch(lowering, tryBlock, scope),
     ...(catchClause && {
-      catch: [...afterBlocks(lowering, catchClause, [tryBlock]), ...branch(lowering, catchClause.block, scope)],
+      catch: [
+        ...afterBlocks(lowering, catchClause, [tryBlock]),
+        ...(rethrow ?? branch(lowering, catchClause.block, scope)),
+      ],
     }),
     ...(last && {
       finally: [...afterBlocks(lowering, finallyBlock, [tryBlock, ...(catchClause ? [catchClause] : [])]), ...last],
@@ -2174,6 +2209,44 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
             ensures: [],
             throws: true,
             declaration: { ...loc, name, declaration: name + ' writes output without changing program values' },
+          },
+        },
+      ];
+    }
+    if (
+      ts.isPropertyAccessExpression(access) &&
+      ts.isIdentifier(access.expression) &&
+      access.expression.text === 'JSON' &&
+      access.name.text === 'parse' &&
+      platformGlobal(access.expression, checker) &&
+      checker.getSymbolAtLocation(access.name)?.declarations?.every(builtIn) &&
+      !ts.isOptionalChain(call) &&
+      !call.typeArguments &&
+      call.arguments.length === 1 &&
+      !ts.isSpreadElement(call.arguments[0]!)
+    ) {
+      const arg = lowering.expected(call.arguments[0]!, scope, executable, 'string');
+      const name = 'JSON.parse';
+      return [
+        {
+          kind: 'external',
+          receiver: 'JSON',
+          loc,
+          args: [arg],
+          spec: {
+            name,
+            params: [{ name: 'text', sort: 'string' }],
+            fields: new Set(),
+            float64: lowering.float64,
+            sort: 'void',
+            requires: [],
+            ensures: [],
+            throws: true,
+            declaration: {
+              ...loc,
+              name,
+              declaration: 'Parsing text without a reviver can throw and does not change program values.',
+            },
           },
         },
       ];
@@ -3481,9 +3554,38 @@ export function lower(
       fail(use, unstable);
     }
   };
+  const helpers = new Map<ts.Declaration, ReturnType<typeof helperObject>>();
+  const table = (d: ts.Declaration) => {
+    if (!helpers.has(d))
+      helpers.set(
+        d,
+        sources.includes(d.getSourceFile()) && !untrusted.has(topLevel(d)) ? helperObject(d, checker) : undefined,
+      );
+    return helpers.get(d);
+  };
+  const helper = (access: ts.PropertyAccessExpression) => {
+    if (
+      !ts.isIdentifier(access.expression) ||
+      access.questionDotToken ||
+      !ts.isCallExpression(access.parent) ||
+      access.parent.expression !== access ||
+      access.parent.questionDotToken
+    )
+      return;
+    const d = resolveSymbol(access.expression, checker)?.valueDeclaration;
+    const target = d && table(d)?.get(access.name.text);
+    return target && names.get(target);
+  };
   // Every name of a module that a function uses must lead to a checked declaration or to one of a package. The types
   // that it uses can name others.
   function checkNames(node: ts.Node, seen = new Set<ts.Node>()): void {
+    if (ts.isPropertyAccessExpression(node)) {
+      const name = helper(node);
+      if (name) {
+        names.set(node, name);
+        return;
+      }
+    }
     // Nothing can depend on the type of a field that no function can read.
     if (ts.isPropertySignature(node) && !readableField(node, checker)) return;
     ts.forEachChild(node, (child) => checkNames(child, seen));
@@ -3643,6 +3745,10 @@ export function lower(
     }
     const visit = (node: ts.Node): void => {
       ts.forEachChild(node, visit);
+      if (ts.isPropertyAccessExpression(node)) {
+        const name = helper(node);
+        if (name) wanted.add(name);
+      }
       if (!ts.isIdentifier(node)) return;
       const symbol = ts.isShorthandPropertyAssignment(node.parent)
         ? checker.getShorthandAssignmentValueSymbol(node.parent)
@@ -3707,6 +3813,7 @@ export function lower(
             return;
           }
         }
+        if (ts.isExportAssignment(node) && !node.isExportEquals && !isNative(file) && table(node)) return;
         if (functionStringStore(node, checker)) return;
         // `export default f` only names a declaration or an import of this file. A global could be a getter.
         if (
@@ -4163,6 +4270,15 @@ export function lower(
             continue;
           }
           if (!trusted && !external && !param.questionToken && !param.initializer) {
+            const data = functionFields(param, type, checker);
+            const shape = data && recordShape(data, checker, numericPolicy, reading());
+            if (shape?.length && shape.every((field) => typeof field.sort === 'string' && isScalar(field.sort))) {
+              firstOrder(param, 'Function properties');
+              fixed(param, 'A function with inspected properties');
+              records.push({ name: id, sort: shape });
+              params.push(...inputsOf(id, shape));
+              continue;
+            }
             const value = checker.getTypeAtLocation(param);
             const symbol = value.getSymbol();
             if (
