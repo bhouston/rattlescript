@@ -3794,6 +3794,87 @@ function lowerWith(
     }
 
     /** The callee is a method of an object, a class, or a top-level function. */
+    // A terminal abstract call can change the receiver and return an arbitrary value.
+    // Check only contracts guarded by the opposite branch, with a stable scalar test.
+    function abstractBranch(node: ts.CallExpression): Typed | undefined {
+      const callee = node.expression;
+      const choice = node.parent;
+      if (
+        !ts.isPropertyAccessExpression(callee) ||
+        callee.expression.kind !== ts.SyntaxKind.ThisKeyword ||
+        !ts.isConditionalExpression(choice) ||
+        choice.whenFalse !== node ||
+        !ts.isReturnStatement(choice.parent) ||
+        choice.parent.parent !== declaration.body ||
+        !ts.isMethodDeclaration(method) ||
+        isStaticMember(method) ||
+        method.body?.statements.length !== 1 ||
+        !declaration.body ||
+        !ts.isBlock(declaration.body) ||
+        fn.sort !== 'float64' ||
+        node.arguments.some((arg) => !ts.isIdentifier(arg)) ||
+        !ts.isBinaryExpression(choice.condition) ||
+        choice.condition.operatorToken.kind !== ts.SyntaxKind.EqualsEqualsEqualsToken ||
+        !ts.isIdentifier(choice.condition.left) ||
+        !ts.isStringLiteral(choice.condition.right)
+      )
+        return;
+      const test = choice.condition.left.text;
+      if (
+        !fn.params.some((p) => p.name === test && p.sort === 'string') ||
+        !node.arguments.every((arg) => arg.getText() === test)
+      )
+        return;
+      const cls = methods.statics(type).cls;
+      if (
+        cls.heritageClauses ||
+        classInvariants(cls).length ||
+        !cls.members.some(
+          (m) =>
+            ts.isMethodDeclaration(m) &&
+            ts.isIdentifier(m.name) &&
+            m.name.text === callee.name.text &&
+            !m.body &&
+            !isStaticMember(m) &&
+            m.type?.kind === ts.SyntaxKind.NumberKeyword &&
+            !!(ts.getCombinedModifierFlags(m) & ts.ModifierFlags.Abstract),
+        )
+      )
+        return;
+      const guards = declaration.body.statements.slice(0, -1);
+      if (!guards.length || guards.length !== fn.ensures.length) return;
+      for (const line of guards) {
+        if (
+          !ts.isExpressionStatement(line) ||
+          !ts.isCallExpression(line.expression) ||
+          marker(checker, line.expression) !== 'ensures'
+        )
+          return;
+        const arrow = line.expression.arguments[0];
+        if (
+          !arrow ||
+          !ts.isArrowFunction(arrow) ||
+          ts.isBlock(arrow.body) ||
+          arrow.parameters.some((p) => p.name.getText() === test)
+        )
+          return;
+        const clause = unwrap(arrow.body);
+        if (
+          !ts.isBinaryExpression(clause) ||
+          clause.operatorToken.kind !== ts.SyntaxKind.BarBarToken ||
+          !ts.isPrefixUnaryExpression(clause.left) ||
+          clause.left.operator !== ts.SyntaxKind.ExclamationToken ||
+          unwrap(clause.left.operand).getText() !== choice.condition.getText() ||
+          some(clause, (n) => n.kind === ts.SyntaxKind.ThisKeyword)
+        )
+          return;
+      }
+      fn.standaloneEffect = 'calls an abstract method';
+      const name = '#' + callee.getText();
+      if (!fn.params.some((p) => p.name === name)) fn.params.push({ name, sort: fn.sort });
+      return { sort: fn.sort, expr: { kind: 'var', name, loc: location(node) } };
+    }
+
     function call(
       lowering: Lowering,
       node: ts.CallExpression | ts.NewExpression | ts.BinaryExpression,
@@ -3824,6 +3905,8 @@ function lowerWith(
       for (let at: ts.Node = node; !ts.isStatement(at); at = at.parent)
         if (ts.isBinaryExpression(at.parent) && at.parent.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken)
           fail(node, 'Method calls in the operand of ?? are unsupported here');
+      const terminal = ts.isCallExpression(node) && abstractBranch(node);
+      if (terminal) return terminal;
       const linked = linkedCall(lowering, node, scope, mode, isStatement);
       if (linked) return linked;
       const created = ts.isNewExpression(node) ? made(node) : undefined;

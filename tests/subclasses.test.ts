@@ -550,3 +550,22 @@ export class HttpError extends ${base} {
     ).toEqual([]);
   }
 });
+
+test('an abstract call in the terminal branch of a scalar method', async () => {
+  const source = `export abstract class Parser {
+  protected abstract parse(text: string): number;
+
+  /** @ensures implies(text === '', result === 0) */
+  run(text: string): number {
+    return text === '' ? 0 : this.parse(text);
+  }
+}`;
+  expect(await check(source)).toEqual({ verified: ['Parser.run'], messages: [] });
+  expect((await check(source.replace('result === 0', 'result === 1'))).messages[0]).toContain('ostcondition');
+  for (const other of [
+    source.replace("text === '',", "text !== '',"),
+    source.replace('this.parse(text)', 'this.parse(text) + 1'),
+    source.replace('result === 0', 'this === this'),
+  ])
+    expect((await check(other)).verified).toEqual([]);
+});
