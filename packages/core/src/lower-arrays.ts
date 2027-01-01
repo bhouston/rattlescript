@@ -355,8 +355,80 @@ function visited(
   return { element, position, enter, check };
 }
 
+// A nested array exposes its length. The presence of the requested text
+// in a nonempty row is an arbitrary predicate of its position and the text.
+function nestedSearch(lowering: Lowering, node: ts.CallExpression, scope: Scope, mode: Mode): Typed | undefined {
+  const callee = node.expression;
+  if (
+    !mode.inCallback ||
+    !ts.isPropertyAccessExpression(callee) ||
+    callee.name.text !== 'some' ||
+    node.questionDotToken ||
+    callee.questionDotToken ||
+    node.arguments.length !== 1
+  )
+    return;
+  const field = callee.expression;
+  if (!ts.isPropertyAccessExpression(field) || field.questionDotToken || !ts.isIdentifier(field.expression)) return;
+  const { checker } = lowering;
+  const type = checker.getTypeAtLocation(field);
+  if (
+    !checker.isArrayType(type) ||
+    !(checker.getIndexTypeOfType(type, ts.IndexKind.Number)!.flags & ts.TypeFlags.String)
+  )
+    return;
+  const predicate = node.arguments[0]!;
+  if (!ts.isArrowFunction(predicate) || predicate.modifiers?.length || predicate.parameters.length !== 1) return;
+  const arg = predicate.parameters[0]!;
+  if (!ts.isIdentifier(arg.name) || arg.initializer || arg.dotDotDotToken || ts.isBlock(predicate.body)) return;
+  const test = plainName(predicate.body);
+  if (
+    !ts.isBinaryExpression(test) ||
+    test.operatorToken.kind !== ts.SyntaxKind.EqualsEqualsEqualsToken ||
+    !ts.isIdentifier(test.left) ||
+    checker.getSymbolAtLocation(test.left)?.valueDeclaration !== arg
+  )
+    return;
+  const needle = test.right;
+  if (
+    !ts.isStringLiteral(needle) &&
+    (!ts.isIdentifier(needle) ||
+      !lowering.declaration.parameters.includes(
+        checker.getSymbolAtLocation(needle)?.valueDeclaration as ts.ParameterDeclaration,
+      ))
+  )
+    return;
+  const row = recordPath(lowering, field.expression, scope, mode);
+  if (!row?.index || row.optional || row.nil || typeof row.sort === 'string') return;
+  const cells = row.sort.find((f) => f.name === field.name.text);
+  if (
+    !cells ||
+    cells.nil ||
+    cells.optional ||
+    cells.when ||
+    typeof cells.sort === 'string' ||
+    cells.sort[0]?.name !== 'length'
+  )
+    return;
+  const loc = location(node);
+  const length: Expr = { kind: 'index', name: row.name + '.' + cells.name + '.length', index: row.index, loc };
+  const value = lowering.expected(needle, scope, mode, 'string');
+  return {
+    sort: 'boolean',
+    expr: {
+      kind: 'binary',
+      op: '&&',
+      loc,
+      left: { kind: 'binary', op: '>', left: length, right: { kind: 'literal', value: 0, loc }, loc },
+      right: { kind: 'apply', name: '#nestedSome', fresh: true, args: [row.index, value], sort: 'boolean', loc },
+    },
+  };
+}
+
 /** A method of an array of records whose result is a scalar. Undefined if the receiver is no such array. */
 export function recordCall(lowering: Lowering, node: ts.CallExpression, scope: Scope, mode: Mode): Typed | undefined {
+  const nested = nestedSearch(lowering, node, scope, mode);
+  if (nested) return nested;
   const callee = node.expression;
   if (!ts.isPropertyAccessExpression(callee) || !lowering.isName(callee.expression)) return;
   const records = recordPath(lowering, callee.expression, scope, mode);
