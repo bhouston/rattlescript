@@ -1,0 +1,14 @@
+diff --git a/understand-anything-plugin/packages/dashboard/src/utils/codeLessons.ts b/understand-anything-plugin/packages/dashboard/src/utils/codeLessons.ts
+index 266fbd4..426a51e 100644
+--- a/understand-anything-plugin/packages/dashboard/src/utils/codeLessons.ts
++++ b/understand-anything-plugin/packages/dashboard/src/utils/codeLessons.ts
+@@ -21,3 +21,3 @@ function isLineRange(start: unknown, end: unknown): boolean {
+ /** @ensures !result || (Array.isArray(value) && value.length === 2) */
+-function isValidLineRange(value: unknown): value is [number, number] {
++function isValidLineRange(value: unknown): boolean {
+   return Array.isArray(value) && value.length === 2 && isLineRange(value[0], value[1]);
+@@ -39,3 +39,3 @@ function normalizeSection(value: unknown): CodeLessonSection | null {
+     title: section.title,
+-    lineRange: [section.lineRange[0], section.lineRange[1]],
++    lineRange: [(section.lineRange as [number, number])[0], (section.lineRange as [number, number])[1]],
+     explanation: section.explanation,
