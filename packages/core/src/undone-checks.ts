@@ -4,11 +4,24 @@ import { marker } from './lowering.js';
 import { setsField } from './class-fields.js';
 import type { UnsetField } from './early-reads.js';
 import { builtIn, typescriptFile } from './extensions.js';
-import { changed, changers } from './field-types.js';
+import { alwaysLeaves } from './contract-expression.js';
+import { changed, changers, reassigned } from './field-types.js';
 import { platformFile } from './library.js';
-import { memberKey, reflected, storing, unwrap, wrapper } from './module-writes.js';
+import {
+  accessKey,
+  isAccess,
+  isConstant,
+  isNewObject,
+  memberKey,
+  reflected,
+  storing,
+  unwrap,
+  wrapper,
+} from './module-writes.js';
 import { constructorOf, derivedClasses, mayDerive } from './patches.js';
+import { bindingOf } from './scopes.js';
 import { commentReturnType, commentType } from './syntax.js';
+import { assigned } from './untrusted.js';
 import { anything, givesVoid, readSymbol, runsItself, takesAnything, tested, usesVoid } from './void-results.js';
 
 /** A store that can be wrong without a type error at the store. */
@@ -1229,7 +1242,81 @@ function runsCode(node: ts.Node, checker: ts.TypeChecker) {
   const passesCode = node.arguments?.some(
     (arg) => !ts.isFunctionLike(arg) && checker.getTypeAtLocation(arg).getCallSignatures().length,
   );
-  return passesCode || !builtIn(checker.getResolvedSignature(node)?.declaration);
+  const declared = checker.getResolvedSignature(node)?.declaration;
+  // The types of Node.js declare this one, too. Others there, such as `emit`, can run any code.
+  const clones =
+    !!declared &&
+    ts.isFunctionDeclaration(declared) &&
+    declared.name?.text === 'structuredClone' &&
+    platformFile(declared.getSourceFile());
+  return passesCode || !(clones || builtIn(declared));
+}
+
+/** Whether the code in a branch always leaves the function, so that nothing in it runs before the code after the branch. */
+function leavesFunction(branch: ts.Statement): boolean {
+  const jumps = (node: ts.Node): boolean =>
+    ts.isBreakOrContinueStatement(node) || (!ts.isFunctionLike(node) && !!ts.forEachChild(node, jumps));
+  // A `catch` or a `finally` around the branch can go on after it.
+  const inTry = ts.findAncestor(branch, (n) => (ts.isFunctionLike(n) ? 'quit' : ts.isTryStatement(n)));
+  return alwaysLeaves(branch) && !jumps(branch) && !inTry;
+}
+
+/** The function that a call runs, if no other code can take its place. */
+function fixedFunction(call: ts.Node, checker: ts.TypeChecker): ts.FunctionLikeDeclaration | undefined {
+  if (!ts.isCallExpression(call) || !ts.isIdentifier(call.expression)) return;
+  const fn = called(call, checker)?.fn;
+  const holder = fn && ts.isFunctionDeclaration(fn) ? fn : fn?.parent;
+  if (!holder || !(ts.isFunctionDeclaration(holder) || (ts.isVariableDeclaration(holder) && isConstant(holder))))
+    return;
+  return holder.name && ts.isIdentifier(holder.name) && !reassigned(holder.name) ? fn : undefined;
+}
+
+/**
+ * Whether a call can change a field with one of the names in an object that was there before it. Only functions with a
+ * known body are followed, and a store under a calculated key counts, except in an object that the function has made.
+ */
+function mayChange(
+  call: ts.Node,
+  names: ReadonlySet<string>,
+  checker: ts.TypeChecker,
+  seen = new Set<ts.Node>(),
+): boolean {
+  const fn = fixedFunction(call, checker);
+  if (!fn) return true;
+  if (seen.has(fn)) return false;
+  seen.add(fn);
+  const isOwn = (object: ts.Expression) => {
+    const node = unwrap(object);
+    const made = ts.isIdentifier(node) ? bindingOf(node) : node;
+    return isNewObject(node) && !!made && !!ts.findAncestor(made, (n) => n === fn);
+  };
+  const visit = (node: ts.Node): boolean => {
+    if (isAccess(node)) {
+      const key = accessKey(node)?.text;
+      const stores = changed(node) || assigned(node);
+      if (stores && (key === undefined || names.has(key)) && !isOwn(node.expression)) return true;
+      const name = ts.isPropertyAccessExpression(node) && checker.getSymbolAtLocation(node.name);
+      if (name && name.flags & ts.SymbolFlags.Accessor && !name.declarations?.every(builtIn)) return true;
+    }
+    const [target] = ts.isCallExpression(node) && reflected(node) ? node.arguments : [];
+    if (target && !/^(?:is|keys|values|entries|fromEntries|freeze)$/.test(reflected(node)!) && !isOwn(target))
+      return true;
+    if (runsCode(node, checker) && mayChange(node, names, checker, seen)) return true;
+    return !!ts.forEachChild(node, visit);
+  };
+  return visit(fn);
+}
+
+/** The names of the fields on the way to a field, unless code can replace the object at the start or an element. */
+function fieldsOnPath(read: ts.PropertyAccessExpression): Set<string> | undefined {
+  const names = new Set<string>();
+  let node: ts.Expression = read;
+  for (; ts.isPropertyAccessExpression(node); node = unwrap(node.expression)) names.add(node.name.text);
+  if (node.kind === ts.SyntaxKind.ThisKeyword) return names;
+  const root = ts.isIdentifier(node) ? bindingOf(node) : undefined;
+  // Another module can give the name of an import a new value.
+  const isLocal = root && (ts.isParameter(root.parent) || ts.isVariableDeclaration(root.parent));
+  return isLocal && !reassigned(root) ? names : undefined;
 }
 
 /** The first node after a check of `read` and before `read` that can change the field. */
@@ -1239,8 +1326,11 @@ function undoing(read: ts.PropertyAccessExpression, checker: ts.TypeChecker): ts
   // code and then store the field, and a constant avoids it. Follow the control flow if that rejects too much.
   let used = false;
   let loop = read.pos;
+  const names = fieldsOnPath(read);
   const visit = (node: ts.Node): ts.Node | undefined => {
     if (node.pos >= Math.max(loop, read.end)) return;
+    if (ts.isIfStatement(node.parent) && node !== node.parent.expression && node.end <= read.pos)
+      if (leavesFunction(node as ts.Statement)) return;
     // What a loop runs after the store comes before it in the next round.
     if (used && ts.isIterationStatement(node, false) && node.end >= read.end) loop = Math.max(loop, node.end);
     const inner = ts.forEachChild(node, visit);
@@ -1248,7 +1338,7 @@ function undoing(read: ts.PropertyAccessExpression, checker: ts.TypeChecker): ts
     const field = ts.isPropertyAccessExpression(node) && node.name.text === read.name.text ? node : undefined;
     if (field && field !== read && field.getText() === name) used = true;
     else if (used && node.end <= loop && ((field && field !== read && changed(field)) || runsCode(node, checker)))
-      return node;
+      return field || !names || mayChange(node, names, checker) ? node : undefined;
   };
   const body = ts.findAncestor(read, ts.isFunctionLike);
   return body && visit(body);
