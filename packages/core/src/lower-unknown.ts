@@ -460,6 +460,31 @@ export function typeTest(lowering: Lowering, node: ts.Expression, scope: Scope, 
   };
   if (ts.isBinaryExpression(node) && /^[!=]==?$/.test(node.operatorToken.getText())) {
     const [left, right] = [inner(node.left), inner(node.right)];
+    // Object(x) returns x exactly for objects, including functions. Compare the same binding.
+    const [call, id] = ts.isCallExpression(left) ? [left, right] : [right, left];
+    if (
+      node.operatorToken.getText().length === 3 &&
+      ts.isCallExpression(call) &&
+      !ts.isOptionalChain(call) &&
+      call.arguments.length === 1 &&
+      platformGlobal(call.expression, checker) &&
+      call.expression.text === 'Object' &&
+      ts.isIdentifier(id) &&
+      ts.isIdentifier(call.arguments[0]!) &&
+      checker.getSymbolAtLocation(id) &&
+      checker.getSymbolAtLocation(id) === checker.getSymbolAtLocation(call.arguments[0]!) &&
+      scope.get(lowering.nameOf(id)) === 'unknown'
+    ) {
+      const value = tested(lowering, 'Object', id, scope, mode);
+      const object = predicate('object', value, 'unknown')!;
+      return {
+        sort: 'boolean',
+        expr:
+          node.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken
+            ? object
+            : { kind: 'unary', op: '!', operand: object, loc },
+      };
+    }
     const asks = (side: ts.Expression) => ts.isTypeOfExpression(side) || !!kept(side);
     const [question, answer] = asks(left) ? [left, right] : [right, left];
     if (!asks(question)) return;

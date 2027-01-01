@@ -48,6 +48,7 @@ import {
   checkFields,
   choiceOf,
   counted,
+  countedEntries,
   dataFields,
   existing,
   firstField,
@@ -1505,6 +1506,7 @@ export function unnamed(lowering: Lowering, given: ts.Expression, scope: Scope, 
     }
     if (ts.isConditionalExpression(node)) return visit(node.condition);
     if (ts.isBinaryExpression(node) && /^(?:&&|\|\||\?\?)$/.test(node.operatorToken.getText())) return visit(node.left);
+    if (ts.isPropertyAccessExpression(node) && countedEntries(node, lowering.checker)) return;
     const read = (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) && !counted(node);
     if (read && makesArray(lowering, node.expression) && nameArray(node.expression))
       return ts.isElementAccessExpression(node) ? visit(node.argumentExpression) : undefined;

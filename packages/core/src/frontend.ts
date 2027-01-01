@@ -184,6 +184,7 @@ import {
   checkDefaults,
   hasElement,
   memberTest,
+  entryCount,
   objectAnd,
   missingBinding,
   ofRecord,
@@ -1014,7 +1015,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   }
   const joined = join(lowering, node, scope, mode);
   if (joined) return joined;
-  const asksMember = memberTest(lowering, node, scope, mode);
+  const asksMember = entryCount(lowering, node, scope, mode) ?? memberTest(lowering, node, scope, mode);
   if (asksMember) return asksMember;
   const entry = maybeMissing(lowering, node, scope, mode);
   if (entry) {

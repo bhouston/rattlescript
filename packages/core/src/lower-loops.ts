@@ -653,7 +653,8 @@ function iterateOver(lowering: Lowering, node: ts.ForOfStatement, scope: Scope, 
     ts.isPropertyAccessExpression(node.expression.expression)
       ? node.expression.expression.name.text
       : undefined;
-  const values = enumeration && enumeration !== 'keys' ? '#values' + node.pos : undefined;
+  const values =
+    enumeration && enumeration !== 'keys' && enumeration !== 'getOwnPropertyNames' ? '#values' + node.pos : undefined;
   let key: ts.Identifier | undefined;
   const binding = list.declarations[0]!.name;
   let source = iterable;
