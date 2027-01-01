@@ -110,6 +110,7 @@ export function moveElements(
   object: Expr,
   sort: Sort,
   call: ts.CallExpression,
+  records?: Shape,
 ): Stmt[] {
   const loc = location(call);
   const statements: Stmt[] = [];
@@ -134,7 +135,11 @@ export function moveElements(
   // JavaScript evaluates every argument before it reads the length.
   const given = save(lowering.expected(start, scope, {}, 'number'));
   const wanted = count && save(lowering.expected(count, scope, {}, 'number'));
-  const values = items.map((value) => save(lowering.expected(value, scope, {}, sort)));
+  const values = items.map((value) =>
+    records
+      ? recordLiteral(lowering, scope, records, value, statements)
+      : save(lowering.expected(value, scope, {}, sort)),
+  );
   const length = save(size(array));
   // A negative start counts from the end, and both numbers stop at the ends of the array.
   const fromEnd = op('+', length, given);

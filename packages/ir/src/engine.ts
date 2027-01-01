@@ -5831,9 +5831,6 @@ class Execution {
             this.refuse(this.heap!.among(object, [kept]), 'Cannot prove the preservation of ' + at, stmt.loc, path);
         if (map?.sort !== 'field' || !this.fits(value, field.sort))
           throw new Unsupported(stmt.loc, 'Incorrect write of ' + stmt.field);
-        // Every read relies on the declared type, and the lowering compares only the classes of a write.
-        if (value.sort === 'object' && !field.nullable)
-          this.notNull(value, 'The value can be null', stmt.value!.loc, path);
         if (stmt.moved) {
           const { from, offset, reversed } = stmt.moved;
           const [first, z] = [from, offset].map((e) => this.expr(e, env, path).z as Arith) as [Arith, Arith];
@@ -5843,6 +5840,9 @@ class Execution {
           );
           continue;
         }
+        // Every read relies on the declared type, and the lowering compares only the classes of a write.
+        if (value.sort === 'object' && !field.nullable)
+          this.notNull(value, 'The value can be null', stmt.value?.loc ?? stmt.loc, path);
         const values = (offset: Arith) =>
           from ? map.read(this.heap!.element(from, from.index!.add(offset))) : (value as FieldValue);
         env.set(key, count ? this.heap!.fill(map, object, count, values) : this.heap!.write(map, object, value));

@@ -1967,10 +1967,19 @@ export class ObjectWrites {
           const dense = (value.object as Reference).dense;
           const optional = effect.questionDotToken ?? effect.expression.questionDotToken;
           if (dense && !optional && arrayChange(effect) !== 'push')
-            return moveElements(lowering, scope, value.expr, dense, effect);
+            return moveElements(lowering, scope, value.expr, dense, effect, (value.object as Reference).records);
           if (!dense || optional || effect.arguments.length !== 1)
             fail(effect, 'Append one element at a time, as in xs.push(value)');
-          return writeArray(lowering, scope, value.expr, dense, effect.arguments[0]!);
+          return writeArray(
+            lowering,
+            scope,
+            value.expr,
+            dense,
+            effect.arguments[0]!,
+            undefined,
+            false,
+            (value.object as Reference).records,
+          );
         }
         if (
           ts.isBinaryExpression(effect) &&

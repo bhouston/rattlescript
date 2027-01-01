@@ -235,7 +235,7 @@ A `let` local initialized with an array literal can take another literal, includ
 
 For an unannotated string local assigned in a loop, `lower-loops.ts` proposes membership in its inferred union of string literals. This goes through the usual candidate limit and the checks at entry and on each back edge.
 
-An array parameter of records with required scalar fields can hold a fresh record literal at a checked index. The element map stores identities. `recordLiteral` evaluates the fields in source order and writes them on a fresh identity. A synchronous function with no other object parameters or call expansion keeps this heap separate from differently typed arrays.
+An array parameter of records with required scalar fields can hold a fresh record literal at a checked index or receive it through `push` or `splice`. These operations use the scalar array length checks, including the uint32 capacity bound. The element map stores identities. `recordLiteral` evaluates the fields in source order and writes them on a fresh identity. A synchronous function with no other object parameters or call expansion keeps this heap separate from differently typed arrays.
 
 A record parameter can contain an untouched array of records. `object-array-writes.ts` tracks these arrays across the functions sharing a heap and rejects a scalar array in that heap because an empty array could have both types. `ObjectWrites.field` refuses reads and writes of the array itself.
 
