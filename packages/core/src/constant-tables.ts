@@ -12,8 +12,8 @@ export interface Table {
   entries: { name?: string; key?: ts.Expression; value: ts.Expression; part?: string; row?: Table }[];
   /** Whether `Object.freeze` protects the contents, which are scalars. */
   frozen: boolean;
-  /** The single initialization push of a table filled by a counted loop. */
-  fill?: ts.Identifier;
+  /** Receiver names in the contiguous statements that initialize the table. */
+  fill?: ReadonlySet<ts.Identifier>;
   /** A private scratch view has a fixed length but no known elements. */
   scratchLength?: number;
   view?: true;
@@ -254,7 +254,7 @@ export function tableOf(
   );
 }
 
-// A private empty array followed immediately by a counted loop. The loop
+// A private empty table followed immediately by literal writes or a counted loop. The initialization
 // cannot call user code or expose any intermediate state of the table.
 export function filledTable(d: ts.VariableDeclaration): Table | undefined {
   const statement = d.parent.parent;
@@ -266,7 +266,41 @@ export function filledTable(d: ts.VariableDeclaration): Table | undefined {
   )
     return;
   const list = statement.parent.statements;
-  const loop = list[list.indexOf(statement) + 1];
+  const next = list.indexOf(statement) + 1;
+  if (d.initializer && ts.isObjectLiteralExpression(d.initializer)) {
+    const entries: Table['entries'] = [];
+    const fill = new Set<ts.Identifier>();
+    for (let i = next; i < list.length; i++) {
+      const step = list[i]!;
+      if (!ts.isExpressionStatement(step)) break;
+      const write = step.expression;
+      if (!ts.isBinaryExpression(write) || write.operatorToken.kind !== ts.SyntaxKind.EqualsToken) break;
+      const { left, right } = write;
+      if (
+        !(ts.isElementAccessExpression(left) || ts.isPropertyAccessExpression(left)) ||
+        !ts.isIdentifier(left.expression) ||
+        bindingOf(left.expression) !== d.name ||
+        !(
+          ts.isStringLiteralLike(right) ||
+          ts.isNumericLiteral(right) ||
+          right.kind === ts.SyntaxKind.FalseKeyword ||
+          right.kind === ts.SyntaxKind.TrueKeyword
+        )
+      )
+        break;
+      const key = ts.isElementAccessExpression(left) ? left.argumentExpression : left.name;
+      if (
+        !(ts.isStringLiteralLike(key) || (ts.isIdentifier(key) && ts.isPropertyAccessExpression(left))) ||
+        key.text === '__proto__' ||
+        entries.length >= limit
+      )
+        break;
+      entries.push({ name: key.text, value: right });
+      fill.add(left.expression);
+    }
+    return entries.length ? { kind: 'object', frozen: false, entries, fill } : undefined;
+  }
+  const loop = list[next];
   if (!loop || !ts.isForStatement(loop)) return;
   const { initializer, condition, incrementor } = loop;
   if (
@@ -316,7 +350,7 @@ export function filledTable(d: ts.VariableDeclaration): Table | undefined {
   )
     return;
   const entries = Array.from({ length: end - start }, (_, i) => ({ value: condition.right, part: String(start + i) }));
-  return { kind: 'array', frozen: false, entries, fill: push.expression.expression };
+  return { kind: 'array', frozen: false, entries, fill: new Set([push.expression.expression]) };
 }
 
 const numericViews = {
@@ -701,7 +735,7 @@ export function tableProblem(
       .get((binding.name as ts.Identifier).text)!
       .find((id) => {
         if (
-          id === fill ||
+          fill?.has(id) ||
           id === binding.name ||
           isLabel(id) ||
           !bindingsOf(id).includes(binding.name as ts.Identifier)
