@@ -61,7 +61,7 @@ import { valueSymbol } from './module-scope.js';
 import { asDeclared, sameForEachKey } from './property-origin.js';
 import { onlyArrays, readKeys, type Keys } from './read-keys.js';
 import { namesOf } from './scopes.js';
-import { commentType } from './syntax.js';
+import { commentType, commentReturnType } from './syntax.js';
 
 type Fail = (node: ts.Node, reason: string) => never;
 
@@ -255,6 +255,75 @@ export function inferredFields(type: ts.Type, checker: ts.TypeChecker, numeric: 
     fields.push({ name: field.name, sort });
   }
   return fields.length ? fields : undefined;
+}
+
+/** A fresh empty local filled directly from scalar parameters before it can be observed. */
+export function filledRecord(node: ts.SignatureDeclaration, checker: ts.TypeChecker, numeric: Sort) {
+  if (
+    !(node.flags & ts.NodeFlags.JavaScriptFile) ||
+    !ts.isFunctionDeclaration(node) ||
+    !node.body ||
+    node.asteriskToken ||
+    node.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword)
+  )
+    return;
+  const result = commentReturnType(node);
+  const shape = result && (aliased(result, checker) ?? result);
+  if (!shape || !result || !ts.isTypeLiteralNode(shape) || !shape.members.length) return;
+  const fields = jsdocFields(shape, numeric);
+  if (!fields) return;
+  const body = node.body.statements;
+  const at = body.length - shape.members.length - 2;
+  const first = body[at];
+  const last = body.at(-1);
+  if (
+    !first ||
+    !ts.isVariableStatement(first) ||
+    !(first.declarationList.flags & ts.NodeFlags.Const) ||
+    first.declarationList.declarations.length !== 1 ||
+    !last ||
+    !ts.isReturnStatement(last) ||
+    !last.expression ||
+    !ts.isIdentifier(last.expression)
+  )
+    return;
+  const d = first.declarationList.declarations[0]!;
+  const cast = d.initializer;
+  if (
+    !ts.isIdentifier(d.name) ||
+    checker.getSymbolAtLocation(last.expression)?.valueDeclaration !== d ||
+    !cast ||
+    !ts.isParenthesizedExpression(cast) ||
+    !ts.getJSDocTypeTag(cast) ||
+    !ts.isObjectLiteralExpression(cast.expression) ||
+    cast.expression.properties.length ||
+    checker.getTypeAtLocation(cast) !== checker.getTypeFromTypeNode(result)
+  )
+    return;
+  const values = new Map<string, ts.Identifier>();
+  for (const statement of body.slice(at + 1, -1)) {
+    const store = ts.isExpressionStatement(statement) && statement.expression;
+    if (
+      !store ||
+      !ts.isBinaryExpression(store) ||
+      store.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+      !ts.isPropertyAccessExpression(store.left) ||
+      !ts.isIdentifier(store.left.expression) ||
+      checker.getSymbolAtLocation(store.left.expression)?.valueDeclaration !== d ||
+      !ts.isIdentifier(store.right)
+    )
+      return;
+    const parameter = checker.getSymbolAtLocation(store.right)?.valueDeclaration;
+    if (!parameter || !ts.isParameter(parameter) || parameter.parent !== node) return;
+    values.set(store.left.name.text, store.right);
+  }
+  const type = checker.getTypeFromTypeNode(result);
+  for (const { name } of fields) {
+    const value = values.get(name);
+    const field = type.getProperty(name);
+    if (!value || !field || checker.getTypeAtLocation(value) !== checker.getTypeOfSymbol(field)) return;
+  }
+  return { cast, fields, first, last, values };
 }
 
 /** Required scalar data properties of an inline JSDoc type.
@@ -684,7 +753,9 @@ export function members(type: ts.TypeNode, checker: ts.TypeChecker): Members | u
     return;
   // `Array` alone in a comment.
   if (checker.isArrayType(given)) return;
-  if (ts.isInterfaceDeclaration(declaration)) return interfaceMembers(type, given, symbol, [type], checker);
+  if (ts.isInterfaceDeclaration(declaration))
+    // `TemplateStringsArray` is an interface for an array.
+    return arrayType(type, checker) ? undefined : interfaceMembers(type, given, symbol, [type], checker);
   if (ts.isClassDeclaration(declaration))
     return type.typeArguments ? undefined : classMembers(type, declaration, checker);
   // An alias that only leads back to itself has the flag of any. TypeScript does not report one in a package.
@@ -923,11 +994,11 @@ function plainField(field: ClassField, id: ts.Node, checker: ts.TypeChecker, pol
   return type;
 }
 
-/** A field of a class without a declared type. It has the one that TypeScript infers. */
+/** A field of a class or pattern without a declared type. It has the one that TypeScript infers. */
 function inferredField(
   id: ts.Identifier,
   given: ts.Type,
-  { optional }: Member,
+  { optional }: Pick<Member, 'optional'>,
   checker: ts.TypeChecker,
   policy: Policy,
   defaulted: boolean,
@@ -1446,7 +1517,13 @@ export function patternShape(
   // A mapped type can change the type of a field, so a nested pattern never falls back to the declared type.
   const found = parent ? membersIn(parent, checker) : type && members(type, checker);
   if (type && !found) refuseObjects(checker.getTypeFromTypeNode(type), pattern);
-  if (!found)
+  const infer =
+    !type &&
+    !parent &&
+    ts.isParameter(pattern.parent) &&
+    pattern.elements.length > 0 &&
+    pattern.elements.every((e) => !!e.initializer);
+  if (!found && !infer)
     return unsupported(
       pattern,
       'A destructured parameter needs an inline object type, an interface or a type alias of one',
@@ -1463,6 +1540,15 @@ export function patternShape(
     const key = propertyKey(element);
     if (keys.has(key)) unsupported(element, `The pattern reads ${key} twice. Bind it once`);
     keys.add(key);
+    if (initializer && key in Object.prototype)
+      unsupported(element, `Every object has a member ${key}, so its default is never used`);
+    if (!found) {
+      if (!ts.isIdentifier(name)) return unsupported(name, 'Give each scalar field its own name and default');
+      const wrong = shapeStore(checker.getTypeAtLocation(pattern), key, checker);
+      if (wrong) return unsupported(element, wrong);
+      const field = inferredField(name, checker.getTypeAtLocation(name), { optional: true }, checker, policy, true);
+      return [{ ...field, name: key }];
+    }
     const own = found.list.find(({ node }) => {
       const id = keyName(node);
       return id && ts.isIdentifier(id) && id.text === key;
@@ -1496,9 +1582,6 @@ export function patternShape(
     if (field.array && !uses.some((use) => use !== name && valueSymbol(use, checker) === symbol)) return [];
     if (initializer && (field.array || typeof field.sort !== 'string'))
       unsupported(initializer, 'Only number, bigint, boolean and string fields can have a default');
-    // An argument without the field would inherit it.
-    if (initializer && key in Object.prototype)
-      unsupported(element, `Every object has a member ${key}, so its default is never used`);
     return [field];
   });
 }
@@ -1541,7 +1624,7 @@ export function objectLiteralDefault({ name, initializer }: ts.ParameterDeclarat
 /** Empty binding patterns can repeat. Keep their record shapes and unnamed field inputs separate. */
 export function parameterKey(param: ts.ParameterDeclaration): string {
   const text = param.name.getText();
-  if (!ts.isObjectBindingPattern(param.name)) return text;
+  if (ts.isIdentifier(param.name)) return text;
   const list = param.parent.parameters;
   const index = list.indexOf(param);
   return list.slice(0, index).some((p) => p.name.getText() === text) ? text + '#' + index : text;
@@ -1552,12 +1635,15 @@ export function parameterKey(param: ts.ParameterDeclaration): string {
  * a package function has, takes its path.
  */
 export function patternInputs(
-  pattern: ts.ObjectBindingPattern,
+  pattern: ts.BindingPattern,
   shape: Shape,
   path = pattern.getText(),
 ): ReturnType<typeof leaves> {
   return shape.flatMap((field) => {
-    const name = pattern.elements.find((element) => propertyKey(element) === field.name)?.name;
+    const element = ts.isArrayBindingPattern(pattern)
+      ? pattern.elements.at(Number(field.name))
+      : pattern.elements.find((item) => propertyKey(item) === field.name);
+    const name = element && ts.isBindingElement(element) ? element.name : undefined;
     const inner = path + '.' + field.name;
     if (name && ts.isObjectBindingPattern(name)) return patternInputs(name, field.sort as Shape, inner);
     const id = name ? name.getText() : inner;

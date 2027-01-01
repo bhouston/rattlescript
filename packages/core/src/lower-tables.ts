@@ -169,6 +169,10 @@ export function tableRead(
     const callee = node.expression;
     // A helper object names a checked function. Its call must prove the preconditions.
     if (ts.isPropertyAccessExpression(callee) && lowering.functions.has(callee)) return;
+    if (ts.isIdentifier(callee)) {
+      const pass = lowering.passes.get(checker.getSymbolAtLocation(callee)!);
+      if (pass) return inline(lowering, node, pass, scope, mode, {});
+    }
     if (!ts.isPropertyAccessExpression(callee) && !ts.isElementAccessExpression(callee)) return;
     const holder = tableIn(lowering, callee.expression, mode);
     if (holder?.kind === 'object' && holder.entries.some(({ value }) => arrowIn(value))) {

@@ -14,6 +14,7 @@ import {
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import type { Scope } from './loop-inference.js';
 import { pureParameters } from './module-writes.js';
+import { runs, someValue } from './lower-matches.js';
 import { parameterName, type Lowering, type Mode } from './lowering.js';
 import type { Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
@@ -207,12 +208,34 @@ export function functionType(
   return { ...input, sort };
 }
 
-/** The name of the parameter that a call calls, if it is one of the function that is checked. */
-export function calledParameter({ checker, declaration, fn }: Lowering, node: ts.CallExpression): string | undefined {
-  const param = checker.getSymbolAtLocation(node.expression)?.valueDeclaration;
+/** The name of an expression that is a parameter with a function, if it is one of the function that is checked. */
+function functionName({ checker, declaration, fn }: Lowering, node: ts.Expression): string | undefined {
+  const param = checker.getSymbolAtLocation(node)?.valueDeclaration;
   if (!param || !ts.isParameter(param) || param.parent !== declaration) return;
   const name = param.name.getText();
   return fn.functions?.[name] && name;
+}
+export const calledParameter = (lowering: Lowering, node: ts.CallExpression) => functionName(lowering, node.expression);
+
+/** Refuse a function where a value has to be. Promises and streams use function entries too. */
+export function refuseFunction(lowering: Lowering, node: ts.Identifier) {
+  const name = functionName(lowering, node);
+  const entry = name === undefined ? undefined : lowering.fn.functions![name]!;
+  if (entry && !entry.promise && !entry.asyncIterable)
+    fail(
+      node,
+      `${name} is a function. It can only be called, passed to a checked function, tested with typeof or converted with String(${name})`,
+    );
+}
+
+/** `String(f)` for a parameter that is a function. The text is unknown, and a function can have a conversion that throws. */
+export function functionText(lowering: Lowering, node: ts.Expression, mode: Mode): Expr | undefined {
+  const name = functionName(lowering, node);
+  const entry = name === undefined ? undefined : lowering.fn.functions![name]!;
+  if (!entry || entry.promise || entry.asyncIterable) return;
+  if (!runs(lowering, mode))
+    return fail(node, `The text of ${name} can only be used in code that runs, outside callbacks`);
+  return someValue('String', 'string', location(node), { throws: true });
 }
 
 /** A call of a parameter that is a function. */

@@ -67,7 +67,7 @@ function excludes(given: ts.Expression, outcome: boolean, isValue: (node: ts.Exp
 }
 
 /** The tests whose outcome is known where the code gets to a node, in the function or the file around it. */
-function passed(node: ts.Node): [test: ts.Expression, outcome: boolean][] {
+export function passed(node: ts.Node): [test: ts.Expression, outcome: boolean][] {
   const found: [ts.Expression, boolean][] = [];
   for (let at = node; !isBoundary(at); at = at.parent) {
     const { parent } = at;

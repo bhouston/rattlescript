@@ -68,6 +68,8 @@ This checks the consumer alone. Calls to a function taking an iterator and a nes
 
 ## Async generators
 
+A synchronous TypeScript `function*` with an explicit `Generator<T>` result checks each yield in the same way. A loop still needs to terminate. For example, `for (let i = 0; i < n; i++) yield i;` needs an upper bound on `n` that keeps the increment safe.
+
 A top-level `async function*` can supply such a loop. Its `@ensures` describes each value that it yields, and `result` is that value. The loop calls it directly and learns the guarantee about each value.
 
 ```ts
@@ -103,10 +105,10 @@ export async function sum(): Promise<bigint> {
 
 **Limits.**
 
-- The result type is `AsyncGenerator<T>`, `AsyncIterableIterator<T>` or `AsyncIterable<T>`, where `T` is `number`, `bigint`, `boolean` or `string`. A parameter can only be a number, a bigint, a boolean or a string. So the body of `parseSseStream` in [axios-eventsource](../case-studies/axios-eventsource.md), which reads a stream, is unsupported.
+- The result type is `AsyncGenerator<T>`, `AsyncIterableIterator<T>` or `AsyncIterable<T>`, where `T` is `number`, `bigint`, `boolean`, `string` or a record of these types. Yield each record as a fresh literal in field order. A parameter can only be a number, a bigint, a boolean or a string. So the body of `parseSseStream` in [axios-eventsource](../case-studies/axios-eventsource.md), which reads a stream, is unsupported.
 - `yield x;` is a statement of its own. The value of a `yield`, `yield*` and `return x` are rejected.
-- Only `for await (const x of steps(...))` can call a generator. A generator in a local, as an argument or in a method of a class is rejected, and so is a call of `next`.
-- Generators without `async`, inside a function, in a class, with `@trusted` or with type parameters are rejected.
+- Only `for await (const x of steps(...))` can call a generator, and only for an async generator of scalars. A generator in a local, as an argument or in a method of a class is rejected, and so is a call of `next`.
+- Generators inside a function, in a class, with `@trusted` or with type parameters are rejected.
 
 ## Promise.all
 

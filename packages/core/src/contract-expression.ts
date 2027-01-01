@@ -116,7 +116,7 @@ export function tagExpression(clause: ClauseSyntax): boolean {
 }
 
 /** The tags of a comment before a loop, in the order of their calls in its body. */
-export const loopMarkers = ['invariant', 'decreases'];
+export const loopMarkers = ['snapshot', 'invariant', 'decreases'];
 
 /** The tags of a comment before a statement: a fact to prove there, and a lemma to use there. */
 const statementTags = ['assert', 'lemma'];
