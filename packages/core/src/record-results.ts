@@ -1257,8 +1257,18 @@ function created(
     const path = mapped(lowering, mapCall, name, scope, naming, made, declared);
     return path && { path, made, checked: true };
   }
-  if (!['filter', 'slice', 'toSorted'].includes(method.text)) return;
-  const object = strip(expression);
+  if (!['filter', 'slice', 'toSorted', 'sort'].includes(method.text)) return;
+  let object = strip(expression);
+  // Sorting the fresh spread copy changes no named array.
+  if (method.text === 'sort') {
+    if (
+      !ts.isArrayLiteralExpression(object) ||
+      object.elements.length !== 1 ||
+      !ts.isSpreadElement(object.elements[0]!)
+    )
+      return;
+    object = strip(object.elements[0].expression);
+  }
   // An array without a name gets one.
   const source = created(lowering, object, hidden(lowering, 'part'), scope);
   const records = source?.path ?? (isPlainName(lowering, object) && recordPath(lowering, object, scope, executable));
@@ -1270,7 +1280,7 @@ function created(
   const choose = (all: string) =>
     method.text === 'slice'
       ? sliced(lowering, call, all, scope, executable)
-      : method.text === 'toSorted'
+      : method.text === 'toSorted' || method.text === 'sort'
         ? sortedPositions(lowering, call as Parameters<typeof sortedPositions>[1], records, scope)
         : iterate(lowering, call, scope, executable, all, 'number[]', 'filter', undefined, records).expr;
   const chosenOnes = picked(records, name, call, scope, lowering, choose, sort);
