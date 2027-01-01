@@ -11,7 +11,7 @@ import { platformFile } from './library.js';
 import { classInvariants, isStaticMember } from './methods.js';
 import { instanceClass, isPattern, literalKey, memberKey, wrapper } from './module-writes.js';
 import { resolveSymbol } from './module-scope.js';
-import { reachedCode, type FieldRead } from './reached-code.js';
+import { reachedCode, platformResizeObserver, type FieldRead } from './reached-code.js';
 import { isGlobal, isVoidZero, namesOf } from './scopes.js';
 import { location } from './unsupported.js';
 import { commentReturnType, commentType } from './syntax.js';
@@ -2705,6 +2705,7 @@ function walk(
       // This runs it only during the call, which the walk follows.
       if (platform && parent.arguments?.[0] === node && onlyRuns.test(name ?? '') && !/Iter/.test(place ?? '')) return;
       if (platform && runsLater.test(name ?? '')) return void (scheduled = true);
+      if (platformResizeObserver(parent, checker, files)) return void (scheduled = true);
       const symbol = ts.isCallExpression(parent) && parameterOf(node, parent);
       if (symbol) return void keptIn.add(symbol);
     }
@@ -2898,7 +2899,7 @@ function walk(
   }
   /** Look at the code that a node can run and that the walk does not follow, once other code can have the object. */
   function outside(node: ts.Node, self: boolean) {
-    if (!reached || !set) return;
+    if (!reached || !set || platformResizeObserver(node, checker, files)) return;
     // The walk runs the base class.
     if (
       !(leaked || capturing.size) ||
