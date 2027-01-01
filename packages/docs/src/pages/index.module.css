@@ -157,8 +157,7 @@
 .studies span {
   display: inline-flex;
   align-items: center;
-  justify-content: space-between;
-  width: 3em;
+  gap: 0.25em;
   font-variant-numeric: tabular-nums;
 }
 
