@@ -89,3 +89,14 @@ node studies/expansion/review-counts.mjs results
 ```
 
 The counter joins on file and function name because review order can differ from solver order. It omits helpers without a nontrivial postcondition and filters the fork reports to the inventory. It counts exact results separately according to whether the contract repeats the body. An unsupported or inconclusive review goes in `undecided`. A missing proof contributes to neither level and has no review outcome. Check both totals against the page before publishing them.
+
+### Type information in Three.js
+
+Run `pnpm exec tsx scripts/three-types.ts target` with the checkout used by the review. The script checks that every inventory key identifies one declaration. It counts semantic errors in the inventory files and in the declarations themselves, including their JSDoc. It also counts property accesses, calls and constructions in the bodies whose types differ from `any`. The second run uses the same numeric JSDoc names and import resolver as the verifier.
+
+| TypeScript 6.0.3 with strict checking | Errors in 206 files | Errors in 903 declarations | Declarations with errors | Expressions with a type other than `any` |
+| --- | ---: | ---: | ---: | ---: |
+| Source as written | 9,198 | 857 | 470 | 1,771 of 3,862 |
+| With numeric names | 7,470 | 197 | 147 | 3,582 of 3,862 |
+
+The most frequent remaining errors are missing properties (TS2339, 2,131) and unresolved names (TS2304, 2,121). The checker can supply many member types even in files that have errors elsewhere. The counts do not establish whether a method can be replaced at runtime or whether every store respects a declared type. Those questions still require the verifier's checks for [class methods](https://github.com/bhouston/verifyscript/issues/453).
