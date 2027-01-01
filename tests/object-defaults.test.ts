@@ -137,41 +137,6 @@ describe('a new object as a default', () => {
   });
 });
 
-test('method defaults read the receiver, a string literal and a new object with numeric arguments', async () => {
-  const source = `${vector()}
-export class Timer {
-  constructor() {
-    /** @type {number} */
-    this.step = 1;
-    /** @type {string} */
-    this.name = '';
-  }
-  /** @param {number} n
-   * @ensures result === (n > 10)
-   * @returns {boolean} */
-  isLong(n = this.step) { return n > 10; }
-  /** @param {string} name
-   * @ensures this.name === name */
-  rename(name = 'any') { this.name = name; }
-  /** @param {V} p
-   * @ensures Object.is(result, p.x)
-   * @returns {number} */
-  read(p = new V(1 / 0)) { return p.x; }
-  /** @ensures result
-   * @returns {boolean} */
-  check() {
-    this.step = 11;
-    this.rename();
-    return this.isLong() && this.name === 'any' && this.read() > 1;
-  }
-}`;
-  const right = await check({ 'a.js': source });
-  expect(right.messages).toEqual([]);
-  expect(right.verified).toContain('Timer.check');
-  const wrong = await check({ 'a.js': source.replace('step = 11', 'step = 9') });
-  expect(wrong.messages).toEqual(['Postcondition failed']);
-});
-
 test('a curve initializes a fresh vector only for an omitted or undefined target', async () => {
   const source = `export class Vector3 {
     /** @param {number} x
@@ -212,4 +177,39 @@ test('a curve initializes a fresh vector only for an omitted or undefined target
       verified: ['LineCurve3.getPoint'],
       messages: ['Postcondition failed'],
     });
+});
+
+test('method defaults read the receiver, a string literal and a new object with numeric arguments', async () => {
+  const source = `${vector()}
+export class Timer {
+  constructor() {
+    /** @type {number} */
+    this.step = 1;
+    /** @type {string} */
+    this.name = '';
+  }
+  /** @param {number} n
+   * @ensures result === (n > 10)
+   * @returns {boolean} */
+  isLong(n = this.step) { return n > 10; }
+  /** @param {string} name
+   * @ensures this.name === name */
+  rename(name = 'any') { this.name = name; }
+  /** @param {V} p
+   * @ensures Object.is(result, p.x)
+   * @returns {number} */
+  read(p = new V(1 / 0)) { return p.x; }
+  /** @ensures result
+   * @returns {boolean} */
+  check() {
+    this.step = 11;
+    this.rename();
+    return this.isLong() && this.name === 'any' && this.read() > 1;
+  }
+}`;
+  const right = await check({ 'a.js': source });
+  expect(right.messages).toEqual([]);
+  expect(right.verified).toContain('Timer.check');
+  const wrong = await check({ 'a.js': source.replace('step = 11', 'step = 9') });
+  expect(wrong.messages).toEqual(['Postcondition failed']);
 });
