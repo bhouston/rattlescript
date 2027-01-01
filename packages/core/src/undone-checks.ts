@@ -26,6 +26,8 @@ import { anything, givesVoid, readSymbol, runsItself, takesAnything, tested, use
 
 /** A store that can be wrong without a type error at the store. */
 export interface HiddenMisfit {
+  /** Members of a fresh record unaffected by the missing value in another member. */
+  unaffected?: string[];
   store: ts.Node;
   /** The declared type of a field or the result of a function, which may not fit where the code stores it. */
   message: string;
@@ -1692,6 +1694,36 @@ function dereferencedArgument(value: ts.Expression, call: ts.CallExpression, che
   return false;
 }
 
+/** For a plain literal, a missing value in one member leaves the others intact. */
+function unaffected(value: ts.Expression, context: Context): string[] {
+  const { checker } = context;
+  let literal = value;
+  if (ts.isCallExpression(value) && ts.isIdentifier(value.expression)) {
+    const direct = called(value, checker);
+    if (!direct || direct.fn !== direct.declared || !ts.isFunctionDeclaration(direct.fn) || !direct.fn.body) return [];
+    const [line, ...rest] = direct.fn.body.statements;
+    if (rest.length || !line || !ts.isReturnStatement(line) || !line.expression) return [];
+    literal = line.expression;
+  }
+  if (!ts.isObjectLiteralExpression(literal)) return [];
+  const keys = new Set<string>();
+  const safe: string[] = [];
+  for (const member of literal.properties) {
+    if (!(ts.isPropertyAssignment(member) || ts.isShorthandPropertyAssignment(member)) || !ts.isIdentifier(member.name))
+      return [];
+    const key = member.name.text;
+    if (key === '__proto__' || keys.has(key)) return [];
+    keys.add(key);
+    const item = ts.isPropertyAssignment(member) ? member.initializer : member.name;
+    if (
+      !unsetSource(item, context, checker.getContextualType(item)) &&
+      !results(item, checker).some((result) => wrongResult(result, context))
+    )
+      safe.push(key);
+  }
+  return safe.length < keys.size ? safe : [];
+}
+
 /** The calls behind a value that can return another type than the declared one. */
 const wrongResults = (
   store: ts.Node,
@@ -1715,7 +1747,8 @@ const wrongResults = (
     const missing =
       !!(wanted.flags & ts.TypeFlags.Object) &&
       type.split(' | ').every((part) => ['undefined', 'null', declared].includes(part));
-    return [{ store, message, nullable: false, missing }];
+    const siblings = type === 'undefined' && value === result.value && !added ? unaffected(value, context) : [];
+    return [{ store, message, nullable: false, missing, ...(siblings.length && { unaffected: siblings }) }];
   });
 
 /** How a value that TypeScript accepts for a type can be wrong. */
@@ -1739,7 +1772,10 @@ export function hiddenIn(
   found.push(...wrongResults(node, value, context, added, target));
   const unset =
     !added && !checker.isTypeAssignableTo(checker.getUndefinedType(), target) && unsetSource(value, context, target);
-  if (unset) found.push({ store: node, message: unset, nullable: false });
+  if (unset) {
+    const siblings = ts.isObjectLiteralExpression(value) ? unaffected(value, context) : [];
+    found.push({ store: node, message: unset, nullable: false, ...(siblings.length && { unaffected: siblings }) });
+  }
   found.push(...undoneChecks(node, value, target, checker));
   return found;
 }
