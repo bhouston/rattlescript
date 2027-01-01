@@ -540,3 +540,24 @@ test('a readonly class result retains the identity of the field', async () => {
   );
   expect((await check('/** @typedef {number} Readonly */\n' + source)).diagnostics.length).toBeGreaterThan(0);
 });
+
+test('a write to a class parameter calls its setter on that instance (#3055)', async () => {
+  const code = `export class Vector {
+    constructor() { this.z = 0; }
+    get width() { return this.z; }
+    set width(value) { this.z = value; }
+  }
+  export class Target {
+    constructor() { this.size = 0; }
+    /** @param {Vector} target
+     * @ensures targetValue: Object.is(target.z, this.size) */
+    getSize(target) { target.width = this.size; }
+  }`;
+  expect(await check(code)).toEqual({ verified: ['Target.getSize'], diagnostics: [] });
+  const wrong = await check(code.replace('Object.is', '!Object.is'));
+  expect(wrong.diagnostics).toMatchObject([
+    { line: 9, clause: 'targetValue', message: 'Postcondition failed', counterexample: expect.any(Object) },
+  ]);
+  const override = await check(code + '\nclass Child extends Vector { set width(value) { this.z = 0; } }');
+  expect(override.diagnostics).toMatchObject([{ message: expect.stringContaining('Vector.width is overridden') }]);
+});
