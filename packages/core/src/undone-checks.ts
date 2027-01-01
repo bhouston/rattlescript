@@ -1,11 +1,11 @@
 import ts from 'typescript';
-import { checksOf } from './checked-values.js';
+import { checksOf, passed as passedTests } from './checked-values.js';
 import { marker } from './lowering.js';
 import { setsField } from './class-fields.js';
 import type { UnsetField } from './early-reads.js';
 import { builtIn, typescriptFile } from './extensions.js';
 import { alwaysLeaves } from './contract-expression.js';
-import { changed, changers, reassigned } from './field-types.js';
+import { argumentsFor, changed, changers, modifies, reassigned } from './field-types.js';
 import { platformFile } from './library.js';
 import {
   accessKey,
@@ -19,7 +19,7 @@ import {
   wrapper,
 } from './module-writes.js';
 import { constructorOf, derivedClasses, mayDerive } from './patches.js';
-import { bindingOf } from './scopes.js';
+import { bindingOf, isGlobal, namesOf } from './scopes.js';
 import { commentReturnType, commentType } from './syntax.js';
 import { assigned } from './untrusted.js';
 import { anything, givesVoid, readSymbol, runsItself, takesAnything, tested, usesVoid } from './void-results.js';
@@ -182,6 +182,33 @@ const isAny = (type: ts.Type) => !!(type.flags & ts.TypeFlags.Any);
 const canBeUnset = (type: ts.Type, checker: ts.TypeChecker) =>
   !isAny(type) && checker.isTypeAssignableTo(checker.getUndefinedType(), type);
 
+/** The object literals that the calls give a parameter, if nothing else can give it an object or change one. */
+function writtenArguments(use: ts.Identifier, checker: ts.TypeChecker): ts.Expression[] | undefined {
+  const name = bindingOf(use);
+  const given = name && ts.isParameter(name.parent) ? argumentsFor(name) : undefined;
+  if (!name || !given?.length) return;
+  // A cast or the type any can hide an undefined in the literal.
+  const hides = (node: ts.Node): boolean =>
+    ts.isNonNullExpression(node) ||
+    ts.isAssertionExpression(node) ||
+    (ts.isParenthesizedExpression(node) && !!commentType(node)) ||
+    !!ts.forEachChild(node, hides);
+  const isWritten = (node: ts.Expression): boolean => {
+    if (ts.isParenthesizedExpression(node)) return isWritten(node.expression);
+    if (ts.isConditionalExpression(node)) return isWritten(node.whenTrue) && isWritten(node.whenFalse);
+    const members = ts.isObjectLiteralExpression(node) && checker.getTypeAtLocation(node).getProperties();
+    return !!members && !members.some((member) => isAny(checker.getTypeOfSymbol(member))) && !hides(node);
+  };
+  const isRead = (one: ts.Identifier) =>
+    one === name ||
+    bindingOf(one) !== name ||
+    ts.isSpreadAssignment(one.parent) ||
+    (ts.isPropertyAccessExpression(one.parent) &&
+      !changed(one.parent) &&
+      !(ts.isCallExpression(one.parent.parent) && one.parent.parent.expression === one.parent));
+  return given.every(isWritten) && namesOf(name.getSourceFile()).get(name.text)!.every(isRead) ? given : undefined;
+}
+
 /** The members of a value of which a copy can hold something else than their declared type in an object `own`. */
 export function undefinedMembers(
   value: ts.Expression,
@@ -193,6 +220,9 @@ export function undefinedMembers(
   while (wrapper(node) && !ts.isAssertionExpression(node) && !commentType(node)) node = node.expression;
   if (ts.isConditionalExpression(node))
     return [node.whenTrue, node.whenFalse].flatMap((one) => undefinedMembers(one, own, declared, checker));
+  // A function that only this file calls, each time with a new object, gets no other members than those written there.
+  const written = ts.isIdentifier(node) ? writtenArguments(node, checker) : undefined;
+  if (written) return written.flatMap((one) => undefinedMembers(one, own, declared, checker));
   const found: { name: string; what: string; node: ts.Expression; unset: boolean }[] = [];
   const lose = (name: string, what = 'undefined', unset = true) => {
     const to = declared(name);
@@ -335,6 +365,38 @@ export function lostMember(
   return losses(value, path, checker).find((loss) => !target || counts(target, loss))?.message;
 }
 
+/** Whether a value is surely a text, so that a sum with it is one too, whatever the other value is. */
+function isText(given: ts.Expression, checker: ts.TypeChecker): boolean {
+  const value = ts.isParenthesizedExpression(given) && !commentType(given) ? given.expression : given;
+  if (value !== given) return isText(value, checker);
+  if (ts.isStringLiteralLike(value) || ts.isTemplateExpression(value)) return true;
+  if (ts.isBinaryExpression(value))
+    return (
+      value.operatorToken.kind === ts.SyntaxKind.PlusToken && [value.left, value.right].some((x) => isText(x, checker))
+    );
+  if (ts.isCallExpression(value)) {
+    const method = checker.getResolvedSignature(value)?.declaration;
+    // `JSON.stringify` has the result string too, but can give undefined.
+    const owner = method && ts.isInterfaceDeclaration(method.parent) && method.parent.name.text;
+    return (
+      !ts.isOptionalChain(value) &&
+      !!(checker.getTypeAtLocation(value).flags & ts.TypeFlags.String) &&
+      builtIn(method) &&
+      !!owner &&
+      ['String', 'Number', 'Array', 'ReadonlyArray'].includes(owner)
+    );
+  }
+  const variable = ts.isIdentifier(value) ? nameSymbol(value, checker)?.valueDeclaration : undefined;
+  return (
+    !!variable &&
+    ts.isVariableDeclaration(variable) &&
+    isConstant(variable) &&
+    variable.end <= value.pos &&
+    !!variable.initializer &&
+    isText(variable.initializer, checker)
+  );
+}
+
 /** The expressions that can give a value its result, also through a variable without a type. */
 function sources(
   value: ts.Expression,
@@ -361,6 +423,7 @@ function sources(
     return left ? inner(value.left, value.right) : inner(value.right);
   if (ts.isBinaryExpression(value)) {
     const operator = value.operatorToken.getText();
+    if (operator === '+' && isText(value, checker)) return [];
     if (['&&', '&&=', '+'].includes(operator)) return inner(value.left, value.right);
     // Any other operator gives a new number, string or boolean.
     return [',', '='].includes(operator) ? inner(value.right) : [];
@@ -450,7 +513,7 @@ function results(
   if (ts.isObjectLiteralExpression(value)) return within(...contents(value));
   if (ts.isBinaryExpression(value)) {
     const operator = value.operatorToken.getText();
-    if (!passing.has(operator)) return [];
+    if (!passing.has(operator) || (operator === '+' && isText(value, checker))) return [];
     if (operator === ',') return inner(value.right);
     // In `await (p() ?? 2)`, a promise is there, so `??` does not replace what it gives.
     const left =
@@ -652,6 +715,129 @@ function items(value: ts.Expression, checker: ts.TypeChecker) {
   return list && ts.isArrayLiteralExpression(list) ? list.elements : undefined;
 }
 
+/** The part of a test that shows that an array has an element where the test gave `outcome`. */
+function showsElement(given: ts.Expression, outcome: boolean, list: string): ts.Expression | undefined {
+  const test = unwrap(given);
+  const isLength = (node: ts.Expression) =>
+    ts.isPropertyAccessExpression(node) &&
+    !node.questionDotToken &&
+    node.name.text === 'length' &&
+    node.expression.getText() === list;
+  if (isLength(test)) return outcome ? test : undefined;
+  if (ts.isPrefixUnaryExpression(test) && test.operator === ts.SyntaxKind.ExclamationToken)
+    return showsElement(test.operand, !outcome, list);
+  if (!ts.isBinaryExpression(test)) return;
+  const { left, right } = test;
+  const operator = test.operatorToken.getText();
+  if (operator === (outcome ? '&&' : '||'))
+    return showsElement(right, outcome, list) ?? showsElement(left, outcome, list);
+  if (!isLength(unwrap(left)) || !ts.isNumericLiteral(right)) return;
+  const [length, bound] = [operator, Number(right.text)];
+  const shows = outcome
+    ? length === '>' ||
+      (length === '>=' && bound > 0) ||
+      (/^===?$/.test(length) && bound > 0) ||
+      (/^!==?$/.test(length) && !bound)
+    : (length === '<' && bound > 0) || length === '<=' || (/^===?$/.test(length) && !bound);
+  return shows ? test : undefined;
+}
+
+/**
+ * Whether a test shows that the array of a call such as `xs.pop()` has an element, with no other code between the test and
+ * the call: `while (xs.length > 0) ys.push(xs.pop()!)`.
+ */
+function takesElement(call: ts.CallExpression, checker: ts.TypeChecker, target: ts.Type | undefined): boolean {
+  const { expression: callee } = call;
+  const method = checker.getResolvedSignature(call)?.declaration;
+  if (!method || !builtIn(method) || !ts.isPropertyAccessExpression(callee) || call.questionDotToken) return false;
+  if (!['pop', 'shift'].includes(callee.name.text) || callee.questionDotToken) return false;
+  const list = checker.getTypeAtLocation(callee.expression);
+  // The element itself can be undefined, as in an array of `number | undefined`.
+  const item = checker.isArrayType(list) ? list.getNumberIndexType() : undefined;
+  if (!item || !target || !checker.isTypeAssignableTo(item, target)) return false;
+  let root: ts.Expression = callee.expression;
+  for (; ts.isPropertyAccessExpression(root); root = root.expression)
+    if ((checker.getSymbolAtLocation(root.name)?.flags ?? ts.SymbolFlags.Accessor) & ts.SymbolFlags.Accessor)
+      return false;
+  if (!ts.isIdentifier(root) && !isThis(root)) return false;
+  return passedTests(call).some(([given, outcome]) => {
+    const test = showsElement(given, outcome, callee.expression.getText());
+    if (!test) return false;
+    // The next round of a loop between the two takes another element.
+    const around = ts.findAncestor(given.parent, (n) => n.pos <= call.pos && call.end <= n.end)!;
+    for (let at: ts.Node = call.parent; at !== around; at = at.parent)
+      if (ts.isIterationStatement(at, false)) return false;
+    const runs = (node: ts.Node): boolean => {
+      if (node.end <= test.end || node.pos >= call.pos) return false;
+      if (ts.isVariableDeclaration(node) && node.name.getText() === root.getText()) return true;
+      const ends = node.pos >= test.end && node.end <= call.pos;
+      const acts =
+        ts.isCallOrNewExpression(node) ||
+        ts.isTaggedTemplateExpression(node) ||
+        ts.isAwaitExpression(node) ||
+        ts.isYieldExpression(node) ||
+        ts.isDeleteExpression(node) ||
+        ts.isForInStatement(node) ||
+        ts.isForOfStatement(node) ||
+        ts.isPostfixUnaryExpression(node) ||
+        (ts.isPrefixUnaryExpression(node) && assigned(node.operand)) ||
+        (ts.isPropertyAccessExpression(node) &&
+          !!((checker.getSymbolAtLocation(node.name)?.flags ?? 0) & ts.SymbolFlags.Accessor)) ||
+        modifies(node);
+      return (ends && acts) || !!ts.forEachChild(node, runs);
+    };
+    return !runs(around);
+  });
+}
+
+/**
+ * Whether a constant surely has a value because a test shows that another variable has none. After
+ * `let own = old ? undefined : []`, a missing `own` shows that `old` is there, if the code only gives `own` new objects.
+ */
+function hasAlternative(read: ts.Identifier, checker: ts.TypeChecker): boolean {
+  const old = bindingOf(read);
+  if (!old || !ts.isVariableDeclaration(old.parent) || !isConstant(old.parent)) return false;
+  // The type does not count, because an assertion or a cast can hide a missing value.
+  const isObject = (node: ts.Expression) => {
+    if (ts.isArrayLiteralExpression(node) || ts.isObjectLiteralExpression(node) || ts.isNewExpression(node))
+      return true;
+    if (!ts.isCallExpression(node) || ts.isOptionalChain(node)) return false;
+    const method = checker.getResolvedSignature(node)?.declaration;
+    return !!method?.type && builtIn(method) && ts.isMethodSignature(method) && ts.isArrayTypeNode(method.type);
+  };
+  return passedTests(read).some(([test, outcome]) => {
+    let [node, isSet] = [unwrap(test), outcome];
+    for (; ts.isPrefixUnaryExpression(node); node = unwrap(node.operand)) {
+      if (node.operator !== ts.SyntaxKind.ExclamationToken) return false;
+      isSet = !isSet;
+    }
+    const own = ts.isIdentifier(node) && !isSet ? bindingOf(node) : undefined;
+    const d = own?.parent;
+    // A `var` has no value before its declaration runs.
+    if (!own || !d || !ts.isVariableDeclaration(d) || !(d.parent.flags & ts.NodeFlags.Let) || !d.initializer)
+      return false;
+    const first = unwrap(d.initializer);
+    if (!ts.isConditionalExpression(first)) return false;
+    const [condition, nothing] = [unwrap(first.condition), unwrap(first.whenTrue)];
+    return (
+      ts.isIdentifier(condition) &&
+      bindingOf(condition) === old &&
+      (nothing.kind === ts.SyntaxKind.NullKeyword ||
+        (ts.isIdentifier(nothing) && nothing.text === 'undefined' && isGlobal(nothing))) &&
+      isObject(first.whenFalse) &&
+      namesOf(own.getSourceFile())
+        .get(own.text)!
+        .filter((use) => bindingOf(use) === own && assigned(use))
+        .every(
+          ({ parent }) =>
+            ts.isBinaryExpression(parent) &&
+            parent.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+            isObject(parent.right),
+        )
+    );
+  });
+}
+
 /** Whether a non-null assertion hides a missing value on its way to a field. */
 function assertedMissing(
   read: ts.NonNullExpression,
@@ -692,10 +878,12 @@ function assertedMissing(
     !ts.isElementAccessExpression(source)
   )
     return;
+  const to = target ?? checker.getContextualType(value);
+  if (ts.isIdentifier(source) && hasAlternative(source, checker)) return;
+  if (ts.isCallExpression(source) && takesElement(source, checker, checker.getContextualType(read) ?? to)) return;
   // TypeScript has already narrowed the operand if a test before the assertion ruled out null or undefined.
   const type = checker.getTypeAtLocation(source);
   const parts = type.isUnion() ? type.types : [type];
-  const to = target ?? checker.getContextualType(value);
   for (const part of parts) {
     if (!(part.flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined)) || (to && checker.isTypeAssignableTo(part, to)))
       continue;
