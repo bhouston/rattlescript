@@ -13,7 +13,7 @@ import {
   sortParts,
 } from '@verifyscript/ir';
 import { nilOf } from './declared-sorts.js';
-import { type Library, packFile, platformFile, platformGlobal, timerFunctions } from './library.js';
+import { type Library, packFile, pageObjects, platformFile, platformGlobal, timerFunctions } from './library.js';
 import type { Scope } from './loop-inference.js';
 import { executable, type Lowering, type Mode } from './lowering.js';
 import { unwrap } from './module-writes.js';
@@ -448,6 +448,64 @@ const unknownField = (name: string, sort: Sort): ExternalMethod => ({
   requires: [],
   ensures: [],
 });
+
+/** The Window contract guarantees both the document and its element factory on a page.
+ * Check the global first, even when the result is needed only as a condition. */
+export function documentTest(lowering: Lowering, node: ts.Expression, condition: boolean): Typed | undefined {
+  if (!ts.isPropertyAccessExpression(node) || node.questionDotToken) return;
+  const { checker, libs } = lowering;
+  const call = node.parent;
+  if (
+    !condition &&
+    !(
+      ts.isCallExpression(call) &&
+      call.arguments[0] === node &&
+      platformGlobal(call.expression, checker) &&
+      call.expression.text === 'Boolean'
+    )
+  )
+    return;
+  const doc = node.name.text === 'createElement' ? node.expression : node;
+  if (
+    !ts.isPropertyAccessExpression(doc) ||
+    doc.questionDotToken ||
+    doc.name.text !== 'document' ||
+    !platformGlobal(doc.expression, checker) ||
+    doc.expression.text !== 'window' ||
+    !libs.get('Window')?.objects.has('document')
+  )
+    return;
+  const loc = location(node);
+  const spec = unknownField(node.getText(), 'boolean');
+  spec.requires.push({ kind: 'test', test: 'defined', of: 'window', loc });
+  spec.asks = ["window does not exist everywhere. Test typeof window !== 'undefined' first"];
+  spec.ensures.push({ kind: 'var', name: 'result', loc });
+  return { sort: 'boolean', expr: { kind: 'external', receiver: 'window', spec, args: [], loc } };
+}
+
+/** Direct lookup can throw where the binding is missing. On normal return it tests the same
+ * presence bit as a typeof check. */
+export function pagePresence(lowering: Lowering, id: ts.Expression, differs: boolean, mode: Mode): Typed | undefined {
+  if (
+    !platformGlobal(id, lowering.checker) ||
+    !pageObjects.includes(id.text) ||
+    !lowering.libs.get('Window')?.objects.has(id.text) ||
+    lowering.proofContext(mode) ||
+    mode.quantified
+  )
+    return;
+  const loc = location(id);
+  const spec = unknownField(id.text, 'boolean');
+  spec.throws = true;
+  spec.ensures.push({
+    kind: 'binary',
+    op: differs ? '===' : '!==',
+    left: { kind: 'var', name: 'result', loc },
+    right: { kind: 'test', test: 'defined', of: id.text, loc },
+    loc,
+  });
+  return { sort: 'boolean', expr: { kind: 'external', receiver: id.text, spec, args: [], loc } };
+}
 
 /** Whether an expression is the global `clearTimeout` or `clearInterval`. */
 export function stopsTimer(callee: ts.Expression, checker: ts.TypeChecker): callee is ts.Identifier {

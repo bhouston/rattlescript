@@ -151,6 +151,8 @@ import {
   external,
   cancelTimer,
   globalRead,
+  pagePresence,
+  documentTest,
   measuredField,
   selectorMatch,
   stopsTimer,
@@ -1053,6 +1055,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     return value;
   }
   const always = (value: boolean): Typed => ({ sort: 'boolean', expr: { kind: 'literal', value, loc } });
+  const document = documentTest(lowering, node, !!use.condition);
+  if (document) return document;
   if (use.condition && neverMissing(lowering, node, scope, true)) return always(true);
   // An object is true, and only null is not.
   const there = use.condition && objectPath(lowering, node) && presence(lowering, node);
@@ -1079,6 +1083,10 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     )
       return always(differs);
     const [side, other] = missing(node.right) ? [node.left, node.right] : [node.right, node.left];
+    if (node.operatorToken.getText().length === 3 && isUndefined(lowering, other, scope)) {
+      const page = pagePresence(lowering, side, differs, mode);
+      if (page) return page;
+    }
     const element = missing(other) && hasElement(lowering, side, scope, mode);
     if (element) {
       // The element is undefined, which equals null only with `==`.
@@ -3301,6 +3309,13 @@ export function lower(
       for (const d of (use ? use.symbol : resolveSymbol(node, checker))?.declarations ?? [])
         // The declaration of a name in a pattern does not have its value.
         if (!ts.isSourceFile(d) && !d.getSourceFile().isDeclarationFile) noTypeError(topLevel(d) as ts.Declaration);
+    // A computed name of an interface member is erased along with the interface.
+    if (
+      ts.isComputedPropertyName(node.parent) &&
+      ts.isPropertySignature(node.parent.parent) &&
+      ts.isInterfaceDeclaration(node.parent.parent.parent)
+    )
+      return;
     const type = ts.isPartOfTypeNode(use?.node ?? node);
     if (!use) {
       const symbol = resolveSymbol(node, checker);
