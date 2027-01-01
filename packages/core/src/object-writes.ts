@@ -2675,7 +2675,7 @@ export class ObjectWrites {
               return [{ kind: 'return', expr: { kind: 'null', loc }, loc }];
             }
             if (output.views) {
-              const { array, kinds } = output.views;
+              const { array, kinds, plain } = output.views;
               const result = (source: ts.Expression): Stmt[] => {
                 const loc = location(source);
                 if (ts.isConditionalExpression(source))
@@ -2690,15 +2690,22 @@ export class ObjectWrites {
                   ];
                 const name = '#result' + this.temporaries++;
                 const value: Expr = { kind: 'var', name, loc };
-                if (array) {
+                if (array || (plain && ts.isArrayLiteralExpression(source))) {
                   if (!ts.isArrayLiteralExpression(source)) return fail(source, 'Return a list of named typed arrays');
-                  const entries = source.elements.map((item): Stmt => {
+                  const entries = source.elements.flatMap((item): Stmt[] => {
+                    if (plain) {
+                      if (!ts.isNumericLiteral(item))
+                        return fail(item, 'Return a dense literal of numbers beside a typed array');
+                      return [];
+                    }
                     if (!ts.isIdentifier(item))
                       return fail(item, 'Name each typed array before returning it in an array');
                     const entry = object(lowering, item, scope, {}).value;
                     if (!entry.object?.view || !kinds.includes(entry.object.view))
                       fail(item, 'Expected a typed array of the declared kind');
-                    return { kind: 'const', name: '#item' + this.temporaries++, expr: entry.expr, loc: location(item) };
+                    return [
+                      { kind: 'const', name: '#item' + this.temporaries++, expr: entry.expr, loc: location(item) },
+                    ];
                   });
                   return [
                     { kind: 'const', name, expr: { kind: 'new', loc }, loc },
@@ -2707,7 +2714,7 @@ export class ObjectWrites {
                       kind: 'write',
                       object: value,
                       field: 'length',
-                      value: { kind: 'literal', value: entries.length, loc },
+                      value: { kind: 'literal', value: source.elements.length, loc },
                       loc,
                     },
                     { kind: 'return', expr: value, loc },

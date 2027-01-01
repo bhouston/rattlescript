@@ -73,16 +73,21 @@ export function newView(
   ];
 }
 
-/** A list of numeric views, or a choice between different kinds of views.
+/** A list of numeric views, or a choice between views and an optional plain numeric array.
  * Only the result length is common to all supported observations. */
 export function viewResult(type: ts.Type, checker: ts.TypeChecker) {
   const array = checker.isArrayType(type);
   if (!array && !type.isUnion()) return;
   const item = array ? checker.getIndexTypeOfType(type, ts.IndexKind.Number) : type;
   if (!item) return;
-  const kinds = (item.isUnion() ? item.types : [item]).map(viewOf);
+  const members = item.isUnion() ? item.types : [item];
+  const numeric = (member: ts.Type) =>
+    !array &&
+    checker.isArrayType(member) &&
+    checker.getIndexTypeOfType(member, ts.IndexKind.Number)?.flags === ts.TypeFlags.Number;
+  const kinds = members.filter((member) => !numeric(member)).map(viewOf);
   if (!kinds.length || !kinds.every((kind) => kind !== undefined)) return;
-  return { array, kinds };
+  return { array, kinds, plain: kinds.length !== members.length };
 }
 
 /** The members of a parameter type that has `Uint8Array` and else only arrays of numbers, without `Uint8Array` itself. */
