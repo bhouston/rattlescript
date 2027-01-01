@@ -72,7 +72,7 @@ import {
 import { callbackContracts } from './callback-contract.js';
 import { genericStep } from './callback-context.js';
 import { calledParameter, functionType, parameterCall } from './function-parameters.js';
-import { genericField, resultField, projectedIdentity } from './generic-fields.js';
+import { genericField, resultField, projectedIdentity, indexedProjection } from './generic-fields.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { commonJs, commonJsUnsupported, replacedExports, standardCalls } from './isolated.js';
 import { classCaller } from './ts-classes.js';
@@ -2656,18 +2656,32 @@ function opaquePlatformInput(type: ts.Type): boolean {
 
 // Collect signatures first so that calls can refer to later declarations.
 // A declaration that is neither in a contract pack nor in the standard library or @types/node.
-function foreign(declarations: readonly ts.Declaration[] | undefined, libs: Libraries) {
+function foreign(declarations: readonly ts.Declaration[] | undefined, libs: Libraries, checker: ts.TypeChecker) {
   // An empty declaration can accompany a platform interface (for example in React's global types).
   // Require the platform declaration too, so a local namesake cannot stand in for it.
-  const platform = declarations?.some((d) => platformFile(d.getSourceFile()));
+  const platform = declarations?.filter((d) => platformFile(d.getSourceFile()));
+  // React repeats `HTMLElement extends Element`. A module can also define a different Element.
+  const repeatedBase = (base: ts.ExpressionWithTypeArguments) => {
+    const symbol = !base.typeArguments && checker.getSymbolAtLocation(base.expression);
+    return (
+      !!symbol &&
+      platform?.some(
+        (d) =>
+          ts.isInterfaceDeclaration(d) &&
+          d.heritageClauses?.some((clause) =>
+            clause.types.some((t) => !t.typeArguments && checker.getSymbolAtLocation(t.expression) === symbol),
+          ),
+      )
+    );
+  };
   return declarations?.some((node) => {
     const source = node.getSourceFile();
     if (
-      platform &&
+      platform?.length &&
       source.isDeclarationFile &&
       ts.isInterfaceDeclaration(node) &&
       !node.members.length &&
-      !node.heritageClauses &&
+      (!node.heritageClauses || node.heritageClauses.every((clause) => clause.types.every(repeatedBase))) &&
       !node.typeParameters
     )
       return false;
@@ -3192,10 +3206,11 @@ export function lower(
         let callback: string | undefined;
         const callbackContract = callbacks.get(node.parameters[0]);
         const callbackContext = ts.isFunctionDeclaration(node) ? genericStep(node, checker) : undefined;
+        const throwing = !external && !trusted && !proofOnly(node) && throwingHelper(node, checker);
         const uncallable =
           !external &&
           !proofOnly(node) &&
-          ((throwingHelper(node) && !contracted(node, checker)) || node.parameters.some((p) => takesNever(p, checker)));
+          ((throwing && !contracted(node, checker)) || node.parameters.some((p) => takesNever(p, checker)));
         if (uncallable && contracted(node, checker))
           fail(
             node,
@@ -3232,7 +3247,7 @@ export function lower(
           return ts.isTypeReferenceNode(type) &&
             ts.isIdentifier(type.typeName) &&
             !type.typeArguments &&
-            !foreign(checker.getSymbolAtLocation(type.typeName)?.declarations, libs)
+            !foreign(checker.getSymbolAtLocation(type.typeName)?.declarations, libs, checker)
             ? libs.get(type.typeName.text)
             : undefined;
         };
@@ -3300,6 +3315,7 @@ export function lower(
               fail(name, what + ' cannot be assigned. Store the new value in a local');
           });
         };
+        const lookup = !external && !trusted && !isAsync(node) && !proofOnly(node) && indexedProjection(node, checker);
         // Its parameters have no meaning, and its body never runs.
         for (const param of uncallable ? [] : node.parameters) {
           if (isDestructured(param)) {
@@ -3399,6 +3415,11 @@ export function lower(
             firstOrder(param, 'Function parameters');
             continue;
           }
+          if (lookup && lookup.key === param) {
+            firstOrder(param, 'Generic lookup keys');
+            params.push({ name: id, sort: 'unknown', refinement: 'number|string|symbol' });
+            continue;
+          }
           if (!external && !trusted && dictionaryPresence(param, checker)) {
             firstOrder(param, 'Dictionary unions');
             params.push({ name: id, sort: 'unknown' });
@@ -3466,7 +3487,14 @@ export function lower(
           const dated = hasDate(given);
           if (dated && external)
             fail(param, 'it takes a Date, and its declaration does not show that it leaves the Date unchanged');
-          if (!external && !trusted && !isAsync(node) && numericPolicy.mixed && lengthInput(param, checker)) {
+          const length = !external && !trusted && !isAsync(node) && numericPolicy.mixed && lengthInput(param, checker);
+          if (length) {
+            if (length === 'string|Array') {
+              firstOrder(param, 'Parameters that can be a string or an array');
+              fixed(param, 'A parameter that can be a string or an array');
+              params.push({ name: id, sort: 'unknown', refinement: length });
+              continue;
+            }
             const sort: Shape = [];
             records.push({ name: id, sort, array: true });
             params.push(...arrayInputs(id, { sort }));
@@ -3737,7 +3765,7 @@ export function lower(
           for (const part of readParts(node)) checkNames(part);
           return;
         }
-        const returnsVoid = uncallable || (result.flags & ts.TypeFlags.Void) !== 0;
+        const returnsVoid = uncallable || throwing || (result.flags & ts.TypeFlags.Void) !== 0;
         const lemma = isLemma(node);
         if (trusted && proofOnly(node) && !lemma) fail(node, 'A specification cannot have @trusted');
         if (lemma && trusted) fail(node, 'A lemma cannot have @trusted. Only its proof makes it true');
@@ -3926,7 +3954,7 @@ export function lower(
               ? 'number'
               : returnsVoid || fields
                 ? (object?.nil ?? 'boolean')
-                : sentinel || scalarOrArray
+                : sentinel || scalarOrArray || lookup
                   ? 'unknown'
                   : projection
                     ? scalarSort(checker.getTypeFromTypeNode(projection), node, projection, checker, numericPolicy)
@@ -3950,6 +3978,7 @@ export function lower(
           policy: numericPolicy,
           returnsVoid,
           ...(uncallable && { uncallable }),
+          ...(lookup && { indexedRead: lookup.read }),
           ...(factory && { jsxFactory: factory }),
           ...(scalarOrArray && { scalarOrArray }),
           ...(trusted && { trusted }),
@@ -3983,6 +4012,7 @@ export function lower(
             ...(ranged.length && { inline: true }),
             lemma,
             ...(returnsVoid && !lemma && { void: true }),
+            ...(throwing && !uncallable && { noReturn: true }),
             ...(trusted && { trusted: true }),
             ...((isAsync(node) || givesPromise(node)) && { promise: true as const }),
             ...(isGenerator(node) && { generator: true as const }),

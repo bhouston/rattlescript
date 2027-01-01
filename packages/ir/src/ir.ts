@@ -926,6 +926,8 @@ export interface Fn {
   asks?: string[];
   /** Why this proof cannot be made. It matters only if a call relies on it. */
   refused?: string;
+  /** Check explicit postconditions for feedback, but never publish a proof of this guard. */
+  unprovedPredicate?: { loc: Location; message: string };
   // A constructor. Its first parameter is a new object, whose invariants hold once the body has run.
   constructs?: boolean;
   /** Whether the object that a method returns can be null. */
@@ -934,6 +936,8 @@ export interface Fn {
   inline?: boolean;
   // Returns nothing. The sort is then 'boolean', and the value says only that the function returned.
   void?: boolean;
+  /** A synchronous throw helper declared to return never. Check its explicit false guarantee. */
+  noReturn?: true;
   // Declared by a library or marked with `@trusted`. Calls assume its contract, and its body is never checked.
   trusted?: boolean;
   /** Marked with `@fresh`: each call makes the object that it returns, and nothing else holds it. */
