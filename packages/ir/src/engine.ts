@@ -1293,6 +1293,7 @@ class Execution {
     });
     // An ordinary array has no backing buffer. Two accesses alias exactly when both keys and owners agree.
     if (cells) return { ...value, key: { sort: 'number', z: at } };
+    if (!this.heap!.knownStorage(value)) throw new Unsupported(index.loc, 'A shared view needs a known backing store');
     return this.heap!.element(value, at);
   }
 
@@ -4230,6 +4231,13 @@ class Execution {
         if (!this.heap) throw new Unsupported(loc, 'Expected a method');
         // ponytail: after a loop nothing would say which fields an object of an earlier iteration has.
         if (this.jumps.length) throw new Unsupported(loc, 'A new object in a loop is unsupported');
+        if (e.shared) {
+          const owner = this.object(e.shared.object, env, path);
+          const index = this.expr(e.shared.index, env, path).z as Arith;
+          const made = this.heap.make(this.heap.element(owner, index));
+          if (!this.heap.knownStorage(owner)) throw new Unsupported(loc, 'A shared view needs a known backing store');
+          return made;
+        }
         return this.heap.make();
       case 'field': {
         const object = this.place(e, env, path);

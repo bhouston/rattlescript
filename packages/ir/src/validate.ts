@@ -592,7 +592,12 @@ class Validator {
         return sort;
       }
       case 'null':
+        return 'object';
       case 'new':
+        if (e.shared) {
+          this.expect(e.shared.object, 'object', scope, 'a backing store');
+          this.expect(e.shared.index, 'number', scope, 'a view offset');
+        }
         return 'object';
       case 'field':
         this.expect(e.object, 'object', scope, 'an object');

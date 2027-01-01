@@ -444,8 +444,8 @@ export type Expr = { loc: Location } & (
   | { kind: 'collection'; sort: CollectionSort }
   | { kind: 'update'; name: string; method: 'set' | 'add' | 'delete' | 'clear'; key?: Expr; value?: Expr }
   | { kind: 'null' }
-  // A new object without any field. Only the first argument of a call of a constructor is one.
-  | { kind: 'new' }
+  // A fresh object. A shared view has its own identity but addresses cells of its source.
+  | { kind: 'new'; shared?: { object: Expr; index: Expr } }
   // The value of a data field now, or at entry for a read inside old(...). With an index, an element of a view
   // or, for a field with `keys`, the value for a key.
   | { kind: 'field'; object: Expr; field: string; index?: Expr; entry?: boolean }
@@ -467,8 +467,9 @@ export function mapChildren(e: Expr, f: (child: Expr) => Expr): Expr {
     case 'size':
     case 'collection':
     case 'null':
-    case 'new':
       return e;
+    case 'new':
+      return e.shared ? { ...e, shared: { object: f(e.shared.object), index: f(e.shared.index) } } : e;
     case 'external':
       return { ...e, args: e.args.map((x) => f(x)), ...(e.date && { date: f(e.date) }) };
     case 'math':
