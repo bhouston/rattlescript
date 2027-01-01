@@ -357,13 +357,21 @@ A call returned directly from a function can give a different specialization of 
 
 **Calls that supply fields.** `unnamed` in `record-results.ts` binds the single record in a read such as `read(text).color` once. `canRunFirst` checks that the binding cannot move ahead of another check. A returned literal whose fields are all such calls binds them in source order. For a single required record with only refinements and literal `true` guarantees, the engine uses the checked body under its usual inlining restrictions. A meaningful postcondition still supplies a modular summary.
 
-**Function defaults.** `closed` admits the non-coercing `Number` predicates when checking a parameter initializer. It also admits a named field of a constant object whose value is known. `defaultOf` substitutes the earlier arguments in the caller. `repeatableArgument` permits only deterministic numeric calls with repeatable operands and no spread or quotient rewrite. A user call still needs a local binding.
+**Function defaults.** `closed` admits the non-coercing `Number` predicates when checking a parameter initializer. It also admits a known field of a constant object and a scalar data field of an earlier record parameter. For a frozen constant object, `objectLiteralDefault` uses the literal under `Object.freeze` to check both the default and omitted arguments. `defaultOf` substitutes the earlier arguments in the caller. `repeatableArgument` permits only deterministic numeric calls with repeatable operands and no spread or quotient rewrite. A user call still needs a local binding.
+
+For an empty array default, `functionCall` supplies an empty array of the parameter's element sort when the argument is missing or explicitly undefined. The function body still checks every possible array. For an unread function parameter, `isUnread` allows a default that only names a function declaration of the same module.
+
+A default can call a checked scalar helper on earlier parameters. `lowerBody` checks the call on a separate path at entry so that a throwing default cannot remove executions with an explicit argument. At a call, `defaultOf` lowers the helper on the supplied values only for a missing or undefined argument.
+
+A string parameter can default to a module `let` initialized and reassigned only with string literals. `var-scope.ts` checks every write. The body sees the bound parameter and an omitted argument gets an independent arbitrary string at the call.
+
+A checked empty `new Map()` default supplies empty key and value columns. A destructured string array field can supply its own literal elements. A numeric literal asserted as a type parameter constrained to `number` retains its numeric value. When a numeric default replaces `undefined` in an `any` parameter, `lowerBody` adds a requirement excluding `undefined` from the bound value.
 
 A constructor call packs its trailing scalar arguments into a sequence. When the constructor stores a `readonly number[]` rest parameter in a field of the same type, `method-lowering.ts` allocates a fresh array and records the length of that sequence. The stored elements remain unknown. Storing the array more than once is unsupported.
 
-For a rest parameter of records, `lower-calls.ts` forms the same columns as an array parameter, including an identity column. Only literal data fields can be regrouped this way. A single named spread copies all columns and carries the argument-count exception on the first one.
+For a rest parameter of records, `lower-calls.ts` forms the same columns as an array parameter, including an identity column. Only literal data fields can be regrouped this way. A single named spread copies all columns and carries the argument-count exception on the first one. A rest parameter of readonly arrays uses the same representation with one length and one identity per row. Its arguments can be empty or a single named spread.
 
-For a generic rest parameter, `instantiation` in `lower-calls.ts` infers the element sort from each remaining argument and named spread. It keeps the lowered scalar arguments for `joined` or the IR element list so each argument is lowered once.
+For a generic rest parameter, `instantiation` in `lower-calls.ts` infers the element sort from each remaining argument and named spread. It keeps the lowered scalar arguments for `joined` or the IR element list so each argument is lowered once. A rest parameter can itself supply that spread. `array-reads.ts` allows it in a direct call and lowering checks the callee.
 
 For a tagged template, `taggedCall` in `lower-calls.ts` gives `functionCall` the template and its values as arguments. The template becomes an array of literals, and only scalars are accepted as values.
 
