@@ -278,6 +278,8 @@ export interface Signature {
   uncallable?: true;
   /** A lookup that can run a getter with unknown effects. Its result can be checked only in isolation. */
   indexedRead?: ts.ElementAccessExpression;
+  /** An interface setter whose effects cannot be exposed to a caller. */
+  setterWrite?: ts.ExpressionStatement;
   // Set for a function of a package, whose declaration has a contract and no code, and for one with `@trusted`.
   trusted?: TrustedDeclaration;
   preconditions: number;
@@ -447,6 +449,7 @@ export class Lowering {
   readonly elementsMade = new Set<ts.Symbol>();
   readonly scalarOrArray?: Signature['scalarOrArray'];
   readonly indexedRead?: ts.ElementAccessExpression;
+  readonly setterWrite?: ts.ExpressionStatement;
   readonly signatures: Environment['signatures'];
   readonly checker: ts.TypeChecker;
   readonly libs: Libraries;
@@ -614,6 +617,7 @@ export class Lowering {
       browserResult: this.browserResult,
       scalarOrArray: this.scalarOrArray,
       indexedRead: this.indexedRead,
+      setterWrite: this.setterWrite,
       declaration: this.declaration,
       methods: this.methods,
       fn: this.fn,
@@ -1188,6 +1192,8 @@ export class Lowering {
     if (signature && node && providerCall(signature.declaration, this.checker))
       fail(node, 'A replaceable module function can change shared state. Check its wrapper separately');
     if (signature && node) refuseCastResult(node, signature.declaration, this.checker);
+    if (signature?.setterWrite && node)
+      fail(node, 'An interface setter can change shared state. Check its wrapper separately');
     if (signature?.indexedRead && node)
       fail(node, 'A generic key can select a getter with unknown effects. Pass the lookup result as a parameter');
     if (signature?.fn.rowInputs && node) fail(node, 'Calls taking nested arrays are unsupported');
