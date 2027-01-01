@@ -535,6 +535,26 @@ export function split(p: Point, flag: boolean) {
   },
 );
 
+test('an array spread reads the private field of its own class', async () => {
+  const source = `interface Item { name: string }
+interface Graph { nodes: Item[] }
+class GraphBuilder {
+  private nodes: Item[] = [];
+  build(): Graph { return {nodes: [...this.nodes]}; }
+}
+class Index {
+  private nodes = new Map<string, Item>();
+  reset() { this.nodes = new Map<string, Item>(); }
+}
+/** @ensures result >= 0 */
+export function size(graph: Graph): number { return graph.nodes.length; }`;
+  expect(await run({ 'main.ts': source })).toEqual({ verified: ['size'], messages: [] });
+  const broken = source.replace('build():', 'reset() { this.nodes = new Map<string, Item>() as any; }\n  build():');
+  const result = await run({ 'main.ts': broken });
+  expect(result.verified).not.toContain('size');
+  expect(result.messages.join()).toContain('Field nodes');
+});
+
 const typed = `export class Point {
   x: number = 0;
   y: number = 0;

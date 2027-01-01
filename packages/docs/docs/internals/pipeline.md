@@ -221,6 +221,8 @@ When an ordinary record parameter exceeds the field budget, `recordShape` can re
 
 **Projects without `strictNullChecks`.** `wrongStores` searches such a project twice. The strict search counts only an error in the statement of a store and in direct copies of the field. It does not follow a null argument on the way to a variable of that statement, which no proof covers. The second search leaves out the null checks and follows each variable of the store, so it still finds any other wrong argument.
 
+**Writes through `this`.** When tracing the source of a field, `wrong-stores.ts` uses the class constraint of a polymorphic `this`. Once `mayHold` rules out that class and its relatives, a write to another class's private field of the same name cannot become a write through a wider interface.
+
 **Members of object literals.** An object literal stores a value in each of its members. `literalProblem` in `wrong-stores.ts` checks each one like a write to a field: its type, a cast or a non-null assertion, a check that a later call can undo, and a copy of a wrong value. The literal counts if the place that gets it, or its own type, fits the type of the reader. A literal directly in a function with a contract is left to the check of that function, except for its casts.
 
 **Dictionary presence checks.** For a union of multiple non-nullish alternatives including a dictionary, `dictionaryPresence` in `read-keys.ts` checks that all references compare the parameter with null or undefined. Only then does `frontend.ts` give it an arbitrary value without a record shape. A field read still needs the usual record or dictionary checks. A nullable dictionary keeps its presence input so callers must prove the argument can be evaluated.
