@@ -372,7 +372,7 @@ For `rows.push(makeRow())`, `recordPush` gives the checked result a name before 
 
 For a destructured field that defaults to an array in the same constant table, `defaultsPattern` can project just the length. It uses an arbitrary uint32 since another name may have changed the array. Scalar fields still select their individual defaults.
 
-A local constant object can be a table of literal rows when every use reads a cell directly. `localRows` also recognizes a literal string split into a row. A dynamic column lookup checks that its row key is present before selecting a value.
+A local constant object can be a table of literal rows when every use reads a cell directly. `localRows` also recognizes a literal string split into a row. A dynamic column lookup checks that its row key is present before selecting a value. For a local `Record<string, string>` initialized with string literals, `localRows` accepts direct reads and `Object.hasOwn` guards. It rejects writes and escapes. A dynamic read has the same inherited-key check as a module table.
 
 For a local that selects a record from a table during `for...of`, the loop proposes a bound on the selected position and checks it at entry and on every back edge. For arithmetic of the form `offset + scale * count`, `rangeFacts` follows matching branches of the offset and scale. Under each guard it checks a rounded upper endpoint for a nonnegative safe integer count. The rounded operations are monotone on the guarded range.
 
