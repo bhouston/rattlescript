@@ -377,6 +377,7 @@ import {
   isAny,
   knownSort,
   nilOf,
+  scalarIn,
   scalarUnion,
   scalarAnnotation,
   numericDefaults,
@@ -4173,6 +4174,7 @@ export function lower(
     };
     for (const name of wanted) bodies.get(name)?.forEach(visit);
   }
+  const objectInputs = new Map<ts.Node, Map<number, ts.Type>>();
   const writes = new ObjectWrites(sources, checker, names, projected, isLeftOut);
   const used = (file: ts.SourceFile) =>
     sources.includes(file)
@@ -4848,6 +4850,11 @@ export function lower(
             }
           }
           const union = scalarUnion(given, undefined, true);
+          if (!projected && !external && !trusted && union?.split('|').includes('object')) {
+            const inputs = objectInputs.get(node) ?? new Map<number, ts.Type>();
+            inputs.set(node.parameters.indexOf(param), given);
+            objectInputs.set(node, inputs);
+          }
           if ((external || trusted) && union?.split('|').includes('Function'))
             fail(param, 'it takes a function, and nothing shows what a call of that function changes');
           if (external && union?.split('|').some((kind) => kind === 'object' || kind === 'RegExp'))
@@ -5620,6 +5627,32 @@ export function lower(
   // An object that one of these names has a type that their imports lead to.
   const near = new Set([...sources, ...loaded]);
   const all = new Set([...near, ...elsewhere]);
+  // Checked calls prove the parameter refinement. At a call outside those bodies TypeScript alone can miss a scalar.
+  if (objectInputs.size) {
+    const checkedNames = new Map<ts.Node, string>();
+    for (const { declaration, fn, uncallable } of signatures.values())
+      if (!uncallable && !unsupported.has(fn.name)) checkedNames.set(declaration, fn.name);
+    const visit = (node: ts.Node): void => {
+      if (ts.isTypeNode(node) || checkedNames.has(node)) return;
+      ts.forEachChild(node, visit);
+      if (!ts.isCallExpression(node)) return;
+      const declaration = checker.getResolvedSignature(node)?.declaration;
+      const target = declaration && checkedNames.get(declaration);
+      if (!declaration || !target) return;
+      for (const [i, type] of objectInputs.get(declaration) ?? []) {
+        const arg = node.arguments.at(i);
+        if (!arg || !scalarOutside(arg, type, checker)) continue;
+        attempt(() => {
+          owner = target;
+          fail(
+            arg,
+            `Unchecked code can pass a scalar to ${declaredName(target)} through ${arg.getText()}. Pass an object literal or use a type that excludes scalars`,
+          );
+        }, declaration);
+      }
+    };
+    for (const file of all) ts.forEachChild(file, visit);
+  }
   // Each class that a check depends on, with the checked class and the place that needs it.
   const needed = (projected ? [] : checkedClasses).flatMap((user) => {
     const { found, members } = usedClasses(user, checker, near);
@@ -6152,6 +6185,39 @@ export function lower(
     ]),
     ...rest,
   };
+}
+
+/** A scalar accepted by the structural type of an argument, but excluded by an object parameter or its union. */
+function scalarOutside(
+  arg: ts.Expression,
+  target: ts.Type,
+  checker: ts.TypeChecker,
+  seen = new Set<ts.Node>(),
+): boolean {
+  const value = unwrap(arg);
+  if (seen.has(value)) return false;
+  seen.add(value);
+  if (ts.isObjectLiteralExpression(value) || ts.isArrayLiteralExpression(value) || ts.isNewExpression(value))
+    return false;
+  const d = ts.isIdentifier(value) && checker.getSymbolAtLocation(value)?.valueDeclaration;
+  if (
+    d &&
+    ts.isVariableDeclaration(d) &&
+    ts.isIdentifier(d.name) &&
+    d.initializer &&
+    ts.getCombinedNodeFlags(d) & ts.NodeFlags.Const
+  )
+    return scalarOutside(d.initializer, target, checker, seen);
+  const given = checker.getNonNullableType(checker.getTypeAtLocation(value));
+  const held = checker.getBaseConstraintOfType(given) ?? given;
+  const { StringLike, NumberLike, BigIntLike, BooleanLike, ESSymbolLike } = ts.TypeFlags;
+  const scalarFlags = StringLike | NumberLike | BigIntLike | BooleanLike | ESSymbolLike;
+  return (
+    !!scalarIn(held, checker, target) ||
+    (held.isUnion() ? held.types : [held]).some(
+      (part) => !!(part.flags & scalarFlags) && !checker.isTypeAssignableTo(part, target),
+    )
+  );
 }
 
 /** Find references to declarations with preconditions, excluding code already checked. */
