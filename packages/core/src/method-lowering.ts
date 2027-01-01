@@ -143,7 +143,7 @@ import { memberKey, moduleWrites, wrapper } from './module-writes.js';
 import { builtinUse, staticChange, staticValue } from './patches.js';
 import { arrayArgument, instantiation } from './lower-calls.js';
 import { recordResult } from './record-results.js';
-import { jsdocFields, maybeOf, members } from './records.js';
+import { jsdocFields, maybeOf, members, presentType } from './records.js';
 import { isGlobal, isVoidZero } from './scopes.js';
 import { notNumber, nullableDomain, unreadable, unreadableResult, type NullableDomain } from './null-guard.js';
 import { isNotification, notification, notificationTag } from './notifications.js';
@@ -1758,7 +1758,10 @@ function lowerWith(
     found.numeric ||= layout || records.length > 0;
     const returned = constructs ? undefined : returnType(declaration);
     const returnsVoid = !constructs && isVoid(method);
-    const arrayResult = arraySort(returned, checker, policy);
+    const domain = !expanded && !part && !isAsync(method) ? nullableDomain(returned) : undefined;
+    const optionalArray = domain && arraySort(presentType(returned, checker), checker, policy, 'parameter');
+    const presence = optionalArray && (nullableSort('boolean', domain!) as Nullable);
+    const arrayResult = optionalArray ?? arraySort(returned, checker, policy);
     const last = method.body!.statements.at(-1);
     const value = last && ts.isReturnStatement(last) ? last.expression : undefined;
     const implied =
@@ -1794,15 +1797,15 @@ function lowerWith(
       !constructs && !isAsync(method) && !expanded && !part && !elements && !ts.isAccessor(method)
         ? jsdocFields(returned, policy.defaultSort)
         : undefined;
-    const typed = constructs || elements || fields ? undefined : annotated(method);
+    const typed = constructs || elements || fields || optionalArray ? undefined : annotated(method);
     const missing =
-      constructs || fields || elements || typed?.supported || typed?.declared
+      constructs || fields || elements || optionalArray || typed?.supported || typed?.declared
         ? undefined
         : nullableDomain(returnType(method));
     const scalarResult = missing && scalarField(missing, method);
     const result: Declared | undefined = constructs
       ? { sort: 'object', type }
-      : elements || fields
+      : elements || fields || optionalArray
         ? undefined
         : missing
           ? scalarResult
@@ -1810,7 +1813,7 @@ function lowerWith(
             : { sort: 'bigint', missing }
           : implied ||
             (returnType(method) || returnsVoid ? typed?.declared : resultOf(type, method, declaration, checker));
-    const unsupported = !((result ?? elements ?? fields ?? returnsVoid) || typed?.supported);
+    const unsupported = !((result ?? optionalArray ?? elements ?? fields ?? returnsVoid) || typed?.supported);
     if (!returnsVoid && unsupported) return fail(method, typed?.problem ?? 'Expected a supported @return type');
     const typedLocal = (node: ts.Node) =>
       ts.isVariableDeclaration(node) && !!commentType(node) && !plain(commentType(node)!);
@@ -2022,6 +2025,7 @@ function lowerWith(
               : result!.sort,
       ...(fields && { fields }),
       ...(arrayResult && { arrayResult }),
+      ...(presence && { missing: presence, fields: [{ name: presenceOf(''), sort: presence }] }),
       ...(Object.keys(promises).length > 0 && { functions: promises }),
       ...(records.length > stored.length && { records: records.slice(0, records.length - stored.length) }),
       ...(elements && { recordResult: elements }),
