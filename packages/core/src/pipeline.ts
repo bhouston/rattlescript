@@ -64,7 +64,14 @@ import { regressionCase, replayPath, replayPlan } from './regression.js';
 import { classInvariants, contractClass, isStaticMember } from './methods.js';
 import { schemaNames } from './schemas.js';
 import { taggedShape } from './tagged-unions.js';
-import { classCaller, staticCaller, classesAsJavaScript, keptClasses, type ImportClass } from './ts-classes.js';
+import {
+  classCaller,
+  instanceCaller,
+  staticCaller,
+  classesAsJavaScript,
+  keptClasses,
+  type ImportClass,
+} from './ts-classes.js';
 import { declaresType, importsHelper, leaveCallers, wordsOf } from './isolated.js';
 import {
   acceptedErrors,
@@ -1605,7 +1612,7 @@ function classInputs(
       if (
         ts.isFunctionDeclaration(node) &&
         node.name &&
-        (classCaller(node) || staticCaller(node, checker)) &&
+        (classCaller(node) || instanceCaller(node) || staticCaller(node, checker)) &&
         untrusted.has(node)
       ) {
         // The ordinary pass reports the problem. Never check the projected body a second time.
