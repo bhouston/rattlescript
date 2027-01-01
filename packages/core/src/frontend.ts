@@ -282,7 +282,7 @@ import {
   typeTest,
   unknownRead,
 } from './lower-unknown.js';
-import { byteInput, viewOf } from './lower-views.js';
+import { viewInput, viewOf } from './lower-views.js';
 import { elementSearch } from './record-search.js';
 import { search, searchLiteral } from './value-search.js';
 import { ranges } from './record-storage.js';
@@ -1371,6 +1371,63 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       node,
       `${node.expression.getText()} is a function of an object parameter, whose behavior is unknown. Call a checked function with the fields that it needs`,
     );
+  }
+  // [x].flat() contains x itself on the scalar arm, or the elements
+  // of x on the array arm. Neither arm reads the other representation.
+  if (
+    !member &&
+    ts.isCallExpression(node) &&
+    !node.questionDotToken &&
+    ts.isPropertyAccessExpression(node.expression) &&
+    !node.expression.questionDotToken &&
+    node.expression.name.text === 'includes' &&
+    node.arguments.length === 1 &&
+    ts.isIdentifier(node.arguments[0]!)
+  ) {
+    const flat = node.expression.expression;
+    if (
+      ts.isCallExpression(flat) &&
+      !flat.questionDotToken &&
+      !flat.arguments.length &&
+      ts.isPropertyAccessExpression(flat.expression) &&
+      !flat.expression.questionDotToken &&
+      flat.expression.name.text === 'flat' &&
+      ts.isArrayLiteralExpression(flat.expression.expression) &&
+      flat.expression.expression.elements.length === 1
+    ) {
+      const item = flat.expression.expression.elements[0]!;
+      if (ts.isIdentifier(item)) {
+        const own = lowering.nameOf(item);
+        const name = arrayIn(own);
+        if (
+          scope.get(name) === 'string[]' &&
+          lowering.optionalArrays.has(name) &&
+          scope.get(own) === 'unknown' &&
+          scope.get(lowering.irName(node.arguments[0]!)) === 'string'
+        ) {
+          const site = location(node);
+          const arg = lowering.expression(node.arguments[0]!, scope, mode);
+          const test = lowering.isThere(name, site);
+          const yes = lowering.where(name, () => search(lowering, node, scope, mode, name, 'string[]', 'includes'));
+          return {
+            sort: 'boolean',
+            expr: {
+              kind: 'conditional',
+              test,
+              yes: yes.expr,
+              else: {
+                kind: 'binary',
+                op: '===',
+                left: { kind: 'var', name: own, loc: site },
+                right: arg.expr,
+                loc: site,
+              },
+              loc: site,
+            },
+          };
+        }
+      }
+    }
   }
   if (
     !member &&
@@ -2635,6 +2692,18 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
     if (isDestructured(parameter)) continue;
     const name = parameterName(parameter, true).text;
     const input = fn.params.find((p) => p.name === name);
+    // The ES pack gives each field a range. A one-byte view has the same count in both fields.
+    const library = objects.get(name);
+    if (library && packOf(library.file) === 'es' && library.fields.get('BYTES_PER_ELEMENT')?.range?.max === 1) {
+      const loc = location(parameter);
+      fn.requires.push({
+        kind: 'binary',
+        op: '===',
+        loc,
+        left: { kind: 'var', name: name + '.length', loc },
+        right: { kind: 'var', name: name + '.byteLength', loc },
+      });
+    }
     // The unknown sort still contains undefined after a numeric default has replaced it.
     if (!methods && input?.sort === 'unknown' && anyDefault(parameter)) {
       const loc = location(parameter);
@@ -4107,7 +4176,7 @@ export function lower(
                       !!rowShape(present, checker, float64Policy) ||
                       // The fields and calls of a pack can have integers.
                       !!libraryOf(type) ||
-                      !!byteInput(p, checker) ||
+                      !!viewInput(p, checker) ||
                       readsFieldArray(p, type, checker) ||
                       ((present !== type || checker.isOptionalParameter(p)) && collectionParameter(present, checker))
                     );
@@ -4402,11 +4471,13 @@ export function lower(
             params.push(...arrayInputs(id, { sort }));
             continue;
           }
-          const bytes =
-            !external && !trusted && !isAsync(node) && numericPolicy.mixed ? byteInput(param, checker) : undefined;
-          if (bytes) {
+          const viewArray =
+            !external && !trusted && !isAsync(node) && (numericPolicy.mixed || !numericPolicy.floating)
+              ? viewInput(param, checker, numericPolicy.mixed)
+              : undefined;
+          if (viewArray) {
             const plain = numericPolicy.defaultSort === 'float64' ? 'float64[]' : 'number[]';
-            params.push({ name: id, sort: bytes.refinement ? 'number[]' : plain, ...bytes, typed: true });
+            params.push({ name: id, sort: viewArray.refinement ? 'number[]' : plain, ...viewArray, typed: true });
             continue;
           }
           // A browser object can also be null.
