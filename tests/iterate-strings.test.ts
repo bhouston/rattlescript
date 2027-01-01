@@ -24,6 +24,12 @@ test.each([
     'result === s.length',
   ],
   ['return [...s].length;', 'number', "implies(s === '\\ude00\\ud83d', result === 2)", 'result === 2'],
+  [
+    'const all = [...s]; return all.length;',
+    'number',
+    "implies(s === '', result === 0)",
+    "implies(s === '', result === 1)",
+  ],
   ["return [...s][0] ?? '';", 'string', 's.startsWith(result) && result.length <= 2', 'result.length <= 1'],
   ['return Array.from(s);', 'string[]', 'result.every((c) => s.includes(c))', 'result.every((c) => c.length === 1)'],
 ] as [body: string, result: string, claim: string, wrong: string][])(
