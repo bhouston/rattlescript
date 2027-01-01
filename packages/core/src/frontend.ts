@@ -3817,7 +3817,7 @@ export function lower(
             each && (mapShape(each, checker, numericPolicy) || setSort(each, checker, numericPolicy))
               ? [{ name: 'size', sort: 'number', refinement: 'NonNegativeInteger' }]
               : checked
-                ? rowShape(array, checker, numericPolicy)
+                ? rowShape(array, checker, numericPolicy, !missing)
                 : undefined;
           const elements =
             library || shape

@@ -126,6 +126,8 @@ export function suffix(n: number): string {
 
 ## Arrays of arrays
 
+For a required parameter of type `unknown[][]` or an array of rows of records, the checker exposes the outer length and the length of each row. Individual cell reads are unsupported for these types.
+
 A function can read the numbers, strings, booleans or bigints in a parameter that is an array of arrays, as in `number[][]` or `readonly (readonly string[])[]`. State the length of the rows in the contract, because each index must be in bounds.
 
 ```ts
