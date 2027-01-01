@@ -1259,6 +1259,11 @@ function arrayField(
   const item = arrayType(written, checker)?.element;
   const tagged = item && reading.unions?.(item, { open: reading.open, budget: reading.budget }, false);
   if (tagged) return { sort: elementFields(tagged, item!) };
+  if (item && arrayType(item, checker) && !policy.method && !policy.changes) {
+    const nil = nilOf(checker.getTypeFromTypeNode(item));
+    if (!nil.null && !nil.undefined)
+      return { sort: [{ name: 'length', sort: 'number', refinement: 'NonNegativeInteger' }] };
+  }
   const shape = elementShape(written, checker, policy);
   if (shape) return { sort: shape };
   const array = arraySort(written, checker, policy, 'parameter');
