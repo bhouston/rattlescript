@@ -1049,14 +1049,15 @@ export function functionArgument(
   if (!arg) return fail(declaration, `Pass a function for ${parameter}`);
   if (type.second) fail(arg, 'Passing a function that returns a pair is unsupported');
   if (type.alternatives) fail(arg, 'Passing a callback that takes a union of type parameters is unsupported');
-  if (type.promise || type.void || type.params.some((sort) => isArray(sort) || isCollection(sort)))
+  const value = strip(arg);
+  const param = ts.isIdentifier(value) ? checker.getSymbolAtLocation(value)?.valueDeclaration : undefined;
+  const forwarded = param && ts.isParameter(param) && param.parent === declaration;
+  if (type.promise || type.void || type.params.some((sort) => (!forwarded && isArray(sort)) || isCollection(sort)))
     fail(
       arg,
       `A call cannot pass a function for ${parameter}, because its type takes an array, a Set or a Map, or returns nothing`,
     );
-  const value = strip(arg);
-  const param = ts.isIdentifier(value) ? checker.getSymbolAtLocation(value)?.valueDeclaration : undefined;
-  if (param && ts.isParameter(param) && param.parent === declaration) {
+  if (forwarded) {
     const name = param.name.getText();
     const own = caller.functions?.[name];
     if (!own || JSON.stringify(own) !== JSON.stringify(type))
