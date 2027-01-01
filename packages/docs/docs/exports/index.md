@@ -16,7 +16,7 @@ Start with the question you want a reviewer or CI job to answer.
 
 ## What about Z3?
 
-VerifyScript uses Z3 internally. It does not currently export standalone [SMT-LIB 2](https://smt-lib.org/language.shtml) files. The expressions in a linear proof recording need declarations and a query before a solver can check them.
+VerifyScript uses Z3 internally. It does not export standalone [SMT-LIB 2](https://smt-lib.org/language.shtml) files.
 
 Here is a hand-written example of one [solver query](https://microsoft.github.io/z3guide/docs/logic/basiccommands/) for the discount function. Save it as `discount.smt2` and run `z3 discount.smt2`.
 
@@ -31,4 +31,4 @@ Here is a hand-written example of one [solver query](https://microsoft.github.io
 (check-sat)
 ```
 
-The first answer, `sat`, says the preconditions admit inputs. The second, `unsat`, says none of them makes the result negative. This query covers one guarantee. It leaves the other postconditions and the connection to JavaScript unchecked. A solver must do the reasoning again each time it reads this file.
+The first answer, `sat`, says the preconditions admit inputs. The second, `unsat`, says none of them makes the result negative. This query covers one guarantee. It leaves the other postconditions and the connection to JavaScript unchecked.

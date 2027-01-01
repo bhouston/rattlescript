@@ -1,9 +1,9 @@
 ---
-title: Verifying tween.js with VerifyScript
+title: Formal Verification of tween.js
 sidebar_label: tween.js
 ---
 
-# Verifying tween.js with VerifyScript
+# Formal Verification of tween.js
 
 [tween.js](https://github.com/tweenjs/tween.js) animates values along curves. We verified **45 of 191 functions and methods**, including easing formulas, interpolation and clock accessors.
 
@@ -17,6 +17,23 @@ npm run verify
 ```
 
 The check verifies 45 functions. Last checked with VerifyScript 0.0.24.
+
+## Example contract
+
+The [quadratic and cubic helpers](https://github.com/bhouston/tween.js/blob/verifyscript-contracts/src/Curve.ts) expand their polynomials directly. Both return the first control value at zero and the last at one for finite coordinates. The quadratic contract is shown here.
+
+```ts
+/**
+ * @requires 0 <= t && t <= 1
+ * @requires Number.isFinite(p0)
+ * @requires Number.isFinite(p1)
+ * @requires Number.isFinite(p2)
+ * @ensures t !== 0 || result === p0
+ * @ensures t !== 1 || result === p2
+ */
+```
+
+The proof uses numeric equality, which treats the two signs of zero alike. The contract also leaves interpolation error between endpoints open. The two Catmull–Rom helpers return the second of their four values at the start of a segment, for coordinates of at most `1e100` in size. Twelve calls from the point-sampling methods have unchecked preconditions.
 
 ## Bugs found
 
@@ -37,23 +54,6 @@ Interpolation.Bezier(Array(172).fill(1), 0); // NaN
 ```
 
 At degree 171, the factorial in the Bernstein coefficient overflows. For the first coefficient, division by the same infinite factorial yields `NaN`. This example exercises a different implementation from the fixed-degree helpers below.
-
-## What the contracts establish
-
-The [quadratic and cubic helpers](https://github.com/bhouston/tween.js/blob/verifyscript-contracts/src/Curve.ts) expand their polynomials directly. Both return the first control value at zero and the last at one for finite coordinates. The quadratic contract is shown here.
-
-```ts
-/**
- * @requires 0 <= t && t <= 1
- * @requires Number.isFinite(p0)
- * @requires Number.isFinite(p1)
- * @requires Number.isFinite(p2)
- * @ensures t !== 0 || result === p0
- * @ensures t !== 1 || result === p2
- */
-```
-
-The proof uses numeric equality, which treats the two signs of zero alike. The contract also leaves interpolation error between endpoints open. The two Catmull–Rom helpers return the second of their four values at the start of a segment, for coordinates of at most `1e100` in size. Twelve calls from the point-sampling methods have unchecked preconditions.
 
 ## Easing, interpolation and time
 

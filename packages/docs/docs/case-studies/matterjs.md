@@ -1,9 +1,9 @@
 ---
-title: Verifying Matter.js with VerifyScript
+title: Formal Verification of Matter.js
 sidebar_label: Matter.js
 ---
 
-# Verifying Matter.js with VerifyScript
+# Formal Verification of Matter.js
 
 [Matter.js](https://github.com/liabru/matter-js) is a 2D physics engine for the web. We verified contracts on **76 of 359 functions and methods** and found that moving a composite leaves its nested composites behind, that a body with a time scale of 0 gets the position `NaN`, and that nine more inputs give wrong results.
 
@@ -17,6 +17,29 @@ pnpm verify
 ```
 
 The check verifies 76 functions. Last checked with VerifyScript 0.0.24.
+
+## Example contract
+
+Many functions take an output object that can also be an input. [`Vector.rotateAbout`](https://github.com/bhouston/matter-js/blob/verifyscript-contracts/src/geometry/Vector.js) keeps its promise for every combination, because the contract describes the inputs before the call.
+
+```js
+/**
+ * Writes `vector` rotated about `point` to `output`, which can be `vector` or `point` itself.
+ * @param {Vec} vector
+ * @param {number} angle
+ * @param {Vec} point
+ * @param {Vec} output
+ * @return {Vec}
+ * @requires Number.isFinite(angle)
+ * @ensures result === output
+ * @ensures implies(output !== vector, Object.is(vector.x, old(vector.x)) && Object.is(vector.y, old(vector.y)))
+ * @ensures implies(output !== point, Object.is(point.x, old(point.x)) && Object.is(point.y, old(point.y)))
+ * @ensures Object.is(output.x, old(point.x) + ((old(vector.x) - old(point.x)) * Math.cos(angle) - (old(vector.y) - old(point.y)) * Math.sin(angle)))
+ * @ensures Object.is(output.y, old(point.y) + ((old(vector.x) - old(point.x)) * Math.sin(angle) + (old(vector.y) - old(point.y)) * Math.cos(angle)))
+ */
+```
+
+The same kind of contract for `Bounds.translate` gives a counterexample when the vector is `bounds.min`.
 
 ## Bugs found
 
@@ -178,29 +201,6 @@ Other limitations made us rewrite code or drop a claim:
 - In isolated functions, a changed parameter needs a class as its type ([#1630](https://github.com/bhouston/verifyscript/issues/1630)), a function with such a parameter cannot return a new object ([#1633](https://github.com/bhouston/verifyscript/issues/1633)), and a result cannot use a `@typedef` ([#1634](https://github.com/bhouston/verifyscript/issues/1634)).
 - A test whether a built-in method exists is refused ([#1640](https://github.com/bhouston/verifyscript/issues/1640)).
 - Proofs are undecided for a quotient with a default ([#1642](https://github.com/bhouston/verifyscript/issues/1642)) and for a loop over the edges of a shape ([#1641](https://github.com/bhouston/verifyscript/issues/1641)).
-
-## Example contract
-
-Many functions take an output object that can also be an input. [`Vector.rotateAbout`](https://github.com/bhouston/matter-js/blob/verifyscript-contracts/src/geometry/Vector.js) keeps its promise for every combination, because the contract describes the inputs before the call.
-
-```js
-/**
- * Writes `vector` rotated about `point` to `output`, which can be `vector` or `point` itself.
- * @param {Vec} vector
- * @param {number} angle
- * @param {Vec} point
- * @param {Vec} output
- * @return {Vec}
- * @requires Number.isFinite(angle)
- * @ensures result === output
- * @ensures implies(output !== vector, Object.is(vector.x, old(vector.x)) && Object.is(vector.y, old(vector.y)))
- * @ensures implies(output !== point, Object.is(point.x, old(point.x)) && Object.is(point.y, old(point.y)))
- * @ensures Object.is(output.x, old(point.x) + ((old(vector.x) - old(point.x)) * Math.cos(angle) - (old(vector.y) - old(point.y)) * Math.sin(angle)))
- * @ensures Object.is(output.y, old(point.y) + ((old(vector.x) - old(point.x)) * Math.sin(angle) + (old(vector.y) - old(point.y)) * Math.cos(angle)))
- */
-```
-
-The same kind of contract for `Bounds.translate` gives a counterexample when the vector is `bounds.min`.
 
 ## Scope
 

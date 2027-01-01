@@ -1,9 +1,9 @@
 ---
-title: Verifying OpenLayers with VerifyScript
+title: Formal Verification of OpenLayers
 sidebar_label: OpenLayers
 ---
 
-# Verifying OpenLayers with VerifyScript
+# Formal Verification of OpenLayers
 
 [OpenLayers](https://github.com/openlayers/openlayers) shows interactive maps on web pages and reads many geographic file formats. We verified contracts on **406 of 4,186 functions and methods** and found eleven bugs. For example, the interior point of a polygon can lie outside it, simplifying a polygon with heights can give only `NaN`, and the distance to a circle is measured to its center.
 
@@ -17,6 +17,31 @@ npm run verify
 ```
 
 The check verifies 201 functions and reports 84 diagnostics, nearly all because of [#2349](https://github.com/bhouston/verifyscript/issues/2349) in VerifyScript 0.0.24. Release 0.0.22 verifies 406 functions without diagnostics.
+
+## Example contract
+
+[`wrap`](https://github.com/bhouston/openlayers/blob/verifyscript-contracts/src/ol/math.js) brings a number into a range, for example a longitude into the range from -180 to 180. The contract says that the result is in the range, and that a number that is already there stays the same.
+
+```js
+/**
+ * Wraps a number between some minimum and maximum values.
+ * @param {number} n The number to wrap.
+ * @param {number} min The minimum of the range (inclusive).
+ * @param {number} max The maximum of the range (exclusive).
+ * @return {number} The wrapped number.
+ * @numeric int
+ * @requires Math.abs(n) <= 40000000 && Math.abs(min) <= 40000000 && Math.abs(max) <= 40000000 && min < max
+ * @ensures min <= result && result < max
+ * @ensures implies(min <= n && n < max, result === n)
+ */
+export function wrap(n, min, max) {
+  if (n >= min && n < max) {
+    return n;
+  }
+  const range = max - min;
+  return ((((n - min) % range) + range) % range) + min;
+}
+```
 
 ## Bugs found
 
@@ -211,31 +236,6 @@ Other limitations made us rewrite code or drop a claim:
 - A type from another file, such as a list of allowed texts, has to be written out for a parameter, a result or a field ([#2210](https://github.com/bhouston/verifyscript/issues/2210)).
 - `%` with a divisor that is not a whole number is unsupported ([#1848](https://github.com/bhouston/verifyscript/issues/1848)), so the contracts of `wrap` and `modulo` cover whole numbers.
 - A text of a number with decimals is unsupported ([#1577](https://github.com/bhouston/verifyscript/issues/1577)), so the contract of `numberToGlsl` covers whole numbers.
-
-## Example contract
-
-[`wrap`](https://github.com/bhouston/openlayers/blob/verifyscript-contracts/src/ol/math.js) brings a number into a range, for example a longitude into the range from -180 to 180. The contract says that the result is in the range, and that a number that is already there stays the same.
-
-```js
-/**
- * Wraps a number between some minimum and maximum values.
- * @param {number} n The number to wrap.
- * @param {number} min The minimum of the range (inclusive).
- * @param {number} max The maximum of the range (exclusive).
- * @return {number} The wrapped number.
- * @numeric int
- * @requires Math.abs(n) <= 40000000 && Math.abs(min) <= 40000000 && Math.abs(max) <= 40000000 && min < max
- * @ensures min <= result && result < max
- * @ensures implies(min <= n && n < max, result === n)
- */
-export function wrap(n, min, max) {
-  if (n >= min && n < max) {
-    return n;
-  }
-  const range = max - min;
-  return ((((n - min) % range) + range) % range) + min;
-}
-```
 
 ## Scope
 

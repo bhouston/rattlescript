@@ -1,9 +1,9 @@
 ---
-title: Verifying Immer with VerifyScript
+title: Formal Verification of Immer
 sidebar_label: Immer
 ---
 
-# Verifying Immer with VerifyScript
+# Formal Verification of Immer
 
 [Immer](https://github.com/immerjs/immer) creates immutable updates from operations on a draft. We verified contracts on **13 of 197 functions and methods** and found that `slice` with a fraction gives empty elements if a plugin is enabled.
 
@@ -17,6 +17,23 @@ yarn verify
 ```
 
 The check verifies 13 functions. Last checked with VerifyScript 0.0.24.
+
+## Example contract
+
+The [`is` helper](https://github.com/bhouston/immer/blob/verifyscript-contracts/src/utils/common.ts) compares two binary64 numbers. The proof covers the two cases where strict equality differs from `Object.is`. It treats two `NaN` values as equal and distinguishes the two signs of zero.
+
+```js
+/**
+ * @param {float64} x
+ * @param {float64} y
+ * @returns {boolean}
+ * @ensures result === Object.is(x, y)
+ */
+```
+
+In the same module, `isArrayIndex` accepts a safe integer exactly when it falls between 0 and 4,294,967,295 inclusive. The proof excludes string keys. It specifies the helper’s classification, leaving the behavior of proxy traps and subsequent updates unchecked.
+
+The TypeScript import graph includes module-level assignments to proxy traps. The [preparation script](https://github.com/bhouston/immer/blob/verifyscript-contracts/prepare-verifyscript.mjs) uses Node’s `stripTypeScriptTypes` to erase types in three source modules for isolated JavaScript verification. It keeps the implementations and their contract comments together.
 
 ## Bugs found
 
@@ -63,23 +80,6 @@ We reproduced this in Node using `tsx`. To check the JavaScript upper bound, we 
 ```
 
 VerifyScript reported `value = 4294967295, $result = true`. This is a mismatch in the helper. Immer [excludes extra array properties from its supported data](https://github.com/immerjs/immer/blob/main/website/docs/supported-behavior.md). We established no effect on supported public operations.
-
-## Example contract
-
-The [`is` helper](https://github.com/bhouston/immer/blob/verifyscript-contracts/src/utils/common.ts) compares two binary64 numbers. The proof covers the two cases where strict equality differs from `Object.is`. It treats two `NaN` values as equal and distinguishes the two signs of zero.
-
-```js
-/**
- * @param {float64} x
- * @param {float64} y
- * @returns {boolean}
- * @ensures result === Object.is(x, y)
- */
-```
-
-In the same module, `isArrayIndex` accepts a safe integer exactly when it falls between 0 and 4,294,967,295 inclusive. The proof excludes string keys. It specifies the helper’s classification, leaving the behavior of proxy traps and subsequent updates unchecked.
-
-The TypeScript import graph includes module-level assignments to proxy traps. The [preparation script](https://github.com/bhouston/immer/blob/verifyscript-contracts/prepare-verifyscript.mjs) uses Node’s `stripTypeScriptTypes` to erase types in three source modules for isolated JavaScript verification. It keeps the implementations and their contract comments together.
 
 ## Settings, casts and predicates
 

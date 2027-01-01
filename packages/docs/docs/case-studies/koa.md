@@ -1,9 +1,9 @@
 ---
-title: Verifying Koa with VerifyScript
+title: Formal Verification of Koa
 sidebar_label: Koa
 ---
 
-# Verifying Koa with VerifyScript
+# Formal Verification of Koa
 
 [Koa](https://github.com/koajs/koa) provides HTTP request and response objects. We checked how it selects a protocol behind a proxy, formats a query and extracts a media type. We verified **13 of 174 functions and methods** on the study branch.
 
@@ -18,11 +18,9 @@ npm run verify
 
 The check verifies 13 functions. Last checked with VerifyScript 0.0.24.
 
-## Bugs found
+## Example contract
 
-We found no bugs.
-
-## Header values
+### Header values
 
 The [request object](https://github.com/bhouston/koa/blob/verifyscript-contracts/src/request.ts) lowercases the first nonempty forwarded protocol before choosing a scheme. We extracted that final decision into [`forwardedProtocol`](https://github.com/bhouston/koa/blob/verifyscript-contracts/src/header-values.ts).
 
@@ -36,6 +34,10 @@ The [request object](https://github.com/bhouston/koa/blob/verifyscript-contracts
 Only the normalized value `https` selects HTTPS. Missing and unrecognized values select HTTP. The proof starts after header selection and normalization, so it says nothing about which proxies to trust.
 
 The same module contains two more checks. The extracted `searchValue` returns `null` for an empty query and prefixes every other string with `?`. We moved `getMediaType` out of [the utility module](https://github.com/bhouston/koa/blob/verifyscript-contracts/src/utils.ts) and replaced a limited `split` with a search for the first semicolon and a slice. VerifyScript checks that a missing input gives the empty string, the output is a prefix for any string, and `text/html; charset=utf-8` yields `text/html`.
+
+## Bugs found
+
+We found no bugs.
 
 ## Hosts, caching and response headers
 

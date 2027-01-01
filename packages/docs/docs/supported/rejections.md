@@ -5,6 +5,8 @@ sidebar_label: Common rejections
 
 # Common rejections and what to do
 
+Find the message in the first column and write what the second column says.
+
 | Message or code                                        | What to write                                                                                                                       |
 | ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------- |
 | `Unsupported statement` or `Unsupported expression`    | [Compute in a checked function](#unsupported-statement-or-unsupported-expression), and leave the rest to the code that calls it.    |
@@ -29,7 +31,7 @@ If the message names a store in another line or file, see [Patterns that do not 
 
 ## `Unsupported statement` or `Unsupported expression`
 
-The function uses a statement or an expression outside the supported subset. Compute in a checked function, and leave the rest to the code that calls it.
+The function uses a statement or an expression outside the [supported subset](../supported.md). Compute in a checked function, and leave the rest to the code that calls it.
 
 ```js
 /**
@@ -75,7 +77,7 @@ A scalar can be [beside `null` or `undefined`](values.md#values-that-can-be-null
 
 Plain `number` includes NaN. If callers never pass it, say so with `@requires Number.isFinite(x)`, or use `int` when you mean whole numbers. A hint under the counterexample says when only NaN, an infinity or a negative zero can fail.
 
-For the counter of a loop such as `for (let i = 0; i < n; i++)`, a hint says that the loop may not end: with `Infinity`, it never does. Add a bound such as `@requires n <= 1000000`.
+For a loop such as `for (let i = 0; i < n; i++)`, a hint says that the loop may not end: with `Infinity`, it never does. Add a bound such as `@requires n <= 1000000`.
 
 ## `Unsafe integer arithmetic`
 
@@ -106,4 +108,4 @@ export function halveToOne(n) {
 }
 ```
 
-Prefer comments, which cost nothing at runtime, also before the callback of a [`reduce`](../vts/collections.md#fold-an-array-with-reduce). The imported `invariant` and `decreases` helpers are real calls: `invariant` throws at runtime if its condition is false, and the import makes `@verifyscript/core` a [runtime dependency](../faq.md#does-it-change-my-bundle-or-runtime) that loads the whole checker and Node.js modules, so keep it out of browser code. A [`.vts` module](../vts.md) has clauses for both, which are removed when it is built.
+Prefer comments, which cost nothing at run time. The imported `invariant` and `decreases` helpers are real calls and make `@verifyscript/core` a [runtime dependency](../jsdoc.md#use-helpers-in-typescript-or-javascript).

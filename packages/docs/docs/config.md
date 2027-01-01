@@ -4,11 +4,11 @@ sidebar_label: CLI configuration
 
 # Configure vsc in JavaScript or TypeScript
 
-Commit your configuration so developers, agents and CI check the same files with the same settings. Run `npx vsc` in the directory containing the config. Command-line options override it for one run.
+Put the options of `vsc` in a config file and commit it, so that developers, agents and CI check the same files with the same settings. Run `npx vsc` in the directory of the file. Command-line options override it for one run.
 
 ## Check a TypeScript project
 
-Save this as `verify.config.ts` next to `package.json`. The helper provides editor completion. A plain default export works too.
+Save this as `verify.config.ts` next to `package.json`.
 
 ```ts
 import { defineConfig } from 'verifyscript/config';
@@ -19,11 +19,11 @@ export default defineConfig({
 });
 ```
 
-`project` accepts a folder or a [TypeScript project file](tsconfig.md). It selects contracted functions and the code their proofs depend on. Use `all: true` to include unannotated functions too. The CLI config chooses how to run verification. The TypeScript project still supplies compiler settings.
+`project` accepts a folder or a [TypeScript project file](tsconfig.md), which still supplies the compiler settings. The check covers the functions with a contract and the code their proofs depend on. Use `all: true` to include the other functions too.
 
 ## Select files with globs
 
-For a JavaScript project, try `verify.config.js`. The file can compute its settings.
+For a JavaScript project, use `verify.config.js`. The file can compute its settings.
 
 ```js
 import { defineConfig } from 'verifyscript/config';
@@ -36,7 +36,7 @@ export default defineConfig({
 });
 ```
 
-Use either `files` or `project`. Each [glob](cli-guide.md#name-files-with-globs) must match a source file. Overlapping patterns check a file once. With neither setting, `vsc check` uses the nearest `tsconfig.json`. In CommonJS a plain `module.exports = { files: ['src/**/*.js'], isolated: true }` works too.
+Use either `files` or `project`. Each [glob](cli-guide.md#name-files-with-globs) must match a source file. With neither setting, `vsc check` uses the nearest `tsconfig.json`.
 
 ## Override a setting
 
@@ -49,14 +49,15 @@ npx vsc --config tools/ci.ts         # choose a different config
 npx vsc --no-config check src/cart.js
 ```
 
-- The CLI looks in the working directory only, first for `verify.config.ts`, then for `verify.config.js`. It loads one file. An explicit `--config` replaces discovery.
-- Configured source paths, globs, `project`, `outDir` and `patch` are relative to the config file. Paths passed on the command line are relative to the working directory. Package names and `sourcePath` describe the package itself.
-- An explicit command wins over the default export target. Explicit files replace the entire configured selection. Other settings still apply. To turn off a Boolean default use the corresponding `--no-...` flag.
-- Config files and their imports **execute as Node.js code with your permissions**. Review them before running the CLI or CI on a checkout. Use `--no-config` to bypass them. Help, version and OpenCLI metadata skip configuration. Restart a watch session after editing the config.
+- **A config file and its imports run as Node.js code with your permissions.** Review them before you run the CLI or CI on a checkout, or use `--no-config` to skip them.
+- The CLI looks in the working directory only, first for `verify.config.ts`, then for `verify.config.js`. `--config` names another file.
+- Source paths, globs, `project`, `outDir` and `patch` in the config are relative to the config file. Paths on the command line are relative to the working directory.
+- Files named on the command line replace the whole configured selection. The other settings still apply. Turn off a Boolean default with its `--no-...` flag.
+- Restart a watch session after you edit the config.
 
 ## Choose an exporter
 
-Set `export` to change what bare `vsc` does. Each exporter reads one input and writes to standard output. Set `export.file` or supply a single pattern in `files` that resolves to one file. You can keep a whole project for `vsc check` alongside a single export.
+Set `export` to make bare `vsc` print an export. Each exporter reads one file, named in `export.file`, and writes to standard output. `vsc check` still checks the project.
 
 ```ts
 import { defineConfig } from 'verifyscript/config';
@@ -67,9 +68,9 @@ export default defineConfig({
 });
 ```
 
-Run `npx vsc > Discount.lean`, then [check the file in Lean](exports/lean.md). Run `npx vsc check` to check the project instead. Lean also accepts `package`, `sourcePath` and `patch`.
+Run `npx vsc > Discount.lean`, then [check the file in Lean](exports/lean.md). Lean also accepts `package`, `sourcePath` and `patch`.
 
-For the [TLA-ts example](exports/tla-ts.md), save the contract as `major.d.ts` and use this config. The domain is an object, so no shell quoting is needed.
+For the [TLA-ts example](exports/tla-ts.md), save the contract as `major.d.ts` and use this config.
 
 ```ts
 import { defineConfig } from 'verifyscript/config';
@@ -85,7 +86,7 @@ export default defineConfig({
 });
 ```
 
-Run `npx vsc > major.tla.ts` and check the result with [FormalJS](exports/formaljs.md). Use an explicit command such as `npx vsc export-tla --module other-package` to override the import. Verification flags apply to the commands that support them. Each exporter uses its own options.
+Run `npx vsc > major.tla.ts` and check the result with [FormalJS](exports/formaljs.md). An explicit command such as `npx vsc export-tla --module other-package` overrides a setting.
 
 ## Options
 
@@ -99,4 +100,4 @@ The config uses camelCase names for [CLI flags](cli-guide.md). Unknown settings 
 | Check, suggest, replay and test  | `json`                                                                                                                                                                                                                                        |
 | Build                            | `checkedExports`, `outDir`                                                                                                                                                                                                                    |
 
-Use comma-separated strings for `lib`, `types`, `schemaPlugins` and `approvedContracts`, just as on the command line. Use `files` for commands that require explicit files, such as `test`, `replay` and `suggest`. The Node verification API does not auto-load CLI settings.
+Use comma-separated strings for `lib`, `types`, `schemaPlugins` and `approvedContracts`, as on the command line. Commands that need files, such as `test`, `replay` and `suggest`, read them from `files`. The [Node API](api.md) does not load this file.

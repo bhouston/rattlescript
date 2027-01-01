@@ -1,9 +1,9 @@
 ---
-title: Verifying Fabric.js with VerifyScript
+title: Formal Verification of Fabric.js
 sidebar_label: Fabric.js
 ---
 
-# Verifying Fabric.js with VerifyScript
+# Formal Verification of Fabric.js
 
 [Fabric.js](https://github.com/fabricjs/fabric.js) draws shapes, text and images on an HTML canvas and lets people move, scale and edit them. We verified contracts on **184 of 2,064 functions and methods** and found 41 bugs. For example, an animation with a duration of 0 ends at `NaN`, a rotated canvas leaves out visible objects, and a filter for resizing shows only a part of the image.
 
@@ -17,6 +17,29 @@ pnpm verify
 ```
 
 The check verifies 184 functions. Last checked with VerifyScript 0.0.22.
+
+## Example contract
+
+[`snapToAngle`](https://github.com/bhouston/fabric.js/blob/verifyscript-contracts/packages/core/src/controls/calc.ts) turns an object to a multiple of its `snapAngle` while a person rotates it. The contract says that the result is the angle itself, or that it is nearer than the threshold.
+
+```ts
+/**
+ * The angle, snapped to a multiple of snapAngle that is nearer than the threshold
+ * @requires Math.abs(angle) <= 1000000 && snapAngle >= 0.001 && snapAngle <= 360 && snapThreshold > 0
+ * @ensures near: result === angle || Math.abs(angle - result) < snapThreshold
+ */
+export function snapToAngle(angle: number, snapAngle: number, snapThreshold: number): number {
+  const rightAngleLocked = Math.ceil(angle / snapAngle) * snapAngle;
+  const leftAngleLocked = Math.floor(angle / snapAngle) * snapAngle;
+  if (Math.abs(angle - leftAngleLocked) < snapThreshold) {
+    return leftAngleLocked;
+  }
+  if (Math.abs(angle - rightAngleLocked) < snapThreshold) {
+    return rightAngleLocked;
+  }
+  return angle;
+}
+```
 
 ## Bugs found
 
@@ -222,29 +245,6 @@ Other limitations made us rewrite code or drop a claim:
 - `parsePointsAttribute` stops the verifier with an internal error, because its loop reads a split text and fills a list ([#2274](https://github.com/bhouston/verifyscript/issues/2274)).
 - A number type with a hidden mark is refused as a parameter ([#2285](https://github.com/bhouston/verifyscript/issues/2285)). We made `TDegree` and `TRadian` plain numbers.
 - The solver does not find out that `t / d` is 1 for equal numbers ([#1851](https://github.com/bhouston/verifyscript/issues/1851)) or at most 1 for `t <= d` ([#1643](https://github.com/bhouston/verifyscript/issues/1643)). It also does not know that `Math.pow(x, 3)` is a number for a finite `x` ([#2482](https://github.com/bhouston/verifyscript/issues/2482)). Most contracts for easing functions therefore state the value at the start, and the circular and elastic ones have none.
-
-## Example contract
-
-[`snapToAngle`](https://github.com/bhouston/fabric.js/blob/verifyscript-contracts/packages/core/src/controls/calc.ts) turns an object to a multiple of its `snapAngle` while a person rotates it. The contract says that the result is the angle itself, or that it is nearer than the threshold.
-
-```ts
-/**
- * The angle, snapped to a multiple of snapAngle that is nearer than the threshold
- * @requires Math.abs(angle) <= 1000000 && snapAngle >= 0.001 && snapAngle <= 360 && snapThreshold > 0
- * @ensures near: result === angle || Math.abs(angle - result) < snapThreshold
- */
-export function snapToAngle(angle: number, snapAngle: number, snapThreshold: number): number {
-  const rightAngleLocked = Math.ceil(angle / snapAngle) * snapAngle;
-  const leftAngleLocked = Math.floor(angle / snapAngle) * snapAngle;
-  if (Math.abs(angle - leftAngleLocked) < snapThreshold) {
-    return leftAngleLocked;
-  }
-  if (Math.abs(angle - rightAngleLocked) < snapThreshold) {
-    return rightAngleLocked;
-  }
-  return angle;
-}
-```
 
 ## Scope
 

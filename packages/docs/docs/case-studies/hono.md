@@ -1,9 +1,9 @@
 ---
-title: Verifying Hono with VerifyScript
+title: Formal Verification of Hono
 sidebar_label: Hono
 ---
 
-# Verifying Hono with VerifyScript
+# Formal Verification of Hono
 
 [Hono](https://github.com/honojs/hono) is a web framework built on standard JavaScript APIs such as `Request` and `Response`. We verified contracts on **44 of 1,135 functions and methods**.
 
@@ -20,10 +20,6 @@ The check verifies 42 functions. Last checked with VerifyScript 0.0.24.
 
 Some of the contracts are [in the VerifyScript repository](https://github.com/bhouston/verifyscript/tree/main/studies/expansion/hono). The [study workflow](https://github.com/bhouston/verifyscript/tree/main/studies/expansion) checks them together with the branch.
 
-## Bugs found
-
-We found no bugs.
-
 ## Example contract
 
 [`signalToText`](https://github.com/bhouston/hono/blob/rattlescript-contracts/src/jsx/dom/render.ts)
@@ -38,6 +34,10 @@ We found no bugs.
 The renderer preserves strings. A boolean, `null` or `undefined` contributes no text, so `false` never shows up as the word “false”.
 
 [Two IP address helpers](https://github.com/bhouston/hono/pull/1/files) also have contracts. The classifier returns `IPv6` exactly when the string contains a colon and returns `undefined` for empty input. This checks how Hono chooses an address family. It does not establish that the string is a valid address. The conversion from an IPv4-mapped IPv6 address keeps exactly the low 32 bits. Making the upper bound exclusive in a local contract gave a counterexample at `4294967295n`.
+
+## Bugs found
+
+We found no bugs.
 
 ## Request parsing
 

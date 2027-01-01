@@ -1,9 +1,9 @@
 ---
-title: Verifying Chart.js with VerifyScript
+title: Formal Verification of Chart.js
 sidebar_label: Chart.js
 ---
 
-# Verifying Chart.js with VerifyScript
+# Formal Verification of Chart.js
 
 [Chart.js](https://github.com/chartjs/Chart.js) draws charts on a canvas. We verified contracts on **187 of 1,507 functions and methods** and found that hidden slices move to other data, that the hover mode `index` misses points on a reversed axis, and that areas in horizontal charts fill to the wrong side.
 
@@ -17,6 +17,19 @@ pnpm verify
 ```
 
 The check verifies 187 functions. Last checked with VerifyScript 0.0.24.
+
+## Example contract
+
+[`floatBarEnds`](https://github.com/bhouston/Chart.js/blob/verifyscript-contracts/src/controllers/controller.math.ts) finds which end of a floating bar is closer to zero. The first two clauses say that the bounds are in order and that they are the given values.
+
+```ts
+/**
+ * @requires !Number.isNaN(startValue) && !Number.isNaN(endValue)
+ * @ensures order: result.min <= result.max && Math.abs(result.start) <= Math.abs(result.end)
+ * @ensures ends: result.min === startValue && result.max === endValue || result.min === endValue && result.max === startValue
+ * @ensures same: result.start === result.min && result.end === result.max || result.start === result.max && result.end === result.min
+ */
+```
 
 ## Bugs found
 
@@ -128,19 +141,6 @@ Other limitations made us rewrite code or drop a claim:
 - `Math.log10(0)` fails with an impossible model ([#2014](https://github.com/bhouston/verifyscript/issues/2014)), so the contract of `decimalsForLog` starts from the logarithm.
 - The difference of two rounded quotients is not known to be a whole number ([#2015](https://github.com/bhouston/verifyscript/issues/2015)).
 - With `--isolated`, a file that imports a function named like a global one, such as `isFinite`, is refused ([#1947](https://github.com/bhouston/verifyscript/issues/1947)).
-
-## Example contract
-
-[`floatBarEnds`](https://github.com/bhouston/Chart.js/blob/verifyscript-contracts/src/controllers/controller.math.ts) finds which end of a floating bar is closer to zero. The first two clauses say that the bounds are in order and that they are the given values.
-
-```ts
-/**
- * @requires !Number.isNaN(startValue) && !Number.isNaN(endValue)
- * @ensures order: result.min <= result.max && Math.abs(result.start) <= Math.abs(result.end)
- * @ensures ends: result.min === startValue && result.max === endValue || result.min === endValue && result.max === startValue
- * @ensures same: result.start === result.min && result.end === result.max || result.start === result.max && result.end === result.min
- */
-```
 
 ## Scope
 

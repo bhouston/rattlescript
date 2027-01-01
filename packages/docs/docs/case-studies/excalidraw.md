@@ -1,9 +1,9 @@
 ---
-title: Verifying Excalidraw with VerifyScript
+title: Formal Verification of Excalidraw
 sidebar_label: Excalidraw
 ---
 
-# Verifying Excalidraw with VerifyScript
+# Formal Verification of Excalidraw
 
 [Excalidraw](https://github.com/excalidraw/excalidraw) is a whiteboard for drawings with a hand-drawn look, as an app and as a React component. We verified contracts on **259 of 6,685 functions and methods** and found that the resize cursor disappears over some rotated elements, that a cell without digits puts `NaN` into a chart, and that two different objects can count as equal.
 
@@ -17,6 +17,30 @@ pnpm verify
 ```
 
 The check verifies 259 functions. Last checked with VerifyScript 0.0.22.
+
+## Example contract
+
+[`rangeIntersection`](https://github.com/bhouston/excalidraw/blob/verifyscript-contracts/packages/math/src/range.ts) returns the part that two ranges share. Excalidraw uses it to find the overlap of two sides, for example when it snaps an element to others. The contract says when there is no shared part, that the result is inside both ranges, and that its ends come from the given ranges.
+
+```ts
+/**
+ * @ensures none: (result === null) === !(Math.max(a[0], b[0]) <= Math.min(a[1], b[1]))
+ * @ensures inside: implies(result !== null, a[0] <= result[0] && b[0] <= result[0] && result[1] <= a[1] && result[1] <= b[1] && result[0] <= result[1])
+ * @ensures tight: implies(result !== null, (result[0] === a[0] || result[0] === b[0]) && (result[1] === a[1] || result[1] === b[1]))
+ */
+export const rangeIntersection = (a: InclusiveRange, b: InclusiveRange): InclusiveRange | null => {
+  const [a0, a1] = a;
+  const [b0, b1] = b;
+  const rangeStart = Math.max(a0, b0);
+  const rangeEnd = Math.min(a1, b1);
+
+  if (rangeStart <= rangeEnd) {
+    return [rangeStart, rangeEnd];
+  }
+
+  return null;
+};
+```
 
 ## Bugs found
 
@@ -165,30 +189,6 @@ The table lists all 6,426 functions that are not verified. Some have more than o
 | A file that reaches an import of JSON                                                              | 12        | `setLanguage`                         | [#2202](https://github.com/bhouston/verifyscript/issues/2202)                                                                                                                                                                                                                                                           |
 
 A function that calls a blocked function is in the row of that function. A narrower parameter type, such as only the fields that a function reads, moved many functions out of the second row.
-
-## Example contract
-
-[`rangeIntersection`](https://github.com/bhouston/excalidraw/blob/verifyscript-contracts/packages/math/src/range.ts) returns the part that two ranges share. Excalidraw uses it to find the overlap of two sides, for example when it snaps an element to others. The contract says when there is no shared part, that the result is inside both ranges, and that its ends come from the given ranges.
-
-```ts
-/**
- * @ensures none: (result === null) === !(Math.max(a[0], b[0]) <= Math.min(a[1], b[1]))
- * @ensures inside: implies(result !== null, a[0] <= result[0] && b[0] <= result[0] && result[1] <= a[1] && result[1] <= b[1] && result[0] <= result[1])
- * @ensures tight: implies(result !== null, (result[0] === a[0] || result[0] === b[0]) && (result[1] === a[1] || result[1] === b[1]))
- */
-export const rangeIntersection = (a: InclusiveRange, b: InclusiveRange): InclusiveRange | null => {
-  const [a0, a1] = a;
-  const [b0, b1] = b;
-  const rangeStart = Math.max(a0, b0);
-  const rangeEnd = Math.min(a1, b1);
-
-  if (rangeStart <= rangeEnd) {
-    return [rangeStart, rangeEnd];
-  }
-
-  return null;
-};
-```
 
 ## Scope
 

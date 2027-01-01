@@ -1,9 +1,9 @@
 ---
-title: Verifying Leaflet with VerifyScript
+title: Formal Verification of Leaflet
 sidebar_label: Leaflet
 ---
 
-# Verifying Leaflet with VerifyScript
+# Formal Verification of Leaflet
 
 [Leaflet](https://github.com/Leaflet/Leaflet) is a library for interactive maps. We verified contracts on **67 of 946 functions and methods** and found that moving the map with a duration of 0 still animates it, and that three unusual inputs give wrong results.
 
@@ -17,6 +17,26 @@ npm run verify
 ```
 
 The check verifies 67 functions. Last checked with VerifyScript 0.0.24.
+
+## Example contract
+
+[`GridLayer`](https://github.com/bhouston/Leaflet/blob/verifyscript-contracts/src/layer/tile/GridLayer.js) calculates which tiles cover the visible pixels. The contract says that the last tile reaches the end of the range, and that no tile after it is needed.
+
+```js
+/**
+ * The last tile of the given size that contains pixels before `max`.
+ * @numeric int
+ * @param {number} max
+ * @param {number} size
+ * @returns {number}
+ * @requires Math.abs(max) <= 1e12 && 1 <= size && size <= 100000
+ * @ensures ends: (result + 1) * size >= max
+ * @ensures closest: result * size < max
+ */
+function lastTile(max, size) {
+  return Math.ceil(max / size) - 1;
+}
+```
 
 ## Bugs found
 
@@ -167,26 +187,6 @@ Other limitations made us rewrite code or drop a claim:
 - Proofs are undecided for the quotient of two equal numbers ([#1851](https://github.com/bhouston/verifyscript/issues/1851)), for a lower limit of a length ([#1855](https://github.com/bhouston/verifyscript/issues/1855)), for the end of a movement back to a limit ([#1865](https://github.com/bhouston/verifyscript/issues/1865)) and for `Math.round` of a quotient ([#1850](https://github.com/bhouston/verifyscript/issues/1850)).
 - A function cannot use a namespace import with `--isolated` ([#1875](https://github.com/bhouston/verifyscript/issues/1875)).
 - A contract with a name, such as `@ensures zero: …`, is refused in a function that another checked file imports ([#1679](https://github.com/bhouston/verifyscript/issues/1679)).
-
-## Example contract
-
-[`GridLayer`](https://github.com/bhouston/Leaflet/blob/verifyscript-contracts/src/layer/tile/GridLayer.js) calculates which tiles cover the visible pixels. The contract says that the last tile reaches the end of the range, and that no tile after it is needed.
-
-```js
-/**
- * The last tile of the given size that contains pixels before `max`.
- * @numeric int
- * @param {number} max
- * @param {number} size
- * @returns {number}
- * @requires Math.abs(max) <= 1e12 && 1 <= size && size <= 100000
- * @ensures ends: (result + 1) * size >= max
- * @ensures closest: result * size < max
- */
-function lastTile(max, size) {
-  return Math.ceil(max / size) - 1;
-}
-```
 
 ## Scope
 

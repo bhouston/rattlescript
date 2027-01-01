@@ -1,9 +1,9 @@
 ---
-title: Verifying jsdiff with VerifyScript
+title: Formal Verification of jsdiff
 sidebar_label: jsdiff
 ---
 
-# Verifying jsdiff with VerifyScript
+# Formal Verification of jsdiff
 
 [jsdiff](https://github.com/kpdecker/jsdiff), published on npm as `diff`, compares texts and creates, parses and applies patches. We verified contracts on **54 of 176 functions and methods** and found that patch emails with Windows line endings do not parse, that a patch can add a stray carriage return to a file, and that the option `oneChangePerToken` changes the context of a patch.
 
@@ -17,6 +17,18 @@ yarn verify
 ```
 
 The check verifies 54 functions. Last checked with VerifyScript 0.0.24.
+
+## Example contract
+
+[`longestCommonPrefix`](https://github.com/bhouston/jsdiff/blob/verifyscript-contracts/src/util/string.ts) returns the text that two strings have in common at the start. The last clause says that no longer text would do.
+
+```ts
+/**
+ * @ensures startsFirst: str1.startsWith(result)
+ * @ensures startsSecond: result.length <= str2.length && forall(0, result.length, (i) => str1[i] === str2[i])
+ * @ensures longest: result.length === str1.length || result.length === str2.length || str1[result.length] !== str2[result.length]
+ */
+```
 
 ## Bugs found
 
@@ -127,18 +139,6 @@ Other limitations made us rewrite code or drop a claim:
 - `Number('0')` is not known to be 0 ([#1847](https://github.com/bhouston/verifyscript/issues/1847)), so the contract of `getLineCount` only covers a range without a count.
 - A loop variable declared above the loop ([#1680](https://github.com/bhouston/verifyscript/issues/1680)) and `throw Error()` without `new` ([#2061](https://github.com/bhouston/verifyscript/issues/2061)) need a small rewrite.
 - An at sign in a contract has to be written as `\x40` ([#1631](https://github.com/bhouston/verifyscript/issues/1631)).
-
-## Example contract
-
-[`longestCommonPrefix`](https://github.com/bhouston/jsdiff/blob/verifyscript-contracts/src/util/string.ts) returns the text that two strings have in common at the start. The last clause says that no longer text would do.
-
-```ts
-/**
- * @ensures startsFirst: str1.startsWith(result)
- * @ensures startsSecond: result.length <= str2.length && forall(0, result.length, (i) => str1[i] === str2[i])
- * @ensures longest: result.length === str1.length || result.length === str2.length || str1[result.length] !== str2[result.length]
- */
-```
 
 ## Scope
 

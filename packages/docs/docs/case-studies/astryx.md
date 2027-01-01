@@ -1,9 +1,9 @@
 ---
-title: Verifying Astryx with VerifyScript
+title: Formal Verification of Astryx
 sidebar_label: Astryx
 ---
 
-# Verifying Astryx with VerifyScript
+# Formal Verification of Astryx
 
 [Astryx](https://github.com/meta/astryx) is a design system with React components, charts and a Markdown renderer. We verified contracts on **188 of 2,470 functions and methods** in the code for charts, dates, tables, Markdown and similar calculations. We found 11 bugs. For example, while a Markdown text streams in, everything after `a[0]` disappears from the line, and a list item that starts with `*` shows an extra star at its end.
 
@@ -19,6 +19,23 @@ pnpm verify
 If you install without scripts, run `pnpm generate:i18n-runtime` before the check. It writes the message files that the code imports.
 
 The check verifies 188 functions. The command reports 189, because it also checks a function without a contract that one of them calls. Last checked with VerifyScript 0.0.24.
+
+## Example contract
+
+[`plainDateAddMonths`](https://github.com/bhouston/astryx/blob/verifyscript-contracts/packages/core/src/utils/plainDate.ts) moves a date by months for all of the calendars and date fields. The contract says that it moves by exactly `n` months, that the day never grows, and that days up to 28 stay the same.
+
+```ts
+/**
+ * @requires 1 <= pd.year && pd.year <= 9999 && 1 <= pd.month && pd.month <= 12 && 1 <= pd.day && pd.day <= 31 && Math.abs(n) <= 100000 && pd.year * 12 + pd.month - 1 + n >= 12
+ * @ensures month: 1 <= result.month && result.month <= 12
+ * @ensures moved: result.year * 12 + result.month === pd.year * 12 + pd.month + n
+ * @ensures clamped: 1 <= result.day && result.day <= pd.day
+ * @ensures common: implies(pd.day <= 28, result.day === pd.day)
+ */
+export function plainDateAddMonths(pd: PlainDate, n: int): PlainDate {
+```
+
+The last part of the precondition keeps the result in the year 1 or later, because Astryx has no dates before it.
 
 ## Bugs found
 
@@ -188,23 +205,6 @@ Other limitations made us rewrite code or drop a claim:
 - A parameter cannot have the name `result` ([#2538](https://github.com/bhouston/verifyscript/issues/2538)).
 - A callback of an array has to be an arrow function, so `every(Number.isFinite)` is written out.
 - The value of `parseHex` is not claimed to be between 0 and 255, because the range of `parseInt` is not known for hexadecimal digits ([#3206](https://github.com/bhouston/verifyscript/issues/3206)).
-
-## Example contract
-
-[`plainDateAddMonths`](https://github.com/bhouston/astryx/blob/verifyscript-contracts/packages/core/src/utils/plainDate.ts) moves a date by months for all of the calendars and date fields. The contract says that it moves by exactly `n` months, that the day never grows, and that days up to 28 stay the same.
-
-```ts
-/**
- * @requires 1 <= pd.year && pd.year <= 9999 && 1 <= pd.month && pd.month <= 12 && 1 <= pd.day && pd.day <= 31 && Math.abs(n) <= 100000 && pd.year * 12 + pd.month - 1 + n >= 12
- * @ensures month: 1 <= result.month && result.month <= 12
- * @ensures moved: result.year * 12 + result.month === pd.year * 12 + pd.month + n
- * @ensures clamped: 1 <= result.day && result.day <= pd.day
- * @ensures common: implies(pd.day <= 28, result.day === pd.day)
- */
-export function plainDateAddMonths(pd: PlainDate, n: int): PlainDate {
-```
-
-The last part of the precondition keeps the result in the year 1 or later, because Astryx has no dates before it.
 
 ## Scope
 
