@@ -152,7 +152,7 @@ import { isGlobal, isVoidZero } from './scopes.js';
 import { notNumber, nullableDomain, unreadable, unreadableResult, type NullableDomain } from './null-guard.js';
 import { isNotification, notification, notificationTag } from './notifications.js';
 import { checked as withCheck, elementsShape, present as hasTag } from './tagged-unions.js';
-import { Scratch } from './scratch.js';
+import { Scratch, fluentField } from './scratch.js';
 import {
   binary,
   canBeFalseScalar,
@@ -700,6 +700,7 @@ function lowerWith(
     method: Callable;
     /** What the caller knows of array lengths and arguments, if the body depends on it. */
     sizes: string;
+    initialized?: string;
     fn: Fn;
     type: ClassRef;
     copy: Callable;
@@ -724,6 +725,8 @@ function lowerWith(
   const invariants: NonNullable<Fn['invariants']> = [];
   const globals: NonNullable<Fn['globals']> = [];
   const scratch = new Scratch();
+  // Only the immediate result of the fluent call carries this fact.
+  const scratchFields = new WeakMap<Expr, string | undefined>();
   const expandedGetters = new Set<ts.Node>();
   /** The numeric types of array elements, which an alias can name outside the method. */
   const elementTypes = new Set<string>();
@@ -1680,9 +1683,13 @@ function lowerWith(
     caller?: Views,
     inherited: ReadonlyMap<string, number> = new Map(),
     part?: Part,
+    initialized?: string,
   ): Body {
     const sizes = [...inherited].map(String).sort().join();
-    const known = lowered.find((body) => body.method === method && body.sizes === sizes && same(body.part, part));
+    const known = lowered.find(
+      (body) =>
+        body.method === method && body.sizes === sizes && body.initialized === initialized && same(body.part, part),
+    );
     if (known) return known;
     if (
       ts.isFunctionDeclaration(root) &&
@@ -2199,7 +2206,7 @@ function lowerWith(
         layout)
     )
       fail(method, 'A @trusted method can take only scalar arguments and return a scalar or void');
-    const entry: Body = { method, sizes, fn, type, copy: declaration, file, views, result, part, kept };
+    const entry: Body = { method, sizes, initialized, fn, type, copy: declaration, file, views, result, part, kept };
     lowered.push(entry);
     accessed.set(fn, accesses);
     const page: PageFields = new Map();
@@ -2260,7 +2267,8 @@ function lowerWith(
         (mode.inContract && !inLoop(node)
           ? mode.post && setsField(declaration.body, key, undefined, (call) => callsStore(call, key))
           : setsField(declaration.body, key, node));
-      if (kind === 'read' && !stored)
+      const ready = scratchFields.get(owner.expr) === key || (object?.path === 'this' && initialized === key);
+      if (kind === 'read' && !stored && !ready)
         for (const cls of object?.union ?? [object?.type ?? (object?.field && container(object.field))])
           if (cls) needsValue(cls, key, node);
       if (kind === 'write' && object?.type && object.path !== fresh && !isMade(object.path)) {
@@ -3643,6 +3651,7 @@ function lowerWith(
       const loc = location(node);
       const name = '#' + found.root;
       const value: Typed = { sort: 'object', expr: { kind: 'var', name, loc }, object: { type: found.type } };
+      if (!scratch.fixedFields(found.root).size) scratchFields.set(value.expr, undefined);
       if (globals.some((other) => other.name === name)) return value;
       const fields = [...scratch.fixedFields(found.root)].map(([key, text]): [string, Expr] => {
         const declared = use(value, key, node);
@@ -4013,6 +4022,18 @@ function lowerWith(
       if (sizes.size && active.has(target)) fail(node, 'Recursive method call');
       const outer = active.has(target);
       active.add(target);
+      const prior = receiver && scratchFields.get(receiver.expr);
+      const field =
+        !part &&
+        receiver &&
+        scratchFields.has(receiver.expr) &&
+        ts.isMethodDeclaration(target) &&
+        !isAsync(target) &&
+        !trustedBody(target) &&
+        supplied?.length === 1 &&
+        ts.isNumericLiteral(supplied[0]!)
+          ? fluentField(target, prior)
+          : undefined;
       const entry = lowerCallable(
         cls,
         target,
@@ -4021,6 +4042,7 @@ function lowerWith(
         receiver?.object?.path === 'this' && !part ? views : undefined,
         part ? undefined : sizes,
         part,
+        field === prior ? field : undefined,
       );
       if (frame)
         sources.frames.onCheckedFrame?.({
@@ -4140,7 +4162,7 @@ function lowerWith(
       }
       const result = created ? { type: created } : entry.result;
       if (entry.result?.missing && !isStatement) fail(node, unreadableResult);
-      return {
+      const value: Typed = {
         sort: body.sort,
         expr: {
           kind: 'call',
@@ -4152,6 +4174,8 @@ function lowerWith(
           object: { ...reference(result!), ...(created && { path: local + temporaries++ }) },
         }),
       };
+      if (field && value.object) scratchFields.set(value.expr, field);
+      return value;
     }
 
     function expression(
