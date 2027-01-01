@@ -1399,9 +1399,9 @@ function linkedFunctions({ loaded, groups, names }: NonNullable<Checked['checked
     const group = groups.find(({ signatures }) => id !== undefined && signatures.has(id));
     const signature = group?.signatures.get(id!);
     if (!group || !signature) return `${name} is not a checked function`;
-    if (signature.trusted) return 'A method can call only a synchronous @trusted function declared in its own file';
-    if (!group.verified.includes(id!)) return 'Unverified callee ' + name;
-    const needed = new Map([[id!, signature]]);
+    if (signature.trusted ? !group.trusted.includes(id!) : !group.verified.includes(id!))
+      return 'Unverified callee ' + name;
+    const needed = new Map([[id!, inSource(signature, loaded) ?? signature]]);
     for (const { fn } of needed.values())
       for (const callee of [...dependencies(fn).keys(), ...(fn.passes ?? []).map((given) => given.name)]) {
         const found = group.signatures.get(callee);
@@ -1413,7 +1413,22 @@ function linkedFunctions({ loaded, groups, names }: NonNullable<Checked['checked
     const { parameters } = (ts.isVariableDeclaration(declaration) ? declaration.initializer : declaration) as
       | ts.FunctionDeclaration
       | ts.ArrowFunction;
-    const other = Object.entries(fn).some(([key, value]) => value && !scalarParts.has(key));
+    if (signature.trusted) {
+      // Keep the same boundary as a local trusted call. No reference to the method heap can escape.
+      const primitive = (sort: Param['sort']) =>
+        ['number', 'float64', 'float32', 'bigint', 'string', 'boolean'].includes(sort);
+      if (
+        !fn.trusted ||
+        fn.records ||
+        !primitive(fn.sort) ||
+        fn.params.some((param) => !primitive(param.sort)) ||
+        parameters.some((param) => param.initializer ?? param.questionToken ?? param.dotDotDotToken) ||
+        fn.passes?.length ||
+        dependencies(fn).size
+      )
+        return 'A method can call only a synchronous @trusted function with required scalar parameters and a scalar result';
+    }
+    const other = Object.entries(fn).some(([key, value]) => value && !scalarParts.has(key) && key !== 'trusted');
     // An object parameter stands for one input for each of its fields.
     const flat = fn.records?.every(
       ({ sort, nil, array }) => !nil && !array && typeof sort !== 'string' && sort.every(isScalarField),
