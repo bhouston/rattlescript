@@ -843,6 +843,8 @@ In `lower-locals.ts`, a local constant naming a Map field of a record parameter 
 
 In `declared-sorts.ts`, `setSort` represents elements of `Set<unknown>` with the unconstrained generic domain. It includes null, undefined, NaN and both zeros. This preserves the existing Set key comparison without assuming a specific scalar type.
 
+For a checked Map parameter whose value type lists string literals, `mapShape` attaches that list to the value array. Each call must prove the restriction for every stored value. A missing key can still yield undefined.
+
 A Map parameter or field is an array of entries with the fields `key` and `value` (`mapShape`). A value that is an object has its fields below `value` (`valueShape`). `mapValue` in `lower-records.ts` gives `m.get(k)` the path to that object at the position of the key, behind an entry that can be missing.
 
 `identityMaps` in `declared-sorts.ts` recognizes top-level object-to-object map parameters. `frontend.ts` represents the key and value arrays, the corresponding parameter types and the result with the same opaque sort. It excludes numbers, null and undefined, so SameValueZero on keys is reference equality. A missing entry still yields undefined. The ordinary Map lookup handles `get` and `has`. For weak maps these operations observe only keys held by the caller. The checker exposes no enumeration or size. A required readonly field is a function of the identity in `generic-fields.ts`, so equal identities give equal field values while equal fields imply nothing about identity.

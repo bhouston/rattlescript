@@ -1567,7 +1567,11 @@ export function mapShape(
     if (sort) return { name: 'value', sort };
     const generic = parameterizedSort(checker.getTypeFromTypeNode(type), type, type, checker, policy);
     if (generic && isNullable(generic)) fail(type, nullableElements);
-    const refinement = ranges && entryRange(type, checker);
+    // A checked function only reads its Map, even when the parameter is
+    // mutable in TypeScript. A caller has to establish every listed value.
+    const value = checker.getTypeFromTypeNode(type);
+    const texts = checked && i === 1 && (value.isUnion() ? value.types : [value]).every((t) => t.isStringLiteral());
+    const refinement = texts ? literalValues(value) : ranges && entryRange(type, checker);
     return {
       name: ['key', 'value'][i]!,
       sort: generic ?? collectionPart(type, i, checker, policy, !!refinement),
