@@ -59,12 +59,14 @@ export function superCall(constructor: ts.ConstructorDeclaration): ts.CallExpres
 
 /**
  * The base class if `super()` only runs its field initializers: it has no constructor and no base class of its own, and
- * it is in the file of the subclass, where its initializers mean the same.
+ * any fields are in the file of the subclass, where their initializers mean the same.
  */
 export function withoutConstructor(base: ts.ClassDeclaration, user: ts.ClassLikeDeclaration, call: ts.CallExpression) {
   if (base.members.some(ts.isConstructorDeclaration)) return false;
   const name = base.name?.text;
-  if (hasBase(base) || base.getSourceFile().fileName !== user.getSourceFile().fileName)
+  const foreignFields =
+    base.getSourceFile().fileName !== user.getSourceFile().fileName && base.members.some(ts.isPropertyDeclaration);
+  if (hasBase(base) || foreignFields)
     throw new Error(
       `Expected a constructor in ${name}, the base class of ${user.name?.text}. Write it out` +
         (hasBase(base) ? ', as in `constructor() { super(); }`' : ''),
