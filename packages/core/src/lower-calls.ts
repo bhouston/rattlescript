@@ -49,7 +49,7 @@ import { parameterCall } from './function-parameters.js';
 import { builtIn } from './extensions.js';
 import { harmless } from './harmless.js';
 import { isFunctionValue, strip } from './inner-functions.js';
-import { changesArgument, functionArgument, isScalar } from './local-functions.js';
+import { changesArgument, functionArgument, isScalar, returnsClosure } from './local-functions.js';
 import { collectionFields, objectLiteralDefault, parameterKey } from './records.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import { entryOnly, entryScalars, isEntryCall } from './entry-value.js';
@@ -760,10 +760,14 @@ export function functionCall(
       fail(node, `Cannot check ${declaredName(fn.name)} because ${declaredName(callee)} has no checked signature`);
     return fail(node, 'Only direct calls to verified functions are supported');
   }
+  if (returnsClosure(target.declaration, lowering.checker))
+    fail(node, 'A returned closure has no checked call contract or stable identity');
   if (givesPromise(target.declaration)) {
     refuseUnawaited(lowering, node);
     refuseKept(lowering, node, target);
   }
+  if (target.fn.params.some((p) => p.name.includes('.#symbol:')))
+    fail(node, 'A checked call cannot supply symbol-keyed fields');
   if (target.uncallable)
     fail(
       node,

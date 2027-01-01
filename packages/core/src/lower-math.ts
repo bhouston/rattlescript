@@ -392,6 +392,17 @@ export function mathCall(
       return { sort: 'number', expr: { kind: 'math', loc, method, args: [operands[0]!.expr], quotient: true } };
     const floating =
       method === 'fround' || operands.some((value) => value.sort === 'float64' || value.sort === 'float32');
+    if (floating && method === 'clz32') {
+      // Math.clz32 reads ToUint32(x), exactly the value of x >>> 0.
+      const bits: Expr = {
+        kind: 'binary',
+        op: '>>>',
+        loc,
+        left: operands[0]!.expr,
+        right: { kind: 'literal', value: 0, loc },
+      };
+      return word({ kind: 'math', loc, method, args: [bits] }, float64 && !mixed);
+    }
     const known = ['abs', 'sign', 'min', 'max', 'fround', 'round', 'trunc', 'floor', 'ceil', 'imul'];
     if (floating && !known.includes(method)) fail(node, 'Unsupported float64 Math.' + method);
     // Each operand converts from its own sort, as for the 32-bit operators.
