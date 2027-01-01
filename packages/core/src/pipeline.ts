@@ -1450,6 +1450,7 @@ function linkedFunctions({ loaded, groups, names }: NonNullable<Checked['checked
       signature.nativeQueuePush ||
       signature.uncallable ||
       signature.indexedRead ||
+      signature.setterWrite ||
       [...needed.values()].some(({ objects }) => objects.size) ||
       !isScalar(fn.sort) ||
       fn.params.some(

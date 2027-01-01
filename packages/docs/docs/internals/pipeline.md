@@ -262,6 +262,10 @@ When an ordinary record parameter exceeds the field budget, `recordShape` can re
 
 **Index signatures with array alternatives.** For a read-only use of a dictionary such as `Record<string, string | string[]>`, `recordField` tracks the kind of the value and includes a missing key. A test can distinguish an array without reading its elements.
 
+**Testing a dictionary field.** For an optional `Record<string, T>` used as a condition on `this`, `method-lowering.ts` reads the same absence tag as a comparison with `undefined`. Even an empty dictionary is truthy. The condition exposes no entry values.
+
+**Queries over dictionary fields.** `dictionaryQuery` in `method-lowering.ts` gives `Object.keys(this.children).length` the range of a fresh array length. For `Object.values(this.coords).every(c => !('range' in c))`, the answer can be either boolean. Neither check assumes that the initial entries survive between calls. These standalone methods may specify only their scalar result because an entry read can run a getter.
+
 **A record or an array.** For a parameter such as `Patch | readonly Patch[]`, `parameterSort` leaves the value unrestricted. Even a structural record can be an array. A runtime check such as `Array.isArray` lets `unknownRead` read its length.
 
 **Guarded loop keys.** For a write inside the positive arm of an `if` on a constant `for (const k in obj)` key, `filteredKey` in `field-types.ts` checks which field names the guard can accept. It reads the local helper bodies for `Set.has` with a private constant list of strings and `startsWith` with a literal prefix. A disjunction must exclude the field on both sides. Another use of the set or its source array, a possible replacement of the built-ins, or a guard the check cannot follow keeps the write in the ordinary search.
@@ -802,6 +806,8 @@ With `inverseTrigImplementation`, `engine.ts` asks `inverseTrigBound` in `float6
 **Generic type tests.** `tested` in `lower-unknown.ts` gives `typeof` and `Array.isArray` the unknown view of a generic value. The engine uses `anyValue` in `terms.ts` so repeated tests preserve the same tag and identity. A narrowed array length uses `lengthOf`. A relational comparison between generic operands in `scalar.ts` emits a checked conversion to string for each operand. Both obligations must hold where the comparison runs.
 
 For a function parameter or result that admits only `null`, `undefined` or both, `scalarSort` uses a nullable sort without a scalar part. In `Execution.arbitrary` exactly one missing-value flag must hold. A disallowed flag is always false. The checker keeps `void` separate because a callback typed as returning `void` can return a value.
+
+**Interface setter effects.** `isolatedSetter` in `frontend.ts` recognizes a function that passes a numeric argument to a setter and then returns a scalar expression. The return expression and contracts can observe only the number and the result. A setter can change arbitrary shared state, so `signatureOf` in `lowering.ts` refuses checked calls to this function and `pipeline.ts` excludes its signature from reuse.
 
 **Generic key reads.** For a function that directly returns `object[key]` with result type `T[keyof T]`, `indexedProjection` in `generic-fields.ts` checks that both arguments use the same type parameter constrained by `object`. The key can be a string, a number or a symbol. The read produces a fresh value of unknown type, just like a read through an unknown receiver. A contract cannot assume that a second read gives the same value. Checked callers cannot invoke the helper because a getter may also change other state.
 
