@@ -120,7 +120,15 @@ When the keys are known, list them in the parameter type:
 export const typeOf = (name: 'js' | 'ts', types?: Record<string, string>): string => types?.[name] ?? '';
 ```
 
-A key of type `string` could name an inherited property: `{}['toString']` is a function, so `?? ''` would leave that function in the result. For arbitrary keys, use a `ReadonlyMap` and `types?.get(name) ?? ''`.
+A key of type `string` could name an inherited property: `{}['toString']` is a function, so `?? ''` would leave that function in the result. For arbitrary keys, use a `ReadonlyMap` and `types?.get(name) ?? ''`, or check the value before returning it.
+
+```ts
+/** @ensures implies(types === undefined, result === '') */
+export function typeOf(name: string, types?: Record<string, string>): string {
+  const value: unknown = types?.[name];
+  return typeof value === 'string' ? value : '';
+}
+```
 
 ## Literal types
 

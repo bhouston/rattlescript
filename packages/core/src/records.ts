@@ -332,7 +332,12 @@ export function filledRecord(node: ts.SignatureDeclaration, checker: ts.TypeChec
 
 /** Scalar properties of an inline JSDoc type. Methods can also return optional fields.
  * A fresh literal cannot share mutable storage with its inputs. */
-export function jsdocFields(type: ts.TypeNode | undefined, numeric: Sort, optional = false): Field[] | undefined {
+export function jsdocFields(
+  type: ts.TypeNode | undefined,
+  numeric: Sort,
+  optional = false,
+  checker?: ts.TypeChecker,
+): Field[] | undefined {
   if (!type || !ts.isTypeLiteralNode(type) || !type.members.length) return;
   const fields: Field[] = [];
   const names = new Set<string>();
@@ -350,15 +355,17 @@ export function jsdocFields(type: ts.TypeNode | undefined, numeric: Sort, option
       return;
     names.add(prop.name.text);
     const sort =
-      prop.type.kind === ts.SyntaxKind.NumberKeyword
-        ? numeric
-        : prop.type.kind === ts.SyntaxKind.BooleanKeyword
-          ? 'boolean'
-          : prop.type.kind === ts.SyntaxKind.StringKeyword
-            ? 'string'
-            : prop.type.kind === ts.SyntaxKind.BigIntKeyword
-              ? 'bigint'
-              : undefined;
+      checker && numericAnnotationName(prop.type, checker) === 'float64'
+        ? 'float64'
+        : prop.type.kind === ts.SyntaxKind.NumberKeyword
+          ? numeric
+          : prop.type.kind === ts.SyntaxKind.BooleanKeyword
+            ? 'boolean'
+            : prop.type.kind === ts.SyntaxKind.StringKeyword
+              ? 'string'
+              : prop.type.kind === ts.SyntaxKind.BigIntKeyword
+                ? 'bigint'
+                : undefined;
     if (!sort) return;
     fields.push(
       prop.questionToken
