@@ -138,13 +138,19 @@ export function counted(node: ts.Expression) {
 }
 
 /** The index that `xs.at(i)` reads. A negative `i` counts from the end. */
-function relative(lowering: Lowering, node: ts.CallExpression, records: RecordPath, scope: Scope, mode: Mode): Typed {
+export function relativePosition(
+  lowering: Lowering,
+  node: ts.CallExpression,
+  name: string,
+  scope: Scope,
+  mode: Mode,
+): Typed {
   const [position] = node.arguments;
   if (node.arguments.length !== 1 || ts.isSpreadElement(position!)) fail(node, 'Expected at(i) with one position');
   const loc = location(node);
   const given = lowering.expected(position!, scope, mode, 'number');
   return once(lowering, { sort: 'number', expr: given }, ({ expr: at }) => {
-    const length: Expr = { kind: 'length', name: firstField(records).name, loc };
+    const length: Expr = { kind: 'length', name, loc };
     const test: Expr = { kind: 'binary', op: '<', left: at, right: { kind: 'literal', value: 0, loc }, loc };
     const yes: Expr = { kind: 'binary', op: '+', left: length, right: at, loc };
     return { sort: 'number', expr: { kind: 'conditional', test, yes, else: at, loc } };
@@ -232,7 +238,7 @@ export function optionalPath(
     // Without a match, the index is -1, where the array has no element.
     const { expr } =
       name.text === 'at'
-        ? relative(lowering, node, records, scope, mode)
+        ? relativePosition(lowering, node, firstField(records).name, scope, mode)
         : lowering.expression(node, scope, mode, { position: true });
     return elementPath(records, expr);
   }
