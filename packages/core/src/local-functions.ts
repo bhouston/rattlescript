@@ -455,11 +455,32 @@ function isolatedArrow(lowering: Lowering, fn: Inner) {
     ts.isFunctionDeclaration(owner) &&
     ts.isSourceFile(owner.parent) &&
     ts.isArrowFunction(fn) &&
-    !ts.isBlock(fn.body) &&
-    !ts.isArrayLiteralExpression(strip(fn.body)) &&
+    (ts.isBlock(fn.body) || !ts.isArrayLiteralExpression(strip(fn.body))) &&
     ts.isVariableStatement(statement) &&
     statement.parent === owner.body
   );
+}
+
+/** A projected arrow may give intermediate computations local names. Check
+ * the same expression subset as a concise body, in declaration order. */
+function isolatedBody(lowering: Lowering, fn: ts.ArrowFunction, scope: Scope) {
+  if (!ts.isBlock(fn.body)) return;
+  const own = new Set(fn.parameters.map((p) => lowering.irName(parameterName(p))));
+  for (const statement of fn.body.statements) {
+    if (ts.isReturnStatement(statement) && statement.expression) {
+      onlyComputes(lowering, statement.expression, scope, own);
+      continue;
+    }
+    if (ts.isVariableStatement(statement) && statement.declarationList.flags & ts.NodeFlags.Const) {
+      for (const d of statement.declarationList.declarations) {
+        if (!ts.isIdentifier(d.name) || !d.initializer) fail(d, 'Use a named constant in an isolated local arrow');
+        onlyComputes(lowering, d.initializer, scope, own);
+        own.add(lowering.irName(d.name));
+      }
+      continue;
+    }
+    fail(statement, 'Use only constants and a return expression in an isolated local arrow');
+  }
 }
 
 function checkCall(lowering: Lowering, node: ts.CallExpression, fn: Inner, values?: Typed[]) {
@@ -536,6 +557,7 @@ export function inline(
   values?: Typed[],
 ): Typed {
   const running = checkCall(lowering, node, fn, values);
+  if (lowering.projected && ts.isArrowFunction(fn)) isolatedBody(lowering, fn, scope);
   const calls = (at: ts.Node): boolean =>
     (ts.isCallExpression(at) && (callsInner(lowering, at) || !!lowering.signatureOf(at.expression))) ||
     !!ts.forEachChild(at, calls);
