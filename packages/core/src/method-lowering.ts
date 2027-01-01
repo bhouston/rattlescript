@@ -1864,6 +1864,91 @@ function lowerWith(
     const arrayResult = optionalArray ?? arraySort(returned, checker, policy);
     const last = method.body!.statements.at(-1);
     const value = last && ts.isReturnStatement(last) ? last.expression : undefined;
+    // An own-property test can rule out inherited values in a numeric
+    // dictionary. The initializer does not determine the contents at entry.
+    const guardedTable = () => {
+      if (
+        expanded ||
+        part ||
+        receiverClass ||
+        !isMethod ||
+        !ts.isMethodDeclaration(method) ||
+        isAsync(method) ||
+        method.body?.statements.length !== 1 ||
+        method.parameters.length !== 1 ||
+        commentType(method.parameters[0]!)?.kind !== ts.SyntaxKind.StringKeyword ||
+        !value ||
+        !ts.isConditionalExpression(value) ||
+        !ts.isElementAccessExpression(value.whenTrue) ||
+        !ts.isCallExpression(value.condition) ||
+        !ts.isPropertyAccessExpression(value.condition.expression) ||
+        value.condition.expression.name.text !== 'hasOwn' ||
+        value.condition.arguments.length !== 2 ||
+        value.condition.arguments[0]!.getText() !== value.whenTrue.expression.getText() ||
+        value.condition.arguments[1]!.getText() !== value.whenTrue.argumentExpression.getText() ||
+        !ts.isIdentifier(value.whenFalse) ||
+        value.whenFalse.text !== 'undefined' ||
+        !ts.isPropertyAccessExpression(value.whenTrue.expression) ||
+        value.whenTrue.expression.expression.kind !== ts.SyntaxKind.ThisKeyword ||
+        !ts.isIdentifier(value.whenTrue.argumentExpression) ||
+        value.whenTrue.argumentExpression.text !== method.parameters[0]!.name.getText()
+      )
+        return;
+      const key = value.whenTrue.expression.name.text;
+      const source = sources.generated?.get(resolve(type.file.fileName))?.source;
+      const cls = source?.statements.find(
+        (n): n is ts.ClassDeclaration => ts.isClassDeclaration(n) && n.name?.text === type.name,
+      );
+      if (
+        !source ||
+        source.statements.length !== 1 ||
+        !cls ||
+        cls.heritageClauses ||
+        ts.getDecorators(cls)?.length ||
+        cls.members.length !== 2 ||
+        cls.members.some(
+          (m) =>
+            !ts.isPropertyDeclaration(m) && (!ts.isMethodDeclaration(m) || m.name.getText() !== method.name.getText()),
+        )
+      )
+        return;
+      const field = cls.members.find((m) => m.name?.getText() === key);
+      if (
+        !field ||
+        !ts.isPropertyDeclaration(field) ||
+        isStaticMember(field) ||
+        !field.initializer ||
+        !ts.isObjectLiteralExpression(field.initializer) ||
+        (!(ts.getCombinedModifierFlags(field) & ts.ModifierFlags.Private) && !ts.isPrivateIdentifier(field.name)) ||
+        ts.getDecorators(field)?.length ||
+        !field.type ||
+        !ts.isTypeReferenceNode(field.type) ||
+        field.type.typeName.getText() !== 'Record' ||
+        field.type.typeArguments?.length !== 2 ||
+        field.type.typeArguments[0]!.kind !== ts.SyntaxKind.StringKeyword ||
+        field.type.typeArguments[1]!.kind !== ts.SyntaxKind.NumberKeyword ||
+        !field.initializer.properties.every(
+          (p) =>
+            ts.isPropertyAssignment(p) &&
+            ts.isIdentifier(p.name) &&
+            p.name.text !== '__proto__' &&
+            ts.isNumericLiteral(p.initializer),
+        )
+      )
+        return;
+      const writes = moduleWrites(source);
+      if (
+        writes.changesPrototype ||
+        writes.unnamed.length ||
+        writes.properties.has(key) ||
+        writes.properties.has('hasOwn') ||
+        writes.bindings.has('Object') ||
+        methods.accessor(type, key)
+      )
+        return;
+      return key;
+    };
+    const guarded = guardedTable();
     const implied =
       layout && (!returned || returned.getText() === 'TypedArray') && value
         ? value.kind === ts.SyntaxKind.ThisKeyword
@@ -2138,6 +2223,7 @@ function lowerWith(
     }
     const stored = records.filter(({ name }) => name.startsWith('this.'));
     params.push(...stored.flatMap(arrayInputs), ...scalarArrays);
+    if (guarded) params.push({ name: '#own', sort: 'boolean' }, { name: '#ownValue', sort: plainSort });
     // An array is a sequence of integer length, and its index is an integer.
     const hasArrays = !!arrayResult || params.some(({ sort }) => isArray(sort) || isCollection(sort));
     found.numeric ||= policy.mixed || hasArrays;
@@ -4163,6 +4249,43 @@ function lowerWith(
     ): Typed | undefined {
       const { condition = false } = use;
       const loc = location(node);
+      if (guarded) {
+        const matches = (target?: ts.Expression, key?: ts.Expression) =>
+          !!target &&
+          ts.isPropertyAccessExpression(target) &&
+          target.name.text === guarded &&
+          target.expression.kind === ts.SyntaxKind.ThisKeyword &&
+          !!key &&
+          ts.isIdentifier(key) &&
+          checker.getSymbolAtLocation(key)?.valueDeclaration === declaration.parameters[0];
+        const own: Expr = { kind: 'var', name: '#own', loc };
+        if (
+          ts.isCallExpression(node) &&
+          !ts.isOptionalChain(node) &&
+          ts.isPropertyAccessExpression(node.expression) &&
+          node.expression.name.text === 'hasOwn' &&
+          platformGlobal(node.expression.expression, checker) &&
+          node.expression.expression.text === 'Object' &&
+          node.arguments.length === 2 &&
+          matches(...node.arguments)
+        ) {
+          access(self, guarded, 'read', node, mode);
+          return { sort: 'boolean', expr: own };
+        }
+        if (ts.isElementAccessExpression(node) && matches(node.expression, node.argumentExpression)) {
+          access(self, guarded, 'read', node, mode);
+          return {
+            sort: plainSort,
+            expr: withCheck(
+              '#ownRead' + temporaries++,
+              { kind: 'var', name: '#ownValue', loc },
+              own,
+              'Check Object.hasOwn before reading a numeric entry',
+              loc,
+            ),
+          };
+        }
+      }
       // A membership query does not need a layout for the dictionary's values.
       if (
         ts.isCallExpression(node) &&
