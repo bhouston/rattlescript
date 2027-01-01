@@ -328,9 +328,9 @@ export function hash(s) { let h = 0; for (let i = 0; i < s.length; i++) { ${step
   );
 }, 120_000);
 
-test('rejects BigInt, string and boolean operands', async () => {
+test('rejects mixed BigInt, string and boolean operands', async () => {
   for (const type of ['bigint', 'string', 'boolean'])
-    for (const body of ['x | x', 'x >>> 0', '~x', 'x & 1'])
+    for (const body of [type === 'bigint' ? 'x | 1' : 'x | x', 'x >>> 0', '~x', 'x & 1'])
       // TypeScript also reports some of these.
       expect((await messages(fn('f', { x: type }, '@ensures true', `return ${body};`)))[0], type + body).toMatch(
         /^(?:Bitwise operators require number operands|TS)/,

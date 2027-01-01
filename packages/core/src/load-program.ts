@@ -545,8 +545,8 @@ function rewriteProgram(
     }
     // A comment copied into a projection must not hide an error there.
     const text = projected ? parsed.text.replace(/@ts-(?=ignore|nocheck|expect-error)/g, '@ts_') : parsed.text;
-    const ast = ts.createSourceFile(path, text, format, true);
-    const source = javascriptFile.test(path) ? withNumericTypes(ast, format) : ast;
+    const ast = ts.createSourceFile(path, text, format, true, parsed.flow ? ts.ScriptKind.TS : undefined);
+    const source = !parsed.flow && javascriptFile.test(path) ? withNumericTypes(ast, format) : ast;
     parsed.bind(source);
     proof?.mark(source);
     return source;

@@ -30,13 +30,15 @@ export function inputsOf(prefix: string, shape: Shape, outer?: When): Param[] {
   const at = (when: When): When => ({ ...when, tag: prefix + '.' + when.tag });
   return shape.flatMap(({ name, sort, refinement, nil, when: own, cases, array, collection }): Param[] => {
     if (array)
-      return arrayInputs(prefix + '.' + name, { sort, ...(refinement && { refinement }), ...(nil && { nil }) }).map(
-        (input) => ({
-          ...(outer && isNullable(outer.sort) && { when: outer }),
-          ...input,
-          ...(collection === 'Set' && isArray(input.sort) && { set: true as const }),
-        }),
-      );
+      return arrayInputs(prefix + '.' + name, {
+        sort,
+        collection,
+        ...(refinement && { refinement }),
+        ...(nil && { nil }),
+      }).map((input) => ({
+        ...(outer && isNullable(outer.sort) && { when: outer }),
+        ...input,
+      }));
     const when = own ? at(own) : outer;
     return typeof sort === 'string'
       ? [
@@ -67,12 +69,13 @@ export const arraysOf = (name: string, sort: Sort | Shape): { name: string; sort
  */
 export const arrayInputs = (
   name: string,
-  { sort, refinement, nil }: Pick<Shape[number], 'sort' | 'refinement' | 'nil'>,
+  { sort, refinement, nil, collection }: Pick<Shape[number], 'sort' | 'refinement' | 'nil' | 'collection'>,
 ): Param[] => [
   ...(nil ? [{ name: presenceOf(name), sort: nil, object: true as const }] : []),
   ...arraysOf(name, sort).map(({ refinement: own = refinement, ...array }) => ({
     ...(nil && { when: whenThere(presenceOf(name), nil) }),
     ...array,
+    ...(collection === 'Set' && { set: true as const }),
     ...(own && { refinement: own + '[]' }),
   })),
 ];
