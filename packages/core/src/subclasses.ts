@@ -36,13 +36,27 @@ export const hasBase = (cls: ts.ClassLikeDeclaration) =>
   !!cls.heritageClauses?.some(({ token }) => token === ts.SyntaxKind.ExtendsKeyword);
 
 /**
- * The call `super(...)` in the constructor of a class with a base class. It has to be the first statement and the only
- * such call, so the base class makes the object before any other code runs. Its arguments cannot use `this`, which
- * JavaScript does not allow before the call.
+ * Only parameter assignments may precede the single unconditional call of `super(...)`.
+ * No expression can use the receiver before the base constructor runs.
  */
 export function superCall(constructor: ts.ConstructorDeclaration): ts.CallExpression {
   const name = constructor.parent.name?.text ?? 'the class';
-  const [first] = constructor.body!.statements;
+  const setsParameter = (statement: ts.Statement): boolean => {
+    if (ts.isBlock(statement)) return statement.statements.every(setsParameter);
+    if (ts.isIfStatement(statement))
+      return (
+        setsParameter(statement.thenStatement) && (!statement.elseStatement || setsParameter(statement.elseStatement))
+      );
+    if (!ts.isExpressionStatement(statement)) return false;
+    const { expression } = statement;
+    if (!ts.isBinaryExpression(expression) || expression.operatorToken.kind !== ts.SyntaxKind.EqualsToken) return false;
+    const { left } = expression;
+    return (
+      ts.isIdentifier(left) && constructor.parameters.some((p) => ts.isIdentifier(p.name) && p.name.text === left.text)
+    );
+  };
+  const { statements } = constructor.body!;
+  const first = statements.find((s) => !setsParameter(s));
   const call = first && ts.isExpressionStatement(first) && isSuperCall(first.expression) ? first.expression : undefined;
   if (!call) throw new Error(`Expected super(...) as the first statement of the constructor of ${name}`);
   const visit = (node: ts.Node, inCall: boolean): void => {
@@ -50,10 +64,14 @@ export function superCall(constructor: ts.ConstructorDeclaration): ts.CallExpres
       throw new Error(`Expected one call of super(...) in the constructor of ${name}`);
     const early = node.kind === ts.SyntaxKind.ThisKeyword || node.kind === ts.SyntaxKind.SuperKeyword;
     if (inCall && early && node !== call.expression)
-      throw new Error(`The arguments of super(...) cannot use this. The object is not there before the call`);
+      throw new Error(`Cannot use this or super before the call to super(...) has returned`);
     ts.forEachChild(node, (child) => visit(child, inCall || node === call));
   };
-  visit(constructor.body!, false);
+  let beforeCall = true;
+  for (const statement of statements) {
+    if (statement === first) beforeCall = false;
+    visit(statement, beforeCall);
+  }
   return call;
 }
 

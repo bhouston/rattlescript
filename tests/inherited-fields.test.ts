@@ -161,3 +161,32 @@ test('array types are compared with their element types', async () => {
     'Field f is declared as Array<string> in Child and as Array<number> in a base class',
   );
 });
+
+test('a derived constructor adjusts its arguments before super', async () => {
+  const create = (claim: string, value = '0') =>
+    check({
+      'derived.js': `class Parent {
+      /** @param {float64} n */
+      constructor(n) { this.count = n; }
+    }
+    export class Derived extends Parent {
+      /** @param {float64} size */
+      constructor(size) {
+        if (size < 0) size = ${value};
+        super(size);
+        this.size = size;
+      }
+      /** @return {Derived} @ensures ${claim} */
+      clone() { return new Derived(-2); }
+    }`,
+    });
+  const result = await create('result.count === 0 && result.size === 0');
+  expect(result.diagnostics).toEqual([]);
+  expect(result.verified).toContain('Derived.clone');
+  expect((await create('result.count === -2')).diagnostics).toMatchObject([
+    { message: 'Postcondition failed', counterexample: expect.any(Object) },
+  ]);
+  expect((await create('true', 'this.count')).diagnostics[0]?.message).toContain(
+    'is read before the constructor sets it',
+  );
+});
