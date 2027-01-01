@@ -242,7 +242,7 @@ function codeSpans(line: string): { start: number; end: number }[] {
 }
 
 /**
- * The offsets of the `@` of each contract tag that a JSDoc comment only shows, in a code span or a fenced example.
+ * The offsets of the `@` of each contract tag that a comment only shows, in a code span or a fenced example.
  * Where the Markdown leaves a doubt, the tag is a real one: a code span ends on its line, and the text of a contract
  * tag or of a tag with a type has no examples, because a template literal there looks like one.
  */
@@ -278,15 +278,17 @@ function shownTags(comment: string): number[] {
 }
 
 /**
- * The text of a file without the `@` of the contract tags that its JSDoc comments only show in a code span or a fenced
+ * The text of a file without the `@` of the contract tags that its comments only show in a code span or a fenced
  * example, so that no check reads them as tags. Every offset stays the same.
  */
 export function withoutExamples(source: ts.SourceFile): string | undefined {
   const { text } = source;
   if (!/`|~~~/.test(text) || !directiveWord.test(text)) return;
   const shown = new Set<number>();
-  const comment = (start: number, end: number) => {
-    if (text.startsWith('/**', start)) for (const at of shownTags(text.slice(start, end - 2))) shown.add(start + at);
+  const single = new Map<number, number>();
+  const comment = (start: number, end: number, kind: ts.CommentKind) => {
+    if (kind === ts.SyntaxKind.SingleLineCommentTrivia) single.set(start, end);
+    else for (const at of shownTags(text.slice(start, end - 2))) shown.add(start + at);
   };
   const markup: ts.Node[] = [];
   (function visit(node: ts.Node) {
@@ -297,6 +299,25 @@ export function withoutExamples(source: ts.SourceFile): string | undefined {
       ts.forEachTrailingCommentRange(text, node.end, comment);
     } else node.getChildren(source).forEach(visit);
   })(source);
+  // A fenced example can span a continuous run of line comments. Keep the
+  // offsets of their text and never join across code or a blank line.
+  let from = 0;
+  let until = 0;
+  function finish() {
+    const lines = text.slice(from, until);
+    if (lines.includes('@') && /```|~~~/.test(lines)) {
+      const run = lines.replace(/^([ \t]*)\/\//gm, '$1  ');
+      for (const at of shownTags(run)) shown.add(from + at);
+    }
+  }
+  for (const [start, end] of [...single].sort(([a], [b]) => a - b)) {
+    if (!until || !/^(?:\r\n|[\n\r\u2028\u2029])[ \t]*$/.test(text.slice(until, start))) {
+      finish();
+      from = start;
+    }
+    until = end;
+  }
+  finish();
   // Text between two JSX tags has no comments.
   const offsets = [...shown].filter((at) => !markup.some(({ pos, end }) => pos <= at && at < end));
   if (!offsets.length) return;
