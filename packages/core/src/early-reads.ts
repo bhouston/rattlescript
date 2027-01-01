@@ -1343,6 +1343,21 @@ function walk(
     return value === 'near' ? value : undefined;
   };
 
+  // Only the syntax is shared. Each call can return different objects through its parameters.
+  const returnedValues = new Map<Code, ts.Expression[]>();
+  function returnExpressions(code: Code) {
+    const cached = returnedValues.get(code);
+    if (cached) return cached;
+    const result: ts.Expression[] = [];
+    function collect(node: ts.Node): void {
+      if (ts.isReturnStatement(node) && node.expression) result.push(node.expression);
+      if (!ts.isFunctionLike(node) && !ts.isClassLike(node)) ts.forEachChild(node, collect);
+    }
+    if (ts.isBlock(code.body)) collect(code.body);
+    else result.push(code.body as ts.Expression);
+    returnedValues.set(code, result);
+    return result;
+  }
   const answering = new Set<ts.Node>();
   /** What the call of a function or a getter can give. */
   function resultOf({ code, self, also }: Run): Known | undefined {
@@ -1353,16 +1368,10 @@ function walk(
     const outer = values;
     values = new Map();
     const all: (Known | undefined)[] = [];
-    const add = (value: ts.Expression) => {
+    for (const value of returnExpressions(code)) {
       const what = known(value, self);
       all.push(what === 'object' && unwrap(value).kind !== ts.SyntaxKind.ThisKeyword ? 'near' : what);
-    };
-    const collect = (node: ts.Node): void => {
-      if (ts.isReturnStatement(node) && node.expression) add(node.expression);
-      if (!ts.isFunctionLike(node) && !ts.isClassLike(node)) ts.forEachChild(node, collect);
-    };
-    if (ts.isBlock(code.body)) collect(code.body);
-    else add(code.body as ts.Expression);
+    }
     answering.delete(code);
     values = outer;
     all.push(...(also ?? []).map(resultOf));
@@ -1957,14 +1966,47 @@ function walk(
       set?.delete(symbol);
       return;
     }
-    set?.add(symbol);
-    if (first) begin(symbol, what);
+    // A const arrow never holds a missing field. Keep it out of the cached field sets.
+    const local = first && typeof what === 'object' && calledHere(symbol);
+    if (!local) set?.add(symbol);
+    if (first) begin(symbol, what, local);
     else hold(symbol, what);
   }
 
+  /** A const function called only in its own block cannot change the behavior of a cached
+   * call elsewhere. The call of the local function still checks its body and captures. */
+  function calledHere(symbol: ts.Symbol) {
+    const d = symbol.valueDeclaration;
+    if (
+      !d ||
+      !ts.isVariableDeclaration(d) ||
+      !ts.isIdentifier(d.name) ||
+      !d.initializer ||
+      !ts.isArrowFunction(d.initializer) ||
+      !ts.isVariableDeclarationList(d.parent) ||
+      !(d.parent.flags & ts.NodeFlags.Const) ||
+      !ts.isVariableStatement(d.parent.parent)
+    )
+      return false;
+    const block = d.parent.parent.parent;
+    if (!ts.isBlock(block) || !ts.isFunctionLike(block.parent)) return false;
+    const name = d.name;
+    function escapes(node: ts.Node): boolean {
+      if (ts.isIdentifier(node) && node !== name && node.text === name.text) {
+        return (
+          !ts.isCallExpression(node.parent) ||
+          node.parent.expression !== node ||
+          ts.findAncestor(node, ts.isFunctionLike) !== block.parent
+        );
+      }
+      return !!ts.forEachChild(node, escapes);
+    }
+    return !escapes(block);
+  }
+
   /** Give a variable or a parameter its first value. A function that is made earlier can still use the value before. */
-  function begin(symbol: ts.Symbol, value: Known | undefined) {
-    remember(symbol, value);
+  function begin(symbol: ts.Symbol, value: Known | undefined, local = false) {
+    if (!local) remember(symbol, value);
     const before = names.get(symbol);
     const what = value ?? (before === 'object' ? 'maybe' : weaken(before));
     if (what) names.set(symbol, what);

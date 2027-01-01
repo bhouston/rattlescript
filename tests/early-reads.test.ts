@@ -3369,3 +3369,45 @@ export class C extends B {
     expect(await verified(body, members, before, set)).toBe(true);
   });
 });
+
+test('a shared helper stays tractable after a constructor stores this in a list', async () => {
+  const each = (line: (i: number) => string) => Array.from({ length: 120 }, (_, i) => line(i)).join('\n');
+  const helpers = `const open: C[] = [];
+    function begin() { ${each((i) => `step${i}();`)} }
+    function total() { let n=0; ${each((i) => `n += part${i}();`)} return n; }
+    ${each(
+      (i) => `function part${i}(){return ${i};}
+      function step${i}(){const add=()=>${i}; return add()+total();}`,
+    )}`;
+  const body = 'open.push(this); begin(); this.y = a; this.x = a;';
+  const folder = join(directory, String(++count));
+  mkdirSync(folder);
+  const main = join(folder, 'main.ts');
+  writeFileSync(
+    join(folder, 'session.ts'),
+    helpers +
+      `export class C {
+    x: number;
+    y: number;
+    constructor(a:number) { ${body} }
+  }`,
+  );
+  writeFileSync(
+    main,
+    `import type { C } from './session.js';
+    export type Owner = {session: C};
+    /** @ensures result === (n > 0) */
+    export function positive(n:number):boolean {return n > 0;}`,
+  );
+  const ok = await verify([main]);
+  expect(ok.diagnostics).toEqual([]);
+  expect(ok.verified).toContain('positive');
+});
+
+test('a direct call to a local arrow still detects a read from the list', async () => {
+  const before = `const open: C[] = [];
+    function step() { const add = () => open[0]!.y; return add(); }`;
+  const wrong = await check(typed('open.push(this); step(); this.y = a; this.x = a;', '', before), { ext: 'ts' });
+  expect(wrong.verified).not.toContain('C.read');
+  expect(wrong.diagnostics[0]?.message).toMatch(/read before/);
+});
