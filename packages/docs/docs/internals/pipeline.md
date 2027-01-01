@@ -180,6 +180,8 @@ When an ordinary record parameter exceeds the field budget, `recordShape` can re
 
 **Data on a function parameter.** `functionFields` recognizes the intersection of a call signature and an object literal type when every use reads a declared property directly. The parameter then contributes scalar record fields. A call or an escape of the function leaves that case. The runtime guard requires a callable value with own data properties.
 
+**Generic copies.** In `wrong-stores.ts`, `unrelatedCopy` checks a computed assignment of type `T[keyof T]` to a fresh copy `const copy = { ...item }`. For a private function returning `T` or `T[]`, the calls can narrow the types of these copies. If every type argument lacks the field and fits neither direction of the comparison with the reader’s type, the assignment cannot supply the field. A cast or another use of the copy, or a use of the function outside direct calls, keeps the original check.
+
 **Membership with a variable key.** `memberTest` in `lower-records.ts` evaluates the string key before the receiver and checks that the receiver exists. Either boolean result is possible because the object can have additional or inherited fields.
 
 **Computed Math calls.** For `Math[key](value)`, `indexedRounding` takes possible rounding methods from the key type. A binding evaluates the key once and checks membership before the selected branch evaluates the argument. The four rounding methods share the conversions for a direct call.
