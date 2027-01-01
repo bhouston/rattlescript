@@ -4,6 +4,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeF
 import { stripTypeScriptTypes } from 'node:module';
 import { join, resolve } from 'node:path';
 
+import { assurance } from './assurance.mjs';
 import { checkInventory } from './inventory.mjs';
 import { compareEffects, compareStores } from './strict-stores.mjs';
 
@@ -177,6 +178,7 @@ function review(label) {
     copyFileSync('study-results/' + label + suffix + '.json', 'study-results/strength' + suffix + '.json');
     return report;
   });
+  writeFileSync('study-results/assurance.json', JSON.stringify(assurance(reports), null, 2) + '\n');
   const strength = reports.flatMap((report) => report.strength);
   const counts = Object.groupBy(strength, ({ status }) => status);
   const restated = strength.filter((item) => item.status === 'exact' && item.restated).length;

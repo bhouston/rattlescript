@@ -687,6 +687,8 @@ The frontend recognizes `Array.from(text).reverse().join('')` as one string oper
 
 For the ordinary CLI check, `checkGroup` forwards progress from `solve` through `Options.onProgress`. The engine reports a result only after the whole recursive group finishes. It delays the result of a method with additional override contracts until it knows whether all of them hold. The CLI prints proof summaries as results arrive and uses the final report for diagnostics, warnings, totals and the exit code.
 
+After the group finishes, `checkGroup` adds two counts to the final `onSummary` records. `inferredLoopClauses` counts inferred invariants and measures in the checked body. `verifiedCallees` counts distinct other verified implementations in the same group with a nontrivial explicit guarantee that the body references. It excludes self calls, specification functions, lemmas and calls confined to the function contract. This records dependencies even on unreachable paths. It does not establish which facts the solver needed. Neither count affects verification or the progress events.
+
 `solve` then orders functions so that callees come first ([call-groups.ts](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/call-groups.ts)), then creates an `Execution` for each one. `Execution.build` replaces the parameters with symbols, and `invoke` walks both sides of every branch, recording assumptions and queries. A query is a formula that describes a violation. For `clamp` there are three:
 
 | Query                       | Question for Z3                                                       | Answer  |
