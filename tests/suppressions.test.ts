@@ -657,7 +657,9 @@ test.each<[string, string, boolean, Options['compilerOptions']?]>([
     false,
     { strictNullChecks: false },
   ],
-  ['an implicit any', '(l: L, x): void { l.n = x; }', true],
+  // put(l, 'x') makes L.bad return false even when the caller ignores implicit any errors.
+  ['an implicit any', '(l: L, x): void { l.n = x; }', false],
+  ['a checked implicit any', "(l: L, x): void { if (typeof x === 'number') l.n = x; }", true],
 ])(
   'a run for contracts treats an error beside a class by what it can do: %s',
   async (_, code, holds, compilerOptions) => {

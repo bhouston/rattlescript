@@ -188,6 +188,26 @@ test.each<[string, string]>([
   expect(verified, messages).toContain('minOf');
 });
 
+const imageWith = (metadata: string) => `export function image(): { metadata: ${metadata} } {
+    return { metadata: { min: 'x' } };
+  }`;
+
+test('a dictionary of metadata can supply an optional field without a cast (#3857)', async () => {
+  const open = imageWith('Record<string, unknown>');
+  const bad = open + '\nexport function use() { return minOf(image().metadata); }';
+  const { outputText } = ts.transpileModule(reader + bad, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
+  });
+  expect(evaluate(outputText, 'use').use()).toBe('x');
+  for (const code of [open, bad]) {
+    const result = await check(code);
+    expect(result.errors.map(({ messageText }) => messageText)).toEqual([]);
+    expect(result.messages).toContain('Field min is given a value of another type');
+  }
+  const precise = await check(imageWith('{ min: string }'));
+  expect(precise.verified, precise.messages).toContain('minOf');
+});
+
 const d = "build('min', 'x')";
 // An ordinary use of a dictionary, and the same with one step more that gives it to the reader.
 test.each<[string, string, string]>([
@@ -262,4 +282,26 @@ test.each<[string, string, string]>([
   expect(evaluate(outputText, 'run').run()).toBe('x');
   expect(wrong.errors.map(({ messageText }) => messageText)).toEqual([]);
   expect(wrong.verified, wrong.messages).not.toContain('minOf');
+});
+
+test.each(['?', ''])('a dictionary returned as T can supply min%s', async (optional) => {
+  const source = `type O = { min${optional}: number };
+/** @ensures result === undefined || typeof result === "number" */
+export function min(o: O): number | undefined { return o.min; }
+function make<T>(k: string): T { const d: Record<string, unknown> = {}; d[k] = 'x'; return d as T; }
+export const run = () => min(make<O>('min'));`;
+  const file = join(dir, `generic${++index}.ts`);
+  writeFileSync(file, source);
+  const { verified, diagnostics } = await verify([file]);
+  expect(verified).not.toContain('min');
+  expect(diagnostics.map((diagnostic) => diagnostic.message).join(' ')).toContain(
+    'Field min can have a value of another type',
+  );
+});
+
+test('a dictionary returned as an unrelated type does not supply min', async () => {
+  const { verified, messages } = await check(`
+function make<T>(): T { return build('other', 'x') as T; }
+export const other = make<{other: string}>();`);
+  expect(verified, messages).toContain('minOf');
 });
