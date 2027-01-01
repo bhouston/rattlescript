@@ -222,6 +222,8 @@ export function parameterName(param: ts.ParameterDeclaration, defaults = false) 
 
 /** The forms that only a method has, because they use objects. The others are lowered as in a function. */
 export interface ObjectForms {
+  /** A verified module function that returns a fresh array of records. */
+  linkedRecords?(call: ts.CallExpression): Fn['recordResult'];
   /** The parameters and locals that are references, by IR name. */
   known: Map<string, ObjectType>;
   result?: ObjectType;
@@ -1209,7 +1211,10 @@ export class Lowering {
     if (signature?.notification && node)
       fail(node, 'A warning or error factory can run arbitrary code. Checked code cannot call this function');
     if (signature?.dynamicConstruction && node)
-      fail(node, 'A dynamic constructor can run arbitrary code. Checked code cannot call this function');
+      fail(
+        node,
+        'A dynamic constructor or object spread can run arbitrary code. Checked code cannot call this function',
+      );
     if (signature?.fn.page && node)
       fail(
         node,
