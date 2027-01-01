@@ -94,7 +94,7 @@ test.each([
   [scan, 'data[j]', 'data[j-1]', bounds],
   [scan, 'let j', 'let data', 'TS'],
   [scan, 'function large', 'async function large', 'Other code can change data before the caller'],
-  [scan, 'data){', 'data=[]){', 'default'],
+  [scan, 'data){', 'data=[0]){', 'default'],
   [scan, 'Array<number>', 'Array<string>', 'TS2345'],
   [scan, 'Array<number>', 'Array<int>', 'Expected an array of float64 values'],
   [scan, 'someAtLeast(data', 'someAtLeast(other', 'TS2304'],
@@ -121,6 +121,7 @@ test.each([
 });
 
 test.each([
+  ['an empty array default', scan.replace('data){', 'data=[]){')],
   ['a decrement as an assignment', scan.replace('--j', 'j-=1')],
   ['a forward scan', scan.replace('let j=data.length-1;j>=0;--j', 'let j=0,n=data.length;j<n;j++')],
   ['another precondition', scan.replace('@ensures', '@requires data.length > 3\n * @ensures')],

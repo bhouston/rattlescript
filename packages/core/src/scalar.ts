@@ -154,6 +154,18 @@ export function truth(
   if (zero === undefined) return { loc, kind: 'unary', op: '!!', operand: expr };
   return { loc, kind: 'binary', op: '!==', left: expr, right: { loc, kind: 'literal', value: zero } };
 }
+/** ToNumber of a boolean evaluates the operand once and always gives a positive zero or one. */
+function digit({ expr }: Typed): Expr {
+  const { loc } = expr;
+  return {
+    loc,
+    kind: 'conditional',
+    test: expr,
+    yes: { kind: 'literal', value: 1, loc },
+    else: { kind: 'literal', value: 0, loc },
+  };
+}
+
 // Keep scalar operators and sort checks identical in source and pack predicates.
 export function scalar(
   node: ts.Expression,
@@ -197,17 +209,21 @@ export function scalar(
   if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken)
     return { sort: 'boolean', expr: { loc, kind: 'unary', op: '!', operand: condition(node.operand) } };
   if (ts.isPrefixUnaryExpression(node)) {
-    const { sort, expr: operand } = expression(node.operand);
+    const value = expression(node.operand);
+    const { sort, expr: operand } = value;
     const op = ts.tokenToString(node.operator);
     if (sort === 'object') fail(node, references);
     if (sort === 'unknown' && op === '+') return { sort: 'float64', expr: convertAny(operand, 'float64') };
     if (sort === 'unknown') fail(node, untested(op!));
+    const number = op === '+' && optionalNumber(value);
+    if (number) return number;
     if (isNullable(sort)) fail(node, `Expected a value for ${op}, got ${sort}. ${compareFirst}`);
     if (isGeneric(sort)) fail(node, opaque(op!, sort));
     if (op === '~') {
       if (!numeric(sort)) fail(node, wordOperands);
       return word({ loc, kind: 'unary', op, operand }, float64 && !mixed);
     }
+    if (op === '+' && sort === 'boolean') return word(digit({ sort, expr: operand }), float64 && !mixed);
     // `+text` is `Number(text)`.
     if (op === '+' && sort === 'string')
       return { sort: 'float64', expr: { kind: 'coerce', loc, to: 'float64', operand, text: true } };
@@ -404,6 +420,40 @@ export function convertAny(operand: Expr, to: 'float64' | 'string', primitive = 
   return choice(operand, value, results, last);
 }
 
+/** What JavaScript makes of a text that can be null or undefined, which count as `none(value)`. Undefined for other sorts. */
+function ofOptionalText({ sort, expr }: Typed, of: (text: Expr) => Expr, none: (nil: null | undefined) => Expr) {
+  const { base, ...nil } = sortParts(sort);
+  if (base !== 'string' || !isNullable(sort)) return;
+  const { loc } = expr;
+  const value = { kind: 'var', name: '__verifyscript_optional', loc } as const;
+  const results = ([null, undefined] as const)
+    .filter((none) => nil[`${none}`])
+    .map((nil): [is: Expr, result: Expr] => [
+      { kind: 'binary', op: '===', left: value, right: { kind: 'literal', value: nil, loc }, loc },
+      none(nil),
+    ]);
+  return choice(expr, value, results, of({ kind: 'convert', target: 'string', operand: value, loc }));
+}
+
+/** `Number(x)` or `+x` of a text that can be null, which gives 0, or undefined, which gives NaN. */
+export function optionalNumber(value: Typed): Typed | undefined {
+  const { loc } = value.expr;
+  const expr = ofOptionalText(
+    value,
+    (operand) => ({ kind: 'coerce', to: 'float64', operand, text: true, loc }),
+    (nil) => ({ kind: 'literal', value: Number(nil), floating: true, loc }),
+  );
+  return expr && { sort: 'float64', expr };
+}
+
+/** The text that `parseFloat(x)` and `parseInt(x)` read. */
+export const parsedText = (value: Typed): Expr | undefined =>
+  ofOptionalText(
+    value,
+    (text) => text,
+    (nil) => ({ kind: 'literal', value: String(nil), loc: value.expr.loc }),
+  );
+
 /** The first of these results whose test holds for a value, which is evaluated once. */
 function choice(operand: Expr, value: Expr & { kind: 'var' }, results: [is: Expr, result: Expr][], last: Expr): Expr {
   const { loc } = operand;
@@ -453,15 +503,19 @@ export function binary(
   loc: Location,
   operator: string,
   leftNode: ts.Expression,
-  a: Typed,
+  first: Typed,
   rightNode: ts.Expression,
-  b: Typed,
+  second: Typed,
   float64: boolean,
   mixed: boolean,
   fail: (node: ts.Node, message: string) => never,
   exactDivision = false,
   requires?: Expr[],
 ): Typed {
+  const operand = (value: Typed) =>
+    operator === '-' && value.sort === 'boolean' ? word(digit(value), float64 && !mixed) : value;
+  const a = operand(first);
+  const b = operand(second);
   if (/^[<>]=?$/.test(operator) && (a.sort === 'unknown' || b.sort === 'unknown')) {
     // A typeof precondition can already have selected a conversion for one name.
     // Keep its proof obligation when comparing it with an unrefined operand.
@@ -554,17 +608,8 @@ export function binary(
     if (!numeric(b.sort)) fail(rightNode, wordOperands);
     return word({ loc, kind: 'binary', op, left: a.expr, right: b.expr }, float64 && !mixed);
   }
-  if (/^[<>]=?$/.test(op) && a.sort === 'boolean' && b.sort === 'boolean') {
-    // true counts as 1 and false as 0. JavaScript evaluates both sides, so this is no && or ||.
-    const digit = ({ expr }: Typed): Expr => ({
-      loc: expr.loc,
-      kind: 'conditional',
-      test: expr,
-      yes: { kind: 'literal', value: 1, loc: expr.loc },
-      else: { kind: 'literal', value: 0, loc: expr.loc },
-    });
+  if (/^[<>]=?$/.test(op) && a.sort === 'boolean' && b.sort === 'boolean')
     return { sort: 'boolean', expr: { loc, kind: 'binary', op, left: digit(a), right: digit(b) } };
-  }
   if (op === '+' && (a.sort === 'string') !== (b.sort === 'string')) {
     const left = toText(a, leftNode, fail);
     return { sort: 'string', expr: { loc, kind: 'binary', op, left, right: toText(b, rightNode, fail) } };

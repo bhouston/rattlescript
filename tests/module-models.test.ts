@@ -1,3 +1,4 @@
+import { expectProofPair } from './proof-pair.js';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -116,4 +117,24 @@ test('checker-specific literal ordering does not hide undefined or change a stri
   expect(sameInferredType(map, '{ readonly b: "b"; readonly a: "a"; }')).toBe(true);
   expect(sameInferredType(map, '{ readonly b: "a"; readonly a: "b"; }')).toBe(false);
   expect(sameInferredType('{ f(): 1; f(): 2; }', '{ f(): 2; f(): 1; }')).toBe(false);
+});
+
+test('an error constructor may pass one of its string parameters to super', async () => {
+  const source = `class BadInput extends Error {
+ constructor(readonly code: string, message: string) { super(message); }
+}
+/** @ensures target: result.length > 0 */
+export function subject(value: string): string {
+ if (value.length === 0) throw new BadInput('empty', 'empty');
+ return value;
+}`;
+  await expectProofPair({
+    source,
+    property: 'result.length > 0',
+    replacement: 'result.length === 0',
+    witness: { value: expect.any(String) },
+  });
+  expect((await project(source.replace('super(message);', 'super(message); this.code = message;'))).verified).toEqual(
+    [],
+  );
 });

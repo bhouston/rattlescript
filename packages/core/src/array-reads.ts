@@ -307,7 +307,12 @@ export function checkArrayReads(
       if (ts.isTemplateSpan(use)) return;
       if ((arrayResult || sharesInput) && !missing && !promise && !heap && isReturned(node, declaration)) return;
       if (tested(node) || isArrayTest(use, checker)) return;
-      if (ts.isSpreadElement(use) && ts.isArrayLiteralExpression(use.parent)) return;
+      if (
+        ts.isSpreadElement(use) &&
+        (ts.isArrayLiteralExpression(use.parent) ||
+          (param.dotDotDotToken && ts.isCallExpression(use.parent) && ts.isIdentifier(use.parent.expression)))
+      )
+        return;
       if (
         ts.isCallExpression(use) &&
         (ts.isIdentifier(use.expression) || functions.has(use.expression)) &&
