@@ -185,3 +185,15 @@ test('JSON.parse gives an unknown result on normal return', async () => {
   expect(await parse('result === null')).toEqual({ verified: [], messages: ['Postcondition failed'] });
   expect((await parse('true', 'x, () => 1')).messages.join()).toContain('JSON.parse');
 });
+
+test('an unknown value can change array length in toJSON', async () => {
+  const source = `/** @ensures x !== null || result === 'null' */
+function stringify(x:unknown): string|undefined{return JSON.stringify(x)}
+/** @ensures result */
+export function stale(xs:number[],x:unknown):boolean {
+ const n=xs.length; const text=stringify(x); return n===xs.length;
+ }`;
+  const result = await check(source);
+  expect(result.verified).not.toContain('stale');
+  expect(result.messages.join()).toContain('whose own code runs in stringify');
+});

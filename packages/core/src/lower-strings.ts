@@ -838,7 +838,7 @@ function jsonResult(name: string, sort: Sort, node: ts.CallExpression, args: Exp
     spec: {
       name,
       sort,
-      params: args.map(() => ({ name: 'text', sort: 'string' })),
+      params: name === 'JSON.parse' ? [{ name: 'text', sort: 'string' }] : [{ name: 'value', sort: 'unknown' }],
       fields: new Set(),
       float64: true,
       requires: [],
@@ -876,6 +876,7 @@ function jsonText(lowering: Lowering, node: ts.CallExpression, scope: Scope, mod
     if (
       !others.length &&
       type.flags & ts.TypeFlags.Unknown &&
+      ts.isIdentifier(arg) &&
       ts.isReturnStatement(node.parent) &&
       lowering.fn.sort === optional &&
       !lowering.proofContext(mode)
@@ -887,7 +888,7 @@ function jsonText(lowering: Lowering, node: ts.CallExpression, scope: Scope, mod
           kind: 'conditional',
           test: { kind: 'binary', op: '===', left: value, right: { kind: 'literal', value: null, loc }, loc },
           yes: convert({ sort: 'string', expr: { kind: 'literal', value: 'null', loc } }, optional, arg),
-          else: jsonResult('JSON.stringify', optional, node, []),
+          else: jsonResult('JSON.stringify', optional, node, [value]),
           loc,
         },
       };

@@ -6258,7 +6258,15 @@ class Execution {
     spec.params.forEach(({ name, sort, optional }, i) => {
       const arg = call.args[i];
       // A clause can read an omitted argument only after it compares it with undefined.
-      env.set(name, arg ? this.expr(arg, caller, path) : this.symbol(this.termSort(sort), 'omitted' + this.fresh++));
+      if (arg && spec.name === 'JSON.stringify' && sort === 'unknown') {
+        if (!this.runs(arg))
+          throw new Unsupported(
+            loc,
+            'JSON.stringify of an unknown value can run user code. Pass an unchanged parameter in a function without shared state',
+          );
+        env.set(name, this.anyExpr(arg, caller, path));
+      } else
+        env.set(name, arg ? this.expr(arg, caller, path) : this.symbol(this.termSort(sort), 'omitted' + this.fresh++));
       if (optional) env.set(name + ' !== undefined', { sort: 'boolean', z: this.ctx.Bool.val(!!arg) });
     });
     for (const field of spec.fields) {
