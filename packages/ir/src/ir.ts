@@ -814,6 +814,8 @@ export interface FunctionType {
 }
 
 export interface Fn {
+  /** Per-invocation choices for optional record fields whose value can be undefined. */
+  presenceChoices?: string[];
   spread?: Location;
   rows?: ArraySort;
   /** Matrix parameters whose representation exposes only the outer length. */
