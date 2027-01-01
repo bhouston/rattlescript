@@ -84,7 +84,7 @@ export function aliasing(operation: string) {
 function newArrayOf(sort: Sort, node: ts.Node): ArraySort {
   const { base } = sortParts(sort);
   if (!base) fail(node, 'Declare the type of an array whose first element is null or undefined');
-  if (base === 'boolean' || sort === 'object') return fail(node, 'Array elements must be strings, bigint or numeric');
+  if (sort === 'object') return fail(node, 'Array elements must be scalars');
   if (isGeneric(base) && isNullable(sort)) fail(node, nullableElements);
   return arrayOf(sort);
 }
@@ -1383,7 +1383,7 @@ function mutableCopy(
   const made = arrayValue(lowering, init, scope, executable, target);
   if (!made || !makesNewArray(lowering, made.expr)) return;
   if (!isGeneric(elementSort(made.sort)) && !['float64[]', 'number[]', 'bigint[]', 'string[]'].includes(made.sort))
-    fail(d, 'A local array that changes needs elements of a numeric, bigint or string type');
+    fail(d, 'A local array that changes needs elements of a numeric, boolean, bigint or string type');
   if (!annotation) countElements(lowering, d, name, made.sort);
   else refuseAny(d, checker, made.sort);
   const loc = location(init);
@@ -1514,7 +1514,7 @@ export function mutableLocal(lowering: Lowering, d: ts.VariableDeclaration, name
     return fail(
       d,
       annotation
-        ? 'A local array that changes needs elements of a numeric, bigint or string type'
+        ? 'A local array that changes needs elements of a numeric, boolean, bigint or string type'
         : 'Annotate the element type of a mutable array local, for example number[]',
     );
   const converted = values.map((v, i) => convert(v, elementSort(sort), init.elements[i]!));
