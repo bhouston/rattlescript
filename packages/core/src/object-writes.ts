@@ -42,6 +42,7 @@ import {
   parameterSort,
   readonlyCollection,
   scalarSort,
+  scalarIn,
   type Policy,
 } from './declared-sorts.js';
 import { unionMembers } from './field-types.js';
@@ -74,6 +75,7 @@ import {
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import { platformFile, platformGlobal } from './library.js';
 import { parameterType } from './signature-types.js';
+import { isObjectKeys } from './lower-records.js';
 import { pairShape, reading, recordShape, refuseKey } from './records.js';
 import { binary, compoundOperator, numeric, type ObjectType, type Typed } from './scalar.js';
 import { arrowBinding, declarations, functionBinding, inertArrowBinding, resolveSymbol } from './module-scope.js';
@@ -147,7 +149,13 @@ const writtenKey = '#dictionary written';
 /** A plain string dictionary has no fixed fields. Do not infer a value type from an
  * arbitrary index signature or assume that an uninitialized key exists. */
 function dictionary(param: ts.ParameterDeclaration, checker: ts.TypeChecker): Sort | undefined {
-  const type = parameterType(param, checker);
+  const annotation = parameterType(param, checker);
+  const alias =
+    annotation &&
+    ts.isTypeReferenceNode(annotation) &&
+    !annotation.typeArguments &&
+    checker.getSymbolAtLocation(annotation.typeName)?.declarations?.[0];
+  const type = alias && ts.isTypeAliasDeclaration(alias) && !alias.typeParameters ? alias.type : annotation;
   if (
     !type ||
     !ts.isTypeReferenceNode(type) ||
@@ -367,6 +375,26 @@ function calleeOf(node: ts.Node, checker: ts.TypeChecker): Callable | undefined 
   }
   const found = resolveSymbol(target, checker)?.declarations?.map(callable).filter(Boolean);
   return found?.length === 1 ? found[0] : undefined;
+}
+
+// A direct comparison needs heap identities even when the function never writes.
+function comparesRecords(node: ts.Node, fn: Callable, checker: ts.TypeChecker) {
+  if (
+    !ts.isBinaryExpression(node) ||
+    (node.operatorToken.kind !== ts.SyntaxKind.EqualsEqualsEqualsToken &&
+      node.operatorToken.kind !== ts.SyntaxKind.ExclamationEqualsEqualsToken)
+  )
+    return false;
+  return [node.left, node.right].every((value) => {
+    if (!ts.isIdentifier(value)) return false;
+    const parameter = checker.getSymbolAtLocation(value)?.valueDeclaration;
+    if (!parameter || !ts.isParameter(parameter) || parameter.parent !== fn) return false;
+    const type = checker.getTypeAtLocation(parameter);
+    return (
+      !checker.isTupleType(type) &&
+      ((isObject(type, checker) && !scalarIn(type, checker)) || dictionary(parameter, checker) === 'unknown')
+    );
+  });
 }
 
 /** Whether a value of the type is an object that a function could change through a field, or a tuple with such elements. */
@@ -696,6 +724,7 @@ export function objectChangers(
           fromParameter(node.arguments[0], fn, checker)
         )
           return true;
+        if (comparesRecords(node, fn, checker)) return true;
         if (randomFill(node, checker) || indexedStore(fn, node, checker, projected)) return true;
         if (
           ts.isVariableDeclaration(node) &&
@@ -2546,6 +2575,29 @@ export class ObjectWrites {
       nullable: true,
       refers,
       expression: (lowering, node, scope, mode) => {
+        if (
+          ts.isPropertyAccessExpression(node) &&
+          node.name.text === 'length' &&
+          ts.isCallExpression(node.expression) &&
+          isObjectKeys(node.expression, checker) &&
+          ts.isPropertyAccessExpression(node.expression.expression) &&
+          node.expression.expression.name.text === 'keys' &&
+          !lowering.proofContext(mode) &&
+          !mode.inCallback &&
+          !mode.loopTest
+        ) {
+          const [arg] = node.expression.arguments;
+          if (
+            arg &&
+            ts.isIdentifier(arg) &&
+            node.expression.arguments.length === 1 &&
+            (known.get(lowering.irName(arg)) as Reference | undefined)?.dictionary
+          ) {
+            const loc = location(node);
+            const value = lowering.expression(arg, scope, mode);
+            return { sort: 'number', expr: { kind: 'count', array: { kind: 'keys', checks: [value.expr], loc }, loc } };
+          }
+        }
         if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken) {
           const found = optionalReference(lowering, node.operand, scope);
           if (found) return { sort: 'boolean', expr: found.compare('===') };
