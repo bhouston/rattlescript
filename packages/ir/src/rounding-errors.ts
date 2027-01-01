@@ -1,4 +1,5 @@
 import { Z3_decl_kind as Op, type Arith, type Bool, type Context, type Expr as Z3Expr, type FP } from 'z3-solver';
+import { safe } from './terms.js';
 import * as fp from './float64.js';
 import {
   arithmetic,
@@ -94,6 +95,14 @@ export function approximate(ctx: Context, formulas: Bool[]): Bool[] | undefined 
       ? ctx.ToReal(ctx.FreshConst(ctx.Int.sort(), '#whole') as Arith)
       : ctx.FreshConst(ctx.Real.sort(), '#real')) as unknown as Arith;
     facts.push(value.ge(real(min)), value.le(real(max)));
+    const integer = fp.promoted(t);
+    if (integer) {
+      // Outside the safe range promotion can discard low bits, so leave the exact value open.
+      const n = visit(integer) as Arith;
+      facts.push(safe(n).implies(value.eq(ctx.ToReal(n))));
+      rounded = true;
+      return value;
+    }
     const op = arithmetic.get(kind);
     if (kind === Op.Z3_OP_FPA_ROUND_TO_INTEGRAL) {
       rounded = true;

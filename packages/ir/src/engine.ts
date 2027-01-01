@@ -4142,6 +4142,14 @@ class Execution {
             projected = this.ctx.If(guard, abstract, projected);
           }
           const valid = this.isSafe(source.sort === 'float64' ? source : fp.floating(value));
+          if (source.sort === 'float64' && source.floorRange && !this.quantifierDepth) {
+            const { guard: holds, low, high } = source.floorRange;
+            this.relaxFacts.push(holds.implies(valid.and(projected.ge(low)).and(projected.le(high))));
+            this.relaxed.push(
+              [valid, this.ctx.Bool.const('#offsetSafe' + valid.id())],
+              [projected, this.ctx.Int.const('#offsetIndex' + projected.id())],
+            );
+          }
           if (source.sort === 'float64' && source.floorOf && !product && !this.quantifierDepth) {
             const input = source.floorOf;
             const upper = fp.upperInteger(path, input);
@@ -4556,7 +4564,17 @@ class Execution {
             // A return inside the loop can compare a counter with a floating bound too.
             if (loop && !this.testing) this.eager = true;
             this.loopLimits.comparison(e.op, a, b, rounded, loop);
+            const range = a.floorRange ?? b.floorRange;
+            const bound = a.floorRange ? rightPart : leftPart;
+            let inRange: Bool | undefined;
+            if (range && bound && ['<', '>', '<=', '>='].includes(e.op)) {
+              const below = (e.op === '<' || e.op === '<=') === !!a.floorRange;
+              const end = below ? range.high : range.low;
+              const [left, right] = a.floorRange ? [end, bound.z] : [bound.z, end];
+              inRange = range.guard.and(compareIntegers(e.op, left, right)!);
+            }
             const sufficient =
+              inRange ??
               fp.unchangedInteger(e.op, a, b) ??
               fp.unitImplies(e.op, a, b) ??
               (this.inClause && !this.quantifierDepth && e.left.kind === 'var' && e.right.kind === 'var'
@@ -4619,11 +4637,21 @@ class Execution {
           const quotient = e.op === '/' &&
             a.integer &&
             b.integer && { quotient: { dividend: a.integer, divisor: b.integer } };
+          if (result && e.op === '%' && a.integer && b.scaled && b.scaled.exponent < 0) {
+            // The scaled divisor is exact. When division leaves no fraction and both operands are
+            // nonnegative, integer mod agrees with the JavaScript remainder up to the sign of zero.
+            const dividend = a.integer.z;
+            const base = b.scaled.base.z;
+            const scale = 2n ** BigInt(-b.scaled.exponent);
+            const guard = dividend.ge(0).and(base.gt(0)).and(base.mod(scale).eq(0));
+            result.guardedSum = { guard, z: dividend.mod(base.div(scale)) };
+            result.partly = true;
+          }
           if (result && (e.op === '*' || e.op === '/')) {
             const scaled =
               fp.scale(e.op, a, floatingLiteral(e.right), result) ??
               (e.op === '*' ? fp.scale(e.op, b, floatingLiteral(e.left), result) : undefined);
-            if (scaled) return { ...scaled, ...quotient };
+            if (scaled) return fp.dividedInteger(path, scaled) ?? { ...scaled, ...quotient };
           }
           if (result && this.usesExp && !this.quantifierDepth) {
             const facts = fp.interpolationFacts(e.op, a.z, b.z, result.z);
@@ -4706,6 +4734,20 @@ class Execution {
             if (divisor && Number.isFinite(divisor)) result.zeroDividend = a.integer.z;
           }
           if (result && e.op === '+') {
+            const product = a.floorProduct ?? b.floorProduct;
+            const offset = a.floorProduct ? b.integer : a.integer;
+            if (product && offset && !this.quantifierDepth) {
+              // As for conversion of floor(t * n), t < 1 keeps the product strictly below a positive
+              // safe integer n. Adding the offset is exact when both ends of the sum are safe.
+              const {
+                factor: { z: t },
+                bound: { z: n },
+              } = product;
+              const low = offset.z;
+              const high = low.add(n).sub(1);
+              const guard = t.ge(0).and(t.lt(1)).and(n.gt(0)).and(safe(n)).and(safe(low)).and(safe(high));
+              result.floorRange = { guard, low, high };
+            }
             if (a.integer && b.zeroDividend) result.shiftedInteger = { base: a.integer.z, dividend: b.zeroDividend };
             if (b.integer && a.zeroDividend) result.shiftedInteger = { base: b.integer.z, dividend: a.zeroDividend };
           }
@@ -5815,7 +5857,10 @@ class Execution {
     /** The value of a local that the loop does not change, where the path gives one. */
     const bounds = (name: string) => {
       const term = changed.has(name) ? undefined : env.get(name);
-      return term?.sort === 'float64' && Math.abs(fp.constant(term.z) ?? Infinity) <= Number.MAX_SAFE_INTEGER;
+      return (
+        term?.sort === 'float64' &&
+        (!!term.integer || Math.abs(fp.constant(term.z) ?? Infinity) <= Number.MAX_SAFE_INTEGER)
+      );
     };
     for (const name of changed) {
       const old = env.get(name);
