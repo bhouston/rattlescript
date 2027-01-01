@@ -739,6 +739,26 @@ export function exportClauses(source: ts.SourceFile, path = source.fileName) {
   return { text: chars.join(''), back };
 }
 
+// Include the storage, library and type tags read outside the contract parser.
+const spellingTags = new Set([
+  ...directives,
+  'scratch',
+  'fixed',
+  'fixedxyz',
+  'elements',
+  'range',
+  'encoding',
+  'intrinsic',
+  'float64',
+  'param',
+  'return',
+  'returns',
+  'type',
+  'typedef',
+  'property',
+  'import',
+]);
+
 /** Report actual JSDoc tags once, even when TypeScript also attaches them to a child node. */
 export function tagWarnings(source: ts.SourceFile) {
   const warnings: (Diagnostic & { tag: string })[] = [];
@@ -748,6 +768,7 @@ export function tagWarnings(source: ts.SourceFile) {
     for (const tag of ts.getJSDocTags(node)) {
       const name = tag.tagName.text;
       const lower = name.toLowerCase();
+      if (!spellingTags.has(lower)) continue;
       const colon = tagColon(source, tag);
       if (lower === name && !colon) continue;
       const start = tag.getStart(source);
@@ -1278,7 +1299,17 @@ function annotateText(
     // Reject malformed input before the projection can drop parser recovery nodes.
     const { parseDiagnostics } = source as ts.SourceFile & { parseDiagnostics: readonly ts.Diagnostic[] };
     const issue = parseDiagnostics[0];
-    if (issue) return diagnostic(issue.start ?? 0, ts.flattenDiagnosticMessageText(issue.messageText, '\n'));
+    if (issue) {
+      const at = issue.start ?? 0;
+      if (flowSyntax(source)) {
+        if (at > 0 && input.startsWith('{|', at - 1))
+          return diagnostic(at - 1, 'Flow exact object types ({| ... |}) are unsupported');
+        if (/^opaque\s+type\b/.test(input.slice(at)))
+          return diagnostic(at, 'Flow opaque type declarations are unsupported');
+        if (input.startsWith('%checks', at)) return diagnostic(at, 'Flow %checks predicates are unsupported');
+      }
+      return diagnostic(at, ts.flattenDiagnosticMessageText(issue.messageText, '\n'));
+    }
   }
   // Account for every marker, including detached JSDoc or tags on unsupported
   // declarations. TypeScript may otherwise leave such comments unattached.

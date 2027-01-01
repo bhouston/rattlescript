@@ -51,3 +51,45 @@ test.each([
   expect(report.verified).toEqual([]);
   expect(report.diagnostics.some((d) => d.message.includes('TypeScript files'))).toBe(true);
 });
+
+const identity = `/**
+ * @flow
+ */
+/** @ensures result === x */
+export function identity(x: string): string { return x; }`;
+
+test('reads the multiline Flow header and keeps the contract location', async () => {
+  expect(await check(identity)).toMatchObject({ verified: ['identity'], diagnostics: [] });
+  const wrong = await check(identity.replace('===', '!=='));
+  expect(wrong.verified).toEqual([]);
+  expect(wrong.diagnostics).toMatchObject([
+    { line: 4, column: 14, message: 'Postcondition failed', counterexample: expect.any(Object) },
+  ]);
+});
+
+test('recognizes a pragma below a license in a decorated block', async () => {
+  const source = identity.replace(' * @flow', ' * Copyright Example.\n *\n * @flow strict-local');
+  expect(await check(source.replaceAll('\n', '\r\n'))).toMatchObject({ verified: ['identity'], diagnostics: [] });
+});
+
+test.each([
+  ' * Notes about @flow',
+  ' * @flowing',
+  ' * @flow-ignore',
+  ' * @example\n * @flow',
+  ' * ~~~js\n * @flow\n * ~~~',
+])('a mention is not a pragma: %s', async (line) => {
+  const result = await check(identity.replace(' * @flow', line));
+  expect(result.verified).toEqual([]);
+  expect(result.diagnostics[0]?.message).toContain('TS8010');
+});
+
+test.each([
+  ['type Row = {| id: string |};', 'Flow exact object types'],
+  ['opaque type Id = string;', 'Flow opaque type declarations'],
+  ['function isId(x: string): boolean %checks { return !!x; }', 'Flow %checks predicates'],
+])('identifies unsupported Flow syntax in %s', async (declaration, message) => {
+  const result = await check(identity.replace('/** @ensures', declaration + '\n/** @ensures'));
+  expect(result.verified).toEqual([]);
+  expect(result.diagnostics[0]).toMatchObject({ line: 4, message: expect.stringContaining(message) });
+});
