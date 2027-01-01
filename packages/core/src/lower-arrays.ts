@@ -677,6 +677,9 @@ export function reduce(
     arrow.parameters.length > 3
   )
     return fail(node, 'Expected reduce((acc, x) => e, init) or reduce((acc, x, i) => e, init) with an inline arrow');
+  // Without the position, induction over every element is independent of the traversal order.
+  const right = ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'reduceRight';
+  if (right && arrow.parameters.length !== 2) fail(arrow, 'Use a reduceRight callback without an index');
   let init = lowering.expression(initial, scope, mode);
   if (floating) init = { sort: 'float64', expr: convert(init, 'float64', initial) };
   if (isNullable(init.sort)) fail(initial, 'The accumulator of reduce cannot be null or undefined');
@@ -721,6 +724,15 @@ export function reduce(
     return reduce(lowering, node, scope, mode, name, sort, records, true);
   const next = convert(result, init.sort, arrow.body);
   const checked = check({ sort: init.sort, expr: next });
+  if (
+    right &&
+    ts.isNumericLiteral(initial) &&
+    Number.isInteger(Number(initial.text)) &&
+    ts.isBinaryExpression(arrow.body) &&
+    ['|', '&', '^', '<<', '>>', '>>>'].includes(arrow.body.operatorToken.getText())
+  ) {
+    invariants.push({ kind: 'math', method: 'isInteger', args: [{ kind: 'var', name: acc, loc }], loc });
+  }
   // For a contract sum, define the exact left fold at the array length.
   // Loop inference can replace that length with the number of visited items.
   const body = (typed.check?.(checked) ?? checked).expr;
