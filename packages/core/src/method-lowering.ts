@@ -177,7 +177,7 @@ import {
   type ObjectType,
   type Typed,
 } from './scalar.js';
-import { booleanOrLiterals, checkStringField, listedValues, stringDefault } from './string-tokens.js';
+import { booleanOrLiterals, numberOrString, checkStringField, listedValues, stringDefault } from './string-tokens.js';
 import { fail, location, Unsupported } from './unsupported.js';
 import { localDeclaration } from './var-scope.js';
 import { commentReturnType, commentType } from './syntax.js';
@@ -683,6 +683,24 @@ function looserField(
 /** The hidden field with the elements of the arrays of one sort. An array of numbers is never one of strings. */
 const cellsOf = (sort: Sort) => '#array cells' + (sort === 'number' || sort === 'float64' ? '' : ' ' + sort);
 
+function onlyReadsLength(declaration: ts.MethodDeclaration, param: ts.ParameterDeclaration) {
+  return (
+    !!declaration.body &&
+    !some(
+      declaration.body,
+      (n) =>
+        ts.isIdentifier(n) &&
+        n.text === param.name.getText() &&
+        !(
+          ts.isPropertyAccessExpression(n.parent) &&
+          n.parent.expression === n &&
+          n.parent.name.text === 'length' &&
+          !isWritten(n.parent)
+        ),
+    )
+  );
+}
+
 const isLength = (node: ts.Node) => ts.isPropertyAccessExpression(node) && node.name.text === 'length';
 
 /** `xs.push(x)` or `xs.pop()` as a statement. */
@@ -1031,6 +1049,17 @@ function lowerWith(
       }
     }
     if (!node) return;
+    if (param && ts.isUnionTypeNode(node) && ts.isMethodDeclaration(method) && node.types.length === 2) {
+      const refinement = numberOrString(node);
+      const members = node.types.map(namedType);
+      const member = members.find((t) => t && !t.element && !t.generic);
+      const element = members.find((t) => t?.element)?.element;
+      const list = member && element && methods.classDeclaration(member) && methods.sameType(member, element);
+      if (refinement || list) {
+        const declared: Declared = { sort: 'unknown', ...(refinement && { refinement }) };
+        return { declared, supported: true, problem: undefined };
+      }
+    }
     if (param && node.kind === ts.SyntaxKind.UnknownKeyword && ts.isMethodDeclaration(method)) {
       const declared: Declared = { sort: 'unknown' };
       return { declared, supported: true, problem: undefined };
@@ -1131,14 +1160,7 @@ function lowerWith(
       ts.isClassDeclaration(declaration.parent) &&
       !!declaration.parent.typeParameters?.length &&
       !!(checker.getTypeFromTypeNode(element).flags & ts.TypeFlags.TypeParameter) &&
-      !!declaration.body &&
-      !some(
-        declaration.body,
-        (n) =>
-          ts.isIdentifier(n) &&
-          n.text === param.name.getText() &&
-          !(ts.isPropertyAccessExpression(n.parent) && n.parent.expression === n && n.parent.name.text === 'length'),
-      );
+      onlyReadsLength(declaration, param);
     const scalar = !!numeric || scalars.has(element.kind) || generic;
     const named = namedType(element);
     const objects =
@@ -1909,6 +1931,7 @@ function lowerWith(
     // An array of plain objects that the method only reads is an array of each field, as in a function.
     // An expanded constructor may only store the fresh array literal it receives. Its cells remain unknown.
     const arrayLengths = new Set<string>();
+    const opaqueArrays = new Set<string>();
     const records: NonNullable<Fn['records']> = [];
     // The copy of a TypeScript class has other declarations.
     const instances = !sources.generated?.has(resolve(file.fileName));
@@ -1923,7 +1946,21 @@ function lowerWith(
       }
       const given = annotated(method, param);
       if (!given || given.supported || given.declared || param.initializer || canBeOmitted(param)) continue;
-      const shape = plainElements(commentType(declaration.parameters[i]!), checker, policy, file, instances);
+      const annotation = commentType(declaration.parameters[i]!);
+      // Object admits primitives too. No information about the elements is needed for the length.
+      if (
+        !expanded &&
+        !part &&
+        !waits &&
+        ts.isMethodDeclaration(declaration) &&
+        arrayType(annotation, checker)?.element.getText() === 'Object' &&
+        onlyReadsLength(declaration, param)
+      ) {
+        opaqueArrays.add(param.name.getText());
+        stableKeys.add('length');
+        continue;
+      }
+      const shape = plainElements(annotation, checker, policy, file, instances);
       if (
         shape &&
         constructs &&
@@ -2183,7 +2220,7 @@ function lowerWith(
     const fields = structured
       ? resultFields(structured)
       : standalone
-        ? jsdocFields(returned, policy.defaultSort)
+        ? jsdocFields(returned, policy.defaultSort, ts.isMethodDeclaration(method))
         : undefined;
     const typed = constructs || elements || fields || optionalArray ? undefined : annotated(method);
     const missing =
@@ -2279,6 +2316,10 @@ function lowerWith(
         const name = param.name.getText();
         graphics.set(name, library);
         params.push(...libraryInputs(name, library, true, param));
+        continue;
+      }
+      if (opaqueArrays.has(param.name.getText())) {
+        params.push({ name: param.name.getText(), sort: 'unknown[]' });
         continue;
       }
       if (arrayLengths.has(param.name.getText())) {
@@ -3726,7 +3767,7 @@ function lowerWith(
       const type = object.object?.type;
       const getter = type && (above ?? methods.accessor(type, node.name.text, true));
       const domain = type && !getter ? nullableDomain(methods.fieldTypeNode(type, node.name.text)) : undefined;
-      if (domain?.numeric || domain?.boolean) {
+      if (domain?.numeric || domain?.boolean || domain?.text) {
         const read = nullableField(object, node.name.text, node, mode);
         if (read?.declared) {
           const sort = nullableSort(read.declared.sort, read.domain);
