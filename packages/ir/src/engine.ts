@@ -3775,9 +3775,18 @@ class Execution {
       e.values.forEach((x, i) => (cells = write(cells, this.ctx.Int.val(i), this.content(x, sort, env, path))));
       return cells;
     }
-    const { name } = e as Extract<Expr, { kind: 'push' | 'store' }>;
+    const { name } = e as Extract<Expr, { kind: 'push' | 'store' | 'truncate' }>;
     let cells = env.get(name) as Cells;
     const element = (x: Expr) => this.content(x, elementSort(cells.elem), env, path);
+    if (e.kind === 'truncate') {
+      const z = this.expr(e.length, env, path).z as Arith;
+      this.queries.push({
+        loc,
+        message: 'Array length must stay between zero and the current length',
+        formula: path.and(z.lt(0).or(z.gt(cells.z))),
+      });
+      return { ...cells, z };
+    }
     if (e.kind === 'push') {
       // JavaScript evaluates every argument before writing any element.
       const values = e.values.map(element);
@@ -6106,7 +6115,7 @@ class Execution {
         });
         return this.ctx.Bool.val(false);
       }
-      if ('name' in stmt && ['fresh', 'push', 'store'].includes(stmt.expr.kind)) {
+      if ('name' in stmt && ['fresh', 'push', 'store', 'truncate'].includes(stmt.expr.kind)) {
         env.set(stmt.name, this.mutate(stmt.expr, env, path));
         continue;
       }

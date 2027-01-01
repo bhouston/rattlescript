@@ -92,7 +92,7 @@ const separatorForm =
 const splitForm = `The array of a split without a name supports [index], .length, .at(index), .pop(), .shift(), join and the searches of an array. The index of .at(index) is a literal from 0 to ${maxPart}, or -1. For another use, give it a name, as in const parts = s.split(',')`;
 const splitInCallback =
   'Inside a callback or a quantifier, only a part at a literal index can be read from a split, with a string as the separator and without a limit';
-const namedForm = `Only shift() can change the named array of a split, so .pop() needs a split without a name. The index of .at(index) is a literal from 0 to ${maxPart}, or -1. For another one, test the length and use parts[index]`;
+const namedForm = `The index of .at(index) is a literal from 0 to ${maxPart}, or -1. For another one, test the length and use parts[index]`;
 
 /** Whether a call is `s.split(...)` on a string. */
 const isSplit = (node: ts.Expression, checker: ts.TypeChecker): node is ts.CallExpression =>

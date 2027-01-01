@@ -2128,11 +2128,16 @@ export function recordArgument(
   const local = isPair(all) && lowering.isName(arg) && !lowering.isSet(arg) ? lowering.irName(arg) : '';
   const elements = scope.get(local);
   if (isArray(elements)) {
-    // The called function can return the array, and this one could change it after.
-    if (lowering.mutable.has(local))
+    // Only a direct return outside finally can expose the final values without
+    // a later write. A callee could keep the array or return an alias.
+    const final =
+      ts.isReturnStatement(arg.parent) &&
+      ts.findAncestor(arg, ts.isFunctionLike) === lowering.declaration &&
+      !ts.findAncestor(arg, (node) => ts.isTryStatement(node) && !!node.finallyBlock);
+    if (lowering.mutable.has(local) && !final)
       fail(
         arg,
-        'A mutable local array cannot be passed or returned as one with a fixed length. Use a new one, as in [p[0], p[1]]',
+        'A mutable local array needs a direct return outside try/finally for a fixed length. Use a new one, as in [p[0], p[1]]',
       );
     const size = (value: number): Expr => ({ kind: 'literal', value, loc });
     // A cast can give the array this type.
