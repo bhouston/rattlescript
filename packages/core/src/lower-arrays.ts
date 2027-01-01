@@ -1,6 +1,6 @@
 import ts from 'typescript';
 import { parameterType } from './signature-types.js';
-import { fillLoop } from './refused-features.js';
+import { denseFill, fillLoop } from './refused-features.js';
 import { invariantFirst } from './contract-expression.js';
 import { callbackArgument, noteCall } from './inner-functions.js';
 import {
@@ -1073,6 +1073,7 @@ export function arrayValue(
   while (ts.isParenthesizedExpression(node)) node = node.expression;
   const loc = location(node);
   let result: { sort: ArraySort; expr: Expr } | undefined;
+  const fill = denseFill(node, lowering.checker);
   const all = promiseAll(lowering, node);
   if (all) {
     const map = startedMap(lowering, node, all, mode, returning);
@@ -1147,6 +1148,13 @@ export function arrayValue(
         loc,
       },
     };
+  } else if (fill) {
+    const length = lowering.expected(fill.length, scope, mode, 'number');
+    const initial = lowering.expression(fill.value, scope, mode);
+    if (initial.sort === 'object' || initial.sort === 'unknown') fail(fill.value, 'Fill an array with a scalar value');
+    const sort = target ?? arrayOf(initial.sort);
+    const value = convert(initial, elementSort(sort), fill.value);
+    result = { sort, expr: { kind: 'filled', sort, length, value, loc } };
   } else if (isArrayFrom(node, lowering.checker)) {
     const [input, mapper, extra] = node.arguments;
     if (!input || extra || node.typeArguments || node.arguments.some(ts.isSpreadElement))
@@ -1322,7 +1330,9 @@ export function isNewArray(lowering: Lowering, expr: Expr): boolean {
     case 'external':
       return isArray(expr.spec.sort as Sort);
     default:
-      return ['elements', 'join', 'slice', 'matchLengths', 'parts', 'keys', 'pick', 'sorted'].includes(expr.kind);
+      return ['filled', 'elements', 'join', 'slice', 'matchLengths', 'parts', 'keys', 'pick', 'sorted'].includes(
+        expr.kind,
+      );
   }
 }
 

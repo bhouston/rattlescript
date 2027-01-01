@@ -2743,7 +2743,7 @@ class Execution {
     if (e.kind === 'array' || e.kind === 'call' || (e.kind === 'iterate' && e.same)) return given;
     const array = { ...given };
     // Each of these gives an array that nothing has yet. Parameters have no negative number.
-    if (e.kind === 'elements' || e.kind === 'join' || e.kind === 'slice')
+    if (e.kind === 'filled' || e.kind === 'elements' || e.kind === 'join' || e.kind === 'slice')
       this.identities.set(array, this.ctx.Int.val(-1 - this.identities.size));
     return array;
   }
@@ -3087,6 +3087,7 @@ class Execution {
       (e.kind === 'record' && !!e.elements) ||
       (e.kind === 'conditional' && this.isArrayExpr(e.yes)) ||
       e.kind === 'array' ||
+      e.kind === 'filled' ||
       e.kind === 'elements' ||
       e.kind === 'join' ||
       e.kind === 'slice' ||
@@ -3256,6 +3257,18 @@ class Execution {
         const inside = index.ge(0).and(index.lt(ids.length));
         this.queries.push({ assume: this.ctx.ForAll([index], inside.implies(facts)) });
         return { length: ids.length, sort: e.sort, read };
+      }
+      case 'filled': {
+        const length = this.expr(e.length, env, path).z as Arith;
+        this.queries.push({
+          loc: e.length.loc,
+          message: 'Array length must be between 0 and 2^32 - 1',
+          formula: path.and(length.lt(0).or(length.gt(maxLength))),
+        });
+        const sort = elementSort(e.sort);
+        // Even for length zero, JavaScript evaluates the argument once.
+        const value = this.content(e.value, sort, env, path);
+        return { length, sort, read: () => value };
       }
       case 'elements': {
         const sort = elementSort(e.sort);
@@ -5398,6 +5411,7 @@ class Execution {
         return this.concat(z, path);
       }
       case 'array':
+      case 'filled':
       case 'elements':
       case 'join':
       case 'slice':

@@ -42,6 +42,8 @@ For a dense array of scalars, `Array.from(xs)` creates a shallow copy in order. 
 
 ## Build an array with push
 
+To initialize every slot at once, use `new Array<boolean>(n).fill(false)`. Prove that `n` is an integer between zero and 4294967295 inclusive. A fill with start or end positions can leave holes and is unsupported.
+
 A function can create a local array from a literal, fill it with `push` or `r[i] = e` and return it. In [build.vts](https://github.com/bhouston/verifyscript/blob/main/examples/native/build.vts), `range` states the length and contents built so far as loop invariants.
 
 ```text
