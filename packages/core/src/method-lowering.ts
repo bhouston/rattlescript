@@ -3381,7 +3381,7 @@ function lowerWith(
         if (!objects.get(lowering.irName(left.expression))?.union) return;
         place(lowering, left, scope, mode);
       } else if (!ts.isIdentifier(left) || !scope.has(lowering.irName(left))) return;
-      else if (isNullable(scope.get(lowering.irName(left)))) return;
+      else if (scope.get(lowering.irName(left)) === 'unknown' || isNullable(scope.get(lowering.irName(left)))) return;
       // A type that the class does not know can include undefined.
       const { unsure, missing, nil } = objects.get(lowering.irName(left)) ?? {};
       if (unsure || missing || nil) return;
