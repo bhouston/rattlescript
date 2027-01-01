@@ -618,11 +618,17 @@ const tagColon = (source: ts.SourceFile, tag: ts.JSDocTag) =>
 export function exportClauses(source: ts.SourceFile, path = source.fileName) {
   const { text } = source;
   const compact = /\/[/*]@(?:requires|ensures)\b/i.test(text);
-  if (!compact && !/export[ \t]*\/\*\*/.test(text)) return;
+  if (!compact && !/export\s*\/[*/]/.test(text)) return;
   let chars: string[] | undefined;
-  const width = 'export'.length;
-  const moved: { line: number; start: number; end: number }[] = [];
-  const spaces = new Map<number, number[]>();
+  const inserted = new Map<number, { column: number; length: number; origin: number }[]>();
+  function insert(at: number, value: string, origin = at) {
+    chars ??= text.split('');
+    chars[at - 1] += value;
+    const { line, character } = source.getLineAndCharacterOfPosition(at);
+    const edits = inserted.get(line + 1) ?? [];
+    edits.push({ column: character + 1, length: value.length, origin });
+    inserted.set(line + 1, edits);
+  }
   // The ordinary comment reader needs a space for the extra star in the JSDoc opener.
   // Insert it only inside a leading comment, never inside code or a string literal.
   if (compact)
@@ -631,12 +637,7 @@ export function exportClauses(source: ts.SourceFile, path = source.fileName) {
       for (const range of ts.getLeadingCommentRanges(text, statement.pos) ?? []) {
         const at = range.pos + 2;
         if (!/^@(?:requires|ensures)\b/i.test(text.slice(at, range.end))) continue;
-        const { line, character } = source.getLineAndCharacterOfPosition(at);
-        const columns = spaces.get(line + 1) ?? [];
-        columns.push(character + 1 + columns.length);
-        spaces.set(line + 1, columns);
-        chars ??= text.split('');
-        chars[at - 1] += ' ';
+        insert(at, ' ');
       }
     }
   for (const fn of source.statements) {
@@ -648,19 +649,17 @@ export function exportClauses(source: ts.SourceFile, path = source.fileName) {
     )
       continue;
     const start = fn.getStart();
-    const match =
-      /^export([ \t]*)(\/\*\*[ \t]*@(?:requires|ensures)\b[^@\r\n\u2028\u2029]*?\*\/)(?=\s+function\b)/i.exec(
-        text.slice(start, fn.end),
-      );
-    if (!match || match[2]!.slice(0, -2).includes('*/')) continue;
-    const end = start + match[0].length;
-    const position = source.getLineAndCharacterOfPosition(start);
-    moved.push({
-      line: position.line + 1,
-      start: position.character + 1,
-      end: position.character + 1 + match[0].length,
-    });
+    const [range] = ts.getTrailingCommentRanges(text, fn.modifiers[0]!.end) ?? [];
+    if (!range || !/^\s*function\b/.test(text.slice(range.end, fn.end))) continue;
+    const line = range.kind === ts.SyntaxKind.SingleLineCommentTrivia;
+    const at = range.pos + (text.startsWith('/**', range.pos) ? 3 : 2);
+    const content = text.slice(at, range.end - (line ? 0 : 2));
+    if (!/^[\s*]*@(?:requires|ensures)\b[^@]*$/i.test(content) || content.includes('*/')) continue;
+
+    // Use the space occupied by export for the opener. This keeps every clause
+    // at its written offset, even in a compact comment or a multiline block.
     chars ??= text.split('');
+    chars.fill(' ', start, at);
     // Keep the parameter and result types that TypeScript read from the preceding JSDoc.
     const previous = ts.getLeadingCommentRanges(text, fn.pos)?.at(-1);
     if (
@@ -670,24 +669,30 @@ export function exportClauses(source: ts.SourceFile, path = source.fileName) {
       ts.getJSDocTags(fn).some((t) => t.pos >= previous.pos)
     ) {
       chars.fill(' ', previous.end - 2, previous.end);
-      const comment = start + width + match[1]!.length;
-      chars.fill(' ', comment, comment + 3);
+    } else {
+      chars[start] = '/';
+      chars.fill('*', start + 1, start + 3);
     }
-    chars.copyWithin(start, start + width, end);
-    for (let i = 0; i < width; i++) chars[end - width + i] = 'export'[i]!;
+    if (line) insert(range.end, '*/');
+    insert(range.end, 'export ', start);
   }
   if (!chars) return;
+  for (const edits of inserted.values()) edits.sort((a, b) => a.column - b.column);
   // TypeScript can normalize the separators in source.fileName on Windows.
   // Annotations retain the path supplied to the host, and warnings use the parsed file name.
   const files = new Set([path, methodFile(path), source.fileName, methodFile(source.fileName)]);
   const back = <T extends Diagnostic>(d: T): T => {
     if (!files.has(d.file)) return d;
-    const spacesBefore = spaces.get(d.line)?.filter((position) => position < d.column).length ?? 0;
-    const here = d.column - spacesBefore;
-    const range = moved.find((r) => r.line === d.line && r.start <= here && here < r.end);
-    if (!range) return spacesBefore ? { ...d, column: here } : d;
-    const column = here < range.end - width ? here + width : range.start + here - (range.end - width);
-    return { ...d, column };
+    let column = d.column;
+    for (const edit of inserted.get(d.line) ?? []) {
+      if (column < edit.column) break;
+      if (column < edit.column + edit.length) {
+        const origin = source.getLineAndCharacterOfPosition(edit.origin);
+        return { ...d, line: origin.line + 1, column: origin.character + 1 + column - edit.column };
+      }
+      column -= edit.length;
+    }
+    return column === d.column ? d : { ...d, column };
   };
   return { text: chars.join(''), back };
 }

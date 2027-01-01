@@ -77,9 +77,9 @@ For top-level preconditions and postconditions, `bodyClause` in `contract-expres
 
 **Overloads.** When an implementation has no result annotation, `insertClauses` uses `unknown` for the result parameter of the postcondition marker. `ReturnType` would select the last overload. Lowering uses the result sort inferred from the body of the implementation.
 
-**Compact clauses.** For a leading `//@ensures` or `/*@requires` comment, `exportClauses` in `jsdoc.ts` makes space for the extra star in the JSDoc opener. Its reverse map removes these spaces from reported columns before mapping clauses that follow `export`.
+**Compact clauses.** For a leading `//@ensures` or `/*@requires` comment, `exportClauses` in `jsdoc.ts` makes space for the extra star in the JSDoc opener. The reverse map removes the extra spaces from reported columns.
 
-**Clauses after export.** In `jsdoc.ts`, `exportClauses` moves the export keyword past a single-line JSDoc precondition or postcondition before `function`, retaining the previous JSDoc types. The host reads the rearranged text for both shadowing checks and proofs. `remapAnnotation` restores the diagnostic columns in the moved part of the line.
+**Clauses after export.** In `jsdoc.ts`, `exportClauses` moves the export keyword past a precondition or postcondition between `export` and `function`, retaining the previous JSDoc types. It uses the space occupied by the keyword for the JSDoc opener and closes a line comment before the newline. The host reads the rearranged text for both shadowing checks and proofs. `remapAnnotation` restores the diagnostic columns in the moved part of the line.
 
 **Malformed function clauses.** In files of named function declarations without trusted bodies, `annotate` indexes the attached preconditions and postconditions by source offset. Type aliases, interfaces and type-only imports can accompany the functions. Each retry masks the names of the rejected tags without changing their boundaries or columns. The reader records the owners and diagnostics in `invalidContracts` and stops if an error has no unambiguous owner. `checkTypes` excludes each affected declaration and its callers from proofs while retaining the implementations for type checking.
 
