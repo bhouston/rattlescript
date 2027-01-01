@@ -1,4 +1,5 @@
 import ts from 'typescript';
+import { typeAt } from './class-types.js';
 import { checksOf } from './checked-values.js';
 import { modifies, placesOf, placeValue } from './field-types.js';
 import { platformFile } from './library.js';
@@ -93,7 +94,7 @@ function rootOf(value: ts.Expression, checker: ts.TypeChecker) {
   let node = unwrap(value);
   for (; isAccess(node); node = unwrap(node.expression)) {
     const field = ts.isPropertyAccessExpression(node) && checker.getSymbolAtLocation(node.name)?.valueDeclaration;
-    if (field && collection.test(checker.getTypeAtLocation(node).symbol?.name)) return { d: field, at };
+    if (field && collection.test(typeAt(node, checker).symbol?.name)) return { d: field, at };
     if (ts.isPropertyAccessExpression(node)) at.unshift(node.name.text);
     else if (ts.isStringLiteralLike(node.argumentExpression)) at.unshift(node.argumentExpression.text);
   }
@@ -113,7 +114,7 @@ function declarationOf(name: ts.Identifier, checker: ts.TypeChecker) {
 function isGeneric(type: ts.Node | undefined, checker: ts.TypeChecker): boolean {
   if (!type) return true;
   if ([ts.SyntaxKind.AnyKeyword, ts.SyntaxKind.UnknownKeyword, ts.SyntaxKind.ThisType].includes(type.kind)) return true;
-  if (ts.isTypeReferenceNode(type) && checker.getTypeAtLocation(type).flags & ts.TypeFlags.TypeParameter) return true;
+  if (ts.isTypeReferenceNode(type) && typeAt(type, checker).flags & ts.TypeFlags.TypeParameter) return true;
   return !!ts.forEachChild(type, (child) => ts.isTypeNode(child) && isGeneric(child, checker));
 }
 
@@ -152,6 +153,8 @@ export function copiedValues(
   mismatchAt: (type: ts.Type, target: ts.Type, path: readonly string[]) => { message: string } | undefined,
   /** Whether an object of one type may be one of the other. */
   maySame: (type: ts.Type, other: ts.Type) => boolean = () => false,
+  /** One type for all the object literals with the same members. */
+  shapeOf: (type: ts.Type) => ts.Type = (type) => type,
 ) {
   const flows = new Map<ts.Declaration, Flow[]>();
   let count = 0;
@@ -182,7 +185,7 @@ export function copiedValues(
   let hasOwnMap = false;
   const isOwnMap = (node: ts.Node) => {
     if (!ts.isClassLike(node) && !ts.isObjectLiteralExpression(node)) return false;
-    const members = checker.getPropertiesOfType(checker.getTypeAtLocation(node));
+    const members = checker.getPropertiesOfType(typeAt(node, checker));
     return (
       // TypeScript asks for this member in each object of type Map or WeakMap.
       members.some(({ name }) => name.startsWith('__@toStringTag')) &&
@@ -195,7 +198,7 @@ export function copiedValues(
     if (hasOwnMap || !ts.isCallExpression(node)) return;
     const [map] = receiverOf(node);
     if (!map || !['get', 'values'].includes(methodOfMap(calledBy(node).library) ?? '')) return;
-    const type = checker.getNonNullableType(checker.getTypeAtLocation(map));
+    const type = checker.getNonNullableType(typeAt(map, checker));
     // A union and a subclass have no type arguments of a Map.
     if (!/^(Weak)?Map$/.test(type.symbol?.name) || !declaredInPlatform(type.symbol)) return;
     const value = checker.getTypeArguments(type as ts.TypeReference)[1];
@@ -203,7 +206,7 @@ export function copiedValues(
     const open = ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.TypeParameter;
     return value && !(value.flags & open) ? unwrap(map) : undefined;
   };
-  const isAny = (node: ts.Node) => !!(checker.getTypeAtLocation(node).flags & ts.TypeFlags.Any);
+  const isAny = (node: ts.Node) => !!(typeAt(node, checker).flags & ts.TypeFlags.Any);
   /** A method and the ones of subclasses that replace it. */
   const withOverrides = (method: Code, name: string) => {
     const cls = method.parent;
@@ -234,7 +237,7 @@ export function copiedValues(
     });
   };
   const constantKey = (key: ts.Expression) => {
-    const type = checker.getTypeAtLocation(key);
+    const type = typeAt(key, checker);
     return type.isStringLiteral() ? type.value : literalKey(key);
   };
 
@@ -287,7 +290,7 @@ export function copiedValues(
   };
 
   const typeOfParameter = (p: ts.ParameterDeclaration) => {
-    const type = checker.getTypeAtLocation(p);
+    const type = typeAt(p, checker);
     return p.dotDotDotToken ? (type.getNumberIndexType() ?? type) : type;
   };
   /** The same as `mismatchAt` for the type of a value, member by member for an object or an array that is written there. */
@@ -300,7 +303,7 @@ export function copiedValues(
     if (ts.isParenthesizedExpression(value)) return misfit(value.expression, target, path, isDefined);
     if (ts.isConditionalExpression(value))
       return misfit(value.whenTrue, target, path, isDefined) ?? misfit(value.whenFalse, target, path, isDefined);
-    const given = checker.getTypeAtLocation(value);
+    const given = typeAt(value, checker);
     // The code can show what a value of type `any` is.
     if (given.flags & ts.TypeFlags.Any) {
       const known = findOrigins(value).filter((origin) => origin !== value && !isAny(origin));
@@ -362,7 +365,7 @@ export function copiedValues(
       }
       // A fixed tuple slot supplies only its own type. An ordinary array or a rest
       // parameter can supply any element of the list.
-      const list = checker.getTypeAtLocation(value);
+      const list = typeAt(value, checker);
       const slot =
         position !== undefined && checker.isTupleType(list) && checker.getPropertyOfType(list, String(position));
       const item = slot ? checker.getTypeOfSymbol(slot) : list.getNumberIndexType();
@@ -375,7 +378,7 @@ export function copiedValues(
     return why;
   };
   const hasTypeParameter = (node: ts.Node): boolean =>
-    (ts.isTypeReferenceNode(node) && !!(checker.getTypeAtLocation(node).flags & ts.TypeFlags.TypeParameter)) ||
+    (ts.isTypeReferenceNode(node) && !!(typeAt(node, checker).flags & ts.TypeFlags.TypeParameter)) ||
     !!ts.forEachChild(node, hasTypeParameter);
   /** The function, the arguments and the list of arguments of a call such as `f.call(o, 1)` and `Reflect.apply(f, o, xs)`. */
   const appliedBy = (node: ts.CallExpression | ts.NewExpression) => {
@@ -487,7 +490,7 @@ export function copiedValues(
     const [first, second] = [a, b].map((type) => checker.getBaseTypeOfLiteralType(type));
     return checker.isTypeAssignableTo(first!, second!) || checker.isTypeAssignableTo(second!, first!);
   };
-  const typeOf = (node: ts.Node) => checker.getNonNullableType(checker.getTypeAtLocation(node));
+  const typeOf = (node: ts.Node) => checker.getNonNullableType(typeAt(node, checker));
   const nothing =
     ts.TypeFlags.StringLike |
     ts.TypeFlags.NumberLike |
@@ -652,7 +655,7 @@ export function copiedValues(
       const operator = node.operatorToken.getText();
       if (operator === ',' || storing.has(operator)) return all(node.right);
       // A sum with a text is a text whatever the other value is.
-      const isText = !!(checker.getTypeAtLocation(node).flags & ts.TypeFlags.StringLike);
+      const isText = !!(typeAt(node, checker).flags & ts.TypeFlags.StringLike);
       return ['??', '||', '&&'].includes(operator) || (operator === '+' && !isText) ? all(node.left, node.right) : [];
     }
     if (ts.isArrayLiteralExpression(node)) return all(...node.elements);
@@ -773,7 +776,7 @@ export function copiedValues(
         for (const arg of rest) put({ value: spreadOf(arg), from: [], object: target, key: undefined, copies: true });
       const callee = node.expression;
       const first = ts.isPropertyAccessExpression(callee) ? adding.get(callee.name.text) : undefined;
-      if (first !== undefined && isAccess(callee) && holdsElements(checker.getTypeAtLocation(callee.expression)))
+      if (first !== undefined && isAccess(callee) && holdsElements(typeAt(callee.expression, checker)))
         for (const arg of node.arguments.slice(first))
           put({ value: spreadOf(arg), from: [], object: callee.expression, key: undefined });
     };
@@ -823,7 +826,7 @@ export function copiedValues(
     let type = limits.get(node);
     if (!type) {
       type = typeOf(node);
-      limits.set(node, (type = checker.getBaseConstraintOfType(type) ?? type));
+      limits.set(node, (type = shapeOf(checker.getBaseConstraintOfType(type) ?? type)));
     }
     return type;
   };
@@ -1070,11 +1073,11 @@ export function copiedValues(
     if (ts.isBindingElement(d)) {
       const key = ts.isObjectBindingPattern(d.parent) && !d.dotDotDotToken ? (d.propertyName ?? d.name) : undefined;
       const name = key && memberKey(key as ts.PropertyName);
-      return readsAnyElement(checker.getTypeAtLocation(d.parent), name === undefined ? [] : [name], !key);
+      return readsAnyElement(typeAt(d.parent, checker), name === undefined ? [] : [name], !key);
     }
     if (ts.isVariableDeclaration(d)) {
       const loop = d.parent.parent;
-      return ts.isForOfStatement(loop) && hasAnyElements(checker.getTypeAtLocation(loop.expression));
+      return ts.isForOfStatement(loop) && hasAnyElements(typeAt(loop.expression, checker));
     }
     // `xs.forEach((x) => ...)`
     const call = ts.isParameter(d) && !d.type && !ts.getJSDocType(d) ? outer(d.parent) : undefined;
@@ -1092,7 +1095,7 @@ export function copiedValues(
   };
   /** Whether a call runs a built-in method of an object with such elements, as `xs.pop()` and `map.get(key)` do. */
   const readsPlatform = (call: ts.CallExpression) =>
-    !!calledBy(call).library && receiverOf(call).some((node) => hasAnyElements(checker.getTypeAtLocation(node)));
+    !!calledBy(call).library && receiverOf(call).some((node) => hasAnyElements(typeAt(node, checker)));
   /** The reads without such an element. */
   const typed = new Set<string>();
   /**
@@ -1108,7 +1111,7 @@ export function copiedValues(
       const id = [idOf(node), ...path, isElement].join();
       if (visited.has(id) || typed.has(id) || path.length > maxMemberDepth) continue;
       visited.add(id);
-      const type = checker.getTypeAtLocation(node);
+      const type = typeAt(node, checker);
       const named = ts.isIdentifier(node) ? declarationOf(node, checker) : undefined;
       // The name in `import * as other` stands for a file, which has no type of its own.
       const d = named && !ts.isSourceFile(named) ? named : undefined;
@@ -1122,9 +1125,9 @@ export function copiedValues(
       }
       // A use with another type than an `any` or `unknown` variable comes after a test.
       const open = ts.TypeFlags.Any | ts.TypeFlags.Unknown;
-      if (d && !(type.flags & open) && checker.getTypeAtLocation(d).flags & open) continue;
+      if (d && !(type.flags & open) && typeAt(d, checker).flags & open) continue;
       // A cast says what the value is. The check trusts it, as in every other store.
-      const shown = checker.getTypeAtLocation(given);
+      const shown = typeAt(given, checker);
       if (
         node !== given &&
         (type.flags & open ? !(shown.flags & open) : hasAnyElements(type) && !hasAnyElements(shown))
@@ -1135,8 +1138,7 @@ export function copiedValues(
         if (d && namesAnyElement(d)) return node;
         if (ts.isCallExpression(node) && readsPlatform(node)) return node;
         const key = isAccess(node) ? keyOfAccess(node) : undefined;
-        if (isAccess(node) && readsAnyElement(checker.getTypeAtLocation(node.expression), key ? [key] : [], !key))
-          return node;
+        if (isAccess(node) && readsAnyElement(typeAt(node.expression, checker), key ? [key] : [], !key)) return node;
       }
       // What a built-in function makes of a list has the type that TypeScript finds from the functions in the call.
       const isMade = ts.isCallExpression(node) && !!calledBy(node).library;
