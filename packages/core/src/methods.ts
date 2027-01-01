@@ -1492,6 +1492,7 @@ export class Methods {
     if (
       inherited &&
       (this.derived(cls, () => true) ||
+        this.projectSubclass(cls) ||
         cls.members.some((m) => m.name && couldBe(m.name, key)) ||
         [...this.writers(this.chain(cls))].some(({ properties }) => properties.has(key)))
     )
@@ -2278,6 +2279,14 @@ export class Methods {
       if (computed.some((target) => !freshObject(target)))
         throw new Error(label + ' may be replaced by a computed write');
     return member;
+  }
+
+  /** In project mode the JavaScript projection can omit subclasses from other files. */
+  private projectSubclass(cls: ts.ClassDeclaration) {
+    const scope = this.checked?.statics?.(cls);
+    return scope?.files.some((file) =>
+      derivedClasses(file).some((other) => other !== scope.cls && (scope.derives?.(other) ?? true)),
+    );
   }
 
   /** What can change the static members of a class. */

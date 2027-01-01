@@ -733,6 +733,8 @@ export const overrides = (cls: ts.ClassLikeDeclaration, { key, data, above }: Me
 export function strayThis(member: ts.ClassElement): string | undefined {
   const stray = (node: ts.Node): boolean => {
     if (node.kind === ts.SyntaxKind.SuperKeyword) return true;
+    if (node.kind === ts.SyntaxKind.ThisKeyword && ts.isNewExpression(node.parent) && node.parent.expression === node)
+      return false;
     if (node.kind === ts.SyntaxKind.ThisKeyword)
       return (
         !ts.isPropertyAccessExpression(node.parent) ||
