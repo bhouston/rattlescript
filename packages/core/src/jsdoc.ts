@@ -49,7 +49,7 @@ import { fail, findJsx } from './unsupported.js';
 
 const markers = new Set(['requires', 'ensures', 'decreases']);
 /** In the order of their calls in the body. */
-const methodMarkers = new Set(['requires', 'snapshot', 'ensures']);
+const methodMarkers = new Set([...markers, 'snapshot']);
 const prefix = '__verifyscript_js_';
 /** The method that {@link methodContracts} adds to the end of a class for its invariants. */
 export const invariantMethod = prefix + 'invariants';

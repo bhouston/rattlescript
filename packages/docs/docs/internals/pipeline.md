@@ -328,6 +328,8 @@ For `let item = first` with a record parameter, `createdLocal` in `record-result
 
 For a local `const out = Array(n)` followed by a filling `for` loop, `mutableLocal` checks the capacity and starts with an empty initialized prefix. Until the end of the loop only indexed uses are allowed. Indexed stores can extend that prefix by one, and reads must stay within it. `forLoop` checks that its final length equals the saved capacity.
 
+A synchronous instance method with scalar inputs and result can call itself directly on `this` with an `@decreases` measure. In `method-lowering.ts`, the call names a copy of the body linked to the method proof. The engine checks the preconditions and a nonnegative, strictly smaller integer measure before using the postconditions. A binary64 measure must convert to a safe integer. The engine forgets the fields the body can write, so the recursive call needs no override frame. Calls through an override or another method remain unsupported.
+
 A synchronous, nonrecursive function that changes an object can return a record parameter directly. `object-writes.ts` compares the result shape with the parameter, including optional fields, and returns its heap reference. A write through the returned reference is visible through the original argument.
 
 A direct read of `import.meta.url` yields an unknown string. The frontend checks the complete module for writes or other uses that can expose `import.meta`. An isolated JavaScript projection can test the build flag `if (__DEV__)`. This assumes the build supplies the flag and explores both branches. The projection checks that it did not omit a declaration of that name.
