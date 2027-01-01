@@ -4,7 +4,7 @@
 // and an obligation at each write. No other code may run in between, so the function calls none, and none calls it.
 import ts from 'typescript';
 import { arrayUnion } from './records.js';
-import { isAny, nilOf, scalarUnion, type Policy } from './declared-sorts.js';
+import { hasError, isAny, nilOf, scalarUnion, type Policy } from './declared-sorts.js';
 import { declaredNames, isEntryCall } from './entry-value.js';
 import {
   children,
@@ -86,7 +86,7 @@ function kindsOf(node: ts.PropertyAccessExpression, checker: ts.TypeChecker, pol
   const kinds =
     checker.isArrayType(present) && !isAny(present)
       ? ['Array', nil.null && 'null', 'undefined'].filter(Boolean).join('|')
-      : (scalarUnion(type, nil, true) ??
+      : ((hasError(type) ? undefined : scalarUnion(type, nil, true)) ??
         (note && arrayUnion(note, type, checker, policy)?.kinds) ??
         single(present, nil.null));
   return (

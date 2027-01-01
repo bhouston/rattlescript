@@ -49,6 +49,8 @@ interface Math {
    * @ensures (x < 1 || result >= 0) && (x > 1 || result <= 0)
    * @ensures x !== 0 || result < -Float64.MAX_VALUE
    * @ensures x === 0 || x > Float64.MAX_VALUE || (-400 < result && result < 400)
+   * @ensures x > 1000 || result < 4
+   * @ensures x < 10 || result > 0.5
    */
   log10(x: float64): float64;
 
@@ -69,6 +71,7 @@ interface Math {
   /**
    * @ensures -1 <= result && result <= 1
    * @ensures x !== 0 || result === 1
+   * @ensures x < -1.5707963267948966 || x > 1.5707963267948966 || result >= 0
    */
   cos(x: FiniteNumber): float64;
 
@@ -81,7 +84,7 @@ interface Math {
 
   /**
    * @requires -1 <= x && x <= 1
-   * @ensures 0 <= result && result < 4
+   * @ensures 0 <= result && result <= 3.141592653589793
    * @ensures (x < 0 || result < 2) && (x > 0 || result > 1) && (x !== 1 || result === 0)
    */
   acos(x: float64): float64;

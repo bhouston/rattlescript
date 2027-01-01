@@ -127,3 +127,11 @@ export function callbackArgument(lowering: Lowering, arg: ts.Expression | undefi
     fail(arg!, 'A function inside a method or inside a function checked with --isolated is unsupported');
   return fn;
 }
+
+/** Whether an argument is a function: one that is written there, or the name of one. */
+export const givesFunction = (lowering: Lowering, node: ts.Expression): boolean => {
+  const value = strip(node);
+  return (
+    isFunctionValue(value) || (ts.isIdentifier(value) && (!!named(lowering, value) || !!lowering.signatureOf(value)))
+  );
+};

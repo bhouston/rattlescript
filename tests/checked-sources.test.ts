@@ -404,7 +404,7 @@ describe('unsupported forms', () => {
     [
       'a.ts',
       'export function* f(x: bigint): Generator<bigint> { yield x; }',
-      'Unsupported top-level statement: a generator function. Checked functions return one value',
+      'Checked exports do not support generators',
     ],
   ])('%s: %j is rejected', async (name, text, message) => {
     const { messages, outputs } = await build({ [name]: text });
