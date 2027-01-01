@@ -787,6 +787,7 @@ async function checkGroup(
       declaration,
       key,
       functions: found,
+      graphics,
       callees: declarations,
       returnsVoid,
       policy,
@@ -889,7 +890,7 @@ async function checkGroup(
           policy,
           returnsVoid,
           preconditions: 0,
-          objects: new Map(),
+          objects: i === 0 && graphics ? graphics : new Map(),
           ...(trusted && { trusted }),
         });
       }

@@ -109,6 +109,8 @@ Also missing are methods whose result can be null, such as `getAttribute` and `S
 
 ## Checking graphics calls
 
+An isolated synchronous method can call a graphics method on a required parameter, such as `gl.drawArrays(gl.TRIANGLES, 0, 3)` on a `WebGL2RenderingContext` or `buffer.destroy()` on a `GPUBuffer`. The verifier assumes the graphics object is a host object distinct from the class instance. It checks the arguments and keeps the receiver’s fields unchanged by the host call. In isolated JavaScript without an explicit `lib`, a graphics type in a JSDoc `@param` selects the WebGL and WebGPU declarations. Explicit contract approvals still apply.
+
 ```text
 function draw(gl: WebGL2RenderingContext, firstIndex: int, count: int): void
   requires 0 <= firstIndex && firstIndex <= Int32.MAX_VALUE;

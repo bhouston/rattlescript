@@ -729,6 +729,8 @@ For `vsc build`, `analyze` continues only if there are no diagnostics:
 
 ## Methods and classes
 
+**Isolated graphics methods.** When no library list is supplied, `selectPacks` in `load-program.ts` includes only the graphics part of the DOM pack for an isolated JavaScript input naming a WebGL or WebGPU parameter. It still filters by the approved contracts. In `method-lowering.ts`, an unshadowed graphics parameter of a standalone method contributes scalar field inputs instead of a class reference. The library call checks its argument obligations without changing class fields. `pipeline.ts` carries the library inputs into the report of trusted declarations.
+
 **Arrays that a constructor keeps.** `keptIn` in `method-lowering.ts` finds an array parameter that a constructor only stores in a field. It becomes a boolean input that nothing reads, and the store changes no heap field. `keptArgument` refuses an array that another name could change. At the end, `lowerWith` refuses the check if any other code uses such a field.
 
 **Accessor contracts.** `lowerMethod` checks static getters and setters without a receiver and rejects `this` and `super` there. A checked instance getter can return early after a comparison of plain fields, constants and literals. Executable reads of that getter rely on its separately checked contract, including the proof of each return path.
