@@ -143,7 +143,7 @@ import {
 } from './methods.js';
 import { setsField, structural } from './class-fields.js';
 import { constant, importsOne, type Constants } from './module-scope.js';
-import { memberKey, moduleWrites, wrapper } from './module-writes.js';
+import { memberKey, moduleWrites, privateEntries, wrapper } from './module-writes.js';
 import { builtinUse, staticChange, staticValue } from './patches.js';
 import { arrayArgument, instantiation } from './lower-calls.js';
 import { recordResult } from './record-results.js';
@@ -1897,22 +1897,64 @@ function lowerWith(
       !constructs && !isAsync(method) && !expanded && !part && !elements && !ts.isAccessor(method)
         ? jsdocFields(returned, policy.defaultSort)
         : undefined;
+    // A plain Record may yield inherited values (e.g. toString), even
+    // with a numeric index signature. Its entries therefore stay opaque.
+    const dictionary = (node: ts.Expression) => {
+      if (
+        expanded ||
+        part ||
+        !ts.isMethodDeclaration(method) ||
+        isStaticMember(method) ||
+        !ts.isClassDeclaration(method.parent) ||
+        method.parent.heritageClauses ||
+        isAsync(method) ||
+        !ts.isElementAccessExpression(node) ||
+        !ts.isPropertyAccessExpression(node.expression) ||
+        node.expression.expression.kind !== ts.SyntaxKind.ThisKeyword ||
+        !ts.isIdentifier(node.argumentExpression)
+      )
+        return;
+      const key = node.expression.name.text;
+      const source = sources.generated?.get(resolve(type.file.fileName))?.source;
+      if (!source) return;
+      const cls = source.statements.find(
+        (c): c is ts.ClassDeclaration => ts.isClassDeclaration(c) && c.name?.text === type.name,
+      );
+      const kind = cls && privateEntries(cls, method.name.getText(), key);
+      if (!kind || methods.accessor(type, key)) return;
+      return { key, kind, argument: node.argumentExpression };
+    };
+    const lookup = method.body?.statements.length === 1 && value && dictionary(value);
+    if (
+      lookup &&
+      (method.parameters.length !== 1 ||
+        lookup.argument.text !== method.parameters[0]!.name.getText() ||
+        commentType(method.parameters[0]!)?.kind !== ts.SyntaxKind.StringKeyword)
+    )
+      fail(method, 'Expected a string key parameter');
+    if (lookup && returned?.kind !== ts.SyntaxKind.UnknownKeyword)
+      fail(
+        method,
+        'An arbitrary dictionary key can select an inherited property such as toString. Return unknown or check the value first',
+      );
     const typed = constructs || elements || fields || optionalArray ? undefined : annotated(method);
     const missing =
-      constructs || fields || elements || optionalArray || typed?.supported || typed?.declared
+      lookup || constructs || fields || elements || optionalArray || typed?.supported || typed?.declared
         ? undefined
         : nullableDomain(returnType(method));
     const scalarResult = missing && scalarField(missing, method);
-    const result: Declared | undefined = constructs
-      ? { sort: 'object', type }
-      : elements || fields || optionalArray
-        ? undefined
-        : missing
-          ? scalarResult
-            ? { sort: nullableSort(scalarResult.sort, missing) }
-            : { sort: 'bigint', missing }
-          : implied ||
-            (returnType(method) || returnsVoid ? typed?.declared : resultOf(type, method, declaration, checker));
+    const result: Declared | undefined = lookup
+      ? { sort: 'unknown' }
+      : constructs
+        ? { sort: 'object', type }
+        : elements || fields || optionalArray
+          ? undefined
+          : missing
+            ? scalarResult
+              ? { sort: nullableSort(scalarResult.sort, missing) }
+              : { sort: 'bigint', missing }
+            : implied ||
+              (returnType(method) || returnsVoid ? typed?.declared : resultOf(type, method, declaration, checker));
     const unsupported = !((result ?? optionalArray ?? elements ?? fields ?? returnsVoid) || typed?.supported);
     if (!returnsVoid && unsupported) return fail(method, typed?.problem ?? 'Expected a supported @return type');
     const typedLocal = (node: ts.Node) =>
@@ -2138,6 +2180,8 @@ function lowerWith(
     }
     const stored = records.filter(({ name }) => name.startsWith('this.'));
     params.push(...stored.flatMap(arrayInputs), ...scalarArrays);
+    if (lookup) params.push({ name: '#entry', sort: 'unknown' });
+
     // An array is a sequence of integer length, and its index is an integer.
     const hasArrays = !!arrayResult || params.some(({ sort }) => isArray(sort) || isCollection(sort));
     found.numeric ||= policy.mixed || hasArrays;
@@ -2794,6 +2838,22 @@ function lowerWith(
     ): Omit<Place, 'id' | 'object'> & { object: Typed } {
       if (lowering.skips(node)) fail(node, 'Optional access is unsupported here');
       if (mode.quantified || mode.inCallback) fail(node, 'Fields are unsupported in a quantifier or a callback');
+      const dict = !lookup && dictionary(node);
+      if (dict) {
+        const { key, kind: entry, argument } = dict;
+        if (
+          kind === 'read' &&
+          (mode.inContract ||
+            entry !== ts.SyntaxKind.AnyKeyword ||
+            accesses.some((a) => a.kind === 'write' && a.key === key) ||
+            inLoop(node))
+        )
+          fail(node, 'A changing dictionary entry cannot be observed here');
+        access(self, key, kind, node, mode);
+        const declared: Declared = { sort: entry === ts.SyntaxKind.NumberKeyword ? plainSort : 'unknown' };
+        const index = lowering.expected(argument, scope, mode, 'string');
+        return { object: self, key: field('#entries ' + key, { ...declared, keys: 'string' }, node), index, declared };
+      }
       const object = lowering.expression(node.expression, scope, mode);
       const path = object.object?.path;
       if (ts.isPropertyAccessExpression(node)) {
@@ -4163,6 +4223,18 @@ function lowerWith(
     ): Typed | undefined {
       const { condition = false } = use;
       const loc = location(node);
+      if (
+        lookup &&
+        ts.isElementAccessExpression(node) &&
+        ts.isPropertyAccessExpression(node.expression) &&
+        node.expression.expression.kind === ts.SyntaxKind.ThisKeyword &&
+        node.expression.name.text === lookup.key &&
+        ts.isIdentifier(node.argumentExpression) &&
+        checker.getSymbolAtLocation(node.argumentExpression)?.valueDeclaration === declaration.parameters[0]
+      ) {
+        access(self, lookup.key, 'read', node, mode);
+        return { sort: 'unknown', expr: { kind: 'var', name: '#entry', loc } };
+      }
       // A membership query does not need a layout for the dictionary's values.
       if (
         ts.isCallExpression(node) &&
