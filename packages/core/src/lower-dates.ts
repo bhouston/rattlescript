@@ -61,7 +61,7 @@ const isDateCall = (node: ts.Expression, checker: ts.TypeChecker): node is ts.Ne
   ts.isNewExpression(node) && platformGlobal(node.expression, checker) && node.expression.text === 'Date';
 
 export const dateUse = (name: string) =>
-  `The Date ${name} that this function makes can be used only through its methods, +${name}, a comparison such as ${name} < other, and new Date(${name}), and not in a nested function. Pass it only to a checked Date parameter for a scalar result or in a direct final return. Otherwise use ${name}.getTime() there`;
+  `The Date ${name} that this function makes can be used only through its methods, +${name}, a comparison such as ${name} < other, and new Date(${name}), and not in a nested function. Pass it only to a checked Date parameter for a scalar result or in a direct final return, or to a function returning a Date with @fresh. Otherwise use ${name}.getTime() there`;
 
 /** Whether an expression is the result of the function, also as an arm of a conditional. */
 export function isResult({ declaration }: Lowering, node: ts.Expression): boolean {
@@ -99,7 +99,7 @@ export function refuseShared(lowering: Lowering, node: ts.Expression, scope: Sco
 }
 
 /**
- * A scalar cannot retain an alias to the argument. A Date result may alias
+ * A scalar cannot retain an alias to the argument. A fresh result cannot alias it either. Any other Date result may alias
  * it, so only hand it straight back to the caller, outside try/finally.
  * In particular an expanded call, a trusted callback or a promise could
  * keep the reference after this function continues.
@@ -111,7 +111,7 @@ export function dateArgument(lowering: Lowering, use: ts.Identifier): boolean {
   const target = lowering.signatureOf(call.expression);
   if (
     !target ||
-    target.trusted ||
+    (target.trusted && !target.fn.fresh) ||
     target.methods ||
     target.captured ||
     target.fn.expanded ||
@@ -126,6 +126,7 @@ export function dateArgument(lowering: Lowering, use: ts.Identifier): boolean {
   const { checker } = lowering;
   if (!param || !hasDate(checker.getTypeAtLocation(param))) return false;
   const type = checker.getTypeAtLocation(call);
+  if (target.fn.fresh && isDate(type)) return true;
   if (
     type.flags &
     (ts.TypeFlags.NumberLike | ts.TypeFlags.BigIntLike | ts.TypeFlags.StringLike | ts.TypeFlags.BooleanLike)
