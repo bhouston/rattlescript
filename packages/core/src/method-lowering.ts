@@ -147,7 +147,7 @@ import {
 import { setsField, structural } from './class-fields.js';
 import { constant, importsOne, type Constants } from './module-scope.js';
 import { memberKey, moduleWrites, wrapper } from './module-writes.js';
-import { builtinUse, staticChange, staticValue } from './patches.js';
+import { builtinUse, privateCounter, staticChange, staticValue } from './patches.js';
 import { arrayArgument, instantiation } from './lower-calls.js';
 import { recordResult, objectResult, resultFields } from './record-results.js';
 import { reading, recordShape, jsdocFields, maybeOf, members, presentType } from './records.js';
@@ -386,6 +386,68 @@ function isVoid(method: Callable): boolean {
   const type = returnType(method);
   if (type) return type.kind === ts.SyntaxKind.VoidKeyword;
   return !some(method.body!, (node) => ts.isReturnStatement(node) && !!node.expression);
+}
+
+/** A synchronous promise constructor can schedule its resolver without accessing the method receiver. */
+function timerPromise(method: Callable) {
+  if (
+    !ts.isMethodDeclaration(method) ||
+    isAsync(method) ||
+    method.parameters.length !== 1 ||
+    returnType(method)?.getText() !== 'Promise<unknown>' ||
+    method.body?.statements.length !== 1
+  )
+    return false;
+  const delay = method.parameters[0]!;
+  const line = method.body.statements[0]!;
+  if (
+    !ts.isIdentifier(delay.name) ||
+    delay.initializer ||
+    delay.dotDotDotToken ||
+    delay.questionToken ||
+    commentType(delay)?.kind !== ts.SyntaxKind.NumberKeyword ||
+    !ts.isReturnStatement(line) ||
+    !line.expression ||
+    !ts.isNewExpression(line.expression)
+  )
+    return false;
+  const { expression, arguments: args } = line.expression;
+  if (
+    !ts.isIdentifier(expression) ||
+    expression.text !== 'Promise' ||
+    !isGlobal(expression) ||
+    args?.length !== 1 ||
+    !ts.isArrowFunction(args[0]!)
+  )
+    return false;
+  const executor = args[0]!;
+  const resolve = executor.parameters[0];
+  const timer = executor.body;
+  if (
+    executor.modifiers ||
+    executor.parameters.length !== 1 ||
+    !resolve ||
+    !ts.isIdentifier(resolve.name) ||
+    resolve.dotDotDotToken ||
+    resolve.initializer ||
+    resolve.name.text === delay.name.text ||
+    !ts.isCallExpression(timer) ||
+    timer.questionDotToken ||
+    !ts.isIdentifier(timer.expression) ||
+    timer.expression.text !== 'setTimeout' ||
+    !isGlobal(timer.expression) ||
+    timer.arguments.length !== 2
+  )
+    return false;
+  const [callback, ms] = timer.arguments;
+  return (
+    !!callback &&
+    ts.isIdentifier(callback) &&
+    callback.text === resolve.name.text &&
+    !!ms &&
+    ts.isIdentifier(ms) &&
+    ms.text === delay.name.text
+  );
 }
 
 const scalars = new Set([
@@ -1938,7 +2000,8 @@ function lowerWith(
       );
     found.numeric ||= layout || records.length > 0;
     const returned = constructs ? undefined : returnType(declaration);
-    const returnsVoid = !constructs && isVoid(method);
+    const timer = !constructs && timerPromise(method);
+    const returnsVoid = !constructs && (timer || isVoid(method));
     const candidate = !expanded && !part && !isAsync(method) ? presentType(returned, checker) : undefined;
     const domain = arrayType(candidate, checker) ? nullableDomain(returned) : undefined;
     // A returned field is a heap reference. Keep its null check on the same
@@ -2326,6 +2389,15 @@ function lowerWith(
         layout)
     )
       fail(method, 'A @trusted method can take only scalar arguments and return a scalar or void');
+    const counter =
+      fn.sort === 'float64' &&
+      ts.isMethodDeclaration(method) &&
+      isStaticMember(method) &&
+      ts.isIdentifier(method.name) &&
+      method.body &&
+      [1, 3].includes(method.body.statements.length) &&
+      privateCounter(methods.statics(type), method.name.text);
+
     const entry: Body = { method, sizes, fn, type, copy: declaration, file, views, result, part, kept };
     lowered.push(entry);
     accessed.set(fn, accesses);
@@ -4181,6 +4253,87 @@ function lowerWith(
     }
 
     /** The callee is a method of an object, a class, or a top-level function. */
+    // A terminal abstract call can change the receiver and return an arbitrary value.
+    // Check only contracts guarded by the opposite branch, with a stable scalar test.
+    function abstractBranch(node: ts.CallExpression): Typed | undefined {
+      const callee = node.expression;
+      const choice = node.parent;
+      if (
+        !ts.isPropertyAccessExpression(callee) ||
+        callee.expression.kind !== ts.SyntaxKind.ThisKeyword ||
+        !ts.isConditionalExpression(choice) ||
+        choice.whenFalse !== node ||
+        !ts.isReturnStatement(choice.parent) ||
+        choice.parent.parent !== declaration.body ||
+        !ts.isMethodDeclaration(method) ||
+        isStaticMember(method) ||
+        method.body?.statements.length !== 1 ||
+        !declaration.body ||
+        !ts.isBlock(declaration.body) ||
+        fn.sort !== 'float64' ||
+        node.arguments.some((arg) => !ts.isIdentifier(arg)) ||
+        !ts.isBinaryExpression(choice.condition) ||
+        choice.condition.operatorToken.kind !== ts.SyntaxKind.EqualsEqualsEqualsToken ||
+        !ts.isIdentifier(choice.condition.left) ||
+        !ts.isStringLiteral(choice.condition.right)
+      )
+        return;
+      const test = choice.condition.left.text;
+      if (
+        !fn.params.some((p) => p.name === test && p.sort === 'string') ||
+        !node.arguments.every((arg) => arg.getText() === test)
+      )
+        return;
+      const cls = methods.statics(type).cls;
+      if (
+        cls.heritageClauses ||
+        classInvariants(cls).length ||
+        !cls.members.some(
+          (m) =>
+            ts.isMethodDeclaration(m) &&
+            ts.isIdentifier(m.name) &&
+            m.name.text === callee.name.text &&
+            !m.body &&
+            !isStaticMember(m) &&
+            m.type?.kind === ts.SyntaxKind.NumberKeyword &&
+            !!(ts.getCombinedModifierFlags(m) & ts.ModifierFlags.Abstract),
+        )
+      )
+        return;
+      const guards = declaration.body.statements.slice(0, -1);
+      if (!guards.length || guards.length !== fn.ensures.length) return;
+      for (const line of guards) {
+        if (
+          !ts.isExpressionStatement(line) ||
+          !ts.isCallExpression(line.expression) ||
+          marker(checker, line.expression) !== 'ensures'
+        )
+          return;
+        const arrow = line.expression.arguments[0];
+        if (
+          !arrow ||
+          !ts.isArrowFunction(arrow) ||
+          ts.isBlock(arrow.body) ||
+          arrow.parameters.some((p) => p.name.getText() === test)
+        )
+          return;
+        const clause = unwrap(arrow.body);
+        if (
+          !ts.isBinaryExpression(clause) ||
+          clause.operatorToken.kind !== ts.SyntaxKind.BarBarToken ||
+          !ts.isPrefixUnaryExpression(clause.left) ||
+          clause.left.operator !== ts.SyntaxKind.ExclamationToken ||
+          unwrap(clause.left.operand).getText() !== choice.condition.getText() ||
+          some(clause, (n) => n.kind === ts.SyntaxKind.ThisKeyword)
+        )
+          return;
+      }
+      fn.standaloneEffect = 'calls an abstract method';
+      const name = '#' + callee.getText();
+      if (!fn.params.some((p) => p.name === name)) fn.params.push({ name, sort: fn.sort });
+      return { sort: fn.sort, expr: { kind: 'var', name, loc: location(node) } };
+    }
+
     function call(
       lowering: Lowering,
       node: ts.CallExpression | ts.NewExpression | ts.BinaryExpression,
@@ -4214,6 +4367,8 @@ function lowerWith(
           fail(node, 'Method calls in the operand of ?? are unsupported here');
       const linked = linkedCall(lowering, node, scope, mode, isStatement, bind);
       if (linked) return linked;
+      const terminal = ts.isCallExpression(node) && abstractBranch(node);
+      if (terminal) return terminal;
       const created = ts.isNewExpression(node) ? made(node) : undefined;
       // `super(...)` runs the constructor of the base class on this object. It is lowered as for an object of that class.
       const above =
@@ -5496,6 +5651,13 @@ function lowerWith(
         const updated = recordUpdate(lowering, node, scope);
         if (updated) return updated;
       }
+      if (counter && node.parent === declaration.body) {
+        if (!ts.isReturnStatement(node)) return [];
+        fn.standaloneEffect = 'increments a private static field';
+        const name = '#' + counter;
+        if (!fn.params.some((p) => p.name === name)) fn.params.push({ name, sort: 'float64' });
+        return [{ kind: 'return', expr: { kind: 'var', name, loc }, loc }];
+      }
       const keeping = kept.size && keptStore(node);
       if (keeping && kept.has(keeping.value.text)) {
         const { name } = keeping.target;
@@ -5573,6 +5735,10 @@ function lowerWith(
         if (unrolled) return unrolled;
         found.loop = true;
         return;
+      }
+      if (timer && ts.isReturnStatement(node)) {
+        fn.standaloneEffect = 'schedules a promise resolver';
+        return [{ kind: 'return', expr: { kind: 'literal', value: true, loc }, loc }];
       }
       if (constructs && ts.isReturnStatement(node) && !node.expression)
         return [{ kind: 'return', expr: self.expr, loc }];
