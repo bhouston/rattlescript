@@ -68,3 +68,18 @@ test('an offset from a different window remains unsupported', async () => {
  export function invalid(bytes:Uint8Array,other:Uint8Array):DataView{return new DataView(bytes.buffer,other.byteOffset,bytes.byteLength);}`);
   expect(report.diagnostics[0]?.message).toContain('with one Uint8Array');
 });
+
+test('a DataView store can reach a Buffer slice of its input', async () => {
+  const report = await check(`
+ /** @requires bytes.length === 4
+  * @ensures result */
+ export function stale(bytes: Uint8Array): boolean {
+   const view = new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+   const copy = bytes.slice();
+   const before = copy[0];
+   view.setUint32(0,1,true);
+   return copy[0] === before;
+ }`);
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics[0]?.message).toContain('Buffer.slice shares memory');
+});

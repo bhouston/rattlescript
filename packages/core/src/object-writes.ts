@@ -1791,6 +1791,8 @@ export class ObjectWrites {
         const target = written(node);
         if (target && ts.isElementAccessExpression(target) && shares(target.expression)) return true;
         const call = ts.isExpression(node) ? viewCall(node, checker) : undefined;
+        // Even a newly constructed DataView can write into the slice's backing storage.
+        if (call?.view === 'DataView' && call.method === 'setUint32') return true;
         if (call && /^(?:fill|set)$/.test(call.method) && shares(call.owner)) return true;
         const callee = calleeOf(node, checker);
         return !!callee && this.changing.has(callee);
