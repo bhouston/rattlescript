@@ -9,12 +9,18 @@ import { verify } from '../packages/core/src/verify.js';
 const directory = mkdtempSync(join(tmpdir(), 'verifyscript-key-unions-'));
 afterAll(() => rmSync(directory, { force: true, recursive: true }));
 let count = 0;
-async function check(source: string) {
+async function check(source: string, external?: string) {
   const folder = join(directory, String(++count));
   mkdirSync(folder);
   const file = join(folder, 'm.ts');
   writeFileSync(file, source);
-  return verify([file], { contractsOnly: true });
+  const files = [file];
+  if (external) {
+    const other = join(folder, 'other.ts');
+    writeFileSync(other, external);
+    files.push(other);
+  }
+  return verify(files, { contractsOnly: true });
 }
 const size = `export interface Size { width: number; name: string }
 /** @ensures result === true */
@@ -138,6 +144,81 @@ test('fields of the same type keep a proof under any key', async () => {
   expect((await check(code)).verified).toEqual(['claim']);
 });
 
+test('a key filtered through private constant strings cannot write an unrelated field (#3108)', async () => {
+  const read = `interface Options { accessibilityLayer: boolean }
+interface Display { flag: boolean }
+export function create(s: Options): Display { return {flag: s.accessibilityLayer}; }
+/** @ensures boolean: result === true */
+export function claim(s: Display): boolean { return typeof s.flag === 'boolean'; }
+const keys = ['width', 'height'] as const;
+const selected = new Set<string>(keys);
+export function included(k: PropertyKey): boolean {
+  if (typeof k !== 'string') { return false; }
+  return selected.has(k);
+}
+export function data(k: PropertyKey): boolean {
+  return typeof k === 'string' && k.startsWith('data-');
+}
+export function filter<T extends Record<PropertyKey, any>>(obj: T | boolean) {
+ if (typeof obj !== 'object' || obj === null) return {};
+ const result: Record<PropertyKey, any> = {};
+ for (const k in obj) {
+  if (Object.prototype.hasOwnProperty.call(obj, k)) {
+   if (included(k) || data(k)) {
+    result[k] = obj[k];
+   }
+  }
+ }
+ return result as Pick<T, Extract<keyof T, (typeof keys)[number]>>;
+}
+declare function isValidElement(input: unknown): input is {props: unknown};
+export function use(input: unknown) {
+ if (isValidElement(input) && typeof input.props === 'object' && input.props !== null) {
+  const values: Partial<Record<PropertyKey, unknown>> = input.props;
+  return filter(values);
+ }
+ return {};
+}
+`;
+  const positive = await check(read);
+  expect(positive.verified, JSON.stringify(positive.diagnostics)).toContain('claim');
+  const negative = await check(read.replace('result === true', 'result === false'));
+  expect(negative.diagnostics).toContainEqual(
+    expect.objectContaining({
+      clause: 'boolean',
+      line: 4,
+      message: 'Postcondition failed',
+      counterexample: expect.anything(),
+    }),
+  );
+  for (const source of [
+    read.replace("'width'", "'accessibilityLayer'"),
+    read.replace("'data-'", "'access'"),
+    read.replace('const selected', 'export const selected'),
+    read.replace('const selected', "(keys as any).push('accessibilityLayer'); const selected"),
+    read + "selected.add('accessibilityLayer');",
+    read.replace('included(k)', "included('width')"),
+    read.replace('return selected.has(k);', 'return true;'),
+    read.replace('if (included(k) || data(k))', 'if (included(k) || data(k)) {} else'),
+  ]) {
+    const unsafe = await check(source);
+    expect(unsafe.verified, source).not.toContain('claim');
+    expect(
+      unsafe.diagnostics.some((d) => d.message.includes('Field accessibilityLayer is given a value')),
+      JSON.stringify(unsafe.diagnostics),
+    ).toBe(true);
+  }
+  for (const change of [
+    'Set.prototype.has = () => true;',
+    'Set.prototype.add = function (v) { return this; };',
+    'String.prototype.startsWith = () => true;',
+    "Array.prototype[Symbol.iterator] = function* () { yield 'accessibilityLayer'; } as any;",
+  ]) {
+    const unsafe = await check(read, 'export {}; ' + change);
+    expect(unsafe.verified, change).not.toContain('claim');
+  }
+});
+
 const store = (set: string, more = '') => `export interface State { n: number; t: string }
 export class Store {
   state: State = { n: 0, t: '' };
@@ -157,3 +238,21 @@ test.each(['this.state[k] = v;', 'this.state = { ...this.state, [k]: v };'])(
     ]);
   },
 );
+
+test.each([
+  ['`aria-${k}`', false],
+  ["`aria-${k === 'label' ? 'labelledby' : 'describedby'}`", false],
+  ['`wi${k}x`', false],
+  ['`wid${k}dth`', false],
+  ['`wi${k}th`', true],
+  ['`w${k}${k.slice(0, 0)}h`', true],
+  ["'on' + k", false],
+  ["k + 'px'", false],
+  ["'wi' + k", true],
+  ["k + 'th'", true],
+])('checks whether %s can name width (#3856)', async (index, possible) => {
+  const code = size + `export function put(s: Size, k: string): Size { return { ...s, [${index}]: 'x' }; }`;
+  const result = await check(code);
+  if (possible) expect(result.diagnostics[0]!.message).toContain('Field width is given a value of another type');
+  else expect(result.verified).toEqual(['claim']);
+});

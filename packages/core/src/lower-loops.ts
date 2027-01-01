@@ -40,6 +40,7 @@ import {
   executable,
   generated,
   localLists,
+  narrowTo,
   loopTest,
   marker,
   type Lowering,
@@ -49,8 +50,9 @@ import { compoundOperator, numeric } from './scalar.js';
 import { isNative } from './syntax.js';
 import { fail, location } from './unsupported.js';
 
-export function measure(lowering: Lowering, arg: ts.Expression, scope: Scope): Expr {
+export function measure(lowering: Lowering, arg: ts.Expression, scope: Scope, method = false): Expr {
   const value = lowering.expression(arg, scope, contract);
+  if (method && value.sort === 'float64') return narrowTo(value, 'number').expr;
   if (value.sort === 'float64' || value.sort === 'float32')
     fail(arg, 'Use a bigint termination measure in float64 mode');
   if (value.sort === 'boolean') fail(arg, 'Expected numeric decreases measure');
@@ -987,6 +989,20 @@ export function forLoop(lowering: Lowering, node: ts.ForStatement, scope: Scope)
       )
     : [];
   const result = [...start, ...loop(lowering, node, inner, test, undefined, update)];
+  // Keep the entry heap if a scan of instances never starts. Loop induction can
+  // forget fields that a call in the body changes. Comparing locals twice is pure.
+  const scan = result.at(-1);
+  if (
+    lowering.methods &&
+    [...lowering.methods.known.values()].some((o) => o.elements) &&
+    scan?.kind === 'while' &&
+    scan.inferred.invariant &&
+    scan.test.kind === 'binary' &&
+    scan.test.op === '<' &&
+    scan.test.left.kind === 'var' &&
+    scan.test.right.kind === 'var'
+  )
+    result[result.length - 1] = { kind: 'if', test: scan.test, yes: [scan], else: [], loc: scan.loc };
   const fill = lowering.filling.get(node);
   if (fill) {
     lowering.filling.delete(node);

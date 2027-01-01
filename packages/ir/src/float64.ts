@@ -1418,6 +1418,47 @@ export function abstractMath(ctx: Context, method: string, args: FP[]): FloatTer
   return floating(fn);
 }
 
+function roundedOperands(x: FP, kind: Op) {
+  const ctx = x.ctx;
+  if (ctx.isApp(x) && x.decl().kind() === kind && x.arg(0).eqIdentity(ctx.FloatRM.RNE()))
+    return [x.arg(1) as FP, x.arg(2) as FP] as const;
+}
+
+// For 1 <= a <= b finite, (a*t)/b or (a/b)*t exceeds the real sine or cosine
+// by at most 2^-40 (the host error) plus 2^-50 for rounding when 0 <= t <= 1.
+// Two angles d apart in the first quadrant differ in sine (or cosine) by at
+// least 1-cos(d) >= 2*d^2/pi^2. Thus d = 2^-18 already exceeds the possible
+// displacement toward the endpoint. Allow 2^-17 for the inverse and subtraction too.
+export function inverseTrigBound(name: 'Math.asin' | 'Math.acos', x: FP, result: FP): Bool | undefined {
+  const ctx = x.ctx;
+  const quotient = roundedOperands(x, Op.Z3_OP_FPA_DIV);
+  const product = roundedOperands(quotient?.[0] ?? x, Op.Z3_OP_FPA_MUL);
+  if (!product) return;
+  const cosine = name === 'Math.acos';
+  for (const [t, factor] of [product, [product[1], product[0]]] as const) {
+    if (!ctx.isApp(t) || t.numArgs() !== 1 || !ctx.isFP(t.arg(0))) continue;
+    const angle = t.arg(0) as FP;
+    if (!abstractMath(ctx, cosine ? 'cos' : 'sin', [angle]).z.eqIdentity(t)) continue;
+    const ratio = quotient ? ([factor, quotient[1]] as const) : roundedOperands(factor, Op.Z3_OP_FPA_DIV);
+    if (!ratio) continue;
+    const [a, b] = ratio;
+    const guard = ctx.And(
+      a.ge(1),
+      a.le(b),
+      b.isInf().not(),
+      angle.ge(0),
+      angle.le(Math.PI / 2),
+      t.ge(0),
+      t.le(1),
+      x.ge(0),
+      x.le(1),
+    );
+    const rm = ctx.FloatRM.RNE();
+    const difference = cosine ? result.sub(rm, angle) : angle.sub(rm, result);
+    return guard.implies(difference.ge(-(2 ** -17)));
+  }
+}
+
 // Given absolute implementation error <= 2^-52 on |x| <= 2^-10 radians,
 // |sin(x)-x| <= |x|^3/6 and 1-cos(x) <= x^2/2 leave slack for both
 // implementation error and endpoint rounding (at most 2^-63 here).
@@ -1635,22 +1676,18 @@ export function withinError(method: string, args: FP[], budget: number): Bool {
 // a fresh float is useful only for an unsat proof. A model proves nothing.
 export function rangeFacts(z: FP, bounds: Iterable<number>): Bool[] {
   const ctx = z.ctx;
-  function operands(x: FP, kind: Op) {
-    if (ctx.isApp(x) && x.decl().kind() === kind && x.arg(0).eqIdentity(ctx.FloatRM.RNE()))
-      return [x.arg(1) as FP, x.arg(2) as FP] as const;
-  }
   const finite = (x: FP) => x.isInf().not().and(x.ge(0));
-  const product = operands(z, Op.Z3_OP_FPA_MUL);
+  const product = roundedOperands(z, Op.Z3_OP_FPA_MUL);
   if (product) {
     const [a, b] = product;
     // Even an overflowing product is ordered. Exclude 0 times infinity.
     if (!ctx.isConst(a) || !ctx.isConst(b)) return [];
     return [finite(a).and(finite(b)).implies(z.ge(0))];
   }
-  const sum = operands(z, Op.Z3_OP_FPA_ADD);
+  const sum = roundedOperands(z, Op.Z3_OP_FPA_ADD);
   if (!sum) return [];
   for (const [a, step] of [sum, [sum[1], sum[0]]] as const) {
-    const factors = operands(step, Op.Z3_OP_FPA_MUL);
+    const factors = roundedOperands(step, Op.Z3_OP_FPA_MUL);
     if (!factors) continue;
     for (const [difference, t] of [factors, [factors[1], factors[0]]] as const) {
       const choice = arms(difference);
@@ -1695,7 +1732,7 @@ export function rangeFacts(z: FP, bounds: Iterable<number>): Bool[] {
         visit(a, t, ctx.Bool.val(true));
         if (facts.length) return facts;
       }
-      const sub = operands(difference, Op.Z3_OP_FPA_SUB);
+      const sub = roundedOperands(difference, Op.Z3_OP_FPA_SUB);
       if (!sub || !sub[1].eqIdentity(a)) continue;
       const b = sub[0];
       const guard = a.ge(0).and(a.le(b)).and(t.ge(0)).and(t.le(1));

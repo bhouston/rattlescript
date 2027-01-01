@@ -32,9 +32,13 @@ interface MethodSource {
 
 /** A type error that says that a value does not fit, at a place in the file without the contracts. */
 export interface Misfit {
+  /** Members of a fresh record unaffected by a missing value. */
+  unaffected?: string[];
   start: number;
   end: number;
   message: string;
+  /** Code can invalidate the test that narrowed this value. */
+  invalidated?: boolean;
   /** The value of an assignment fits if it is not null, or if it is one of the literals of the type. */
   provable: boolean;
   /** The value of an assignment is a parameter with several types, such as an optional one, and one of them fits. */
@@ -140,15 +144,17 @@ export function misfitsOf(
     return { start, end, message, ...mayFit(source, start, end, checker) };
   });
   const hidden = hiddenMisfits(source, { checker, unset, passed }).map(
-    ({ store, by, message, nullable, argument, missing }): Misfit => {
+    ({ store, by, message, nullable, argument, missing, unaffected }): Misfit => {
       const change = by && `, and the code that line ${lineOf(by.getStart())} runs can change it after a check. `;
       return {
         start: store.getStart(),
         end: store.end,
         message: message + (change ? change + 'Copy it to a constant and check that' : ''),
         provable: nullable,
+        ...(by && { invalidated: true }),
         ...(argument && { argument }),
         ...(missing && { missing }),
+        ...(unaffected && { unaffected }),
       };
     },
   );

@@ -5,6 +5,7 @@ import ts from 'typescript';
 import { afterAll, describe, expect, test, vi } from 'vitest';
 import { copiedValues } from '../packages/core/src/copied-values.js';
 import { verify } from '../packages/core/src/verify.js';
+import { expectProofPair } from './proof-pair.js';
 
 // TypeScript accepts `this` as an object with an optional `size`, so `this.options` can lose its size without an error.
 const directory = mkdtempSync(join(tmpdir(), 'verifyscript-copied-fields-'));
@@ -76,6 +77,33 @@ function read(items: List) {
   const origins = originsOf(graph, result.expression!);
   expect(origins).toHaveLength(33);
   expect(index).toHaveBeenCalledTimes(1);
+});
+
+test('an accessor descriptor has no value to trace as a data member (#3148)', () => {
+  const file = join(directory, 'descriptor.ts');
+  writeFileSync(
+    file,
+    `
+function read(items: Record<string, { get: () => number }>, key: string, replacement: { get: () => number }) {
+  Object.defineProperties(items, { [key]: { get: () => 42 } });
+  items.x = replacement;
+  return items.x;
+}`,
+  );
+  const program = ts.createProgram([file], { strict: true, types: [], target: ts.ScriptTarget.ES2022 });
+  const source = program.getSourceFile(file)!;
+  const graph = copiedValues(
+    [source],
+    program.getTypeChecker(),
+    () => '',
+    () => undefined,
+    () => true,
+  );
+  const fn = source.statements[0] as ts.FunctionDeclaration;
+  const result = fn.body!.statements.at(-1) as ts.ReturnStatement;
+  const origins = originsOf(graph, result.expression!).map((node) => node.getText());
+  expect(origins).toContain('replacement');
+  expect(origins).toContain('{ get: () => 42 }');
 });
 
 describe('a copy of a field with a value of another type', () => {
@@ -744,14 +772,24 @@ export class P {
     expect(diagnostics.map(({ message }) => message).join()).toContain('undefined');
   });
 
+  // A Partial<Opt> can have a getter. The second read can return undefined even after the test.
+  test.each([
+    'this.options = { ...this.options, ...(x.size !== undefined ? { size: x.size } : {}) };',
+    'if (x.size !== undefined) this.options = { ...this.options, size: x.size };',
+  ])('a spread can read a changing size twice: %s', async (body) => {
+    const { verified, diagnostics } = await check(spreads(body), 'ts');
+    expect(verified).not.toContain('P.ok');
+    expect(diagnostics.map(({ message }) => message).join()).toContain('can change it after a check');
+  });
+
   test.each([
     ['a value after it', 'this.options = { ...this.options, ...x, size: x.size ?? this.options.size };'],
     ['a disjoint template key', store, '{ [k: `a${string}`]: number | undefined }'],
     ['a value after a Record', store.replace(' };', ', size: x.size ?? 1 };'), 'Record<string, number | undefined>'],
     ['a value after an interface', store.replace(' };', ', size: x.size ?? 1 };'), 'I'],
     ['a value in Object.assign', 'this.options = Object.assign({}, this.options, x, { size: x.size ?? 1 });'],
-    ['a test', 'this.options = { ...this.options, ...(x.size !== undefined ? { size: x.size } : {}) };'],
-    ['a test before', 'if (x.size !== undefined) this.options = { ...this.options, size: x.size };'],
+    ['a test', 'const size = x.size; this.options = { ...this.options, ...(size !== undefined ? { size } : {}) };'],
+    ['a test before', 'const size = x.size; if (size !== undefined) this.options = { ...this.options, size };'],
     ['a default', 'const { size = 1 } = { size: 1, ...x }; this.options = { size };'],
     ['Object.freeze', 'this.options = Object.freeze({ ...x, size: 1 });'],
     // Nothing here can give undefined, although the type of the literal has `size?: undefined`.
@@ -1289,7 +1327,6 @@ test.each([
   'const { ...r } = V; this.options = r;',
   'const p: H = this; p.options = V;',
   'const c = V; const p: K = this; p.options = c;',
-  'try { throw V; } catch (e: any) { this.options = e; }',
   "const m = new Map([['a', V]]); this.n = m.get('a')!.size;",
   'for (const v of Object.values(V)) this.n = v;',
   'for (const [,v] of Object.entries(V)) this.n = v;',
@@ -1313,8 +1350,32 @@ export class P {
   /** @ensures result === true */
   ok(): boolean { return typeof this.options.size === 'number' && typeof this.n === 'number'; }
 }`;
-  expect((await check(program(false), 'ts')).verified).not.toContain('P.ok');
-  expect((await check(program(true), 'ts')).verified).toContain('P.ok');
+  const options = body.includes('structuredClone') ? { lib: ['lib.es2022.d.ts', 'lib.dom.d.ts'] } : {};
+  expect((await check(program(false), 'ts', options)).verified).not.toContain('P.ok');
+  const good = await check(program(true), 'ts', options);
+  expect(good.verified, JSON.stringify(good.diagnostics)).toContain('P.ok');
+});
+
+// A getter in the spread can throw a different value before the explicit throw.
+test('a catch binding can receive a string from a getter even with a required size', async () => {
+  const program = (body: string) => `
+type Opt = { size: number };
+export class P {
+  options: Opt = { size: 1 };
+  part(x: Opt): void {
+    try { throw { ...this.options, ...x }; } catch (e: any) { ${body} }
+  }
+  /** @ensures result === true */
+  ok(): boolean { return typeof this.options.size === 'number'; }
+}`;
+  const bad = await check(program('this.options = e;'), 'ts');
+  expect(bad.verified).not.toContain('P.ok');
+  expect(bad.diagnostics.map((d) => d.message).join(' ')).toContain('e has type any');
+  const good = await check(
+    program("const size = e.size; if (typeof size === 'number') this.options = { size };"),
+    'ts',
+  );
+  expect(good.verified).toContain('P.ok');
 });
 
 test('an unset field copied through an array (#2168)', async () => {
@@ -1525,6 +1586,25 @@ export function go(v: N): void { v.set(${value}); }`;
   expect((await check(set('2'), 'ts')).verified).toEqual(['N.ok']);
 });
 
+test.each(['', ', n: 1'])('a tagged spread with a final override "%s"', async (override) => {
+  const { verified, diagnostics } = await check(
+    `
+export type U = { kind: 'open'; n?: number } | { kind: 'done'; n: number };
+/** @ensures typeof result === "number" */
+export function read(u: U): number { return u.kind === 'done' ? u.n : 0; }
+export const go = (v?: number): number => {
+  const a: U = { kind: 'open', n: v };
+  return read({ ...a, kind: 'done'${override} } as U);
+};`,
+    'ts',
+  );
+  if (override) expect(verified).toContain('read');
+  else {
+    expect(verified).not.toContain('read');
+    expect(diagnostics.map((d) => d.message).join(' ')).toContain('u.n can be read only if u.kind is "open"');
+  }
+});
+
 test('searches that share a large part find the same origins as searches of their own (#3846)', () => {
   const file = join(directory, 'shared-search.ts');
   const size = 200;
@@ -1558,4 +1638,64 @@ function use${i}(own${i}: any, c: boolean) { return c ? bag.a${i} : own${i}; }`,
     expect(found.some((text) => text.endsWith(` p${(i + 1) % 4}`))).toBe(true);
     expect(found.some((text) => text.endsWith(` own${i}`))).toBe(true);
   });
+});
+
+// #3119. A wrong summary does not change the type of a node or the array that holds it.
+async function checkGraph(body: string) {
+  const file = join(directory, `graph${++count}.ts`);
+  writeFileSync(file, body);
+  return verify([file], { contractsOnly: true });
+}
+
+const graphSource = (append: string) => `interface Meta { summary: string; row: Row }
+interface Row { type: string; summary: string }
+interface Graph { nodes: Row[] }
+function corrupt(meta: Meta, bad: number) {
+  meta.summary = bad as unknown as string;
+  meta.row = bad as unknown as Row;
+}
+export class Builder {
+  private readonly nodes: Row[] = [];
+  private insert(node: Row) { this.nodes.push(node); }
+  add(meta: Meta) { ${append} }
+  build(): Graph { return { nodes: [...this.nodes] }; }
+}`;
+
+test.each(['this.nodes.push', 'this.insert'])('a copied field in an object passed to %s', async (insert) => {
+  const graph = graphSource(`${insert}({ type: 'file', summary: meta.summary });`);
+  const property = "result.startsWith('start')";
+  await expectProofPair(
+    {
+      source: `${graph}
+/** @ensures target: ${property} */
+export function subject(graph: Graph): string {
+  return 'start' + graph.nodes.map(n => n.type).join(',');
+}`,
+      property,
+      replacement: "result.startsWith('end')",
+      witness: {},
+    },
+    (files) => verify(files, { contractsOnly: true }),
+  );
+  const result = await checkGraph(
+    `${graph}
+/** @requires graph.nodes.length > 0
+ * @ensures typeof result === 'string' */
+export function unsafe(graph: Graph): string { return graph.nodes[0].summary; }`,
+  );
+  expect(result.verified).not.toContain('unsafe');
+  expect(result.diagnostics.some((d) => d.message.includes('Field summary'))).toBe(true);
+});
+
+test('a second call can give the array a wrong element as a whole', async () => {
+  const graph = graphSource(`this.insert({ type: 'file', summary: meta.summary });
+    this.insert(meta.row);`);
+  const result = await checkGraph(
+    `${graph}
+/** @requires graph.nodes.length > 0
+ * @ensures typeof result === 'string' */
+export function unsafe(graph: Graph): string { return graph.nodes[0].type; }`,
+  );
+  expect(result.verified).not.toContain('unsafe');
+  expect(result.diagnostics[0]?.message).toContain('Field nodes');
 });

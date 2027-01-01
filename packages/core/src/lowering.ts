@@ -222,6 +222,8 @@ export function parameterName(param: ts.ParameterDeclaration, defaults = false) 
 
 /** The forms that only a method has, because they use objects. The others are lowered as in a function. */
 export interface ObjectForms {
+  /** A verified module function that returns a fresh array of records. */
+  linkedRecords?(call: ts.CallExpression): Fn['recordResult'];
   /** The parameters and locals that are references, by IR name. */
   known: Map<string, ObjectType>;
   result?: ObjectType;
@@ -324,6 +326,8 @@ export function declaredFunction(symbol: ts.Symbol | undefined, functions: Map<t
 
 /** A record parameter or a part of one. In an array of records, `index` says which element it belongs to. */
 export interface RecordPath {
+  /** A private object literal whose scalar fields are mutable locals. */
+  localFields?: true;
   /** A fresh literal result for which only membership tests are available. */
   literalKeys?: string[];
   name: string;
@@ -331,6 +335,8 @@ export interface RecordPath {
   index?: Expr;
   /** The position in the element, for an element that is an array itself. See `cellOf`. */
   cell?: Expr;
+  /** For a nested list, the required field of the enclosing record. */
+  cellField?: string;
   /** The array itself. */
   array?: true;
   /** The entries of a local Map, or one of them. */
@@ -1207,7 +1213,10 @@ export class Lowering {
     if (signature?.notification && node)
       fail(node, 'A warning or error factory can run arbitrary code. Checked code cannot call this function');
     if (signature?.dynamicConstruction && node)
-      fail(node, 'A dynamic constructor can run arbitrary code. Checked code cannot call this function');
+      fail(
+        node,
+        'A dynamic constructor or object spread can run arbitrary code. Checked code cannot call this function',
+      );
     if (signature?.fn.page && node)
       fail(
         node,
