@@ -880,24 +880,33 @@ export function copiedValues(
   };
   const noStores: MemberStore[] = [];
   let stored: ReturnType<typeof memberStores> | undefined;
-  let everyStore: MemberStore[] | undefined;
+  // The copies of all the members of an object are in a list of their own.
+  let unnamed: MemberStore[][] = [];
+  let everyStore: MemberStore[][] = [];
   /** The types and the origins whose stores one search already has, for each list and path. */
   type Searched = Map<MemberStore[], Map<string, Set<ts.Type | ts.Node>>>;
   /** What a path can read from an object because code puts it there, also under another name of the object. */
   const putIn = (node: ts.Expression | ts.BindingPattern, path: Path<Keys>, searched: Searched): Read<Keys>[] => {
-    stored ??= memberStores();
+    if (!stored) {
+      stored = memberStores();
+      const apart = (list: MemberStore[]) => [list.filter((one) => !one.copies), list.filter((one) => one.copies)];
+      unnamed = apart(stored.get(undefined) ?? noStores);
+      everyStore = apart([...stored.values()].flat());
+    }
     const [name, ...rest] = path;
     const own = typeOf(node);
     if (own.flags & nothing || (name === undefined && !holdsElements(own))) return [];
     const lists =
       name !== undefined
-        ? [name, undefined].flat().map((key) => stored!.get(key) ?? noStores)
+        ? [...[name].flat().map((key) => stored!.get(key) ?? noStores), ...unnamed]
         : isOpen(own) || own.getStringIndexType()
-          ? [(everyStore ??= [...stored.values()].flat())]
-          : [stored.get(undefined) ?? noStores];
-    const place = JSON.stringify([isOpen(limitOf(node)), path]);
+          ? everyStore
+          : unnamed;
+    const open = isOpen(limitOf(node));
     return lists.flatMap((list) => {
-      // Many expressions have the same type or the same origin, and one search needs their stores once.
+      // Many expressions have the same type or the same origin, and one search needs their stores once. Only a copy
+      // of all the members depends on the name that the path asks for.
+      const place = JSON.stringify([open, list[0]?.copies ? path : rest]);
       let places = searched.get(list);
       if (!places) searched.set(list, (places = new Map()));
       let had = places.get(place);
