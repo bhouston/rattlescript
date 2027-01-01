@@ -252,7 +252,7 @@ import { conversion, mathCall, moduleVariable, numberConstant } from './lower-ma
 import { switchStatement } from './lower-switch.js';
 import { dateArgument, dateUse, dateUpdate, dateValue, isResult, madeDate, refuseShared } from './lower-dates.js';
 import { dynamicConstruction, constructedValue, asksTypeof, known, typeTest, unknownRead } from './lower-unknown.js';
-import { byteInput, viewOf } from './lower-views.js';
+import { byteInput, nullableView, viewLengthInput, viewOf } from './lower-views.js';
 import { elementSearch } from './record-search.js';
 import { search, searchLiteral } from './value-search.js';
 import { ranges } from './record-storage.js';
@@ -3503,6 +3503,7 @@ export function lower(
                       // The fields and calls of a pack can have integers.
                       !!libraryOf(type) ||
                       !!byteInput(p, checker) ||
+                      viewLengthInput(p, checker) ||
                       readsFieldArray(p, type, checker) ||
                       ((present !== type || checker.isOptionalParameter(p)) && collectionParameter(present, checker))
                     );
@@ -3722,6 +3723,19 @@ export function lower(
           const given = checker.getTypeAtLocation(param);
           if (!external && !trusted && !param.initializer && !param.dotDotDotToken && opaquePlatformInput(given)) {
             params.push({ name: id, sort: 'unknown' });
+            continue;
+          }
+          if (!external && !trusted && numericPolicy.mixed && viewLengthInput(param, checker)) {
+            firstOrder(param, 'Typed array unions');
+            fixed(param, 'A typed array union');
+            const nil = nilOf(given);
+            if (nil.null || nil.undefined) {
+              const sort = nullable('boolean', nil) as Nullable;
+              params.push(
+                { name: presenceOf(id), sort, object: true },
+                { name: id, sort: 'number[]', typed: true, when: whenThere(presenceOf(id), sort) },
+              );
+            } else params.push({ name: id, sort: 'number[]', typed: true });
             continue;
           }
           const union = scalarUnion(given, undefined, true);
@@ -4004,7 +4018,11 @@ export function lower(
           ? checker.getTypeFromTypeNode(resultAnnotation(node, checker)!)
           : (givesPromise(node) && checker.getAwaitedType(declared)) || declared;
         // Only the heap has an identity for a typed array.
-        const view = viewOf(result) && !trusted && !uncallable && writes.signature(node, name, numericPolicy);
+        const view =
+          (viewOf(result) || nullableView(result, checker)) &&
+          !trusted &&
+          !uncallable &&
+          writes.signature(node, name, numericPolicy);
         if (view) {
           signatures.set(name, view);
           for (const part of readParts(node)) checkNames(part);
