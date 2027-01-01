@@ -1526,6 +1526,9 @@ export function setSort(type: ts.TypeNode | undefined, checker: ts.TypeChecker, 
   const element =
     policy.method || (policy.floating && !policy.mixed) ? undefined : collectionTypes(type, checker, 'Set')?.[0];
   if (!element) return;
+  // Opaque values retain identity and SameValueZero, including NaN and
+  // signed zeros. An unknown scalar has no collection key encoding.
+  if (element.kind === ts.SyntaxKind.UnknownKeyword) return arrayOf('<#unknown>');
   const generic = parameterizedSort(checker.getTypeFromTypeNode(element), element, element, checker, policy);
   if (generic && isNullable(generic)) fail(element, nullableElements);
   return arrayOf((generic ?? collectionPart(element, 0, checker, policy)) as Exclude<Sort, 'object' | 'unknown'>);
@@ -1624,7 +1627,11 @@ export function mapShape(
     if (sort) return { name: 'value', sort };
     const generic = parameterizedSort(checker.getTypeFromTypeNode(type), type, type, checker, policy);
     if (generic && isNullable(generic)) fail(type, nullableElements);
-    const refinement = ranges && entryRange(type, checker);
+    // A checked function only reads its Map, even when the parameter is
+    // mutable in TypeScript. A caller has to establish every listed value.
+    const value = checker.getTypeFromTypeNode(type);
+    const texts = checked && i === 1 && (value.isUnion() ? value.types : [value]).every((t) => t.isStringLiteral());
+    const refinement = texts ? literalValues(value) : ranges && entryRange(type, checker);
     return {
       name: ['key', 'value'][i]!,
       sort: generic ?? collectionPart(type, i, checker, policy, !!refinement),
