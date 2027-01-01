@@ -123,6 +123,8 @@ export interface FloatTerm {
   fractionOf?: FP;
   /** The value is a time value. The engine finds its integer when it needs it. */
   time?: boolean;
+  /** A clipped time plus an offset that vanishes under a sufficient condition. */
+  unchangedTime?: { when: Bool; time: FP };
   /** An enclosure of the value that holds whenever 0 <= unit && unit < 1, and also for unit === 1 if it is `closed`. */
   scaledUnit?: { unit: FP; range: Binary64Range; closed?: boolean };
 }
@@ -651,6 +653,24 @@ export function literals(x: Arith, depth = 4): FloatTerm['choices'] {
   return yes && no && [...yes.map((choice) => ({ ...choice, test: test.and(choice.test) })), ...no];
 }
 
+// A sufficient condition for a sum of optional offsets to be zero. In particular,
+// multiplying a zero by an infinite scale would give NaN, so require finite scales.
+function zeroOffset(x: FP, depth = 0): Bool | undefined {
+  if (depth >= 12 || !x.ctx.isApp(x)) return;
+  const kind = x.decl().kind();
+  const at = (i: number) => x.arg(i) as FP;
+  if (kind === Op.Z3_OP_ITE && constant(at(1)) === 0) return x.arg(0) as Bool;
+  if (kind === Op.Z3_OP_FPA_MUL) {
+    if (Number.isFinite(constant(at(1)))) return zeroOffset(at(2), depth + 1);
+    if (Number.isFinite(constant(at(2)))) return zeroOffset(at(1), depth + 1);
+  }
+  if (kind === Op.Z3_OP_FPA_ADD || kind === Op.Z3_OP_FPA_SUB) {
+    const a = zeroOffset(at(1), depth + 1);
+    const b = a && zeroOffset(at(2), depth + 1);
+    if (a && b) return a.and(b);
+  }
+}
+
 export function arithmetic(ctx: Context, op: string, left: FloatTerm, right: FloatTerm): FloatTerm | undefined {
   const a = left.z;
   const b = right.z;
@@ -695,6 +715,10 @@ export function arithmetic(ctx: Context, op: string, left: FloatTerm, right: Flo
   }
   switch (op) {
     case '+':
+      if (left.time) {
+        const when = zeroOffset(b);
+        if (when) return { ...floating(a.add(rounding, b)), unchangedTime: { when, time: a } };
+      }
       if (left.binary32 && a.eqIdentity(b)) return doubled(a.add(rounding, b), a);
       // Two nonnegative values cannot produce opposite infinities. This
       // preserves an exact NaN test even if a sum of squares overflows.

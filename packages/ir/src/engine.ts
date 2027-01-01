@@ -1978,7 +1978,9 @@ class Execution {
     if (!number) return time;
     // TimeClip leaves an existing time value (including an invalid Date's NaN) unchanged.
     if (number.time) return this.ctx.isIntVal(value.tag) ? number : choose('number', number);
-    const clipped = { ...fp.floating(fp.timeClip(number.z)), time: true };
+    const same = number.unchangedTime;
+    const clip = fp.timeClip(number.z);
+    const clipped = { ...fp.floating(same ? this.ctx.If(same.when, same.time, clip) : clip), time: true };
     const whole = this.wholeTimes ? (this.clipped(number) ?? this.whole(clipped)) : undefined;
     const given = whole ? fp.fromWhole(whole) : clipped;
     return this.ctx.isIntVal(value.tag) ? given : choose('number', given);
