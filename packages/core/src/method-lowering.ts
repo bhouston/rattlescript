@@ -84,8 +84,10 @@ import { builtInText } from './lower-strings.js';
 import { type PageFields, pageField, refuseStaleReads } from './page-state.js';
 import {
   entryValue as mapGet,
+  firstMapKey,
   isMapSlot,
   mapEntry,
+  mapHas,
   mapRead,
   mapType,
   mapUpdate,
@@ -916,11 +918,19 @@ function lowerWith(
 
   // ponytail: an array that only a callee changes counts as read, so the call is refused. Write in the method itself, or
   // follow the calls here.
-  /** Whether a method can write to the elements of an array parameter. */
-  const changesArray = (method: Callable, { name }: ts.ParameterDeclaration) =>
+  /** Whether a method can write to an array parameter or store the array in a field. */
+  const needsArrayIdentity = (method: Callable, param: ts.ParameterDeclaration) =>
     some(
       method.body!,
-      (node) => ts.isElementAccessExpression(node) && node.expression.getText() === name.getText() && isWritten(node),
+      (node) =>
+        (ts.isElementAccessExpression(node) && node.expression.getText() === param.name.getText() && isWritten(node)) ||
+        (ts.isBinaryExpression(node) &&
+          node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+          ts.isPropertyAccessExpression(node.left) &&
+          node.left.expression.kind === ts.SyntaxKind.ThisKeyword &&
+          ts.isIdentifier(node.right) &&
+          node.right.text === param.name.getText() &&
+          numberElement(commentType(param)) === 'float64'),
     );
 
   /** What the type of a parameter says, or that of the result. A readonly array is a sequence, which is no object. */
@@ -1009,8 +1019,9 @@ function lowerWith(
     const { type, element, readonly } = array;
     // The copy imports the numeric types, and a name of the file itself is no such type.
     const numeric = numericAnnotationName(element, checker) ?? jsdocNumericName(element);
-    // An array of a numeric type that the method only reads is a sequence too.
-    const reads = readonly || (!!numeric && (ts.isArrayTypeNode(type) || (!!param && !changesArray(method, param))));
+    // A numeric array that the method only reads needs no heap identity.
+    const reads =
+      readonly || (!!numeric && (ts.isArrayTypeNode(type) || (!!param && !needsArrayIdentity(method, param))));
     const declared = reads ? undefined : numeric ? numberArray(numeric, node) : declaredType(type);
     // The names in the copy are those of the file.
     if (declared?.elements) declared.elements.file = node.getSourceFile();
@@ -1865,6 +1876,13 @@ function lowerWith(
     const domain = arrayType(candidate, checker) ? nullableDomain(returned) : undefined;
     // A returned field is a heap reference. Keep its null check on the same
     // object as the field instead of asking the value model to copy its cells.
+    const fieldLookup = (value: ts.Expression) =>
+      ts.isCallExpression(value) &&
+      ts.isPropertyAccessExpression(value.expression) &&
+      value.expression.name.text === 'get' &&
+      ts.isPropertyAccessExpression(value.expression.expression) &&
+      value.expression.expression.expression.kind === ts.SyntaxKind.ThisKeyword &&
+      !ts.isOptionalChain(value) && { call: value, receiver: value.expression.expression };
     const returnsField =
       domain &&
       some(
@@ -1872,7 +1890,7 @@ function lowerWith(
         (node) =>
           ts.isReturnStatement(node) &&
           !!node.expression &&
-          isAccess(unwrap(node.expression)) &&
+          (isAccess(unwrap(node.expression)) || !!fieldLookup(unwrap(node.expression))) &&
           ts.findAncestor(node, ts.isFunctionLike) === method,
       );
     const optionalArray = domain && !returnsField ? arraySort(candidate, checker, policy, 'parameter') : undefined;
@@ -1918,7 +1936,10 @@ function lowerWith(
       constructs || fields || elements || optionalArray || typed?.supported || typed?.declared
         ? undefined
         : nullableDomain(returnType(method));
-    const scalarResult = missing && scalarField(missing, method);
+    // Map aliases can store keys of a wider type. Keep the result opaque so
+    // that reading the first key establishes only whether it can be absent.
+    const firstKey = missing?.undefined && value && ts.isPropertyAccessExpression(value) && firstKeyReceiver(value);
+    const scalarResult = missing && !firstKey ? scalarField(missing, method) : undefined;
     const result: Declared | undefined = constructs
       ? { sort: 'object', type }
       : elements || fields || optionalArray
@@ -2967,8 +2988,39 @@ function lowerWith(
       assigned,
     });
 
+    function firstKeyReceiver(node: ts.PropertyAccessExpression) {
+      if (node.name.text !== 'value' || ts.isOptionalChain(node)) return;
+      const receiver = (value: ts.Expression, name: string) =>
+        ts.isCallExpression(value) &&
+        !value.arguments.length &&
+        ts.isPropertyAccessExpression(value.expression) &&
+        value.expression.name.text === name
+          ? value.expression.expression
+          : undefined;
+      const iterator = receiver(node.expression, 'next');
+      return iterator && receiver(iterator, 'keys');
+    }
+
     /** `m.size`, `m.has(k)` or a comparison with `m.get(k)`. */
     function mapValue(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+      // The literal null here is a scalar fallback, even though the receiver is a heap object.
+      if (
+        ts.isBinaryExpression(node) &&
+        node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken &&
+        node.right.kind === ts.SyntaxKind.NullKeyword
+      ) {
+        const call = node.left;
+        if (
+          ts.isCallExpression(call) &&
+          ts.isPropertyAccessExpression(call.expression) &&
+          call.expression.name.text === 'get' &&
+          !call.questionDotToken &&
+          !lowering.skips(call.expression)
+        ) {
+          const map = mapOf(lowering, call.expression.expression, scope, mode);
+          if (map) return mapGet(mapEntry(mapUse(lowering, scope, call), call, map, mode), null);
+        }
+      }
       const compared = compareEntry(lowering, node, scope, mode);
       if (compared) return compared;
       const access = ts.isCallExpression(node) ? node.expression : node;
@@ -3585,11 +3637,19 @@ function lowerWith(
       if (!declared) {
         const value = lowering.expression(right, scope, {});
         if (value.sort !== 'object') fail(right, 'Expected null or an object for the nullable field ' + name);
+        // A required object parameter has a non-null heap reference. Unresolved names can include null.
+        const input = value.expr.kind === 'var' && value.expr.name;
+        const presentInput =
+          value.object?.known &&
+          !value.object.unsure &&
+          input &&
+          params.some((p) => p.name === input && p.sort === 'object' && !p.nullable);
         return [
           { kind: 'const', name: owner.name, expr: object, loc },
           { kind: 'const', name: '#given' + id, expr: value.expr, loc },
-          // A type that is not known here can have null in it.
-          { kind: 'write', object: owner, field, loc },
+          presentInput
+            ? mark(owner, { kind: 'literal', value: 2n, loc })
+            : { kind: 'write', object: owner, field, loc },
         ];
       }
       const place = { object: owner, key: field.replace('.kind', ''), declared, id };
@@ -4577,6 +4637,31 @@ function lowerWith(
           }
         }
         const stored = ts.isIdentifier(right) && checker.getSymbolAtLocation(right)?.valueDeclaration;
+        if (
+          first &&
+          places.length === 1 &&
+          stored &&
+          ts.isParameter(stored) &&
+          !integers &&
+          ts.isBinaryExpression(right.parent) &&
+          ts.isPropertyAccessExpression(right.parent.left) &&
+          right.parent.left.expression.kind === ts.SyntaxKind.ThisKeyword &&
+          declaration.parameters.includes(stored) &&
+          !stored.dotDotDotToken &&
+          first.declared.field?.owner &&
+          !first.declared.sequence &&
+          numberElement(commentType(method.parameters[declaration.parameters.indexOf(stored)]!)) === 'float64' &&
+          numberElement(methods.fieldTypeNode(first.declared.field.owner, first.key)) === 'float64'
+        )
+          return [
+            {
+              kind: 'write',
+              object: first.object,
+              field: first.key,
+              value: assigned(value(), first.declared, right),
+              loc,
+            },
+          ];
         if (constructs && stored && ts.isParameter(stored))
           fail(
             right,
@@ -4901,6 +4986,16 @@ function lowerWith(
         return [{ kind: 'return', expr: self.expr, loc }];
       if (missing && ts.isReturnStatement(node)) {
         const { expression: value } = node;
+        if (firstKey && value && ts.isPropertyAccessExpression(value)) {
+          const target = firstKeyReceiver(value);
+          const map = target && mapOf(lowering, target, scope, {});
+          if (map) {
+            if (['keys', 'next'].some((name) => moduleWrites(file).properties.has(name)))
+              fail(value, 'A Map iterator method may be replaced in this file');
+            found.numeric = true;
+            return [{ kind: 'return', expr: firstMapKey(mapUse(lowering, scope, value), value, map), loc }];
+          }
+        }
         if (value && scalarResult && (missing.text === true || missing.numeric === 'number')) {
           const given = (part: ts.Expression): Expr => {
             if (ts.isParenthesizedExpression(part)) return given(part.expression);
@@ -4917,6 +5012,36 @@ function lowerWith(
             return scalarValue(from, result!.sort);
           };
           return [{ kind: 'return', expr: given(value), loc }];
+        }
+        // As for an optional array field, expose only the tag. A missing key always
+        // gives undefined. A present key can have a value written through another alias.
+        const read = value && fieldLookup(unwrap(value));
+        if (read && missing.undefined && returned && arrayType(present(returned), checker)) {
+          const map = mapOf(lowering, read.receiver, scope, {});
+          if (map?.object?.map?.list) {
+            const use = mapUse(lowering, scope, read.call);
+            const has = mapHas(use, read.call, map, {});
+            const test: Expr = {
+              kind: 'binary',
+              op: '&&',
+              left: has.expr,
+              right: { kind: 'apply', name: '#mapList', sort: 'boolean', fresh: true, args: [], loc },
+              loc,
+            };
+            return [
+              {
+                kind: 'return',
+                expr: {
+                  kind: 'conditional',
+                  test,
+                  yes: { kind: 'literal', value: 2n, loc },
+                  else: { kind: 'literal', value: 1n, loc },
+                  loc,
+                },
+                loc,
+              },
+            ];
+          }
         }
         const from: Nullish | undefined = value
           ? nullish(lowering, value, scope, {})
