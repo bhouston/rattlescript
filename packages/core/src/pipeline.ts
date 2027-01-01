@@ -347,11 +347,41 @@ function ownersOf(source: ts.SourceFile, position: number): ts.Statement[] | und
 const stopsLoading = ({ code }: ts.Diagnostic) =>
   code < 2000 || [2300, 2335, 2337, 2357, 2364, 2451, 2660, 18016].includes(code);
 
+// A module can test for a host global before loading its adapter. A missing name
+// under typeof gives 'undefined'. Reading the global itself still needs its types.
+function hostTest(source: ts.SourceFile, error: ts.Diagnostic) {
+  if (!javascriptFile.test(source.fileName) || !libraryName(error)) return false;
+  const id = namesOf(source)
+    .get(errorText(error))
+    ?.find((id) => id.getStart() === error.start);
+  if (!id || !ts.isTypeOfExpression(id.parent)) return false;
+  const test = id.parent.parent;
+  if (
+    !ts.isBinaryExpression(test) ||
+    test.left !== id.parent ||
+    ![ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken].includes(
+      test.operatorToken.kind,
+    ) ||
+    !ts.isStringLiteral(test.right) ||
+    test.right.text !== 'undefined'
+  )
+    return false;
+  const declaration = test.parent;
+  return (
+    ts.isVariableDeclaration(declaration) &&
+    declaration.initializer === test &&
+    ts.isVariableDeclarationList(declaration.parent) &&
+    !!(declaration.parent.flags & ts.NodeFlags.Const) &&
+    ts.isSourceFile(declaration.parent.parent.parent)
+  );
+}
+
 function typeErrors(program: ts.Program, source: ts.SourceFile) {
   return [...program.getSyntacticDiagnostics(source), ...program.getSemanticDiagnostics(source)].filter(
     (error) =>
       !(error.code === 8013 && inClause(source, error.start!)) &&
       !bareArray(source, error) &&
+      !hostTest(source, error) &&
       !(typeName(error) && inReplacedParam(source, error.start!)),
   );
 }

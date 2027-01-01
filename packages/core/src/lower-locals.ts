@@ -1,7 +1,7 @@
 import { recordShape } from './records.js';
 import { marker } from './contract-expression.js';
 import ts from 'typescript';
-import { innerDeclaration } from './local-functions.js';
+import { inlineTuple, innerDeclaration } from './local-functions.js';
 import { aliased, arraySort, arrayType, declared, nilOf, primitive, refuseAny, scalarSort } from './declared-sorts.js';
 import type { ArraySort, Expr, Sort, Stmt } from '@verifyscript/ir';
 import {
@@ -9,6 +9,7 @@ import {
   isArray,
   isCollection,
   isGeneric,
+  isPair,
   isNullable,
   nullable,
   sortParts,
@@ -62,6 +63,7 @@ import {
   missingLocal,
   moveLocal,
   objectLocal,
+  objectNamed,
   unnamed,
 } from './record-results.js';
 import { patternLocal, splitLocal, splitPattern } from './lower-strings.js';
@@ -217,6 +219,11 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
     if (parts) return parts;
     if (!ghost && !note && flags === ts.NodeFlags.Const && ts.isArrayBindingPattern(d.name) && d.initializer) {
       const call = unwrap(d.initializer);
+      const tuple = ts.isCallExpression(call) && inlineTuple(lowering, call, scope);
+      if (tuple) {
+        bindPath(lowering, d.name, tuple.path, scope);
+        return tuple.made;
+      }
       const result = ts.isCallExpression(call) && lowering.signatureOf(call.expression)?.fn;
       if (result && result.arrayResult && !result.missing && !result.rows) {
         const before: Stmt[] = [];
@@ -494,7 +501,7 @@ export function assign(
   node: ts.Node,
   scope: Scope,
   saved?: Typed,
-  target?: ts.Identifier,
+  target?: ts.Identifier | ts.ElementAccessExpression,
 ): Stmt[] | undefined {
   const { checker, declaration, mixed, float64, mutable } = lowering;
   const loc = location(node);
@@ -537,9 +544,38 @@ export function assign(
   if (!assignment && !step) return;
   const left = target ?? (assignment ? assignment.left : step!.operand);
   if (!saved && assignment && ts.isExpressionStatement(node)) {
+    const call = unwrap(assignment.right);
+    if (
+      ts.isArrayLiteralExpression(left) &&
+      assignment.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+      ts.isCallExpression(call)
+    ) {
+      const result = lowering.signatureOf(call.expression)?.fn.object;
+      if (result && !result.nil && isPair(result.sort) && !lowering.chains(call)) {
+        const name = lowering.freshCallbackBinding();
+        const { expr } = lowering.expression(call, scope, executable, { bind: name });
+        objectNamed(lowering, name, result, scope);
+        const made: Stmt[] = [{ kind: 'const', name, expr, loc: location(call) }];
+        for (const [i, item] of left.elements.entries()) {
+          if (ts.isOmittedExpression(item)) continue;
+          const field = result.sort.at(i);
+          if (!ts.isIdentifier(item) || !field || field.array || typeof field.sort !== 'string' || field.when)
+            return fail(item, 'Assign scalar tuple elements to plain local names');
+          const part: Typed = {
+            sort: field.sort,
+            expr: { kind: 'var', name: name + '.' + field.name, loc: location(item) },
+          };
+          const writes = assign(lowering, assignment, node, scope, part, item)!;
+          for (const write of writes) write.calls = true;
+          made.push(...writes);
+        }
+        return made;
+      }
+    }
     const pairs = lowering.literalStores(assignment);
     if (
       pairs?.every(({ target }) => {
+        if (ts.isElementAccessExpression(target)) return mutable.has(lowering.nameOf(target.expression));
         const decl = localDeclaration(target, checker);
         return (
           decl &&
@@ -620,7 +656,9 @@ export function assign(
       fail(update, 'Only r[i] = e is supported on a local array. Write r[i] = r[i] + e instead');
     const sort = scope.get(name) as ArraySort;
     const index = lowering.expected(left.argumentExpression, scope, executable, 'number');
-    const value = lowering.expected(assignment.right, scope, executable, elementSort(sort));
+    const value = saved
+      ? convert(saved, elementSort(sort), left)
+      : lowering.expected(assignment.right, scope, executable, elementSort(sort));
     noteElements(lowering, name, [value]);
     return [
       {
