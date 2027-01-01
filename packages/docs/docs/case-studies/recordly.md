@@ -7,6 +7,14 @@ sidebar_label: Recordly
 
 [Recordly](https://github.com/webadderallorg/Recordly) records the screen and turns the recording into a video with zooms, captions and cursor effects. We verified contracts on **205 of 2,827 functions and methods** in its export, preview, timeline, caption and cursor code and found that Chinese captions get spaces between their words, that the timeline shows wrong times when zoomed in, and that a GIF that should play once plays twice.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 205 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|   66 |               120 |                25 |              6 |   144 |        11 |      19 |
+
+19 study proofs have no matching result in the review run.
+
 ## Run it yourself
 
 ```sh

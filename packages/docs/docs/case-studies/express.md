@@ -7,6 +7,12 @@ sidebar_label: Express
 
 [Express](https://github.com/expressjs/express) routes HTTP requests. We extracted fifteen decisions from its requests, responses, view engines and utilities. We verified **15 of 124 functions and methods** on the study branch.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 15 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|    0 |                15 |                 8 |              2 |     5 |         0 |       0 |
+
 ## Run it yourself
 
 ```sh

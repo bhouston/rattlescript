@@ -7,6 +7,14 @@ sidebar_label: Excalidraw
 
 [Excalidraw](https://github.com/excalidraw/excalidraw) is a whiteboard for drawings with a hand-drawn look, as an app and as a React component. We verified contracts on **259 of 6,685 functions and methods** and found that the resize cursor disappears over some rotated elements, that a cell without digits puts `NaN` into a chart, and that two different objects can count as equal.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 259 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|  101 |                61 |                23 |             60 |    76 |         3 |      97 |
+
+97 study proofs have no matching result in the review run.
+
 ## Run it yourself
 
 ```sh

@@ -7,6 +7,14 @@ sidebar_label: Turf
 
 [Turf](https://github.com/Turfjs/turf) is a library for spatial analysis of GeoJSON data, with one package for each operation. We verified contracts on **66 of 773 functions and methods** and found that mean directions to the west and south are wrong, that reducers skip items, and that a second search for the nearest point returns the distance of the first one.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 66 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|   36 |                20 |                15 |             18 |    15 |         8 |      10 |
+
+10 study proofs have no matching result in the review run.
+
 ## Run it yourself
 
 ```sh

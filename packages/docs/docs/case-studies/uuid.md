@@ -7,6 +7,12 @@ sidebar_label: uuid
 
 [uuid](https://github.com/uuidjs/uuid) creates, parses and validates UUIDs. We verified contracts on **31 of 58 functions and methods** and found that the browser version of `v3` gives wrong UUIDs for names of 256 MiB and more.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 31 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|   21 |                10 |                16 |              0 |     8 |         7 |       0 |
+
 ## Run it yourself
 
 ```sh

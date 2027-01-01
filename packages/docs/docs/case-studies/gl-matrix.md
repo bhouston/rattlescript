@@ -7,6 +7,12 @@ sidebar_label: glMatrix
 
 [glMatrix](https://github.com/toji/gl-matrix) supplies vector and matrix arithmetic for graphics. We verified **237 of 306 functions and methods**.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 237 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|    0 |               237 |                 3 |              8 |    45 |       181 |       0 |
+
 ## Run it yourself
 
 ```sh

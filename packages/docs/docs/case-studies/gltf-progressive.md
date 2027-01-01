@@ -7,6 +7,14 @@ sidebar_label: gltf-progressive
 
 [gltf-progressive](https://github.com/needle-tools/gltf-progressive) loads the meshes and textures of a glTF file in three.js at the level of detail (LOD) that the view needs. We verified contracts on **36 of 194 functions and methods** and found that textures lose their UV channel and rotation when a sharper version loads, that a mesh can keep its most detailed version when it is far away, and that LOD files with a path as in the project's documentation are requested from the wrong folder.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 36 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|   25 |                 9 |                 5 |              0 |    28 |         1 |       2 |
+
+2 study proofs have no matching result in the review run.
+
 ## Run it yourself
 
 ```sh

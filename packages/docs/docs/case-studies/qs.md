@@ -7,6 +7,12 @@ sidebar_label: qs
 
 [qs](https://github.com/ljharb/qs) parses and creates query strings with nested objects and arrays. We verified contracts on **30 of 104 functions and methods** and found that `qs.parse` loses parameters when a limit or an array index is very large.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 30 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|    0 |                30 |                17 |              1 |    12 |         0 |       0 |
+
 ## Run it yourself
 
 ```sh

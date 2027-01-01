@@ -7,6 +7,12 @@ sidebar_label: Archify
 
 [Archify](https://github.com/tt-a1i/archify) lets AI agents draw architecture, workflow, sequence and other diagrams from JSON, and checks the layout of each diagram. We verified contracts on **128 of 1,778 functions and methods** and found that a label on a connector with two points sits near the start instead of the middle, so that a valid diagram is rejected, that a rounding error reports a diagram of the requested text size as too small, and that an output file with a reserved Windows name is accepted.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 128 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|    0 |               128 |                24 |             10 |    87 |         7 |       0 |
+
 ## Run it yourself
 
 ```sh

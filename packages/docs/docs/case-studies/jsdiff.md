@@ -7,6 +7,12 @@ sidebar_label: jsdiff
 
 [jsdiff](https://github.com/kpdecker/jsdiff), published on npm as `diff`, compares texts and creates, parses and applies patches. We verified contracts on **54 of 176 functions and methods** and found that patch emails with Windows line endings do not parse, that a patch can add a stray carriage return to a file, and that the option `oneChangePerToken` changes the context of a patch.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 54 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|   35 |                19 |                21 |              1 |    24 |         8 |       0 |
+
 ## Run it yourself
 
 ```sh

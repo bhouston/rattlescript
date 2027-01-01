@@ -7,6 +7,14 @@ sidebar_label: PlayCanvas
 
 [PlayCanvas](https://github.com/playcanvas/engine) is a 3D engine for the web with rendering, animation, physics, sound and input. We verified contracts on **437 of 10,452 functions and methods** and found that an animation can miss its exit time and loop forever, that a character can freeze if its speed is above the last point of a blend tree, and that the exporters can write a texture without rows.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 437 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|    0 |               381 |                 9 |              4 |    64 |       304 |      56 |
+
+56 study proofs have no matching result in the review run.
+
 ## Run it yourself
 
 ```sh

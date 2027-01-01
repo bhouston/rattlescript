@@ -7,6 +7,14 @@ sidebar_label: T3 Code
 
 [T3 Code](https://github.com/pingdotgg/t3code) is a graphical interface for AI coding agents, such as Codex and Claude Code. We verified contracts on **254 of 4,185 functions and methods** in its shared package and found that a duration of almost one second shows `1000ms`.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 254 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|  153 |                70 |                25 |              9 |   174 |        15 |      31 |
+
+31 study proofs have no matching result in the review run.
+
 ## Run it yourself
 
 ```sh

@@ -15,6 +15,12 @@ The study covers these parts of `src`:
 
 We tried contracts on 216 functions, in order of importance. We did not study the rest of the application.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 138 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|    0 |               138 |                10 |              2 |   121 |         5 |       0 |
+
 ## Run it yourself
 
 ```sh

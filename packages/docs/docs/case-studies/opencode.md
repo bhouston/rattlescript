@@ -7,6 +7,14 @@ sidebar_label: OpenCode
 
 [OpenCode](https://github.com/anomalyco/opencode) is an AI coding agent for the terminal. We verified contracts on **217 of 2,252 functions and methods** in five of its folders and found that inline formulas lose the parentheses of a fraction, that patches change the line endings of Windows files, and that some languages select the wrong translation.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 217 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|  118 |                49 |                61 |              2 |    92 |        12 |      50 |
+
+50 study proofs have no matching result in the review run.
+
 ## Run it yourself
 
 ```sh

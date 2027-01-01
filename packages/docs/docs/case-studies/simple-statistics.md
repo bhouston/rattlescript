@@ -7,6 +7,12 @@ sidebar_label: Simple Statistics
 
 [Simple Statistics](https://github.com/simple-statistics/simple-statistics) provides descriptive statistics, regression, clustering and probability distributions in plain JavaScript. We verified contracts on **75 of 173 functions and methods** and found that repeated values break class breaks and density estimates, and that rounding changes the result of a permutation test.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 75 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|    0 |                75 |                 6 |              0 |    63 |         6 |       0 |
+
 ## Run it yourself
 
 ```sh

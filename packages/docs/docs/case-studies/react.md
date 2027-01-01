@@ -7,6 +7,12 @@ sidebar_label: React
 
 [React](https://github.com/react/react) is a library for user interfaces. We verified contracts on **293 of 5,778 functions and methods** and found that React does not warn about a `<caption>` or `<col>` outside a table although hydration then fails, that an error in a hidden `<Activity>` is not retried, and that an `eslint-disable` comment can stop React Compiler for a component above it.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 293 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|    0 |               293 |                39 |             76 |   135 |        43 |       0 |
+
 ## Run it yourself
 
 ```sh

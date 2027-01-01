@@ -7,6 +7,12 @@ sidebar_label: Math.js
 
 [Math.js](https://github.com/josdejong/mathjs) is a math library with an expression parser, matrices, units, complex numbers and big numbers. We verified contracts on **160 of 3,293 functions and methods** and found that `toString` can drop parentheses that change the value of an expression, that `isPrime(2.5)` is true, and that `setDifference` fails for an empty second array.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 160 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|    0 |               160 |                21 |             11 |   109 |        19 |       0 |
+
 ## Run it yourself
 
 ```sh

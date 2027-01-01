@@ -7,6 +7,12 @@ sidebar_label: Color.js
 
 [Color.js](https://github.com/color-js/color.js) converts, interpolates and serializes colors. We verified **28 of 388 functions and methods** across the [numeric utilities](https://github.com/bhouston/color.js/blob/verifyscript-contracts/src/util.js), color spaces and contrast functions.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 28 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|    0 |                28 |                 4 |              1 |    20 |         3 |       0 |
+
 ## Run it yourself
 
 ```sh

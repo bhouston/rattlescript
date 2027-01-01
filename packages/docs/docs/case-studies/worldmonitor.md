@@ -7,6 +7,14 @@ sidebar_label: World Monitor
 
 [World Monitor](https://github.com/koala73/worldmonitor) is a dashboard that shows news, markets and infrastructure on a live map. We verified contracts on **314 of 3,581 functions and methods** in its shared code and utilities. We found 10 bugs. For example, in a brief with several bold words, the bold and the plain text change places.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 314 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|  171 |               122 |                24 |              7 |   241 |        21 |      21 |
+
+21 study proofs have no matching result in the review run.
+
 ## Run it yourself
 
 ```sh

@@ -7,6 +7,12 @@ sidebar_label: tween.js
 
 [tween.js](https://github.com/tweenjs/tween.js) animates values along curves. We verified **45 of 191 functions and methods**, including easing formulas, interpolation and clock accessors.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 45 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|   23 |                22 |                 0 |              4 |    38 |         3 |       0 |
+
 ## Run it yourself
 
 ```sh

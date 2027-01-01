@@ -7,6 +7,14 @@ sidebar_label: HDRify
 
 [HDRify](https://github.com/bhouston/hdrify) reads, writes and converts high dynamic range images such as OpenEXR and Radiance HDR in JavaScript. We verified contracts on **46 of 580 functions** and found that the PIZ codec lost half the bytes of a UINT channel.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 46 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|   25 |                19 |                14 |              3 |    25 |         2 |       2 |
+
+2 study proofs have no matching result in the review run.
+
 ## Run it yourself
 
 ```sh

@@ -7,6 +7,12 @@ sidebar_label: Moment.js
 
 [Moment.js](https://github.com/moment/moment) parses, validates, changes and displays dates in more than 100 languages. We verified contracts on **393 of 869 functions and methods** and found that Turkish, Turkmen and Azerbaijani show the 40th day as `NaN`, 24 locales reject 24-hour times with a day period, and several languages use the wrong ending for numbers above 100.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 393 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|    0 |               393 |               139 |             14 |   236 |         4 |       0 |
+
 ## Run it yourself
 
 ```sh

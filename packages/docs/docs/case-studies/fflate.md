@@ -7,6 +7,14 @@ sidebar_label: fflate
 
 [fflate](https://github.com/101arrowz/fflate) compresses and decompresses GZIP, Zlib, DEFLATE and ZIP data. We verified contracts on **47 of 232 functions and methods** and found that some file names make a GZIP file unreadable, and that dates from 2044 on come back 128 years too early.
 
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 47 study proofs
+
+| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
+| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
+|   35 |                11 |                17 |              1 |    28 |         0 |       1 |
+
+One study proof has no matching result in the review run.
+
 ## Run it yourself
 
 ```sh
