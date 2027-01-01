@@ -3096,6 +3096,7 @@ class Execution {
       e.kind === 'matchLengths' ||
       e.kind === 'parts' ||
       (e.kind === 'external' && isArray(e.spec.sort as Sort)) ||
+      e.kind === 'segments' ||
       e.kind === 'keys' ||
       (e.kind === 'iterate' && (e.method === 'map' || e.method === 'flatMap' || e.method === 'filter')) ||
       (e.kind === 'call' && !!this.functions.find((f) => f.name === e.name)?.arrayResult)
@@ -3201,6 +3202,13 @@ class Execution {
         this.queries.push({ assume: facts });
         if (e.values) return { length: array.length, sort: array.sort, read: (index) => array.read(at(index)) };
         return { length: array.length, sort: 'number', read: (index) => ({ sort: 'number', z: at(index) }) };
+      }
+      case 'segments': {
+        this.expr(e.operand, env, path);
+        const name = 'segments' + this.fresh++;
+        const length = this.ctx.Int.const('length ' + name);
+        this.queries.push({ assume: length.ge(0).and(length.le(maxLength)) });
+        return freshArray(this.ctx, 'unknown[]', name, length);
       }
       case 'keys': {
         if (e.valuesOf)
@@ -5398,6 +5406,7 @@ class Execution {
       case 'sorted':
       case 'matchLengths':
       case 'parts':
+      case 'segments':
       case 'keys':
         throw new Unsupported(loc, 'Arrays support only .length and indexed reads');
       case 'size':

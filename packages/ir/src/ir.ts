@@ -400,6 +400,8 @@ export type Expr = { loc: Location } & (
   | { kind: 'sorted'; name: string; descending: boolean; values?: true }
   // Array.from consumes a fresh matchAll iterator and maps each whole match to its length.
   | { kind: 'matchLengths'; operand: Expr; regex: string; floating: boolean }
+  // Array.from(segmenter.segment(text)) gives opaque records. Only the array length bounds are known.
+  | { kind: 'segments'; operand: Expr }
   // The parts of a string between the matches of a separator, which is the literal of a RegExp if `regex` is given.
   | { kind: 'parts'; operand: Expr; separator: string; regex?: string }
   // `Object.keys(o)`: a new array of strings, about which nothing else is known. `checks` prove that there is an object.
@@ -493,6 +495,7 @@ export function mapChildren(e: Expr, f: (child: Expr) => Expr): Expr {
     case 'unary':
     case 'increase':
     case 'matchLengths':
+    case 'segments':
     case 'parts':
       return { ...e, operand: f(e.operand) };
     case 'elementOf':

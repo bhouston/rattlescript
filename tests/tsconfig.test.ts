@@ -1725,3 +1725,39 @@ test.each([
   expect(report.verified).not.toContain('hasDrive');
   expect(report.diagnostics.map((d) => d.message).join()).toContain('The method match may be replaced');
 });
+
+test('a module augmentation does not make every proof depend on the package', async () => {
+  const run = (code: string) =>
+    check({
+      'a.ts':
+        "import type { Shape } from 'shapes';\ndeclare module 'shapes' { interface Elements { readonly ball: Shape } }\n" +
+        code,
+      'tsconfig.json': config({ module: 'esnext', moduleResolution: 'bundler', strict: true, skipLibCheck: true }),
+      'node_modules/shapes/package.json': '{"name":"shapes","types":"index.d.ts"}',
+      'node_modules/shapes/index.d.ts':
+        'export interface Shape { readonly depth: MissingType }\nexport interface Elements { readonly box: Shape }',
+    });
+  expect(await run(id1)).toEqual({ verified: ['id'], messages: [] });
+  expect(
+    (
+      await run('/** @ensures result === 1 */\nexport function depth(x:Shape):number {return x.depth;}')
+    ).messages.join(),
+  ).toContain('Record fields must be');
+});
+
+test('an unused method parameter does not depend on conflicting properties', async () => {
+  const run = (body: string) =>
+    check({
+      'a.d.ts': 'interface Limits { max: number }',
+      'b.d.ts': 'interface Limits { max: number | undefined }',
+      'model.ts': `interface Device { readonly limits: Limits }
+export class Holder {
+  /** @ensures result === (count > 5) */
+  isHigh(count: number, device: Device): boolean { return ${body}; }
+}`,
+      'tsconfig.json': config({ strict: true, skipLibCheck: true }),
+    });
+  expect(await run('count > 5')).toEqual({ verified: ['Holder.isHigh'], messages: [] });
+  expect((await run('count > 6')).messages.join()).toContain('Postcondition failed');
+  expect((await run('count > device.limits.max')).messages.join()).toContain('TS2717');
+});

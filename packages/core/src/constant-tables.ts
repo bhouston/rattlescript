@@ -20,6 +20,7 @@ export interface Table {
 
 /** Each use of a table expands to one comparison for each entry. */
 const limit = 256;
+export { limit as tableLimit };
 
 /** The expression without parentheses and type assertions. */
 export function unwrap(given: ts.Expression): ts.Expression {

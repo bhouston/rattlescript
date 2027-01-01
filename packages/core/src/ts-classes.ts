@@ -11,6 +11,7 @@ import { memberKey, moduleWrites, returnsOnly, storing } from './module-writes.j
 import { boundArrow, resolveSymbol, importsOne } from './module-scope.js';
 import { mayDerive } from './patches.js';
 import { viewNamed } from './lower-views.js';
+import { platformFile } from './library.js';
 import { enumValue } from './refused-features.js';
 
 const typeTags = new Set([
@@ -462,6 +463,34 @@ export function classCaller(fn: ts.FunctionDeclaration) {
   return { param: p, type: p.type, name, result: fn.type };
 }
 
+// Node's EventEmitter keeps the receiver. Reserve both the declared instance API and the
+// implementation fields that the constructor and listener operations use.
+function emitterBases(program: ts.SourceFile, checker: ts.TypeChecker) {
+  const bases = new Map<string, Set<string>>();
+  for (const s of program.statements) {
+    if (
+      !ts.isImportDeclaration(s) ||
+      !ts.isStringLiteral(s.moduleSpecifier) ||
+      s.moduleSpecifier.text !== 'node:events'
+    )
+      continue;
+    const bindings = s.importClause?.namedBindings;
+    if (!bindings || !ts.isNamedImports(bindings)) continue;
+    for (const entry of bindings.elements) {
+      if ((entry.propertyName ?? entry.name).text !== 'EventEmitter') continue;
+      const symbol = resolveSymbol(entry.name, checker);
+      const cls = symbol?.valueDeclaration;
+      if (!symbol || !cls || !ts.isClassDeclaration(cls) || !platformFile(cls.getSourceFile())) continue;
+      const members = checker
+        .getDeclaredTypeOfSymbol(symbol)
+        .getProperties()
+        .map((p) => p.name);
+      bases.set(entry.name.text, new Set([...members, '_events', '_eventsCount', '_maxListeners', 'domain']));
+    }
+  }
+  return bases;
+}
+
 export function classesAsJavaScript(
   source: ts.SourceFile,
   // The same module as the type checker sees it.
@@ -745,6 +774,7 @@ export function classesAsJavaScript(
   text += context(source, program, checker, kept, importClass, classArrays, callers);
   return {
     text,
+    emitterBases: emitterBases(program, checker),
     problems,
     hasContracts: classes.some(contractClass) || callers.size > 0,
     origin(offset: number) {
