@@ -1134,7 +1134,7 @@ function lowerWith(
     }
     const array = arrayType(annotation, checker);
     if (!array) {
-      const declared = param ? objectKey(node) : declaredType(node);
+      const declared = objectKey(node);
       // An empty literal has identity but gives the caller no data fields.
       const [only, next] = method.body?.statements ?? [];
       if (
@@ -2434,8 +2434,10 @@ function lowerWith(
           continue;
         }
       }
+      const nullScalar = isNullByDefault(param) && nullableScalar(param);
       const optional =
-        !fallback && (optionalScalar(param) || nullableScalar(param) || !!nullableDomain(commentType(param))?.text);
+        nullScalar ||
+        (!fallback && (optionalScalar(param) || nullableScalar(param) || !!nullableDomain(commentType(param))?.text));
       const nil = declared?.nil;
       const omitted = !fallback && !optional && !nil && canBeOmitted(param);
       if ((!given?.supported && !optional && !numericArgument) || omitted || (declared?.nullable && !nil))
@@ -2475,7 +2477,7 @@ function lowerWith(
         !!created &&
         methods.sameType(created, declared.type!) &&
         !(integers && fallback && ts.isNewExpression(fallback) && fallback.arguments?.length);
-      const stands = nil && isNullByDefault(param);
+      const stands = nullScalar || (nil && isNullByDefault(param));
       const empty = declared?.array && fallback && isEmptyArray(fallback);
       // The TypeScript projection checked the fresh zero literal against the
       // interface. An arbitrary object includes this case and every supplied
@@ -5073,7 +5075,7 @@ function lowerWith(
       const outer = active.has(target);
       active.add(target);
       const prior = receiver && scratchFields.get(receiver.expr);
-      const field =
+      const commonField =
         !part &&
         receiver &&
         scratchFields.has(receiver.expr) &&
@@ -5092,7 +5094,7 @@ function lowerWith(
         receiver?.object?.path === 'this' && !part ? views : undefined,
         part ? undefined : sizes,
         part,
-        field === prior ? field : undefined,
+        commonField === prior ? commonField : undefined,
       );
       if (frame)
         sources.frames.onCheckedFrame?.({
@@ -5229,7 +5231,7 @@ function lowerWith(
           object: { ...reference(result!), ...(created && { path: local + temporaries++ }) },
         }),
       };
-      if (field && value.object) scratchFields.set(value.expr, field);
+      if (commonField && value.object) scratchFields.set(value.expr, commonField);
       return value;
     }
 
@@ -5519,7 +5521,7 @@ function lowerWith(
         const { parent } = node;
         const isValue = ts.isBinaryExpression(parent)
           ? ![parent.left, parent.right].some((side) => refers(lowering, side, scope, mode))
-          : ts.isPropertyAssignment(parent);
+          : ts.isPropertyAssignment(parent) || (ts.isParameter(parent) && nullableScalar(parent));
         if (lowering.nullable && isValue) return;
         return { sort: 'object', expr: { kind: 'null', loc } };
       }

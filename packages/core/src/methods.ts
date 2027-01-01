@@ -3054,8 +3054,38 @@ export class Methods {
       if (isAccess(v)) this.checkRecordField(accessKey(v)?.text ?? key);
       return canMiss(v) && keepsTest(v);
     };
+    // A field with no written type cannot rely on a type error to rule out undefined.
+    // Check the guard on the store itself and require a stable parameter.
+    const guarded = (v: ts.Expression) => {
+      if (!ts.isIdentifier(v) || !ts.isBinaryExpression(v.parent) || v.parent.right !== v) return false;
+      const statement = v.parent.parent;
+      if (!ts.isExpressionStatement(statement)) return false;
+      const branch = ts.isBlock(statement.parent) ? statement.parent : statement;
+      if (!ts.isIfStatement(branch.parent) || branch.parent.thenStatement !== branch) return false;
+      const test = branch.parent.expression;
+      if (
+        !ts.isBinaryExpression(test) ||
+        test.operatorToken.kind !== ts.SyntaxKind.ExclamationEqualsEqualsToken ||
+        !ts.isIdentifier(test.left) ||
+        !ts.isIdentifier(test.right) ||
+        test.right.text !== 'undefined' ||
+        !isGlobal(test.right)
+      )
+        return false;
+      const binding = bindingOf(v);
+      if (!binding || !ts.isParameter(binding.parent) || bindingOf(test.left) !== binding || !keepsTest(v))
+        return false;
+      const type = commentType(binding.parent);
+      return (
+        !!type &&
+        unionMembers(type).every((t) => t === 'undefined' || this.numeric(t)) &&
+        this.origins(v).every(({ types }) => types?.every((t) => t === 'undefined' || this.numeric(t)))
+      );
+    };
     const value = [...own, ...held].find((v) =>
-      node ? this.origins(v).some(wrong) && !results(v).every(isTested) : notNumber(v) || this.origins(v).some(wrong),
+      node
+        ? this.origins(v).some(wrong) && !results(v).every(isTested)
+        : notNumber(v) || (this.origins(v).some(wrong) && !guarded(v)),
     );
     if (value && node && canMiss(value))
       throw new Error(

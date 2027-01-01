@@ -209,6 +209,34 @@ function derived(source: ts.SourceFile, kept: readonly ts.ClassDeclaration[]) {
   return text;
 }
 
+// A signature can offer fewer arguments, but it must never admit a value outside the
+// implementation's input type. TypeScript alone also accepts some wider overloads.
+function optionalOverload(member: ts.MethodDeclaration, checker: ts.TypeChecker) {
+  if (!ts.isIdentifier(member.name) || member.typeParameters || hasContractTag(member)) return false;
+  const implementation = checker
+    .getSymbolAtLocation(member.name)
+    ?.declarations?.find(
+      (other): other is ts.MethodDeclaration =>
+        ts.isMethodDeclaration(other) && other.parent === member.parent && !!other.body,
+    );
+  if (
+    !implementation ||
+    implementation.typeParameters ||
+    member.type?.getText() !== implementation.type?.getText() ||
+    member.parameters.length > implementation.parameters.length
+  )
+    return false;
+  return implementation.parameters.every((param, i) => {
+    if (param.dotDotDotToken || !param.type || !/^(number|string|boolean|bigint)$/.test(param.type.getText()))
+      return false;
+    const given = member.parameters[i];
+    if (!given) return !!param.questionToken;
+    return (
+      !given.dotDotDotToken && given.type?.kind === param.type.kind && (!given.questionToken || !!param.questionToken)
+    );
+  });
+}
+
 // A parameter property declares a field that JavaScript would not.
 function parameterProperty(cls: ts.ClassDeclaration): ts.Node | undefined {
   for (const member of cls.members) {
@@ -712,9 +740,32 @@ export function classesAsJavaScript(
     declarations += '/** @structural */\nclass ' + name + ' {\n' + fields + '}\n';
     return name;
   }
+  function aliasBody(ref: ts.TypeNode | undefined) {
+    if (!ref || !ts.isTypeReferenceNode(ref) || ref.typeArguments) return;
+    const declarations = resolveSymbol(ref.typeName, checker)?.declarations;
+    const declaration = declarations?.length === 1 ? declarations[0] : undefined;
+    if (declaration && ts.isTypeAliasDeclaration(declaration) && !declaration.typeParameters) return declaration.type;
+  }
   function annotation(node: ts.TypeNode, same: ts.TypeNode | undefined) {
     const record = packageRecord(same);
     if (record) return record;
+    const body = aliasBody(same);
+    if (
+      body &&
+      !numericAnnotationName(same, checker) &&
+      (body.kind === ts.SyntaxKind.NumberKeyword || body.kind === ts.SyntaxKind.StringKeyword)
+    )
+      return type(body);
+    if (same && ts.isTypeReferenceNode(same)) {
+      const parameter = checker.getSymbolAtLocation(same.typeName)?.declarations?.[0];
+      if (
+        parameter &&
+        ts.isTypeParameterDeclaration(parameter) &&
+        ts.isMethodDeclaration(parameter.parent) &&
+        parameter.constraint?.kind === ts.SyntaxKind.ObjectKeyword
+      )
+        return 'object';
+    }
     const bound = stringBound(node, same);
     if (bound) return bound;
     const array = arrayType(same, checker);
@@ -921,8 +972,13 @@ export function classesAsJavaScript(
       if (clause.token === ts.SyntaxKind.ExtendsKeyword) typeSyntax(clause, twin.heritageClauses![i]!);
       else remove(clause);
     for (const member of cls.members) {
-      if (ts.isMethodDeclaration(member) && !member.body && numericGetters(cls)) {
-        remove(member);
+      if (
+        ts.isMethodDeclaration(member) &&
+        !member.body &&
+        (numericGetters(cls) ||
+          optionalOverload(twin.members[cls.members.indexOf(member)] as ts.MethodDeclaration, checker))
+      ) {
+        remove(member, member.getFullStart());
         continue;
       }
       if (ts.isIndexSignatureDeclaration(member)) {
@@ -953,15 +1009,7 @@ export function classesAsJavaScript(
         if (member.type) {
           const same = twin.members[cls.members.indexOf(member)] as ts.PropertyDeclaration;
           const ref = same.type;
-          const alias =
-            ref && ts.isTypeReferenceNode(ref) && !ref.typeArguments
-              ? resolveSymbol(ref.typeName, checker)?.declarations
-              : undefined;
-          const declaration = alias?.length === 1 ? alias[0] : undefined;
-          const body =
-            declaration && ts.isTypeAliasDeclaration(declaration) && !declaration.typeParameters
-              ? declaration.type
-              : undefined;
+          const body = aliasBody(ref);
           const code =
             packageRecord(ref) ??
             stringBound(member.type, ref) ??
