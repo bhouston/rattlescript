@@ -873,3 +873,17 @@ test.each([
 export function subject(s: string): boolean { return T.has(s); }`);
   expect(result.messages.join(' ')).toMatch(expected);
 });
+test('a length-only array default leaves the scalar choice intact', async () => {
+  await expectProofPair({
+    source: `type Options = { sizes?: number[]; separator?: string };
+const DEFAULTS: Required<Options> = { sizes: [1, 2], separator: '-' };
+/** @ensures target: options === undefined || options.separator === undefined || result === options.separator */
+export const subject = (options?: Options): string => {
+  const { sizes = DEFAULTS.sizes, separator = DEFAULTS.separator } = options ?? DEFAULTS;
+  return sizes.length >= 0 ? separator : '';
+};`,
+    property: 'options === undefined || options.separator === undefined || result === options.separator',
+    replacement: "result === '-'",
+    witness: {},
+  });
+});
