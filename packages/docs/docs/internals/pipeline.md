@@ -1181,3 +1181,5 @@ For study metrics, `onStudy` reports elapsed time inside each `checkGroup`, incl
 The `onCheckedFrame` callback receives copies of the effective read and write lists in the callee's vocabulary, with a separate origin for each list. The CLI collects these events and `onFrameRetry` counts only for `check --json --study-metrics`. A selection occurs before proof, so always inspect the final verification report.
 
 For a loop over an array parameter of class instances, `method-lowering.ts` reads the heap cell at the integer index and checks its bounds against the current length. For an inferred scan comparing two locals with `<`, `forLoop` in `lower-loops.ts` tests them before entering the induction proof. The skipped path retains the original fields even if a call in the loop writes them.
+
+When a method only reads the length of an array field or assigns `[]` to it, `method-lowering.ts` keeps that field in the heap. Assignment allocates a fresh empty sequence, so `old` still sees the entry length even for an array of records.
