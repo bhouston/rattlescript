@@ -1035,11 +1035,23 @@ In `lower-locals.ts`, a local constant naming a Map field of a record parameter 
 
 In `declared-sorts.ts`, `setSort` represents elements of `Set<unknown>` with the unconstrained generic domain. It includes null, undefined, NaN and both zeros. This preserves the existing Set key comparison without assuming a specific scalar type.
 
+If only membership is observed, `onlyMembership` checks every use before abstracting an object value. A readonly Map with union values keeps an opaque entry per key. A local Map with inline object values can track a boolean marker when every store uses only primitive literal fields. Computed names, calls, spreads and value reads prevent this shortcut.
+
+For an inferred string Set or a Map of strings to positions, `fromStrings` lowers construction from a string array to a loop of insertions in order. Its invariant bounds the size by the number visited, including repeated strings. `returnedSetIdentity` resolves strict equality to a Set parameter when the sole return names it directly.
+
+For `tables.get(key)?.has(name)` on a readonly map of readonly string sets, `nestedMembership` searches the key array. A miss yields undefined without evaluating the name. A hit applies a boolean function to the identity of the set and the name. Repeated reads agree without assuming that any particular name belongs.
+
+A synchronous void function with a direct `map.set` statement and no other object parameters can take one mutable Map of scalars. `mapStoreParameter` selects the collection sort. The engine starts it with arbitrary contents. Postconditions list the Map in `exit` so they read the collection on each return path. `lower-calls.ts` rejects calls to this function because callers would need its effects on shared storage.
+
+For a Map with string or symbol values, `collectionUpdate` checks the value belongs to that union before assigning an opaque value to the entry. The engine in `collections.ts` reads that entry with its generic sort. This keeps membership and size exact through replacement without proving the identity or type of an individual stored value. `symbolConstant` also recognizes an explicit `unique symbol` annotation on a module constant.
+
 For a checked Map parameter whose value type lists string literals, `mapShape` attaches that list to the value array. Each call must prove the restriction for every stored value. A missing key can still yield undefined.
 
 In `lower-records.ts`, `entryProjections` checks that an arrow callback reads an entry only at literal positions zero and one. These reads share the iterator position of the destructuring form. The pair itself cannot escape or be compared for identity. For a callback constant initialized by `map.get(key)` with object values, `callbackBody` in `lower-arrays.ts` binds the position and presence checks from `behindOptional` inside the callback expression.
 
 In `lower-arrays.ts`, `uniqueArray` lowers `[...new Set(xs)]` and `Array.from(new Set(xs))` to a filter that retains the first occurrence of each value. A bounded quantifier compares the element with every earlier one. It accepts string, bigint and boolean arrays, where strict equality and SameValueZero agree.
+
+For a local `const index = new Map(records.map(r => [r.key, r]))`, `recordIndex` in `lower-collections.ts` checks that the only uses are membership tests. A search of the field array has the same answer even if a later record replaces the value at a repeated key. This does not give the size of the map.
 
 A Map parameter or field is an array of entries with the fields `key` and `value` (`mapShape`). A value that is an object has its fields below `value` (`valueShape`). `mapValue` in `lower-records.ts` gives `m.get(k)` the path to that object at the position of the key, behind an entry that can be missing.
 
