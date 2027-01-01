@@ -89,9 +89,10 @@ export function showString(ctx: Context, model: Model, z: Seq): string {
 /** Whether no text around `value` can make an occurrence of `pattern` that has a character of `value`. */
 function apart(pattern: string, value: string): boolean {
   if (pattern.includes(value) || value.includes(pattern)) return false;
-  return !Array.from(value).some(
-    (_, k) => pattern.endsWith(value.slice(0, k + 1)) || pattern.startsWith(value.slice(k)),
-  );
+  // Check each UTF-16 boundary, including the one between two surrogates.
+  for (let k = 1; k < value.length; k++)
+    if (pattern.endsWith(value.slice(0, k)) || pattern.startsWith(value.slice(k))) return false;
+  return true;
 }
 
 /** The text of a constant, or undefined for another term. */
