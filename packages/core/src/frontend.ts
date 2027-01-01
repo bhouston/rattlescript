@@ -172,6 +172,8 @@ import { changed } from './field-types.js';
 import { isGlobal, namesOf } from './scopes.js';
 import {
   returnedCollection,
+  returnedSetIdentity,
+  inferredCollection,
   collectionRead,
   collectionUpdate,
   mapEntry,
@@ -2729,7 +2731,10 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
             );
           else if (fn.missing) lowering.admit(result, fn.missing, inner);
           else if (fn.fields) bindRecord(lowering, parameterName(param), fn.fields);
-          if (fn.collectionResult === 'Set') lowering.setResults.add(checker.getSymbolAtLocation(param.name)!);
+          if (fn.collectionResult === 'Set') {
+            lowering.setResults.add(checker.getSymbolAtLocation(param.name)!);
+            returnedSetIdentity(lowering, arg.body, param.name);
+          }
           if (fn.recordResult)
             lowering.recordParams.set(checker.getSymbolAtLocation(param.name)!, {
               ...resultPath(result, fn.recordResult, param, inner),
@@ -4328,8 +4333,12 @@ export function lower(
             : undefined;
         const buckets =
           !present && ts.isFunctionDeclaration(node) && node.body ? bucketShape(collectionType, checker) : undefined;
-        const mapResult = buckets ?? mapShape(collectionType, checker, numericPolicy);
-        const setResult = setSort(collectionType, checker, numericPolicy);
+        const inferred =
+          plain && !written && !external && !givesPromise(node)
+            ? inferredCollection(result, checker, numericPolicy)
+            : undefined;
+        const mapResult = buckets ?? inferred?.map ?? mapShape(collectionType, checker, numericPolicy);
+        const setResult = inferred?.set ?? setSort(collectionType, checker, numericPolicy);
         const collectionResult = mapResult ? 'Map' : setResult ? 'Set' : undefined;
         const missing = present && (list ?? collectionResult) && (nullable('boolean', nil) as Nullable);
         const readonlyResult = (type?: ts.TypeNode) =>
@@ -4417,7 +4426,7 @@ export function lower(
             : rows
               ? 'number[]'
               : plain && !written && !external && !givesPromise(node)
-                ? inferredArray(result, checker, numericPolicy)
+                ? (setResult ?? inferredArray(result, checker, numericPolicy))
                 : (setResult ?? arraySort(list ?? written, checker, numericPolicy, trusted ? undefined : 'parameter'));
         if (arrayResult && (proofOnly(node) || callback))
           fail(node, 'Array results require an executable first-order function');

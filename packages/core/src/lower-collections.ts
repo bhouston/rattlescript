@@ -1,7 +1,7 @@
 import { builtIn } from './extensions.js';
 import ts from 'typescript';
 import { allKinds, annotatedCollection, collectionSort } from './declared-sorts.js';
-import type { Expr, Scalar, Shape, Sort, Stmt } from '@verifyscript/ir';
+import type { ArraySort, CollectionSort, Expr, Scalar, Shape, Sort, Stmt } from '@verifyscript/ir';
 import {
   elementSort,
   arrayOf,
@@ -33,6 +33,171 @@ import { checked } from './tagged-unions.js';
 import { fail, location } from './unsupported.js';
 import { commentType } from './syntax.js';
 
+/** Infer only plain platform collections whose elements carry no refinement. */
+export function inferredCollection(
+  result: ts.Type,
+  checker: ts.TypeChecker,
+  policy: Lowering['policy'],
+): { set?: ArraySort; map?: Shape } | undefined {
+  const symbol = result.getSymbol();
+  if (
+    !symbol ||
+    !(result.flags & ts.TypeFlags.Object) ||
+    !symbol.declarations?.some(builtIn) ||
+    result.aliasSymbol ||
+    !['Map', 'ReadonlyMap', 'Set', 'ReadonlySet'].includes(symbol.name)
+  )
+    return;
+  const [key, value] = checker.getTypeArguments(result as ts.TypeReference);
+  if (key !== checker.getStringType()) return;
+  if (symbol.name.endsWith('Set')) return { set: 'string[]' };
+  if (value === checker.getNumberType())
+    return {
+      map: [
+        { name: 'key', sort: 'string' },
+        { name: 'value', sort: policy.defaultSort },
+      ],
+    };
+}
+
+/** The indexed pairs of a string array, or the strings themselves. Inserting
+ * in order accounts for repeated keys and the last position stored for each. */
+function fromStrings(lowering: Lowering, init: ts.NewExpression, name: string, scope: Scope): Stmt[] | undefined {
+  const { checker, policy } = lowering;
+  if (
+    init.typeArguments ||
+    init.arguments?.length !== 1 ||
+    !ts.isIdentifier(init.expression) ||
+    !builtIn(checker.getSymbolAtLocation(init.expression)?.declarations?.[0])
+  )
+    return;
+  const map = init.expression.text === 'Map';
+  if (!map && init.expression.text !== 'Set') return;
+  let source = init.arguments[0]!;
+  if (map) {
+    if (
+      !ts.isCallExpression(source) ||
+      !ts.isPropertyAccessExpression(source.expression) ||
+      source.expression.name.text !== 'map' ||
+      source.arguments.length !== 1 ||
+      source.typeArguments ||
+      source.questionDotToken ||
+      source.expression.questionDotToken ||
+      !builtIn(checker.getResolvedSignature(source)?.declaration)
+    )
+      return;
+    const fn = source.arguments[0]!;
+    if (
+      !ts.isArrowFunction(fn) ||
+      fn.type ||
+      fn.modifiers ||
+      fn.typeParameters ||
+      fn.parameters.length !== 2 ||
+      !ts.isArrayLiteralExpression(fn.body) ||
+      fn.body.elements.length !== 2
+    )
+      return;
+    for (const [i, part] of fn.body.elements.entries()) {
+      const param = fn.parameters[i]!;
+      if (
+        param.initializer ||
+        param.type ||
+        param.dotDotDotToken ||
+        !ts.isIdentifier(param.name) ||
+        !ts.isIdentifier(part) ||
+        part.text !== param.name.text
+      )
+        return;
+    }
+    source = source.expression.expression;
+  }
+  if (!ts.isIdentifier(source) || lowering.isSet(source) || scope.get(lowering.nameOf(source)) !== 'string[]') return;
+  const d = checker.getSymbolAtLocation(source)?.valueDeclaration;
+  if (!d || !ts.isParameter(d) || d.parent !== lowering.declaration || lowering.missing(source)) return;
+  if (!checker.isArrayType(checker.getTypeAtLocation(source))) return;
+  const input = lowering.irName(source);
+  const loc = location(init);
+  const sort: CollectionSort = map ? `Map<string,${policy.defaultSort}>` : 'Set<string>';
+  const counter = lowering.freshCallbackBinding();
+  const i: Expr = { kind: 'var', name: counter, loc };
+  const size: Expr = { kind: 'size', name, loc };
+  const n: Expr = { kind: 'length', name: input, loc };
+  const zero: Expr = { kind: 'literal', value: 0, loc };
+  const one: Expr = { kind: 'literal', value: 1, loc };
+  const binary = (left: Expr, op: string, right: Expr): Expr => ({ kind: 'binary', left, op, right, loc });
+  const put: Expr = {
+    kind: 'update',
+    name,
+    key: read(input, i, loc),
+    loc,
+    method: map ? 'set' : 'add',
+    ...(map && { value: convert({ sort: 'number', expr: i }, policy.defaultSort, init) }),
+  };
+  lowering.collections.add(name);
+  scope.set(name, sort);
+  return [
+    { kind: 'const', name, expr: { kind: 'collection', sort, loc }, loc },
+    { kind: 'let', name: counter, expr: zero, loc },
+    {
+      kind: 'while',
+      loc,
+      test: binary(i, '<', n),
+      invariants: [binary(zero, '<=', i), binary(i, '<=', n), binary(size, '<=', i)],
+      decreases: binary(n, '-', i),
+      inferred: {},
+      body: [{ kind: 'assign', name, expr: put, loc }],
+      update: [{ kind: 'assign', name: counter, expr: binary(i, '+', one), loc }],
+    },
+  ];
+}
+
+/** Equality to the set argument returned on every path is identity, not a contents comparison. */
+export function returnedSetIdentity(lowering: Lowering, post: ts.Expression, result: ts.BindingName) {
+  const { declaration, checker } = lowering;
+  const body = declaration.body;
+  if (!body || !ts.isBlock(body) || !ts.isIdentifier(result)) return;
+  const ret = body.statements.at(-1);
+  if (
+    !ret ||
+    !ts.isReturnStatement(ret) ||
+    !ret.expression ||
+    !ts.isIdentifier(ret.expression) ||
+    !lowering.isSet(ret.expression)
+  )
+    return;
+  const named = checker.getSymbolAtLocation(ret.expression);
+  const arg = named?.valueDeclaration;
+  if (!arg || !ts.isParameter(arg) || arg.parent !== declaration || lowering.missing(ret.expression)) return;
+  const other = (n: ts.Node): boolean => (ts.isReturnStatement(n) ? n !== ret : !!ts.forEachChild(n, other));
+  if (other(body)) return;
+  const out = checker.getSymbolAtLocation(result);
+  if (!out) return;
+  function visit(n: ts.Node) {
+    if (
+      ts.isBinaryExpression(n) &&
+      [ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken].includes(
+        n.operatorToken.kind,
+      ) &&
+      ts.isIdentifier(n.left) &&
+      ts.isIdentifier(n.right)
+    ) {
+      const left = checker.getSymbolAtLocation(n.left),
+        right = checker.getSymbolAtLocation(n.right);
+      if ((left === out && right === named) || (left === named && right === out))
+        lowering.updates.set(n, {
+          sort: 'boolean',
+          expr: {
+            kind: 'literal',
+            value: n.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken,
+            loc: location(n),
+          },
+        });
+    }
+    ts.forEachChild(n, visit);
+  }
+  visit(post);
+}
+
 // `const m = new Map<K, V>()` or `new Set<K>()`: an empty local that only this function can see.
 export function newCollection(
   lowering: Lowering,
@@ -47,6 +212,10 @@ export function newCollection(
   const global = builtIn(checker.getSymbolAtLocation(init.expression)?.declarations?.[0]);
   if ((constructor !== 'Map' && constructor !== 'Set') || !global) return;
   const declaredType = annotatedCollection(d.type ?? commentType(d), checker, policy, true);
+  if (!d.type && !commentType(d) && d.parent.flags & ts.NodeFlags.Const) {
+    const made = fromStrings(lowering, init, name, scope);
+    if (made) return made;
+  }
   const collection =
     init.typeArguments || !declaredType
       ? collectionSort(init.expression, init.typeArguments, checker, policy, true)!
@@ -270,7 +439,14 @@ export function returnedCollection(lowering: Lowering, value: ts.Expression, sco
       !builtIn(checker.getSymbolAtLocation(node.expression)?.declarations?.[0])
     )
       fail(node, 'Return a new Map or Set of the declared type');
-    if (node.arguments?.length) fail(node, 'Create an empty Map or Set and add entries with set or add');
+    if (node.arguments?.length) {
+      name = lowering.freshCallbackBinding();
+      const made = fromStrings(lowering, node, name, scope);
+      if (!made || parts[0]?.sort !== 'string[]' || (map && parts[1]?.sort !== arrayOf(policy.defaultSort)))
+        fail(node, 'Create an empty Map or Set and add entries with set or add');
+      before.push(...made);
+      local = true;
+    }
     const type = node.typeArguments && collectionSort(node.expression, node.typeArguments, checker, policy);
     if (type) {
       const { key, value: entry } = collectionParts(type.sort);
