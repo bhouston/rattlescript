@@ -151,6 +151,7 @@ import {
   external,
   cancelTimer,
   globalRead,
+  hostResult,
   measuredField,
   selectorMatch,
   stopsTimer,
@@ -1180,7 +1181,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       }
     }
   }
-  const ofPage = selectorMatch(lowering, node) ?? measuredField(lowering, node, mode);
+  const ofPage =
+    hostResult(lowering, node, scope, mode) ?? selectorMatch(lowering, node) ?? measuredField(lowering, node, mode);
   if (ofPage) return ofPage;
   const ofResult = resultField(lowering, node, scope, mode);
   if (ofResult) return ofResult;
