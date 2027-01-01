@@ -210,6 +210,26 @@ Two parameters can be the same object, even when their types list different fiel
 
 A caller knows what the `@ensures` clauses say and that no other field of any object changed, because the check runs the body of `bump` in the caller.
 
+For a tagged union, a synchronous function with one parameter can write a required scalar field shared by every member. Here both variants have the same boolean field.
+
+```ts
+interface ObjectState {
+  type: 0;
+  finalized: boolean;
+}
+interface ArrayState {
+  type: 1;
+  finalized: boolean;
+}
+
+/** @ensures state.finalized */
+export function finalize(state: ObjectState | ArrayState): void {
+  state.finalized = true;
+}
+```
+
+Keep the tag fixed. Changing it could make a field appear to exist when the object lacks it. This check excludes fields specific to one variant, fields with a refined range and calls that require expanding another function's body.
+
 **Limits.** These apply to a function that assigns to a field of a parameter, and to each function that passes an object to one:
 
 - **Where.** A top-level function, or a top-level arrow with written types and a block body.
@@ -217,7 +237,7 @@ A caller knows what the `@ensures` clauses say and that no other field of any ob
 - **Fields.** A field is a number, bigint, boolean or string, a numeric type such as `uint8`, whose range each write has to prove, or an object with such fields. A scalar field can be optional, `null` or `undefined`. Test it again after a call, which can change it through another argument.
 - **One type for each field name.** A field name has one type in all the objects that these functions take. `{ value: bigint }` in one function and `{ value: int }` in another is an error, because the two could be one object.
 - **Arrays.** A dense array of scalars in a required field can be read and written. Prove `0 <= i && i < a.items.length` to read or assign `a.items[i]`. `push`, `reverse()` and `splice(start, count)` work as statements. The whole array cannot be replaced. Even if `a !== b`, `a.items` and `b.items` can be the same array, so require `a.items !== b.items` to rule that out.
-- **Arguments.** An argument is a parameter, a `const` for one, or an object in a field. An object literal and a module constant are rejected. The type of the argument must declare every field of the parameter. An instance of a class is accepted if the class has [only public fields](../classes/instances-in-functions.md#change-an-instance-in-a-function).
+- **Arguments.** An argument is a parameter, a `const` for one, or an object in a field. An object literal and a module constant are rejected. The type of the argument must declare every field of the parameter. See [which public fields a function can change](../classes/instances-in-functions.md#change-an-instance-in-a-function) on an instance of a class.
 - **Other parameters and result.** The other parameters are scalars, arrays of scalars, or a `ReadonlyMap` or `ReadonlySet` of scalars. The result is a scalar or nothing. Type parameters, parameters marked with `?` and rest parameters are unsupported.
 - **Recursion.** A function that calls itself needs a `@decreases` measure and cannot throw or be `async`. A call of it relies on its contract alone, so write `@ensures p.y === old(p.y)` for each field that stays the same.
 - **Loops.** A loop needs an `@invariant` for each field that code after it relies on.

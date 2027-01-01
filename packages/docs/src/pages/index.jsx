@@ -203,7 +203,7 @@ const openIssues = {
   'Generic functions': [issue(2767, 'Mapped results and overlapping fields')],
   Classes: [issue(3110, 'Sharing partially initialized instances')],
   'Proofs checked without the solver': [issue(503, 'Rounded arithmetic')],
-  'Writes to object parameters': [issue(2919, 'Object unions'), issue(3108, 'Unrelated writes')],
+  'Writes to object parameters': [issue(3108, 'Unrelated writes'), issue(4017, 'Fields preserved across loops')],
   'Arrays of objects': [issue(1628, 'Element writes in loops')],
   'Closures and function parameters': [issue(491, 'Writes to captured variables')],
 };
