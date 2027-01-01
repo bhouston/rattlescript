@@ -5,10 +5,9 @@ import { nextState } from './verified-sampling.js';
 /** Methods whose exact result ECMAScript defines. */
 const exact: Record<string, (...args: number[]) => number | boolean> = {
   ...Object.fromEntries(
-    (['abs', 'ceil', 'floor', 'fround', 'max', 'min', 'round', 'sign', 'sqrt', 'trunc'] as const).map((name) => [
-      name,
-      Math[name],
-    ]),
+    (['abs', 'ceil', 'clz32', 'floor', 'fround', 'imul', 'max', 'min', 'round', 'sign', 'sqrt', 'trunc'] as const).map(
+      (name) => [name, Math[name]],
+    ),
   ),
   isFinite: Number.isFinite,
   isInteger: Number.isInteger,
@@ -106,6 +105,18 @@ export function evaluate(e: Expr, env: Scope, arrays?: Arrays, budget?: Budget):
   }
   if (typeof a !== 'number' || typeof b !== 'number') return;
   switch (e.op) {
+    case '&':
+      return a & b;
+    case '|':
+      return a | b;
+    case '^':
+      return a ^ b;
+    case '<<':
+      return a << b;
+    case '>>':
+      return a >> b;
+    case '>>>':
+      return a >>> b;
     case '+':
       return a + b;
     case '-':
@@ -241,6 +252,15 @@ function* rowsOf(fn: Fn): Generator<Value[]> {
   let state = sampleSeed;
   const choose = (size: number) => Math.floor(((state = nextState(state)) / 2 ** 32) * size);
   const numbers = [0, 1, -1, 2, 3, 42];
+  // A value just inside an integer boundary truncates toward zero.
+  // Adding or subtracting a larger mask can round it over that boundary.
+  if (fn.params.length === 1 && fn.params[0]!.sort === 'float64' && !integers.size) {
+    for (const k of [1, 2, 4, 8, 16, 24, 31]) {
+      const near = 2 ** k + 1 - 2 ** k * Number.EPSILON;
+      yield [near];
+      yield [-near];
+    }
+  }
   // Keep the numeric stream unchanged when a parameter of another type is added.
   for (let trial = 0; trial < 16_384; trial++) {
     const row = draw();
