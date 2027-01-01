@@ -912,16 +912,11 @@ export class Answering {
           rootInCall(facts) ||
           (problem.hasExpensiveMath && facts.some((f) => f.sexpr().includes('fp.roundToIntegral')));
         const earlier = [...solver.assertions()];
-        // Saving assertions with push() can already expand a square root inside a call.
+        // Saving assertions with push() can already expand a square root or rounding inside a call.
         // Add those assumptions inside the scope of the goal instead. This lets the
         // order proof and concrete samples run before the solver needs the circuit.
         const deferAssumptions =
-          !tape &&
-          !q.expectSat &&
-          !q.library &&
-          !requireCertificates &&
-          problem.hasExpensiveMath &&
-          rootInCall(earlier);
+          !tape && !q.expectSat && !q.library && !requireCertificates && problem.hasExpensiveMath && expensive(earlier);
         if (deferAssumptions) {
           solver.reset();
           limitSolver(solver, budget, timeoutMs);
