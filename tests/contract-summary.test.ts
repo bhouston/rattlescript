@@ -157,3 +157,32 @@ test('progress publishes each result before checking the next caller', async () 
   expect(report.verified).toEqual(['identity']);
   expect(report.diagnostics).toHaveLength(1);
 });
+
+test('summarizes inferred bounds and distinct verified body dependencies after solving', async () => {
+  const file = join(dir, 'assurance.vts');
+  const scan = readFileSync('examples/native/scan.vts', 'utf8').replace(/    (invariant|decreases) .*;/g, '');
+  writeFileSync(
+    file,
+    scan +
+      `
+function twice(items: readonly bigint[]): int
+  ensures result >= 0;
+{
+  const first = findNonzero(items);
+  return findNonzero(items);
+}
+function bare(n: bigint): bigint { return n; }
+function mixed(n: bigint): bigint ensures result === n; { const unused = bare(n); return n; }
+`,
+  );
+  const summaries: ContractSummary[] = [];
+  const report = await verify([file], { onSummary: (s) => summaries.push(s) });
+  expect(report.diagnostics).toEqual([]);
+  expect(summaries).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ name: 'findNonzero', inferredLoopClauses: 2, verifiedCallees: 0 }),
+      expect.objectContaining({ name: 'twice', inferredLoopClauses: 0, verifiedCallees: 1 }),
+      expect.objectContaining({ name: 'mixed', verifiedCallees: 0 }),
+    ]),
+  );
+});

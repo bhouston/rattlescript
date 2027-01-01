@@ -95,3 +95,74 @@ test.each([
 ])('does not infer helper effects for %s', (code) => {
   expect(confined('const t = { x: 0 };' + code)).toEqual([]);
 });
+
+test('a nested call shares its receiver through aliases and can forward a scalar result', () => {
+  const effects = confined(`
+    const read = p => p.src;
+    const set = (p, n) => { const q = p; q.x = n; return q.x; };
+    const copy = p => { const a = p, b = a; b.y = set(a, read(b)); };
+    const one = { src: 1, x: 0, y: 0 }, two = { src: false, x: 0, y: 0 };
+    copy(one);
+    copy(two);
+  `);
+  expect(effects).toEqual(expect.arrayContaining(['copy(one)', 'copy(two)', 'set(a, read(b))', 'read(b)']));
+  expect(effects.filter((x) => x === 'x')).toHaveLength(3);
+  expect(effects.filter((x) => x === 'y')).toHaveLength(3);
+});
+
+const chain = `
+  const read = p => p.src;
+  const put = (p, n) => { p.x = n; };
+  const copy = p => { put(p, read(p)); };
+  const tmp = { src: 1, x: 0 };
+  copy(tmp);
+`;
+test.each([
+  'const other = { src: 0 }; copy(other);',
+  'const other = { x: 0 }; copy(other);',
+  'const other = { src: arg, x: 0 }; copy(other);',
+  'const other = { src: 0, x: 0 }; copy(other); return other;',
+  'tmp.src = arg;',
+  'const alias = tmp; alias.src = arg;',
+  'put(arg, 3);',
+  'return read;',
+  'return () => put(arg, 1);',
+  'const unused = p => { put(p, 1); };',
+  'const unrelated = () => put(arg, 1); unrelated();',
+  'const indirect = copy; indirect(arg);',
+  'const leak = x => x; leak(tmp);',
+])('checks every path into a reused helper: %s', (extra) => {
+  expect(confined(chain + extra)).toEqual([]);
+});
+
+test.each([
+  'const get = p => p;',
+  'const get = p => { const a = p; return a; };',
+  'const get = p => { arg.x = p.x; return 0; };',
+  'const get = p => arg.x;',
+  'const get = p => p[arg];',
+  'const get = p => p.missing;',
+  'const get = p => { p.x = 2; };',
+  'const get = p => { p.x = p; return 0; };',
+  'const get = p => get(p);',
+  'const get = p => later(p); const later = p => p.x;',
+  'const get = p => { const x = p; return () => x; };',
+  'const get = async p => p.x;',
+  'const get = p => { throw p; };',
+  'const get = p => { delete p.x; return 0; };',
+])('a call in a store needs a known scalar result and confined effects: %s', (decl) => {
+  expect(confined(decl + 'const use = p => { p.x = get(p); }; const tmp = {x: 1}; use(tmp);')).toEqual([]);
+});
+
+test('a parameter or local with the callee name cannot select the outer summary', () => {
+  const begin = 'const put = p => { p.x = 0; }; const tmp = { x: 1 };';
+  expect(confined(begin + 'const wrap = put => { put(put); }; wrap(tmp);')).toEqual([]);
+  expect(confined(begin + 'const wrap = p => { const put = p; put(p); }; wrap(tmp);')).toEqual([]);
+  expect(confined(begin + 'const wrap = (p, put) => { put(p); }; wrap(tmp, 1);')).toEqual([]);
+});
+
+test('a diamond of helpers visits the shared body once per allocation', () => {
+  const levels = Array.from({ length: 30 }, (_, i) => `const h${i + 1} = p => { h${i}(p); h${i}(p); };`).join('\n');
+  const effects = confined('const h0 = p => { p.x = 1; };' + levels + 'const a = {x: 0}; h30(a);');
+  expect(effects).toHaveLength(63);
+});

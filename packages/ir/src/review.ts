@@ -42,6 +42,10 @@ export interface ContractSummary extends Location, NumericAssumptions {
   returnRefinements: number;
   /** Applicable built-in obligations passed. */
   safetyChecksPassed: true;
+  /** Inferred loop invariants or measures in this verified body. Available in final summaries. */
+  inferredLoopClauses?: number;
+  /** Distinct other verified implementations with explicit guarantees referenced by this body in this group. */
+  verifiedCallees?: number;
   /** Whether the strict policy applies to this declaration. */
   requiresPostcondition: boolean;
 }

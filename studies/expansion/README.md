@@ -106,3 +106,25 @@ Run `pnpm exec tsx scripts/three-types.ts target` with the checkout used by the 
 | With numeric names                    |               7,470 |                        197 |                      147 |                           3,582 of 3,862 |
 
 The most frequent remaining errors are missing properties (TS2339, 2,131) and unresolved names (TS2304, 2,121). The checker can supply many member types even in files that have errors elsewhere. The counts do not establish whether a method can be replaced at runtime or whether every store respects a declared type. Those questions still require the verifier's checks for [class methods](https://github.com/bhouston/verifyscript/issues/453).
+
+## Measure different guarantees
+
+The study runner writes `study-results/assurance.json` for the reviewed check. To recompute it, supply all the disjoint reports from **one** project run with the same checkout path. For example, use the following command for React.
+
+```sh
+node studies/expansion/assurance.mjs study-results/fork.json study-results/fork1.json
+```
+
+Each row counts successful summaries by source file and display name. The rows overlap. Never add their totals. The columns distinguish core proofs from proofs conditional on additional assumptions. A missing proof level goes in `unclassified`. A row is `null` when the input lacks the evidence needed for a complete count.
+
+| Row                       | Evidence in the checked scope                                                                                                                                             |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `safety`                  | Applicable built-in obligations passed. This can include functions with no postcondition or no applicable safety query. It gives no blanket guarantee against exceptions. |
+| `inferredLoop`            | A checked loop has at least one inferred invariant or progress measure. This measures one kind of inference.                                                              |
+| `returnRefinement`        | A return type predicate was checked. It may be user supplied.                                                                                                             |
+| `functional`              | A postcondition other than literal true was checked. The study inventory still determines the published count.                                                            |
+| `exact`                   | The functional contract permits at most one result per permitted input according to review. Inconclusive and unsupported reviews do not contribute.                       |
+| `exactWithoutRestatement` | Review also found no restatement of the implementation.                                                                                                                   |
+| `composed`                | A function with a functional contract references another verified implementation with a functional contract in its body in the same verification group.                   |
+
+Composition can occur with a loose contract. Even an unreachable call can contribute a dependency. Use `vsc check --evidence` to inspect which facts a proof used. The tool reports unchecked call sites and diagnostics separately. Zero reported unchecked sites does not establish coverage of callers outside the check. Earlier verifier reports lack the loop and callee counters.

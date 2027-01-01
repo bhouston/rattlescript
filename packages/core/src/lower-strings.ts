@@ -42,7 +42,7 @@ import { convert, executable, narrowTo, nothing, once, type Lowering, type Mode 
 import { givesFunction } from './inner-functions.js';
 import { optionalPath } from './lower-records.js';
 import { tableRead } from './lower-tables.js';
-import { constantTable, constantText, namedConstant, regexOf, valueSymbol } from './module-scope.js';
+import { constantTable, constantText, isRawTemplate, namedConstant, regexOf, valueSymbol } from './module-scope.js';
 import { isAccess } from './module-writes.js';
 import { namesOf } from './scopes.js';
 import { compareFirst, numeric, toText, untested, type Typed } from './scalar.js';
@@ -1102,14 +1102,7 @@ export function text(
   const loc = location(node);
   if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node))
     return { sort: 'string', expr: { kind: 'literal', loc, value: node.text } };
-  const raw =
-    ts.isTaggedTemplateExpression(node) &&
-    ts.isPropertyAccessExpression(node.tag) &&
-    node.tag.name.text === 'raw' &&
-    ts.isIdentifier(node.tag.expression) &&
-    node.tag.expression.text === 'String' &&
-    builtIn(checker.getSymbolAtLocation(node.tag.expression)?.valueDeclaration) &&
-    checker.getSymbolAtLocation(node.tag.name)?.declarations?.every(builtIn);
+  const raw = isRawTemplate(node, checker);
   const template = raw ? node.template : node;
   // Even a raw template normalizes physical line breaks, but not escape sequences.
   const partText = (part: ts.TemplateLiteralLikeNode) =>

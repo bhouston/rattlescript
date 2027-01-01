@@ -1,7 +1,8 @@
 import type { Fn } from '@verifyscript/ir';
 import { basename } from 'node:path';
 import ts from 'typescript';
-import { literal, localStores, type Scalar } from './store-identity.js';
+import { literal, type Scalar } from './helper-effects.js';
+import { localStores } from './store-identity.js';
 import { location } from './unsupported.js';
 
 // A field name is shared by all possible aliases, including objects seen through a structural type. Do not use
