@@ -36,7 +36,7 @@ import { isolate } from './isolated.js';
 import type { Diagnostic, ProofDiagnostic } from '@verifyscript/ir';
 import { errorChecks } from '@verifyscript/ir';
 import { boundNames } from './jsdoc-numeric.js';
-import { isAsync, isGenerator, promised, yielded } from './lower-await.js';
+import { isAsync, isGenerator, givesPromise, yielded } from './lower-await.js';
 import type { MethodSources } from './method-source.js';
 import { classInvariants } from './methods.js';
 import { sequenceRelations } from './lower-sequences.js';
@@ -490,11 +490,9 @@ function insertClauses(file: string, input: string, functions: readonly Contract
             ? 'unknown'
             : 'ReturnType<typeof ' + name + '>';
         // The contract of an async function describes the value that its promise is fulfilled with, and that of an async
-        // generator each value that it yields. The lowering rejects a generator without a type. Only a function that no
-        // check reads, with `@trusted` or in a package, can give a promise without `async`.
+        // generator each value that it yields. The lowering rejects a generator without a type. A synchronous function can instead describe the promise object itself.
         if (fn && isGenerator(fn)) resultType = (written && yielded(written)?.getText()) ?? 'any';
-        else if (method ? isAsync(node) : fn && (isAsync(fn) || (written && promised(written))))
-          resultType = 'Awaited<' + resultType + '>';
+        else if (method ? isAsync(node) : fn && givesPromise(fn)) resultType = 'Awaited<' + resultType + '>';
         text += typescriptFile.test(file)
           ? '(result: ' + resultType + ') => '
           : '/** @param {' + resultType + '} result */ (result) => ';

@@ -5,6 +5,7 @@ import { scalarSort, type Policy } from './declared-sorts.js';
 import { isEntryCall } from './entry-value.js';
 import { builtIn } from './extensions.js';
 import {
+  predicate,
   blocks,
   children,
   collectionParts,
@@ -971,4 +972,114 @@ function skipParentheses(node: ts.Node): ts.Node {
   let outer = node;
   while (ts.isParenthesizedExpression(outer.parent)) outer = outer.parent;
   return outer.parent;
+}
+
+/** Only the promise object is observed. No fact about its eventual fulfillment is available. */
+export function returnedPromise(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+  if (
+    !ts.isCallExpression(node) ||
+    !ts.isPropertyAccessExpression(node.expression) ||
+    ts.isOptionalChain(node) ||
+    node.arguments.length !== 1 ||
+    lowering.fn.sort !== 'unknown' ||
+    lowering.proofContext(mode) ||
+    isAsync(lowering.declaration)
+  )
+    return;
+  const { expression: receiver, name } = node.expression;
+  if (!ts.isIdentifier(receiver) || !['then', 'resolve'].includes(name.text)) return;
+  const { checker } = lowering;
+  if (
+    !builtIn(checker.getSymbolAtLocation(name)?.valueDeclaration) ||
+    !fulfilled(checker.getTypeAtLocation(node), checker)
+  )
+    return;
+  const arg = node.arguments[0]!;
+  const loc = location(node);
+  let value: Expr;
+  if (name.text === 'resolve') {
+    if (!platformGlobal(receiver, checker) || receiver.text !== 'Promise') return;
+    value = lowering.expected(arg, scope, mode, 'string');
+  } else {
+    const declaration = checker.getSymbolAtLocation(receiver)?.valueDeclaration;
+    if (
+      !declaration ||
+      !ts.isParameter(declaration) ||
+      declaration.parent !== lowering.declaration ||
+      !fulfilled(checker.getTypeAtLocation(receiver), checker) ||
+      !ts.isArrowFunction(arg) ||
+      arg.modifiers?.length ||
+      arg.parameters.length !== 1
+    )
+      return;
+    const param = arg.parameters[0]!;
+    if (!ts.isIdentifier(param.name) || param.initializer || param.dotDotDotToken) return;
+    const id = param.name.text;
+    function arithmetic(n: ts.Expression): boolean {
+      return (
+        ts.isNumericLiteral(n) ||
+        (ts.isIdentifier(n) && n.text === id) ||
+        (ts.isParenthesizedExpression(n) && arithmetic(n.expression)) ||
+        (ts.isBinaryExpression(n) &&
+          ['+', '-', '*', '/', '%'].includes(n.operatorToken.getText()) &&
+          arithmetic(n.left) &&
+          arithmetic(n.right))
+      );
+    }
+    if (
+      ts.isBlock(arg.body) ||
+      !arithmetic(arg.body) ||
+      !(checker.getTypeAtLocation(param).flags & ts.TypeFlags.Number)
+    )
+      return fail(arg, 'Expected a numeric promise callback using only its parameter and arithmetic');
+    value = lowering.expected(receiver, scope, mode, 'unknown');
+  }
+  const method = 'Promise.' + name.text;
+  const result: Expr = { kind: 'var', name: 'result', loc };
+  return {
+    sort: 'unknown',
+    expr: {
+      kind: 'binding',
+      loc,
+      name: lowering.freshCallbackBinding(),
+      value,
+      body: {
+        kind: 'external',
+        loc,
+        receiver: '',
+        args: [],
+        spec: {
+          name: method,
+          sort: 'unknown',
+          params: [],
+          fields: new Set(),
+          float64: true,
+          requires: [],
+          ensures: [predicate('NonCallableObject', result, 'unknown')!],
+          throws: true,
+          declaration: {
+            name: method,
+            ...loc,
+            declaration: 'A standard promise operation returns an object. Its settlement is unknown.',
+          },
+        },
+      },
+    },
+  };
+}
+
+export function promiseValue(type: ts.Type, checker: ts.TypeChecker) {
+  const parts = type.isUnion() ? type.types : [type];
+  return (
+    parts.some((p) => fulfilled(p, checker)) &&
+    parts.every(
+      (p) =>
+        p.flags &
+          (ts.TypeFlags.String |
+            ts.TypeFlags.Null |
+            ts.TypeFlags.Undefined |
+            ts.TypeFlags.Number |
+            ts.TypeFlags.BooleanLike) || fulfilled(p, checker),
+    )
+  );
 }
