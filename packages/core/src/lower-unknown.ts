@@ -333,7 +333,7 @@ export function unknownRead(lowering: Lowering, node: ts.Expression, scope: Scop
     const type = checker.getTypeAtLocation(node.expression).getSymbol();
     const owner = type?.name;
     if (
-      (owner === 'Error' || owner === 'DOMException') &&
+      owner === 'DOMException' &&
       type?.declarations?.every(builtIn) &&
       builtIn(checker.getSymbolAtLocation(node.name)?.valueDeclaration)
     ) {

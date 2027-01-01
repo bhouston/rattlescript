@@ -40,7 +40,7 @@ test('a cast alone cannot prove an Error read', async () => {
     writeFileSync(file, source);
     const result = await verify([file]);
     expect(result.verified).toEqual([]);
-    expect(result.diagnostics[0]?.message).toMatch(/unsupported|instanceof|unknown/i);
+    expect(result.diagnostics[0]?.message).toMatch(/unsupported|instanceof|unknown|may not be an Error/i);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

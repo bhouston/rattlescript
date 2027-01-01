@@ -56,10 +56,8 @@ export function conversions(functions: Fn[]): Map<string, Set<string>> {
       guard.yes.length === 1 &&
       guard.yes[0]?.kind === 'return' &&
       guard.yes[0].expr.kind === 'binding' &&
-      guard.yes[0].expr.body.kind === 'external' &&
-      ['Error.message', 'Error.name', 'DOMException.name', 'DOMException.message'].includes(
-        guard.yes[0].expr.body.spec.name,
-      ) &&
+      guard.yes[0].expr.body.kind === 'apply' &&
+      guard.yes[0].expr.body.name === '#Error.message' &&
       last?.kind === 'return' &&
       steady(last.expr) &&
       converts(last) &&
