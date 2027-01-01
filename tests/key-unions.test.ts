@@ -24,6 +24,7 @@ const own = '<K extends keyof Size>(s: Size, k: K, v: Size[K])';
 const any = '<S extends object, K extends keyof S>(s: S, k: K, v: S[K])';
 const put = `function put${own}: void { s[k] = v; }`;
 const copy = `function put${own}: Size { return { ...s, [k]: v }; }`;
+const patch = '<K extends keyof Size>(s: Size, p: Partial<Size>, k: K)';
 const union = `export function use(s: Size, k: keyof Size): void { put(s, k, 'x'); }`;
 const single = `export function use(s: Size): void { put(s, 'width', 2); put(s, 'name', 'b'); }`;
 
@@ -75,6 +76,17 @@ test.each([
   `export function put(s: Size, k: string): Size { return { ...s, [k]: 'x' }; }`,
   `export function put(s: Size, k: string, v: any): Size { return { ...s, [k]: v }; }`,
   `export function put(s: Size, k: string): Size { return { ...s, [k]() { return 1; } }; }`,
+  // The value of the same key in a patch can be undefined, and that of another key has another type.
+  `export function patch${patch}: void { s[k] = p[k]!; }`,
+  `export function patch${patch}: Size { return { ...s, [k]: p[k] }; }`,
+  `export function patch<K extends keyof Size>(s: Size, p: Partial<Size>, k: K, j: K): void {
+    const v = p[j];
+    if (v !== undefined) s[k] = v;
+  }`,
+  `export function patch<K extends keyof Size>(s: Size, p: { width?: number | string; name?: string }, k: K): Size {
+    const v = p[k];
+    return v === undefined ? s : { ...s, [k]: v };
+  }`,
 ])('a store under a key that can be a union stops a proof: %s', async (code) => {
   const result = await check(size + code);
   expect(result.verified).toEqual([]);
@@ -99,6 +111,13 @@ test.each([
     const out = {} as Pick<T, K>;
     for (const k of keys) out[k] = o[k];
     return out;
+  }`,
+  // The tested value of the same key in a patch.
+  `export function patch${patch}: void { const v = p[k]; if (v !== undefined) s[k] = v; }`,
+  `export function patch${patch}: void { if (p[k] !== undefined) s[k] = p[k]; }`,
+  `export function patch${patch}: Size { const v = p[k]; return v === undefined ? s : { ...s, [k]: v }; }`,
+  `export function extend<T extends object>(o: T, p: Partial<T>): void {
+    for (const k in p) { const v = p[k]; if (v !== undefined) o[k] = v; }
   }`,
   // A later member replaces the calculated one.
   `export function put${own}: Size { return { ...s, [k]: v, width: 1 }; }`,
