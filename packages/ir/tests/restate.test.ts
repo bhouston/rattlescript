@@ -378,6 +378,55 @@ describe('the order of float64 values', () => {
     expect(answer).toBe('unsat');
     expect(next() - second).toBe(second - first);
   });
+
+  test('the facts about roots, factors and whole numbers end at their limits', async () => {
+    const rm = ctx.FloatRM.RNE();
+    const answer = async (formulas: Bool[] | undefined) => {
+      const solver = new ctx.Solver();
+      try {
+        solver.add(...formulas!);
+        return await solver.check();
+      } finally {
+        solver.release();
+      }
+    };
+    const between = (z: FP, min: number, max: number) => [z.ge(min), z.le(max)];
+    const root = x.mul(rm, x).add(rm, y.mul(rm, y)).sqrt(rm);
+    const share = (least: number) =>
+      answer(ordered(ctx, [...between(x, least, 1), ...between(y, 0, 1), x.div(rm, root).gt(1)], true)?.formulas);
+    expect(await share(2 ** -511)).toBe('unsat');
+    const small = 7.916116223513856e-155;
+    expect(small / Math.sqrt(small * small)).toBeGreaterThan(1);
+    expect(await share(small)).toBe('sat');
+
+    const product = (most: number, least: number) =>
+      answer(approximate(ctx, [...between(x, 0, most), ...between(y, least, 60), x.mul(rm, y).ge(y)]));
+    expect(await product(1 - 2 ** -53, 1)).toBe('unsat');
+    expect(await product(1, 1)).toBe('sat');
+    expect(await product(1 - 2 ** -53, 0)).toBe('sat');
+
+    // The binary64 approximation to one third is below the exact fraction. The quotient rounds to 3.
+    const quotient = x.div(rm, float(1 / 3));
+    expect(
+      await answer(
+        approximate(ctx, [
+          ...between(x, 1, 2),
+          x.toReal().eq(1),
+          fp.classify('isInteger', fp.floating(quotient)),
+          quotient.toReal().eq(3),
+        ]),
+      ),
+    ).toBe('sat');
+
+    const whole = fp.classify('isInteger', fp.floating(x));
+    const step = (most: number, ...facts: Bool[]) =>
+      answer(approximate(ctx, [...facts, ...between(x, 0, most), x.add(rm, 1).le(x)]));
+    expect(await step(2 ** 53 - 2, whole)).toBe('unsat');
+    expect(2 ** 53 + 1).toBe(2 ** 53);
+    expect(await step(2 ** 53, whole)).toBe('sat');
+    expect(await step(2 ** 53 - 2)).toBe('sat');
+  });
+
   test('the actual results stay possible with real numbers and rounding errors', async () => {
     let state = 11;
     const random = (below: number) => (state = nextState(state)) % below;
@@ -386,13 +435,16 @@ describe('the order of float64 values', () => {
     // Numbers of any size, and some with the same exponent.
     const any = () => {
       const size = (1 + random(2 ** 30) / 2 ** 30) * 2 ** (random(3) ? random(8) - 4 : random(2098) - 1074);
-      return random(2) ? size : -size;
+      const chosen = random(3) ? size : random(2) ? Math.trunc(size) : 2 ** 53 + 1 - random(4);
+      return random(2) ? chosen : -chosen;
     };
     type Made = [FP, number];
     const make = (depth: number, inputs: Made[]): Made => {
-      const kind = depth ? random(8) : 0;
+      const kind = depth ? random(11) : 0;
       if (kind < 2) return inputs[random(inputs.length)]!;
       const [a, m] = make(depth - 1, inputs);
+      const method = (['floor', 'ceil', 'trunc'] as const)[kind - 8];
+      if (method) return [fp.math(ctx, method, [a])!, Math[method](m)];
       const [b, n] = make(depth - 1, inputs);
       if (kind === 2) return [ctx.If(a.lt(b), a.abs(), b.neg()) as FP, m < n ? Math.abs(m) : -n];
       if (kind === 3) return [a.add(rm, b), m + n];
@@ -410,7 +462,9 @@ describe('the order of float64 values', () => {
       const around = (z: FP, v: number) => [z.ge(v - Math.abs(v) * random(4)), z.le(v + Math.abs(v) * random(4))];
       const bounds = [...around(x, a), ...around(y, b)];
       // The value of each input is given as a real number, so the ranges do not have it.
-      const given = [x.toReal().eq(real(a)), y.toReal().eq(real(b))];
+      const given = [x.toReal().eq(real(a)), y.toReal().eq(real(b)), a <= b ? x.le(y) : y.le(x)];
+      if (Number.isInteger(a)) given.push(fp.classify('isInteger', fp.floating(x)));
+      if (Number.isInteger(b)) given.push(fp.classify('isInteger', fp.floating(y)));
       const claim = Number.isFinite(value) ? term.toReal().eq(real(value)) : term.isInf().or(term.isNaN());
       const found = approximate(ctx, [...bounds, ...given, claim]);
       if (!found) continue;
