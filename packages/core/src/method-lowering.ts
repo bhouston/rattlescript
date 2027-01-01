@@ -557,6 +557,9 @@ function storedScalars(declared: ts.TypeNode, number: 'number' | 'float64') {
 /** Whether a type is `number[]` or another such array, of which only the length is on the heap. */
 const isScalarArray = (type?: ts.TypeNode) => !!type && !numberElement(type) && !!storedScalars(type, 'float64');
 
+const tupleElement = (type?: ts.TypeNode) =>
+  type && ts.isArrayTypeNode(type) && ts.isTupleTypeNode(type.elementType) ? type.elementType : undefined;
+
 /** The arrays that stand for an array of plain objects. */
 const arrayInputs = ({ name, sort }: NonNullable<Fn['records']>[number]): Param[] =>
   fieldArrays(name, sort as Shape).map(({ refinement, ...field }) => ({
@@ -2833,7 +2836,11 @@ function lowerWith(
                 // The code then goes on to the length or an element.
                 (leads && type && isScalarArray(methods.fieldTypeNode(type, key)) ? 'owner' : undefined) ??
                 (widths.has(path + '.' + key) ? 'array' : undefined) ??
-                (emptied && type && isScalarArray(methods.fieldTypeNode(type, key)) ? 'sequence' : undefined) ??
+                (emptied &&
+                type &&
+                (isScalarArray(methods.fieldTypeNode(type, key)) || tupleElement(methods.fieldTypeNode(type, key)))
+                  ? 'sequence'
+                  : undefined) ??
                 // A field that the code reads through holds an object.
                 (through && !(type && !methods.fieldTypeNode(type, key) && methods.arrayField(type, key))
                   ? 'owner'
@@ -3147,7 +3154,18 @@ function lowerWith(
         loc,
       });
       const longer = after(args.length);
-      const values = args.map((arg) => evaluated(arg));
+      const tuple = tupleElement(annotation);
+      const values = args.map((arg) => {
+        if (!tuple || !ts.isArrayLiteralExpression(arg)) return evaluated(arg);
+        if (
+          arg.elements.length !== tuple.elements.length ||
+          arg.elements.some((e) => ts.isSpreadElement(e) || ts.isOmittedExpression(e)) ||
+          tuple.elements.some((t) => ts.isRestTypeNode(t) || ts.isOptionalTypeNode(t) || ts.isNamedTupleMember(t))
+        )
+          fail(arg, 'Expected a dense tuple of the declared length');
+        // Evaluate each argument in order, but grow the array by only one per tuple.
+        return arg.elements.flatMap((element, i) => evaluated(element, jsdocNumericName(tuple.elements[i])));
+      });
       const limit: Expr = { kind: 'literal', value: 0xffffffff, loc };
       return [
         { kind: 'const', name, expr: target.expr, loc },
