@@ -88,7 +88,9 @@ gh run download "$run" --dir results
 node studies/expansion/review-counts.mjs results
 ```
 
-The counter joins on file and function name because review order can differ from solver order. It omits helpers without a nontrivial postcondition and filters the fork reports to the inventory. It counts exact results separately according to whether the contract repeats the body. An unsupported or inconclusive review goes in `undecided`. A missing proof contributes to neither level and has no review outcome. Check both totals against the page before publishing them.
+The counter joins on file and function name because review order can differ from solver order. It omits helpers without a nontrivial postcondition and filters the fork reports to the inventory. It counts exact results separately according to whether the contract repeats the body. An unsupported or inconclusive review goes in `undecided`. A missing proof contributes to neither level and has no review outcome.
+
+When the study has an inventory of expected proofs, `missing` counts the declarations in that inventory that lack a qualifying proof. For VerifyScript the inventory comes from `scripts/self-coverage.json`. For Three.js, `separateOnly` counts the subset of `missing` that verified on a separate check when the artifact includes a comparison. Neither field contributes to the proof or strength totals. Studies with only a list of candidates or additions have no `missing` field. Check both totals against the page before publishing them.
 
 ### Type information in Three.js
 
