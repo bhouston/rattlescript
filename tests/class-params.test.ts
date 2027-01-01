@@ -421,3 +421,19 @@ test('a function passes a literal to a method of a generic class', async () => {
   const changed = read + "\nclass Other extends Grid<'line'|'text'> { mark(): void {this.marks = 2;} }";
   expect((await check(changed)).verified).not.toContain('start');
 });
+
+test('a registration function can ignore a class parameter', async () => {
+  const code = `export class Color {
+    constructor() { this.alpha = 1; }
+  }
+  /** @param {typeof Color} C
+   * @param {number} alpha
+   * @returns {boolean}
+   * @ensures result === (alpha === 1)
+   */
+  export function register(C, alpha) { return alpha === 1; }`;
+  const run = (source: string) => check({ 'main.js': source });
+  expect((await run(code)).verified).toEqual(['register']);
+  expect((await run(code.replace('result ===', 'result !=='))).messages).toEqual(['Postcondition failed']);
+  expect((await run(code.replace('return alpha === 1;', 'return new C().alpha === 1;'))).verified).toEqual([]);
+});

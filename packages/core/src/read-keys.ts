@@ -220,6 +220,10 @@ function isUnread(param: ts.ParameterDeclaration, checker: ts.TypeChecker): bool
       ((!!t.getSymbol() && !!(t.symbol.flags & ts.SymbolFlags.Class)) ||
         (builtIn(t) && !['Map', 'ReadonlyMap', 'Set', 'ReadonlySet', 'Promise'].includes(t.symbol.name))),
   );
+  // A class value has construct signatures on its static side. No instance is created by passing it.
+  const classValue =
+    instance &&
+    members.every((t) => !!(t.symbol.flags & ts.SymbolFlags.Class) && t.getConstructSignatures().length > 0);
   const optionalInstance =
     absent &&
     instance &&
@@ -260,7 +264,7 @@ function isUnread(param: ts.ParameterDeclaration, checker: ts.TypeChecker): bool
     (callable || (trusted && unused) || instance) &&
     !pureParameters(parent).includes(name.text) &&
     !readParts(parent as ts.FunctionLikeDeclaration).some(uses) &&
-    (trusted || forwarded || callable || optionalInstance)
+    (trusted || forwarded || callable || optionalInstance || classValue)
   );
 }
 
