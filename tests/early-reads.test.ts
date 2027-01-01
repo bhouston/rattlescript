@@ -29,6 +29,16 @@ const early = /`\w+` is read before the constructor sets it/;
 const possible = /`\w+` can be read before the constructor sets it, because line \d+ of m\.[jt]s runs code that/;
 /** Forms that run a function which the check cannot find. The twin is accepted only if it sets every field first. */
 const notFound = new Set([
+  'a calculated key',
+  'assign from options',
+  'Object.assign with an optional property',
+  'a record of values of type Function',
+  'a spread in an object of a constant',
+  'a spread in one of two object literals',
+  'a spread in the conditional initializer of a variable',
+  'a spread of a changed object',
+  'a spread of any functions in an object literal',
+  'the initializer of a derived class',
   'Object.assign by another name',
   'Object.assign that replaces a method',
   'Object.assign under another name',
@@ -3206,6 +3216,8 @@ describe.each([false, true])('a function of the object that other code does not 
     ['code that only keeps it', 'o.on(() => this.y); o.on = 1;'],
     ['code after an undeclared console', 'all.push(() => this.y); console.warn(a);'],
     ['a conversion', 'use({ f: 1, toString: () => String(this.y) });'],
+    ['a promise before a call that can throw', 'Promise.resolve().then(() => this.y); o.f();'],
+    ['a promise before a helper that can throw', 'Promise.resolve().then(() => this.y); use(o);'],
   ])('refuses a function that leaves through %s', async (_, body, members) => {
     const before = `${reg} let g = /** @type {any} */ (null); function runG() { g(); }
 function use(/** @type {any} */ c) { if (c.f !== 1) c.f(); return String(c); }`;
@@ -3249,4 +3261,111 @@ test.each<[name: string, member: string, use: string]>([
     ).verified.includes('C.read');
   expect(await run('', 'this.x = a; this.y = a;')).toBe(false);
   expect(await run('this.x = a; this.y = a;', '')).toBe(true);
+});
+
+describe.each([true, false])('the receiver of a call, isolated %s', (isolated) => {
+  const show = 'const got = []; /** @this {any} */ function show() { got.push(this.y); }';
+  const verified = async (body: string, members = '', before = '', set = ' this.y = a;') => {
+    const source = js(body + set, members, before).replace(
+      '/** @type {number} */ a',
+      '/** @type {number} */ a, /** @type {any} */ o',
+    );
+    return (await check(source, { isolated })).verified.includes('C.read');
+  };
+
+  test.each<[name: string, body: string, members?: string, before?: string]>([
+    ['a method call', 'this.f = o.f; this.f();'],
+    ['a literal key', "this.f = o.f; this['f']();"],
+    ['a calculated key', 'this.f = o.f; this[o.k]();'],
+    ['an object that holds it', 'this.a = this; this.f = o.f; this.a.f();'],
+    ['another name', 'const me = this; this.f = o.f; me.f();'],
+    ['a tagged template', 'this.f = o.f; this.f`x`;'],
+    ['an optional call', 'this.f = o.f; this.f?.();'],
+    ['a getter', 'this.o = o; this.h();', 'get h() { return this.o.f; }'],
+    ['a bound function', 'this.f = o.f.bind(this); this.f();'],
+    ['Reflect.apply', 'Reflect.apply(o.f, this, []);'],
+    ['a replaced method', 'this.m = o.f; this.m();', 'm() {}'],
+    ['Object.assign', 'Object.assign(this, o); this.f();'],
+    ['Object.defineProperty', "Object.defineProperty(this, 'f', { value: o.f }); this.f();"],
+    ['a getter that is not found', "Object.defineProperty(this, 'f', { get: o.f }); this.f;"],
+    ['a setter that is not found', "Object.defineProperty(this, 'f', { set: o.f }); this.f = 1;"],
+    ['Object.defineProperties', 'Object.defineProperties(this, { f: { get: o.f } }); this.f;'],
+    ['a method', 'this.f = o.f; this.m();', 'm() { this.f(); }'],
+    ['an arrow function', 'this.f = o.f; const g = () => this.f(); g();'],
+    ['one of two functions', 'this.f = () => {}; if (a) this.f = o.f; this.f();'],
+    ['a helper', 'this.f = o.f; go(this);', '', 'function go(c) { c.f(); }'],
+    ['a conversion', "this.toString = o.f; '' + this;"],
+    ['valueOf', 'o.take(this.valueOf());'],
+    ['a function expression', 'this.f = function () { o.take(this.y); }; this.f();'],
+    ['a declared function', 'this.f = show; this.f();', '', show],
+    ['a declared function as a tag', 'this.f = show; this.f`x`;', '', show],
+    ['a name that the project also has', 'o.take(this);', '', 'export class Other { take() {} }'],
+    ['a callback of a built-in function', '[1].forEach(o.f, this);'],
+    ['a function that a key replaces', 'this.f = () => {}; this[o.k] = o.f; this.f();'],
+    ['a method that a key replaces', 'this[o.k] = o.f; this.m();', 'm() {}'],
+    ['a field that held null', 'this.f ??= o.f; this.f();', 'f = null;'],
+    ['a default of a parameter', 'this.f = o.f; const h = (x = this.f()) => x; h();'],
+    ['a symbol', 'this[Symbol.hasInstance] = o.f; try { ({}) instanceof this; } catch {}'],
+  ])('reaches unknown code through %s', async (_, body, members, before) => {
+    expect(await verified(body, members, before)).toBe(false);
+  });
+
+  test.each<[name: string, body: string, members?: string, before?: string]>([
+    ['its own receiver', 'this.f = o.f; o.on(() => this.f());'],
+    ['a block', 'this.f = o.f; const g = () => { this.f(); }; o.on(g);'],
+    ['a helper', 'b(this, o);', '', 'function b(s, o) { o.on(() => { s.f(); }); }'],
+    ['the receiver of a bound method', 'o.on(this.m.bind(this));', 'm() { this.f(); }'],
+    ['an argument', 'o.on(this.m.bind(this));', 'm() { table.g(this); }', 'export const table = JSON.parse("{}");'],
+    ['a list', 'o.on(this.m.bind(this));', 'm() { all.push(this); }', 'export const all = [];'],
+    ['its result', 'o.on(this.m.bind(this));', 'm() { return this; }'],
+    ['a helper with a list', 'o.on(() => { h(this); });', '', 'export const all = []; function h(c) { all.push(c); }'],
+    ['a helper that returns it', 'o.on(() => h(this));', '', 'function h(c) { return c; }'],
+  ])('gives the object to unknown code later through %s', async (_, body, members, before) => {
+    expect(await verified(body, members, before)).toBe(false);
+  });
+
+  test.each<[name: string, body: string, members?: string, before?: string]>([
+    ['logs', 'this.n = 0; o.on(() => { console.log(1); this.n++; });'],
+    ['calls a parameter', 'this.n = 0; o.on(() => { o.draw(1); this.n++; });'],
+    [
+      'uses another object',
+      'this.n = 0; o.on(() => { k.f(); this.n++; });',
+      '',
+      'class K { f() {} } const k = new K();',
+    ],
+    ['calls its own method', 'this.n = 0; o.on(() => this.m());', 'm() { this.n++; }'],
+  ])('a callback that %s keeps the object', async (_, body, members, before) => {
+    expect(await verified(body, members, before)).toBe(true);
+  });
+
+  test('reaches unknown code in a class field', async () => {
+    const before = '/** @type {any} */ const table = JSON.parse("{}");';
+    expect(await verified('', 'f = table.f; x = this.f();', before)).toBe(false);
+  });
+
+  test('reaches unknown code in a base class', async () => {
+    const base = 'class B { constructor(/** @type {any} */ o) { this.f = o.f; this.f(); } }';
+    const source = (body: string) => `${base}
+export class C extends B {
+  constructor(/** @type {number} */ a, /** @type {any} */ o) { ${body} }
+  /** @returns {number}
+   * @ensures result !== result || result <= 0 || result > 0 */
+  read() { return this.y; }
+}`;
+    const { verified: names } = await check(source('super(o); this.y = a;'), { isolated });
+    expect(names).not.toContain('C.read');
+  });
+
+  test.each<[name: string, body: string, members?: string, before?: string, set?: string]>([
+    ['the last field is set', 'this.f = o.f; this.y = a; this.f();', '', '', ''],
+    ['a method is found', 'this.m(); o.take(1);', 'm() { this.z = 1; }'],
+    ['an arrow function is found', 'this.f = () => 1; this.f(); o.take(1);'],
+    ['a function does not use it', 'this.f = show; this.f(); o.take(1);', '', 'function show() {}'],
+    ['a function only sets a field', 'this.f = function () { this.z = 1; }; this.f();'],
+    ['the call has no receiver', 'this.f = o.f; const { f } = this; f();'],
+    ['a built-in method gives a boolean', "this.b = this.hasOwnProperty('x'); o.take(1);"],
+    ['a descriptor has a value', "Object.defineProperty(this, 'f', { value: 1 }); o.take(1);"],
+  ])('stays with the constructor if %s', async (_, body, members, before, set) => {
+    expect(await verified(body, members, before, set)).toBe(true);
+  });
 });
