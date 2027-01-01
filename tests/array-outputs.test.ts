@@ -200,3 +200,26 @@ export function same(a: ${type}, b: ${type}): boolean { return Object.is(a, b); 
       expect((await check(same(type, wrong))).messages, type).toEqual(['Postcondition failed']);
   }
 });
+
+test('local splice normalizes an integer start and saves at most one deleted item', async () => {
+  const source = `/** @param {int} index
+ * @param {readonly number[]} list
+ * @returns {number[]}
+ * @ensures result.length <= list.length */
+export function remove(index, list) {
+  const result = list.slice();
+  result.splice(index, 1);
+  return result;
+}
+/** @param {readonly number[]} list
+ * @returns {int}
+ * @ensures result <= 1 */
+export function removed(list) {
+  const copy = list.slice();
+  const item = copy.splice(0, 1);
+  return item.length;
+}`;
+  expect(await check(source, 'js')).toEqual({ verified: ['remove', 'removed'], messages: [] });
+  const unsupported = await check(source.replace('index, 1', 'index, 1, 0'), 'js');
+  expect(unsupported.messages.join()).toContain('to remove elements');
+});

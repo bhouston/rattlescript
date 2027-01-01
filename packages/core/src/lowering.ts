@@ -615,7 +615,7 @@ export class Lowering {
       ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) ? node.expression : undefined;
     const shifts = method?.name.text === 'shift';
     const target =
-      method && (shifts || method.name.text === 'push')
+      method && (shifts || method.name.text === 'push' || method.name.text === 'splice')
         ? method.expression
         : ts.isBinaryExpression(node) &&
             node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&

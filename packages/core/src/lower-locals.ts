@@ -26,6 +26,7 @@ import {
   mutableLocal,
   noteArrays,
   noteElements,
+  spliceLocal,
 } from './lower-arrays.js';
 import {
   checkLocal,
@@ -356,6 +357,15 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
     if (symbol && mutated.has(symbol) && !reference) {
       scalarOnly(false);
       return mutableLocal(lowering, d, name, scope);
+    }
+    if (!ghost && ts.isCallExpression(d.initializer)) {
+      const removed = spliceLocal(lowering, d.initializer, scope, name);
+      if (removed) {
+        scalarOnly(false);
+        checkArrayBinding(d);
+        refuseAny(d, checker, scope.get(name) as ArraySort);
+        return removed;
+      }
     }
     const date = !ghost && newDate(lowering, d, name, scope);
     if (date) return date;
