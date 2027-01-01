@@ -45,7 +45,7 @@ const viewNames = [
   'Int32Array',
   'Uint32Array',
 ] as const;
-export type ViewName = (typeof viewNames)[number];
+export type ViewName = (typeof viewNames)[number] | 'DataView';
 export const viewNamed = (name?: string) => viewNames.find((view) => view === name);
 export type Slot = (name: string, declared: Omit<HeapField, 'name'>) => void;
 /** Declare the fields of an element, and give the one with its value. */
@@ -56,7 +56,7 @@ export function element(slot: Slot, view: ViewName) {
       ? { sort: 'float64' }
       : view === 'Float32Array'
         ? { sort: 'float32' }
-        : { sort: 'number', refinement: view };
+        : { sort: 'number', refinement: view === 'DataView' ? 'Uint8Array' : view };
   const key = view === 'Float64Array' ? '#view cells' : `#${view} cells`;
   slot(key, declared);
   return { key, declared };
@@ -82,7 +82,7 @@ export function newView(name: string, view: ViewName, length: Expr, loc: Expr['l
 export function viewOf(type: ts.Type): ViewName | undefined {
   const symbol = type.getSymbol();
   const known = symbol?.declarations?.every((d) => platformFile(d.getSourceFile()) || packFile(d.getSourceFile()));
-  return known ? viewNamed(symbol?.name) : undefined;
+  return known ? (symbol?.name === 'DataView' ? 'DataView' : viewNamed(symbol?.name)) : undefined;
 }
 
 /** The members of a parameter type that has `Uint8Array` and else only arrays of numbers, without `Uint8Array` itself. */
@@ -227,6 +227,7 @@ const all = (...tests: Expr[]) => tests.reduce((a, b) => binary('&&', a, b));
 
 /** The number that a view stores for a value, which the result can repeat. */
 export function converted(view: ViewName, value: Typed, node: ts.Node): Expr {
+  if (view === 'DataView') fail(node, 'Use a DataView setter instead of an indexed store');
   const { expr } = value;
   const { loc } = expr;
   const number = (n: number, floating = false): Expr => ({ kind: 'literal', value: n, floating, loc });
