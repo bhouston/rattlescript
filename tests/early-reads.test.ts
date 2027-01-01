@@ -3369,3 +3369,31 @@ export class C extends B {
     expect(await verified(body, members, before, set)).toBe(true);
   });
 });
+
+test('a derived field copy cannot pollute initialized data of the base', async () => {
+  const source = `export class Base {
+    count=1;
+    /** @ensures Object.is(result,this.count) */
+    read():number { return this.count; }
+ }
+ export class Child extends Base {
+    pending!: number;
+    copy!: number;
+    constructor() { super(); this.copy=this.pending; this.pending=1; }
+ }`;
+  const run = (text: string) => check(text, { ext: 'ts' });
+  const result = await run(source);
+  expect(result.verified, JSON.stringify(result.diagnostics)).toContain('Base.read');
+  expect((await run(source.replace('return this.count', 'return 3'))).diagnostics.map((d) => d.message)).toContain(
+    'Postcondition failed',
+  );
+  for (const bad of [
+    source.replace('this.copy=', 'this.count='),
+    source.replace('pending!: number;', 'pending!: number; override read(){return this.pending;}'),
+    source.replace('this.pending=1;', 'this.count=this.copy;'),
+  ]) {
+    const report = await run(bad);
+    expect(report.verified).not.toContain('Base.read');
+    expect(report.diagnostics.map((d) => d.message).join()).toMatch(early);
+  }
+});
