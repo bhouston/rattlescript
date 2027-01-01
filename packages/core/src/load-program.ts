@@ -57,7 +57,7 @@ import {
 } from './untrusted.js';
 import { classStandIns, standInForClass, sourceProgram } from './class-types.js';
 import { earlyReads, type UnsetField } from './early-reads.js';
-import { usedClasses, type Overrider, type StaticScope } from './patches.js';
+import { derives, usedClasses, type Overrider, type StaticScope } from './patches.js';
 import { location } from './unsupported.js';
 import type { Policy } from './declared-sorts.js';
 import type { Diagnostic, Location, Shape } from '@verifyscript/ir';
@@ -254,6 +254,56 @@ function selectPacks(ambient: string[], config: Settings, files: string[]) {
 }
 type Packs = ReturnType<typeof selectPacks>;
 
+function independentCall(user: ts.ClassDeclaration, base: ts.ClassDeclaration, at: ts.Node, checker: ts.TypeChecker) {
+  if (
+    !ts.isPropertyAccessExpression(at) ||
+    at.expression.kind !== ts.SyntaxKind.ThisKeyword ||
+    !ts.isCallExpression(at.parent) ||
+    at.parent.expression !== at ||
+    !ts.isExpressionStatement(at.parent.parent) ||
+    base.heritageClauses ||
+    base.members.some((m) => !ts.isMethodDeclaration(m)) ||
+    !derives(user, base, checker)
+  )
+    return false;
+  const block = at.parent.parent.parent;
+  if (!ts.isBlock(block)) return false;
+  const method = block.parent;
+  if (
+    !ts.isMethodDeclaration(method) ||
+    method.parent !== user ||
+    hasContractTag(method) ||
+    ts.getModifiers(method)?.some((m) => m.kind === ts.SyntaxKind.StaticKeyword)
+  )
+    return false;
+  // A checked body can return the receiver or use its own data. A helper call on
+  // the receiver, an alias, or a getter could lead back to the discarded call.
+  const depends = (node: ts.Node): boolean => {
+    if (node.kind === ts.SyntaxKind.SuperKeyword) return true;
+    if (node.kind !== ts.SyntaxKind.ThisKeyword) return !!ts.forEachChild(node, depends);
+    const owner = node.parent;
+    if (ts.isReturnStatement(owner)) return false;
+    if (!ts.isPropertyAccessExpression(owner) || owner.expression !== node) return true;
+    if (ts.isCallExpression(owner.parent) && owner.parent.expression === owner) return true;
+    const declarations = checker.getSymbolAtLocation(owner.name)?.declarations;
+    return (
+      !declarations?.some(
+        (d) => ts.isPropertyDeclaration(d) || ts.findAncestor(d, ts.isConstructorDeclaration)?.parent === user,
+      ) ||
+      declarations.some(
+        (d) =>
+          ts.findAncestor(d, ts.isClassLike) !== user ||
+          !(ts.isPropertyDeclaration(d) || ts.isBinaryExpression(d) || ts.isPropertyAccessExpression(d)),
+      )
+    );
+  };
+  const checked = user.members.filter(hasContractTag);
+  return (
+    checked.length > 0 &&
+    checked.every((m) => (ts.isMethodDeclaration(m) || ts.isAccessor(m)) && !!m.body && !depends(m))
+  );
+}
+
 /** The scripts behind imports such as `./c.js?x`, which are not in the program. They can change what the files rely on. */
 function missingScripts(program: ts.Program, known: readonly string[]) {
   const found = new Set<string>();
@@ -354,8 +404,14 @@ function rewriteProgram(
     const { early } = (walked ??= earlyReads(files, checker));
     return written.getSourceFile(path)!.statements.flatMap((node) => {
       if (!ts.isClassDeclaration(node) || !node.name || !hasContractTag(node) || !early.size) return [];
-      const used = [node, ...usedClasses(node, checker, files).members.map((m) => m.cls)].find((c) => early.has(c));
-      if (used) return [{ node, problem: early.get(used)! }];
+      if (early.has(node)) return [{ node, problem: early.get(node)! }];
+      const used = usedClasses(node, checker, files).members.find(({ cls, at }) => {
+        if (!early.has(cls)) return false;
+        // A method-only root has no initialization of its own. An early read on a sibling
+        // cannot supply this receiver to a discarded call outside the checked methods.
+        return !independentCall(node, cls, at, checker);
+      });
+      if (used) return [{ node, problem: early.get(used.cls)! }];
       // A constructor can call a function such as `make = a => new B(a).y` in another file.
       // The isolated method checker has no body for it, so look before making the projection.
       const seen = new Set<ts.Node>();

@@ -895,3 +895,23 @@ export class Store {
   expect(await check(text('uint8'))).toMatchObject({ verified: ['Store.one'], messages: [] });
   expect(await check(text('int'))).toMatchObject({ verified: [], messages: ['Type invariant failed: uint8'] });
 });
+
+test('a synchronous method can return a promise that schedules its resolver', async () => {
+  const source = `/// <reference lib="dom" />
+  export class Stream {
+    closed = false
+    /** @ensures true */
+    sleep(ms: number): Promise<unknown> { return new Promise((resolve) => setTimeout(resolve, ms)) }
+  }`;
+  const result = await check(source);
+  expect(result.messages).toEqual([]);
+  expect(result.verified).toEqual(['Stream.sleep']);
+  expect((await check(source.replace('ensures true', 'ensures false'))).messages[0]).toContain('ostcondition');
+  for (const other of [
+    source.replace('ensures true', 'ensures result === true'),
+    source.replace('setTimeout(resolve, ms)', '(this.closed = true, setTimeout(resolve, ms))'),
+    source.replace('ensures true', 'ensures result === undefined'),
+    source.replace('ms: number', 'ms: number, setTimeout: any'),
+  ])
+    expect((await check(other)).verified).toEqual([]);
+});

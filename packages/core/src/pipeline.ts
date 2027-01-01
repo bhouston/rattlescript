@@ -64,7 +64,7 @@ import { regressionCase, replayPath, replayPlan } from './regression.js';
 import { classInvariants, contractClass, isStaticMember } from './methods.js';
 import { schemaNames } from './schemas.js';
 import { taggedShape } from './tagged-unions.js';
-import { classCaller, staticCaller, classesAsJavaScript, keptClasses, type ImportClass } from './ts-classes.js';
+import { classCaller, scalarClassCaller, classesAsJavaScript, keptClasses, type ImportClass } from './ts-classes.js';
 import { declaresType, importsHelper, leaveCallers, wordsOf } from './isolated.js';
 import {
   acceptedErrors,
@@ -566,7 +566,7 @@ function checkTypes(
     for (const invalid of parsedSource(file)?.invalidContracts ?? []) {
       diagnostics.push(invalid.problem);
       for (const statement of source.statements)
-        if (ts.isFunctionDeclaration(statement) && statement.name?.text === invalid.name)
+        if ((ts.isFunctionDeclaration(statement) ? statement.name : boundArrow(statement)?.name)?.text === invalid.name)
           untrusted.set(statement, () => invalid.problem);
     }
     if (!contained) continue;
@@ -1622,7 +1622,7 @@ function classInputs(
       if (
         ts.isFunctionDeclaration(node) &&
         node.name &&
-        (classCaller(node) || staticCaller(node, checker)) &&
+        (classCaller(node) || scalarClassCaller(node, checker)) &&
         untrusted.has(node)
       ) {
         // The ordinary pass reports the problem. Never check the projected body a second time.
@@ -1642,7 +1642,7 @@ function classInputs(
     if (
       source.statements.filter(contractClass).every((cls) => names.has(cls.name?.text ?? '')) &&
       !checked.statements.some(
-        (s) => ts.isFunctionDeclaration(s) && staticCaller(s, checker) && !names.has(s.name!.text),
+        (s) => ts.isFunctionDeclaration(s) && scalarClassCaller(s, checker) && !names.has(s.name!.text),
       )
     )
       continue;

@@ -197,11 +197,14 @@ const featureDocs = {
 };
 
 const issue = (number, label) => [`${label} #${number}`, `https://github.com/bhouston/verifyscript/issues/${number}`];
-const openIssues = {
-  'Library contracts': [issue(2551, 'Accuracy of inverse trigonometric functions')],
+const featureLinks = {
+  'Library contracts': [['Inverse angles on a known runtime', '/docs/numbers#inverse-angles-on-a-known-runtime']],
+  'Floating-point rounding': [
+    ['Rounding near powers of two', '/docs/case-studies/threeify#rounding-near-powers-of-two'],
+  ],
   'null and undefined': [issue(2698, 'Unguarded reads with arbitrary dictionary keys')],
   'Generic functions': [issue(2767, 'Mapped results and overlapping fields')],
-  Classes: [issue(3110, 'Sharing partially initialized instances')],
+  Classes: [issue(3110, 'Sharing partially initialized instances'), issue(3322, 'Early reads in imported classes')],
   'Proofs checked without the solver': [issue(503, 'Rounded arithmetic')],
   'Writes to object parameters': [issue(2919, 'Object unions'), issue(3108, 'Unrelated writes')],
   'Arrays of objects': [issue(1628, 'Element writes in loops')],
@@ -397,7 +400,7 @@ export default function Home() {
                             cell
                           )}
                           {i === 0 &&
-                            openIssues[capability]?.map(([label, url]) => (
+                            featureLinks[capability]?.map(([label, url]) => (
                               <Link key={url} className={styles.exampleLink} to={url}>
                                 {label}
                               </Link>
