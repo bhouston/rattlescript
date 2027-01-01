@@ -2224,6 +2224,66 @@ function lowerWith(
     const sequences = sequencePaths(declaration.body!, checker, storedIn(type));
     let temporaries = 0;
 
+    // A required field can be used as a number throughout a read-only computation.
+    // Keep the guard as an explicit presence test even on a definite-assignment field.
+    function requiredField() {
+      if (
+        !ts.isMethodDeclaration(method) ||
+        isStaticMember(method) ||
+        isAsync(method) ||
+        !method.body ||
+        method.body.statements.length !== 1 ||
+        !ts.isReturnStatement(method.body.statements[0]!) ||
+        !declaration.body ||
+        !ts.isBlock(declaration.body)
+      )
+        return;
+      const first = declaration.body.statements[0];
+      if (
+        !first ||
+        !ts.isExpressionStatement(first) ||
+        !ts.isCallExpression(first.expression) ||
+        marker(checker, first.expression) !== 'requires'
+      )
+        return;
+      const clause = first.expression.arguments[0];
+      if (
+        !clause ||
+        !ts.isBinaryExpression(clause) ||
+        clause.operatorToken.kind !== ts.SyntaxKind.ExclamationEqualsEqualsToken ||
+        !isUndefined(clause.right) ||
+        !ts.isPropertyAccessExpression(clause.left) ||
+        clause.left.expression.kind !== ts.SyntaxKind.ThisKeyword
+      )
+        return;
+      const key = clause.left.name.text;
+      const annotation = methods.fieldTypeNode(type, key);
+      const domain = nullableDomain(annotation);
+      if (annotation?.kind !== ts.SyntaxKind.NumberKeyword && !(domain?.numeric === 'number' && !domain.null)) return;
+      if (!domain && !methods.unset(type, key)) return;
+      if (
+        some(
+          method.body,
+          (n) =>
+            ts.isCallExpression(n) ||
+            ts.isNewExpression(n) ||
+            ts.isPostfixUnaryExpression(n) ||
+            ts.isDeleteExpression(n) ||
+            ts.isElementAccessExpression(n) ||
+            ts.isFunctionLike(n) ||
+            (ts.isPrefixUnaryExpression(n) &&
+              [ts.SyntaxKind.PlusPlusToken, ts.SyntaxKind.MinusMinusToken].includes(n.operator)) ||
+            (ts.isBinaryExpression(n) &&
+              n.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+              n.operatorToken.kind <= ts.SyntaxKind.LastAssignment) ||
+            (ts.isPropertyAccessExpression(n) &&
+              (n.expression.kind !== ts.SyntaxKind.ThisKeyword || n.name.text !== key)),
+        )
+      )
+        return;
+      return key;
+    }
+
     /** A direct, unconditional call can establish a field before a postcondition reads it.
      * Overrides use only their contract and need not execute the assignment. */
     function callsStore(call: ts.CallExpression, key: string) {
@@ -2260,7 +2320,7 @@ function lowerWith(
         (mode.inContract && !inLoop(node)
           ? mode.post && setsField(declaration.body, key, undefined, (call) => callsStore(call, key))
           : setsField(declaration.body, key, node));
-      if (kind === 'read' && !stored)
+      if (kind === 'read' && !stored && !(object?.path === 'this' && key === requiredKey))
         for (const cls of object?.union ?? [object?.type ?? (object?.field && container(object.field))])
           if (cls) needsValue(cls, key, node);
       if (kind === 'write' && object?.type && object.path !== fresh && !isMade(object.path)) {
@@ -3219,6 +3279,8 @@ function lowerWith(
       if (domain?.numeric || domain?.boolean) {
         const read = nullableField(object, node.name.text, node, mode);
         if (read?.declared) {
+          if (node.expression.kind === ts.SyntaxKind.ThisKeyword && node.name.text === requiredKey && read.value)
+            return any(read.value);
           const sort = nullableSort(read.declared.sort, read.domain);
           return any({ sort, expr: scalarValue(read, sort) });
         }
@@ -3367,6 +3429,9 @@ function lowerWith(
       isVoidZero(node) ||
       (ts.isIdentifier(node) && node.text === 'undefined' && !checker.getSymbolAtLocation(node)?.declarations?.length);
 
+    const requiredKey = requiredField();
+    if (requiredKey) fn.standaloneEffect = 'requires an initialized field';
+
     /**
      * Whether `x === undefined` or `x !== undefined` holds. Every argument is there, and every local has a value.
      * A field of a parameter with a union type is required to hold a number.
@@ -3395,7 +3460,12 @@ function lowerWith(
       if (!type || type.element) return;
       const annotation = methods.fieldTypeNode(type, key);
       const stated = !annotation && views.nulls.has(path + '.' + key);
-      const domain: NullableDomain | undefined = stated ? { null: true, undefined: false } : nullableDomain(annotation);
+      const domain: NullableDomain | undefined =
+        path === 'this' && key === requiredKey
+          ? { null: false, undefined: true, numeric: 'number' }
+          : stated
+            ? { null: true, undefined: false }
+            : nullableDomain(annotation);
       const whole = !domain?.numeric && !stated ? fieldType(annotation, type, key) : undefined;
       if (!domain || whole) return;
       if (mode.quantified || mode.inCallback) fail(node, 'Fields are unsupported in a quantifier or a callback');

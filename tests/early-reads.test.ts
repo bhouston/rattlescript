@@ -3369,3 +3369,27 @@ export class C extends B {
     expect(await verified(body, members, before, set)).toBe(true);
   });
 });
+
+test('a numeric calculation requires its field to be present', async () => {
+  const source = `export class A {
+  y!: number;
+  /** @requires this.y !== undefined
+   * @ensures Object.is(result, this.y + 1) */
+  add(): number { return this.y + 1; }
+  }`;
+  const run = (text: string) => check(text, { ext: 'ts' });
+  expect(await run(source)).toMatchObject({ verified: ['A.add'], diagnostics: [] });
+  expect(
+    await run(source.replace('y!: number;', 'y: number | undefined;').replace('return this.y +', 'return this.y! +')),
+  ).toMatchObject({ verified: ['A.add'], diagnostics: [] });
+  expect((await run(source.replace('return this.y + 1', 'return this.y + 2'))).diagnostics[0]?.message).toContain(
+    'ostcondition',
+  );
+  for (const other of [
+    source.replace('@requires this.y !== undefined', ''),
+    source.replace('!==', '==='),
+    source.replace('!== undefined', '!== undefined || true'),
+    source.replace('return this.y', 'return ++this.y'),
+  ])
+    expect((await run(other)).verified).toEqual([]);
+});
