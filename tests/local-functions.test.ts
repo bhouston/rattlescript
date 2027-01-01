@@ -1662,3 +1662,40 @@ test('a passed function captures collection parameters', async () => {
   const effect = code.replace('values.get(n)', 'values.get(n = 1n)');
   expect((await check(effect)).messages).toContain('cannot assign');
 });
+
+test('the tuple of a local function keeps captured values and nullable elements', async () => {
+  const source = `/** @ensures result === (text === '') */
+  function isCut(text:string):boolean {return text === ''}
+  /** @ensures target: result === (text === '' ? 0 : -1) */
+  export function firstCut(text:string):number {
+    const cut = ():readonly [string,number|undefined] => [text,isCut(text) ? 0 : undefined]
+    const [url,at] = cut()
+    return at === undefined ? -1 : url.length
+  }`;
+  expect((await check(source)).diagnostics).toEqual([]);
+  const failure = await check(source.replace('? 0 : -1', '? 1 : -1'));
+  expect(failure.diagnostics).toMatchObject([
+    { line: 3, clause: 'target', message: 'Postcondition failed', counterexample: { text: '""', $result: '0' } },
+  ]);
+});
+
+test('a local tuple cannot hide a write behind an unused element', async () => {
+  const code = `/** @ensures result === 0 */
+  export function f():number {
+    let i = 0;
+    const cut = (): [number,number] => [i++,1];
+    const [,end] = cut();
+    return i;
+  }`;
+  expect((await check(code)).messages).toMatch(/cannot assign/);
+});
+
+test('an omitted tuple element keeps the checks of the local function', async () => {
+  const code = `/** @ensures true */
+  export function f(xs:readonly string[]):number {
+    const cut = (): [string,number] => [xs[0],1];
+    const [,end] = cut();
+    return end;
+  }`;
+  expect((await check(code)).messages).toMatch(/bounds/);
+});
