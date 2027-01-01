@@ -827,33 +827,83 @@ export function copiedValues(
     }
     return type;
   };
-  /** Whether two expressions can name the same object: by their types, or by the way of the object if a type is open. */
-  const mayAlias = (node: ts.Node, object: MemberStore['object']) => {
-    const [own, other] = [node, object].map(limitOf) as [ts.Type, ts.Type];
-    if (!isOpen(own) && !isOpen(other)) return maySame(own, other);
-    const roots = rootsOf(node);
-    return [...rootsOf(object)].some((root) => roots.has(root));
+  const objectOf = ({ object }: MemberStore) => (ts.isExpression(object) ? unwrap(object) : object);
+  const sameTyped = new Map<ts.Type, Map<MemberStore[], number[]>>();
+  /** The stores of a list to an object of a type that can be the given one. Neither type is open. */
+  const storesByType = (own: ts.Type, list: MemberStore[]) => {
+    let lists = sameTyped.get(own);
+    if (!lists) sameTyped.set(own, (lists = new Map()));
+    let places = lists.get(list);
+    if (!places) {
+      places = list.flatMap((store, i) => {
+        const other = limitOf(objectOf(store));
+        return !isOpen(other) && maySame(own, other) ? [i] : [];
+      });
+      lists.set(list, places);
+    }
+    return places;
   };
+  const storesByRoot = new Map<MemberStore[], { open: Map<ts.Node, number[]>; all?: Map<ts.Node, number[]> }>();
+  const indexRoots = (list: MemberStore[], openOnly: boolean) => {
+    const index = new Map<ts.Node, number[]>();
+    for (const [i, store] of list.entries()) {
+      const object = objectOf(store);
+      if (openOnly && !isOpen(limitOf(object))) continue;
+      for (const root of rootsOf(object)) {
+        const places = index.get(root);
+        if (places) places.push(i);
+        else index.set(root, [i]);
+      }
+    }
+    return index;
+  };
+  /**
+   * The stores of a list whose object an expression can name: by their types, or by the way of the object if a type
+   * is open. A project has many reads and many stores, so this does not compare each pair. `first` tells whether
+   * a search has not yet had the stores of a type or of an origin.
+   */
+  const aliasedStores = (node: ts.Node, list: MemberStore[], first: (by: ts.Type | ts.Node) => boolean) => {
+    const own = limitOf(node);
+    const open = isOpen(own);
+    let roots = storesByRoot.get(list);
+    if (!roots) storesByRoot.set(list, (roots = { open: indexRoots(list, true) }));
+    const index = open ? (roots.all ??= indexRoots(list, false)) : roots.open;
+    const byRoot = index.size
+      ? [...rootsOf(node)].flatMap((root) => (index.has(root) && first(root) ? index.get(root)! : []))
+      : [];
+    const byType = open || !first(own) ? [] : storesByType(own, list);
+    const places = byRoot.length ? [...new Set([...byType, ...byRoot])].sort((a, b) => a - b) : byType;
+    return places.map((i) => list[i]!);
+  };
+  const noStores: MemberStore[] = [];
   let stored: ReturnType<typeof memberStores> | undefined;
+  let everyStore: MemberStore[] | undefined;
+  /** The types and the origins whose stores one search already has, for each list and path. */
+  type Searched = Map<MemberStore[], Map<string, Set<ts.Type | ts.Node>>>;
   /** What a path can read from an object because code puts it there, also under another name of the object. */
-  const putIn = (node: ts.Expression | ts.BindingPattern, path: Path<Keys>): Read<Keys>[] => {
+  const putIn = (node: ts.Expression | ts.BindingPattern, path: Path<Keys>, searched: Searched): Read<Keys>[] => {
     stored ??= memberStores();
     const [name, ...rest] = path;
     const own = typeOf(node);
     if (own.flags & nothing || (name === undefined && !holdsElements(own))) return [];
-    const keys =
+    const lists =
       name !== undefined
-        ? [name, undefined].flat()
+        ? [name, undefined].flat().map((key) => stored!.get(key) ?? noStores)
         : isOpen(own) || own.getStringIndexType()
-          ? stored.keys()
-          : [undefined];
-    return [...keys].flatMap((key) =>
-      (stored!.get(key) ?? [])
-        .filter(({ object }) => mayAlias(node, ts.isExpression(object) ? unwrap(object) : object))
-        .map(({ value, from, copies }): Read<Keys> =>
-          copies && name === undefined ? copiedRead(value) : [value, copies ? path : [...from, ...rest]],
-        ),
-    );
+          ? [(everyStore ??= [...stored.values()].flat())]
+          : [stored.get(undefined) ?? noStores];
+    const place = JSON.stringify([isOpen(limitOf(node)), path]);
+    return lists.flatMap((list) => {
+      // Many expressions have the same type or the same origin, and one search needs their stores once.
+      let places = searched.get(list);
+      if (!places) searched.set(list, (places = new Map()));
+      let had = places.get(place);
+      if (!had) places.set(place, (had = new Set()));
+      const first = (by: ts.Type | ts.Node) => !had.has(by) && !!had.add(by);
+      return aliasedStores(node, list, first).map(({ value, from, copies }): Read<Keys> =>
+        copies && name === undefined ? copiedRead(value) : [value, copies ? path : [...from, ...rest]],
+      );
+    });
   };
   /** A copy of the members of an object is another object. Only what the members hold is still the same. */
   const copiedRead = (value: ts.Expression): Read<Keys> => {
@@ -874,6 +924,7 @@ export function copiedValues(
   const findOrigins = (value: ts.Expression, aliased = false): ts.Expression[] => {
     const found: ts.Expression[] = [];
     const whole = new Set<ts.Node>();
+    const searched: Searched = new Map();
     // Keep paths with different first names apart. A computed first key can cover
     // several names, so check it too. An empty path covers every member.
     type Visits = {
@@ -897,7 +948,9 @@ export function copiedValues(
           visited.delete(node);
           if (ts.isExpression(node)) found.push(node);
           pending.push(
-            ...(aliased ? [...wholeSources(node), ...putIn(node, path)] : sourcesOf<Keys>(node, path, grouped)),
+            ...(aliased
+              ? [...wholeSources(node), ...putIn(node, path, searched)]
+              : sourcesOf<Keys>(node, path, grouped)),
           );
           continue;
         }
@@ -924,7 +977,7 @@ export function copiedValues(
           if (keys.length !== first.length) checked = [keys, ...path.slice(1)];
         }
 
-        if (aliased) pending.push(...putIn(node, checked));
+        if (aliased) pending.push(...putIn(node, checked, searched));
         // Literals and variable assignments consume path components. Other reads
         // only prepend names. Resolve those prefixes once per node and search.
         if (ts.isObjectLiteralExpression(node) || ts.isIdentifier(node)) {
@@ -940,13 +993,21 @@ export function copiedValues(
     return found;
   };
   files.forEach(collect);
+  let countedRoots = -1;
+  // The origins stay the same until a place gets another value or an access another function.
+  const forgetRoots = () => {
+    if (count === countedRoots) return;
+    countedRoots = count;
+    rootsByNode.clear();
+    storesByRoot.clear();
+  };
   let before: number;
   // A function that a parameter holds is known only after the calls that pass it.
   do {
     before = count;
     calls.forEach(pass);
     // The calls can have given a container another name.
-    rootsByNode.clear();
+    forgetRoots();
     // Many origins can have the very same member. Only a new method or initializer
     // can change the functions that hiddenMethods finds for this access.
     for (const [receiver, { name, members }] of receivers) {
@@ -971,7 +1032,7 @@ export function copiedValues(
       count += members.size - size;
     }
   } while (count > before);
-  rootsByNode.clear();
+  forgetRoots();
 
   const origins = new Map<ts.Expression, ts.Expression[]>();
   const originsOf = (value: ts.Expression) => {
