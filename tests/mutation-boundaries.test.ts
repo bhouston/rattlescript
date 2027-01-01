@@ -86,7 +86,7 @@ test('reserves result for the postcondition', async () => {
   * @ensures result === this */
  move(result){this.x=result;return this;}
  }`),
-  ).toMatchObject({ message: 'Result cannot shadow a parameter' });
+  ).toMatchObject({ message: 'Rename the parameter result or use ensures with a different name for the return value' });
 });
 
 test.each([

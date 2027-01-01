@@ -47,6 +47,24 @@ test('keeps prose, strings and commented-out JSDoc', async () => {
   expect(await messages(fixture(native, '.vts'))).toEqual([]);
 });
 
+test.each(['// @ensure false', '/* @ensueres false */', '//@ensurse false', '/* @requiers false */'])(
+  'reports the ordinary contract typo %s',
+  async (comment) => {
+    const code = comment + '\n/**\n' + types + ' * @ensures result < 0\n */\n' + body;
+    for (const isolated of [false, true]) {
+      const report = await verify([fixture(code)], { isolated });
+      expect(report.verified).toEqual([]);
+      expect(report.diagnostics).toEqual([
+        expect.objectContaining({
+          line: 1,
+          column: comment.indexOf('@') + 1,
+          message: expect.stringContaining('Unknown contract tag'),
+        }),
+      ]);
+    }
+  },
+);
+
 test('reports a contract tag with one wrong letter', async () => {
   for (const tag of ['enssures', 'ensurez', 'ensurse', 'ensure', 'ensurEsx'])
     expect(await messages(fixture(`/**\n${types} * @${tag} result > 0\n */\n${body}`))).toEqual([

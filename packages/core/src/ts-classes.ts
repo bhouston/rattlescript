@@ -10,6 +10,7 @@ import { memberKey, moduleWrites, returnsOnly, storing } from './module-writes.j
 import { boundArrow, resolveSymbol } from './module-scope.js';
 import { mayDerive } from './patches.js';
 import { viewNamed } from './lower-views.js';
+import { platformFile } from './library.js';
 import { enumValue } from './refused-features.js';
 
 const typeTags = new Set([
@@ -19,6 +20,15 @@ const typeTags = new Set([
   ts.SyntaxKind.JSDocSatisfiesTag,
   ts.SyntaxKind.JSDocOverloadTag,
 ]);
+
+const closed = (n: ts.Expression): boolean =>
+  ts.isNumericLiteral(n) ||
+  (ts.isParenthesizedExpression(n) && closed(n.expression)) ||
+  (ts.isPrefixUnaryExpression(n) && n.operator === ts.SyntaxKind.MinusToken && closed(n.operand)) ||
+  (ts.isBinaryExpression(n) &&
+    ['+', '-', '*', '/'].includes(n.operatorToken.getText()) &&
+    closed(n.left) &&
+    closed(n.right));
 
 /** A closed return expression is safe to evaluate at a call that omits an argument.
  * Never use a function's body in place of a trusted contract or skip a precondition. */
@@ -52,14 +62,6 @@ function helperDefault(param: ts.ParameterDeclaration, checker: ts.TypeChecker) 
     return;
   const statement = fn.body.statements[0]!;
   if (!ts.isReturnStatement(statement) || !statement.expression) return;
-  const closed = (n: ts.Expression): boolean =>
-    ts.isNumericLiteral(n) ||
-    (ts.isParenthesizedExpression(n) && closed(n.expression)) ||
-    (ts.isPrefixUnaryExpression(n) && n.operator === ts.SyntaxKind.MinusToken && closed(n.operand)) ||
-    (ts.isBinaryExpression(n) &&
-      ['+', '-', '*', '/'].includes(n.operatorToken.getText()) &&
-      closed(n.left) &&
-      closed(n.right));
   return closed(statement.expression) ? statement.expression : undefined;
 }
 
@@ -321,6 +323,16 @@ function context(
     else if (ts.isModuleDeclaration(s) && ts.isIdentifier(s.name) && !(s.flags & ts.NodeFlags.GlobalAugmentation))
       named(s.name.text, checker.getSymbolAtLocation(s.name)?.valueDeclaration);
   }
+  // A closed arithmetic initializer has no names to resolve in the projection.
+  for (const s of source.statements) {
+    if (!ts.isVariableStatement(s) || (s.declarationList.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const)
+      continue;
+    for (const d of s.declarationList.declarations) {
+      if (!ts.isIdentifier(d.name) || !d.initializer || !closed(d.initializer)) continue;
+      if (d.type && d.type.kind !== ts.SyntaxKind.NumberKeyword) continue;
+      text += 'const ' + d.name.getText() + ' = ' + d.initializer.getText() + ';\n';
+    }
+  }
   // The ordinary pass checks the functions of the file, and calls link to them.
   for (const s of source.statements) {
     const name = ts.isFunctionDeclaration(s) ? s.name : boundArrow(s)?.name;
@@ -431,6 +443,34 @@ export function classCaller(fn: ts.FunctionDeclaration) {
   )
     return;
   return { param: p, type: p.type, name, result: fn.type };
+}
+
+// Node's EventEmitter keeps the receiver. Reserve both the declared instance API and the
+// implementation fields that the constructor and listener operations use.
+function emitterBases(program: ts.SourceFile, checker: ts.TypeChecker) {
+  const bases = new Map<string, Set<string>>();
+  for (const s of program.statements) {
+    if (
+      !ts.isImportDeclaration(s) ||
+      !ts.isStringLiteral(s.moduleSpecifier) ||
+      s.moduleSpecifier.text !== 'node:events'
+    )
+      continue;
+    const bindings = s.importClause?.namedBindings;
+    if (!bindings || !ts.isNamedImports(bindings)) continue;
+    for (const entry of bindings.elements) {
+      if ((entry.propertyName ?? entry.name).text !== 'EventEmitter') continue;
+      const symbol = resolveSymbol(entry.name, checker);
+      const cls = symbol?.valueDeclaration;
+      if (!symbol || !cls || !ts.isClassDeclaration(cls) || !platformFile(cls.getSourceFile())) continue;
+      const members = checker
+        .getDeclaredTypeOfSymbol(symbol)
+        .getProperties()
+        .map((p) => p.name);
+      bases.set(entry.name.text, new Set([...members, '_events', '_eventsCount', '_maxListeners', 'domain']));
+    }
+  }
+  return bases;
 }
 
 export function classesAsJavaScript(
@@ -706,6 +746,7 @@ export function classesAsJavaScript(
   text += context(source, program, checker, kept, importClass, classArrays);
   return {
     text,
+    emitterBases: emitterBases(program, checker),
     problems,
     hasContracts: classes.some(contractClass),
     origin(offset: number) {

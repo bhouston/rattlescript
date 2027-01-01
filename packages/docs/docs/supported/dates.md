@@ -42,7 +42,8 @@ export function timeOf(date: Date | null): number {
 **Limits.**
 
 - A checked function can change only a `Date` that it [makes itself](#change-a-date).
-- Unsupported are `new Date()`, `Date.parse`, a `new Date(x)` as an argument, methods that give text, and `Date.now()` in contracts.
+- A module constant such as `const start = Date.parse('0001-01-01T00:00:00.000Z')` has its exact timestamp when the literal is in the UTC format that `toISOString()` produces.
+- Unsupported are `new Date()`, other uses of `Date.parse`, a `new Date(x)` as an argument, methods that give text, and `Date.now()` in contracts.
 - A `Date` is unsupported in an array or in a record without a [Zod schema](../contracts.md#zod-schemas), in a class method, for a type parameter without a `Date` constraint, and for a function of a package. Pass the time as a number there.
 - `new Date(year, month)` is unsupported in an array callback and in a `spec` function.
 - Getters such as `getMonth()` are unsupported in a quantifier, an array callback and a `spec` function. `getTime()` and `+new Date(x)` work there.

@@ -295,7 +295,9 @@ export function annotateDeclarations(source: ts.SourceFile, options: ts.ScriptTa
     const names = new Set(statements.flatMap((list) => list.flatMap((s) => [...declaredNames(s)])));
     const types = [...new Set(text.match(numericWord))].filter((name) => !names.has(name));
     const imports = [...types.map((name) => 'type ' + name), contractImports((name) => names.has(name))].join(', ');
-    const line = end === original.end ? '\n' : ' ';
+    const last = statements[0]!.at(-1);
+    const separate = last && ts.isTypeAliasDeclaration(last) && text[last.end - 1] !== ';';
+    const line = end === original.end ? '\n' : separate ? '; ' : ' ';
     edits.push({ start: end, end, text: `${line}import { ${imports} } from '@verifyscript/core';` });
   };
   if (ts.isExternalModule(original)) add(original.end, [original.statements]);
@@ -383,6 +385,7 @@ export function libraryImports(
   /** Whether an import of names that all have `type` still loads the module, as `verbatimModuleSyntax` says. */
   verbatim = false,
 ) {
+  const checked = new Set(files.map((file) => ts.sys.realpath!(file)));
   const owners = files.map((file) => owner(file.replace(/\.vts\.ts$/, '.vts')));
   const own = (file: string) => owners.some(({ dir }) => dir === owner(file).dir);
 
@@ -394,7 +397,7 @@ export function libraryImports(
   };
 
   /** A representative declaration behind an import, if it lies outside the checked code. Throws otherwise. */
-  function declaration(use: LibraryUse): ts.Declaration {
+  function declaration(use: LibraryUse, type = false): ts.Declaration {
     const literal = use.module;
     const module = literal.text;
     const from = literal.getSourceFile();
@@ -402,9 +405,21 @@ export function libraryImports(
       throw new Error(importProblem(use, reason, at));
     };
     const relativePath = '. Import it by its relative path, so that it is checked';
+    const parts = use.symbol?.declarations ?? [];
+    // In a type position the value of a variable contributes no fields to its namesake.
+    const declared = type ? parts.filter((d) => !ts.isVariableDeclaration(d)) : parts;
+    const [local] = declared;
+    // A workspace package can re-export its own source through a declaration file.
+    if (
+      type &&
+      local &&
+      declared.length === 1 &&
+      (ts.isInterfaceDeclaration(local) || ts.isTypeAliasDeclaration(local)) &&
+      checked.has(ts.sys.realpath!(local.getSourceFile().fileName))
+    )
+      return local;
     if (module.startsWith('#') || owners.some(({ name }) => name && (module + '/').startsWith(name + '/')))
       reject('this is the package being checked' + relativePath);
-    const declared = use.symbol?.declarations ?? [];
     const cls = declared.find(ts.isClassDeclaration);
     // A namespace with the name of a class adds nothing to its objects.
     const [found, ...others] = cls
@@ -414,7 +429,14 @@ export function libraryImports(
     const source = found.getSourceFile();
     if (!source.isDeclarationFile)
       reject('it resolves to source code, not to a declaration file' + relativePath, found);
+    // A separate contract describes the supported calls, without merging an overload into Node's declarations.
+    const modeled =
+      others.length &&
+      ts.isFunctionDeclaration(found) &&
+      others.every((d) => d.parent === found.parent && (ts.isFunctionDeclaration(d) || ts.isModuleDeclaration(d))) &&
+      packed(found);
     if (
+      !modeled &&
       others.length &&
       ts.isFunctionDeclaration(found) &&
       [found, ...others].every((d) => ts.isFunctionDeclaration(d) && !documented(d))
@@ -425,7 +447,7 @@ export function libraryImports(
     const merged =
       ts.isInterfaceDeclaration(found) &&
       others.every((d) => ts.isInterfaceDeclaration(d) && d.parent === found.parent);
-    if (others.length && !merged)
+    if (others.length && !merged && !modeled)
       reject('it has several declarations. Only interface declarations in the same scope can be combined', found);
     const [resolved] = host.resolveModuleNameLiterals!([literal], from.fileName, undefined, options, from, undefined);
     const target = resolved?.resolvedModule?.resolvedFileName;
@@ -448,7 +470,7 @@ export function libraryImports(
     return found;
   }
 
-  /** The contract that a pack has for a function of @types/node. */
+  /** A bundled contract or an explicit project declaration for a function of @types/node. */
   function packed(node: ts.Declaration): ts.Declaration | undefined {
     const module = ts.findAncestor(node, ambient);
     if (!module || !ts.isFunctionDeclaration(node) || !node.name || !platformFile(node.getSourceFile())) return;
@@ -457,7 +479,22 @@ export function libraryImports(
       .getTypeChecker()
       .getAmbientModules()
       .find((other) => other.name === name);
-    return found?.exports?.get(node.name.escapedText)?.declarations?.find((d) => packFile(d.getSourceFile()));
+    const declarations = found?.exports?.get(node.name.escapedText)?.declarations;
+    const bundled = declarations?.find((d) => packFile(d.getSourceFile()));
+    if (bundled) return bundled;
+    if (declarations?.length !== 1) return;
+    const contract = declarations[0]!;
+    const source = contract.getSourceFile();
+    if (
+      !source.isDeclarationFile ||
+      ts.isExternalModule(source) ||
+      !program.getRootFileNames().includes(source.fileName) ||
+      !own(source.fileName) ||
+      !ts.isFunctionDeclaration(contract) ||
+      !documented(contract)
+    )
+      return;
+    return contract;
   }
 
   /** A function with a readable contract. */

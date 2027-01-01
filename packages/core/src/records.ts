@@ -180,7 +180,7 @@ function fieldType(
 
 /** A named result of a trusted call can use the same scalar fields as a literal result.
  * No inherited or merged fields, and no type substitution that could change their refinements. */
-function namedResult(type: ts.TypeNode, checker: ts.TypeChecker) {
+export function namedResult(type: ts.TypeNode, checker: ts.TypeChecker) {
   if (!ts.isTypeReferenceNode(type) || type.typeArguments) return;
   let symbol = checker.getSymbolAtLocation(type.typeName);
   if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);
@@ -291,12 +291,12 @@ export function recordFields(
   checker: ts.TypeChecker,
   numeric: Sort,
   fail: Fail,
-  trusted = false,
+  readNamed = false,
 ): Field[] | undefined {
   if (!type) return;
   const tagged = ts.isUnionTypeNode(type);
   const arms = tagged ? type.types : [type];
-  const named = trusted && !tagged ? namedResult(type, checker) : undefined;
+  const named = readNamed && !tagged ? namedResult(type, checker) : undefined;
   if (!named && !arms.some(ts.isTypeLiteralNode)) return;
   // An element of an array, or none. See `recordResult`.
   if (tagged && arms.some((arm) => arm.kind === ts.SyntaxKind.UndefinedKeyword)) return;
@@ -543,11 +543,15 @@ function foundMembers(owner: ts.Node, type: ts.Type, from: ts.TypeNode[], checke
 function interfaceMembers(
   type: ts.TypeNode,
   given: ts.Type,
-  { name, declarations }: ts.Symbol,
+  symbol: ts.Symbol,
   from: ts.TypeNode[],
   checker: ts.TypeChecker,
 ): Members {
-  const [declaration, another] = declarations as ts.InterfaceDeclaration[];
+  const { name, declarations } = symbol;
+  const declaration = declarations!.find(ts.isInterfaceDeclaration)!;
+  // A type query can name the value side of a merged symbol, e.g. typeof Space.
+  // Its fields must come from the actual type, not from the namesake interface.
+  const valueSide = declarations!.length > 1 && given !== checker.getDeclaredTypeOfSymbol(symbol);
   const platform = declarations!.filter((d) => platformFile(d.getSourceFile())).length;
   // Another library also adds to Date.
   if (platform && name === 'Date') unsupported(type, dateHint);
@@ -555,8 +559,14 @@ function interfaceMembers(
   if (platform) unsupported(type, builtInObject(name));
   // The class does not set the fields of the interface.
   if (declarations!.some(ts.isClassLike)) unsupported(type, classAndInterface(name));
-  if (!another && !declaration!.heritageClauses && !declaration!.typeParameters) return ownMembers(declaration!);
-  return foundMembers(declaration!, given, from, checker);
+  if (
+    !valueSide &&
+    !declaration.heritageClauses &&
+    !declaration.typeParameters &&
+    declarations!.every((d) => d === declaration || ts.isVariableDeclaration(d))
+  )
+    return ownMembers(declaration);
+  return foundMembers(declaration, given, from, checker);
 }
 
 /** The members of an object type that TypeScript makes of a declaration with type arguments. */
@@ -643,7 +653,7 @@ export function members(type: ts.TypeNode, checker: ts.TypeChecker): Members | u
   // An unresolved name. TypeScript does not report one in a declaration file.
   if (!symbol?.declarations) return;
   const { declarations } = symbol;
-  const declaration = declarations[0]!;
+  const declaration = declarations.find((d) => !ts.isVariableDeclaration(d)) ?? declarations[0]!;
   if (type.typeArguments && platformFile(declaration.getSourceFile())) {
     if (symbol.name === 'ReturnType') return resultMembers(type, checker);
     if (symbol.name === 'Extract' || symbol.name === 'NonNullable')

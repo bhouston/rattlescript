@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
+import { expectProofPair } from './proof-pair.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'verifyscript-array-patterns-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -25,6 +26,34 @@ test.each([true, false])('array result patterns prove bounds, isolated %s', asyn
   expect(await check(text, isolated)).toEqual({ verified: ['pair', 'second'], diagnostics: [] });
   expect((await check(text.replace('[a,b]', '[a,,b]'), isolated)).diagnostics[0]?.message).toMatch(/bounds/);
   expect((await check(text.replace('[a,b]', '[a,b=0]'), isolated)).verified).not.toContain('second');
+});
+
+test('a rest element gets the tail of a dense array', async () => {
+  await expectProofPair({
+    source: `/** @ensures target: result === (words.length ? words.length - 1 : 0) */
+    export function subject(words:readonly string[]): number {
+      if (words.length === 0) return 0;
+      const [first,...others] = words;
+      return others.length;
+    }`,
+    property: 'result === (words.length ? words.length - 1 : 0)',
+    replacement: 'result === words.length',
+    witness: { words: expect.any(String) },
+  });
+});
+
+test('the head must be in bounds and skipped positions count toward the rest offset', async () => {
+  const text = `/** @param {readonly string[]} xs
+   * @returns {string}
+   * @requires xs.length > 2
+   * @ensures result === xs[2] */
+   export function third(xs){const [first,, ...tail] = xs; return tail[0];}`;
+  expect(await check(text, false)).toEqual({ verified: ['third'], diagnostics: [] });
+  const empty = text
+    .replace('> 2', '=== 0')
+    .replace('result === xs[2]', 'true')
+    .replace('return tail[0]', 'return first');
+  expect((await check(empty, false)).diagnostics[0]?.message).toMatch(/bounds/);
 });
 
 test.each([true, false])('a swap reads both old values before assigning, isolated %s', async (isolated) => {

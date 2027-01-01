@@ -1,3 +1,4 @@
+import { tableOf } from './constant-tables.js';
 import { integerInRange } from './verified-es.js';
 import { integerDomain } from '@verifyscript/ir';
 import type { MethodSources, Misfit } from './method-source.js';
@@ -75,6 +76,7 @@ import {
   javascriptFile,
   ownModule,
   packageProblem,
+  packageScript,
   relativePath,
   sourceCandidates,
   typescriptFile,
@@ -690,15 +692,18 @@ function contradiction(file: ts.SourceFile, key: string) {
   return values.every(notNumber) ? values[0] : undefined;
 }
 
-// The module and exported name behind a named import from a relative file.
-function importedName(file: ts.SourceFile, name: string) {
+// Only constant reads can also use explicit package files.
+function importedName(file: ts.SourceFile, name: string, constants = false) {
   for (const node of file.statements) {
     if (!ts.isImportDeclaration(node) || !ts.isStringLiteral(node.moduleSpecifier)) continue;
     const bindings = node.importClause?.namedBindings;
     const binding =
       bindings && ts.isNamedImports(bindings) ? bindings.elements.find((item) => item.name.text === name) : undefined;
     const isDefault = node.importClause?.name?.text === name;
-    const path = (binding ?? isDefault) && importedScript(file.fileName, node.moduleSpecifier.text);
+    const path =
+      (binding ?? isDefault) &&
+      (importedScript(file.fileName, node.moduleSpecifier.text) ??
+        (constants && packageScript(file.fileName, node.moduleSpecifier.text)));
     if (path) return { path, name: binding ? (binding.propertyName ?? binding.name).text : 'default' };
   }
 }
@@ -1013,6 +1018,48 @@ export class Methods {
     return found;
   }
 
+  /** An isolated function can copy the initializer of a frozen record with literal fields. */
+  importedObject(name: string, file: ts.SourceFile) {
+    const binding = importedName(file, name);
+    if (!binding) return;
+    const source = this.load(binding.path);
+    for (const statement of source.statements) {
+      if (
+        !ts.isVariableStatement(statement) ||
+        !statement.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword) ||
+        !(statement.declarationList.flags & ts.NodeFlags.Const)
+      )
+        continue;
+      for (const d of statement.declarationList.declarations) {
+        if (!ts.isIdentifier(d.name) || d.name.text !== binding.name || !d.initializer) continue;
+        if (ts.isRegularExpressionLiteral(d.initializer))
+          throw new Error(
+            'Other code can change the imported regular expression ' +
+              name +
+              '. Check all modules together with --closed-regex-imports when every consumer is known',
+          );
+        const table = tableOf(d);
+        if (
+          typeof table !== 'object' ||
+          table.kind !== 'object' ||
+          !table.frozen ||
+          !table.entries.every(
+            ({ value }) => ts.isNumericLiteral(value) || ts.isStringLiteralLike(value) || isBoolean(value),
+          )
+        )
+          return;
+        if (
+          [file, source].some((f) => moduleWrites(f).properties.has('freeze') || moduleWrites(f).globals.has('Object'))
+        )
+          return;
+        const text = d.initializer.getText();
+        const claim = constantClaim(d, text);
+        if (claim) throw new Error(claim);
+        return text;
+      }
+    }
+  }
+
   /** A direct import of an empty, stable subclass with the standard Error constructor. */
   importedError(id: ts.Identifier) {
     const file = id.getSourceFile();
@@ -1042,7 +1089,7 @@ export class Methods {
   /** The value of an imported constant. Set `at` for a name in a comment, to the node with the comment. */
   numericImport(id: ts.Identifier, at: ts.Node = id) {
     const file = at.getSourceFile();
-    const binding = importedName(file, id.text);
+    const binding = importedName(file, id.text, !this.checked?.generated);
     if (!binding) return;
     const method = ts.findAncestor(
       at,
@@ -1504,20 +1551,27 @@ export class Methods {
       const parent = ts.isIdentifier(base)
         ? this.declaration({ file: cls.getSourceFile(), name: base.text }, ts.isClassDeclaration)
         : undefined;
+      const emitter =
+        ts.isSourceFile(cls.parent) &&
+        ts.isIdentifier(base) &&
+        this.checked?.generated?.get(resolve(cls.getSourceFile().fileName))?.emitterBases.get(base.text);
       // These constructors always return the receiver. Keep inherited state out of the
       // model and exclude collisions anywhere in the chain, including parameter fields.
       if (
         !parent &&
         ts.isIdentifier(base) &&
-        (base.text === 'Error' || base.text === 'EventTarget') &&
-        globalName({ file: cls.getSourceFile(), name: base.text }) &&
-        !hides(base, base.text)
+        (emitter ||
+          ((base.text === 'Error' || base.text === 'EventTarget') &&
+            globalName({ file: cls.getSourceFile(), name: base.text }) &&
+            !hides(base, base.text)))
       ) {
-        const reserved = new Set(
-          base.text === 'Error'
-            ? ['name', 'message', 'stack', 'cause', 'fileName', 'lineNumber', 'columnNumber', 'toString']
-            : ['addEventListener', 'removeEventListener', 'dispatchEvent'],
-        );
+        const reserved =
+          emitter ||
+          new Set(
+            base.text === 'Error'
+              ? ['name', 'message', 'stack', 'cause', 'fileName', 'lineNumber', 'columnNumber', 'toString']
+              : ['addEventListener', 'removeEventListener', 'dispatchEvent'],
+          );
         for (const child of seen)
           for (const member of child.members) {
             if (isStaticMember(member)) continue;

@@ -266,7 +266,6 @@ test.each([
   ["const p = s.split(','); const q = p; q.push('a'); return p[i];", 'array literal'],
   ["const [a, ...rest] = s.split(','); return a;", 'const rest = parts.slice(1)'],
   ["const [[a]] = s.split(','); return a;", 'const rest = parts.slice(1)'],
-  ["let [a] = s.split(','); a = 'x'; return a;", 'Assignment only supported'],
 ])('refuses %s', async (body, message) => {
   const report = await check(head + print(['string', 'true', body], 0));
   expect(report.verified).not.toContain('f0');
@@ -352,4 +351,12 @@ export function f(s: string): number { const p = s.split('='); ${body} }`;
     messages: [expect.stringContaining('undefined')],
   });
   expect(await check(program('return size(p[0]);', 'result === 0'))).toEqual({ verified: ['size'], messages: [wrong] });
+});
+
+test('a let binding copied from split keeps its reassigned value', async () => {
+  const body = "let [a] = s.split(','); a = 'x'; return a;";
+  expect((await check(head + print(['string', "result === 'x'", body], 0))).verified).toContain('f0');
+  expect((await check(head + print(['string', "result === 'y'", body], 0))).messages.join('\n')).toContain(
+    'Postcondition failed',
+  );
 });

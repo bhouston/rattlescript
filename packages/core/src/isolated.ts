@@ -275,6 +275,7 @@ function constants(host: ts.Statement, fn: CheckedFunction, methods: Methods): P
   visit(body);
   const parts: Piece[] = [];
   const earlier = new Set<ts.VariableDeclaration>();
+  const fields = new Map<ts.VariableDeclaration, ts.Expression>();
   for (const stmt of fn.getSourceFile().statements) {
     if (!ts.isVariableStatement(stmt)) continue;
     const { flags, declarations } = stmt.declarationList;
@@ -309,8 +310,25 @@ function constants(host: ts.Statement, fn: CheckedFunction, methods: Methods): P
       const problem = names.has(d.name.getText()) && isolatedTable(d);
       if (typeof problem === 'string')
         throw new Error(`${d.name.getText()} is a module constant whose contents are unknown here. ${problem}`);
-      if (ts.isIdentifier(d.name) && d.initializer && !hasReservedName(d) && constantExpression(d.initializer, earlier))
-        earlier.add(d);
+      if (!ts.isIdentifier(d.name) || !d.initializer || hasReservedName(d)) continue;
+      const init = d.initializer;
+      if (ts.isPropertyAccessExpression(init) && ts.isIdentifier(init.expression) && !init.questionDotToken) {
+        const source = bindingOf(init.expression)?.parent;
+        if (
+          source &&
+          ts.isVariableDeclaration(source) &&
+          !moduleWrites(source.getSourceFile()).properties.has('freeze') &&
+          source.end <= d.pos &&
+          ts.isSourceFile(source.parent.parent.parent)
+        ) {
+          const table = isolatedTable(source);
+          if (typeof table === 'object' && table.kind === 'object' && table.frozen) {
+            const field = table.entries.findLast(({ name }) => name === init.name.text);
+            if (field && constantExpression(field.value, earlier)) fields.set(d, field.value);
+          }
+        }
+      }
+      if (fields.has(d) || constantExpression(init, earlier)) earlier.add(d);
     }
   }
   // Discover dependencies backwards, then emit them in declaration order.
@@ -318,7 +336,10 @@ function constants(host: ts.Statement, fn: CheckedFunction, methods: Methods): P
   for (const d of [...earlier].toReversed()) {
     if (!needed.has(d.name.getText())) continue;
     const stmt = d.parent.parent as ts.VariableStatement;
-    const value = d.initializer!;
+    // A projection emits lookup tables after scalar constants. Copy the scalar
+    // from the frozen literal so the projected initializer cannot read ahead.
+    const field = fields.get(d);
+    const value = field ?? d.initializer!;
     const closed = closedNumericExpression(value);
     // Copying drops a type. Only a type such as number or string says nothing that has to be checked.
     const type = commentType(d);
@@ -331,7 +352,7 @@ function constants(host: ts.Statement, fn: CheckedFunction, methods: Methods): P
       ts.forEachChild(node, collect);
     }
     collect(value);
-    parts.push({ origin: d.getStart(), text: copied(d) });
+    parts.push({ origin: d.getStart(), text: field ? `const ${d.name.getText()} = ${field.getText()};\n` : copied(d) });
   }
   parts.reverse();
   for (const [name, [id, at]] of names) {
@@ -344,7 +365,7 @@ function constants(host: ts.Statement, fn: CheckedFunction, methods: Methods): P
       parts.push({ origin: at.getStart(), text: 'class ' + name + ' extends Error {}\n' });
       continue;
     }
-    const value = methods.numericImport(id, at);
+    const value = methods.importedObject(name, at.getSourceFile()) ?? methods.numericImport(id, at);
     if (value !== undefined) parts.push({ origin: at.getStart(), text: 'const ' + name + ' = ' + value + ';\n' });
   }
   return parts.map((part) => ({ ...part, shared: true }));
@@ -405,6 +426,18 @@ function objectFunctions(source: ts.SourceFile, known: Methods) {
     for (const type of [...fn.parameters.map((p) => commentType(p)), commentReturnType(fn)]) if (type) signature(type);
     if (trusted) continue;
     function visit(node: ts.Node) {
+      if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
+        const owner = node.expression.expression;
+        const binding = ts.isIdentifier(owner) && bindingOf(owner)?.parent;
+        if (binding && importsOne(binding) && classes.has(owner.getText())) {
+          try {
+            known.resolve({ file: source, name: owner.getText() }, true);
+            stateful.add(fn);
+          } catch {
+            // An imported constant can also have methods.
+          }
+        }
+      }
       if ((ts.isCallExpression(node) || ts.isNewExpression(node)) && ts.isIdentifier(node.expression)) {
         const target = bindingOf(node.expression)?.parent;
         // A throw needs only the inherited constructor, checked by inheritedError.
@@ -1241,7 +1274,7 @@ function project(
   // The projection leaves out a `const screen = ...` that it cannot copy, which must not become the screen of the page.
   if (!classesOnly) {
     const names = namesOf(ts.createSourceFile(source.fileName, parsed.text, ts.ScriptTarget.ES2022, true));
-    for (const name of [...pageObjects, ...timerFunctions]) {
+    for (const name of [...pageObjects, ...timerFunctions, '__DEV__']) {
       const isUse = (id: ts.Identifier) => !(ts.isPropertyAccessExpression(id.parent) && id.parent.name === id);
       if (!names.get(name)?.some((id) => isUse(id) && isGlobal(id))) continue;
       const own = namesOf(source)
@@ -1250,7 +1283,9 @@ function project(
       if (own)
         return error(
           own.getStart(),
-          `Isolated mode leaves out the declaration of ${name}. Rename it, because a page has ${timerFunctions.includes(name) ? 'a function' : 'an object'} of this name`,
+          name === '__DEV__'
+            ? 'Isolated mode leaves out this declaration of __DEV__. Rename it to distinguish it from the build flag'
+            : `Isolated mode leaves out the declaration of ${name}. Rename it, because a page has ${timerFunctions.includes(name) ? 'a function' : 'an object'} of this name`,
         );
       methodSources.page.add(name);
     }

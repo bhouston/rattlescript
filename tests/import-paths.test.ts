@@ -78,6 +78,25 @@ test('.. means the index file of the parent folder', async () => {
 });
 
 // Every tool looks for a file first, so a folder with source code does not matter.
+test('the URL of the current module is an unknown string', async () => {
+  const run = (claim: string, extra = '') =>
+    check(
+      {
+        'src/a.ts': `${extra}
+/** @ensures ${claim} */
+export function isThisFile(url: string): boolean {
+  return url !== '' && import.meta.url === url;
+}`,
+      },
+      { lib: ['esnext', 'dom'] },
+    );
+  expect(await run("url !== '' || !result")).toMatchObject({ verified: ['isThisFile'], messages: [] });
+  expect((await run('!result')).messages.join()).toContain('Postcondition failed');
+  expect((await run('!result', 'export const meta = import.meta;')).messages.join()).toContain(
+    'module can change import.meta',
+  );
+});
+
 test('a source file wins over a folder of the same name, as in Node.js', async () => {
   const files = { 'src/a.ts': use('./b'), 'src/b.ts': id(1), 'src/b/index.ts': id(2) };
   const { dir, ...report } = await check(files, { module: 'nodenext', moduleResolution: 'nodenext' }, 'commonjs');
@@ -555,4 +574,41 @@ test.each<[string, Files, object]>([
   expect(
     (await run(1, { 'package.json': JSON.stringify({ browser: { ['./' + path]: './evil.js' } }) })).verified,
   ).toEqual([]);
+});
+
+test.each([
+  ['a truncated object', '{"version":"1.2.3",'],
+  ['an unquoted key', '{version:"1.2.3"}'],
+  ['a trailing comma', '{"version":"1.2.3",}'],
+  ['a script after the data', '{"version":"1.2.3"}; Math.abs = () => -1;'],
+])('rejects JSON with %s before checking dependent code', async (_, text) => {
+  for (const statement of [
+    "import './data.json';",
+    "import data from './data.json';",
+    "export { default as data } from './data.json';",
+  ]) {
+    const report = await check(
+      { 'src/a.ts': statement + '\n' + id(1), 'src/data.json': text },
+      { resolveJsonModule: true },
+    );
+    expect(report.verified).toEqual([]);
+    expect(report.messages).toContain("Cannot import './data.json' because it is not valid JSON");
+  }
+});
+
+test('valid JSON does not excuse a package alias that could run code', async () => {
+  const report = await check(
+    {
+      'src/a.ts': "import data from '#data';\nexport const version=data.version;\n" + id(1),
+      'src/data.json': '{"version":"1.0"}',
+      'src/other.js': replaces,
+      'package.json': JSON.stringify({
+        type: 'module',
+        imports: { '#data': { types: './src/data.json', default: './src/other.js' } },
+      }),
+    },
+    { resolveJsonModule: true },
+  );
+  expect(report.verified).toEqual([]);
+  expect(report.messages.join()).toContain('this is the package being checked');
 });
