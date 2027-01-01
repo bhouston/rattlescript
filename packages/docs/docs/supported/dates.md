@@ -36,6 +36,7 @@ export function timeOf(date: Date | null): number {
 - **`Date.UTC(year, ...)`** gives a whole time value or `NaN`. With a year from 1970 through 275759 and the other parts in their usual ranges, the result is nonnegative. The exact timestamp is unknown.
 - **ISO text.** `new Date(time).toISOString()` returns a nonempty string. Prove the date is valid first, for example with `@requires Number.isInteger(time) && Math.abs(time) <= 8.64e15`. Only executable code can use this method, on a date constructed here or stored in a local from `new Date`. The exact text is unknown.
 - **`Date.now()` and `new Date()`** read the host clock. The ES pack assumes the clock stays at least four days inside both time limits so that setting local midnight keeps the date valid. The time in milliseconds is a whole number that fits in an `int`. The result can be negative, and a later call can give a smaller number. Keep it in a local to use the same time twice.
+- **Arrays and records.** A top-level function can read an array of dates or a required field like `interval.start` of type `Date` or `Date | number | string`. It can return dates from its parameters in an array or a record. Compare objects with `===` for identity and use `getTime()` to compare their times.
 - **Strings.** A valid UTC date such as `'2024-02-29'` or `'2024-02-29T03:02:01.987Z'` has a known time, for up to four distinct literals in a function. Any other string gives `NaN` or any time value. Equal strings give the same time, because a proof [assumes](../verification.md#what-you-still-have-to-trust) that the time zone stays the same for a whole run.
 - **Results.** A function can return a `Date` from a parameter or a call, a `new Date(x)`, or one that it [makes and changes](#change-a-date). Declare the result type. The caller can change it only if the function has [`@fresh`](#return-a-new-date).
 - **Subtypes.** A type parameter whose constraint is `Date` counts as `Date`, as in `<D extends Date>(date: D | number): D`. The proof knows only what holds for every `Date`.
@@ -47,7 +48,7 @@ export function timeOf(date: Date | null): number {
 - A module constant such as `const start = Date.parse('0001-01-01T00:00:00.000Z')` has its exact timestamp when the literal is in the UTC format that `toISOString()` produces.
 - A function can change a `Date` that it [makes itself](#change-a-date) or [returns immediately after a setter](#change-a-date-parameter).
 - Unsupported are other uses of `Date.parse`, a `new Date(x)` as an argument, other methods that give text, and either clock read in contracts.
-- A `Date` is unsupported in an array or in a record without a [Zod schema](../contracts.md#zod-schemas), for a type parameter without a `Date` constraint, and for a function of a package. Pass the time as a number there.
+- A `Date` is unsupported for a type parameter without a `Date` constraint, and for a function of a package. Pass the time as a number there.
 - Getters such as `getMonth()` are unsupported in a quantifier, an array callback and a `spec` function, and `new Date(year, month)` in the last two. `getTime()` and `+new Date(x)` work there.
 
 ## Read a weekday

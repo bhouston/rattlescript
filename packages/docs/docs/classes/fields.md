@@ -269,7 +269,7 @@ Two typed arrays can share memory. After a write to one array, VerifyScript know
 
 - An index outside the array is an error, although JavaScript ignores such a write and reads `undefined`.
 - An `@invariant` can use the length but not the elements.
-- Methods of typed arrays, such as `fill`, `set` and `slice`, are unsupported.
+- A statement such as `this.items.fill(value)` writes every element of a numeric typed array field. Start and end positions, `set`, `slice` and typed arrays of bigints are unsupported. `new Uint32Array(x)` needs a number for `x`, not an array or a buffer.
 - VerifyScript assumes that nothing detaches or resizes the buffer, or changes it from another thread.
 
 ## Read an array of objects in a method

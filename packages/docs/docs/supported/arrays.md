@@ -394,6 +394,9 @@ Methods can [read and write the elements of a typed array in a field](../classes
 - A read needs an index in bounds, with the same exceptions as for an [array of numbers](#element-reads). A `Uint8Array` read gives an integer from 0 to 255. A `Float32Array` or `Float64Array` read can give `NaN`.
 - A function can read `length` and elements and use `every`, `some` and `for...of` on numeric typed array parameters. It can pass bytes to a checked function with a `Uint8Array` parameter, including in safe-integer mode. The type can also be `Uint8Array | readonly number[]`.
 - A `Uint8Array` parameter accepts `reduceRight((word, byte) => (word << 8) | byte, 0)`. Use a two-parameter inline arrow and an initial value. The checker can prove an integer result for bitwise steps.
+- A `let` can start with a named typed array and be assigned another view of the same kind. Reading or writing through the local uses the selected view.
+- A function can read a numeric typed array field of a record parameter, write to its elements and use a fallback such as `table.bits[i] ?? 0`. Test an optional field against `undefined` before reading it. A `const` object pattern can bind required typed array and scalar fields.
+- A function that writes to a typed array or creates one can return a fresh record with required scalar and typed array fields. Give each field once, without a spread.
 - A function can write to an element, make an array with `new Uint8Array(length)` and return one, also of the other kinds of numbers. A write needs an index in bounds and converts the number as at run time.
 - `bytes.fill(value, start, end)` and `bytes.set(source, offset)` work as statements. `bytes.slice(start, end)` and `new Uint8Array(source)` need a `const` or a `return`. A source is an array literal or a typed array of the same kind.
 - `at`, `includes`, `indexOf`, `byteLength` and `byteOffset` use the contracts of the [es pack](../contracts.md). For `Uint8Array`, `Int8Array` and `Uint8ClampedArray`, `byteLength` equals `length`. A function with one of these operations cannot use `every` or `some`, or pass the array on.
@@ -406,5 +409,8 @@ A typed array read or write can advance a cursor field, as in `this.bytes[this.p
 - Unchecked callers can still pass a `Buffer`. To be safe with one, prove that each `fill` position is between zero and the length, and copy with `new Uint8Array(bytes.subarray(start, end))` instead of `slice`.
 - A function can return a slice of a parameter directly when no checked caller uses it. A checked caller could observe the difference between a copy and a shared view.
 - A `subarray` can be the immediate source of a copy or `set`, a local constant or a return value. Its elements share storage with the original array. Two calls to `new Uint8Array(buffer)` with the same `ArrayBuffer` parameter also share their elements. Constructor offsets and variable arrays of numbers are unsupported.
+- A parameter can be a union of numeric typed arrays, optional or nullable when the function tests for absence and reads only the length.
+- A function can return a typed array or `null`. A checked caller cannot yet use that nullable result.
+- A function can return an array literal of named typed arrays, or choose between allocations of different types such as `Uint16Array` and `Uint32Array`. For these results the contract can read `length` only, and calls from checked functions are unsupported.
 - An async or recursive function cannot return a typed array.
 - The proof assumes that nothing deletes or redefines `length`.
