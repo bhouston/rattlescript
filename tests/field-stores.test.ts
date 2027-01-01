@@ -2067,3 +2067,45 @@ test.each([
   expect(verified.includes('Lamp.read')).toBe(valid);
   expect(diagnostics.some((d) => d.message.includes('but the function can return a value of type'))).toBe(!valid);
 });
+
+// TypeScript keeps the undefined of a shorter tuple in the type of `args[1]` after a test of the length.
+test.each<[string, boolean, string?, string?, string?]>([
+  ['if (args.length > 1) o.width = args[1];', true],
+  ['if (args.length >= 2 && args[0]) { o.width = args[1]; }', true],
+  ['o.width = args[1];', false],
+  ['if (args.length > 0) o.width = args[1];', false],
+  ['if (args.length > 1) {} else o.width = args[1];', false],
+  ['if (args.length > 1 || args[0]) o.width = args[1];', false],
+  ['if (args.length > 1) o.width = args[1];', false, '[Name, number?]'],
+  ['if (args.length > 1) o.width = args[1];', false, '[Name, number]', 'width?: number'],
+  ['if (args.length > 1) o.width = args[1];', false, '[Name, number]', 'width: number | undefined'],
+  ['if (args.length > 1) { cut(args); o.width = args[1]; }', false],
+  ['if (args.length > 1) o.width = args[1];', false, '[Name, number | string]'],
+  ['if (args.length > 1) o.width = args[1];', false, undefined, undefined, "new (Tiling as any)(rect, 'a')"],
+])(
+  'reads the tuples that a test of the length leaves: %s %s %s %s %s (#3108)',
+  async (body, safe, tuple, param, call) => {
+    const { verified, messages } = await run({
+      'main.ts': `export class Rect {
+  width: number = 0;
+  /** @ensures result === true */
+  read(): boolean { return typeof this.width === 'number'; }
+}
+interface Options { width?: number | string }
+class Name { name: string = ''; }
+function cut(list: unknown[]): void { list.length = 1; }
+export class Tiling {
+  constructor(options?: Options);
+  constructor(name: Name, ${param ?? 'width: number'});
+  constructor(...args: [(Name | Options)?] | ${tuple ?? '[Name, number]'}) {
+    const o: Options = args[0] instanceof Name ? {} : args[0] || {};
+    ${body}
+  }
+}
+const rect = new Rect();
+export const tiling = ${call ?? 'new Tiling(rect)'};`,
+    });
+    expect(verified, messages.join()).toEqual(safe ? ['Rect.read'] : []);
+    if (!safe) expect(messages.join()).toContain('Field width');
+  },
+);
