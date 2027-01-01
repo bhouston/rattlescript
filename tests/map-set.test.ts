@@ -603,3 +603,28 @@ test.each([
   expect(bad.verified).toEqual([]);
   expect(bad.diagnostics[0]?.message).toContain(type);
 });
+
+test.each(['new Set(names)', '{ const out = new Map(names.map((name, position) => [name, position])); return out; }'])(
+  'infer collection built from a string array: %s',
+  async (body) => {
+    const code = `/** @ensures empty: names.length > 0 || result.size === 0
+ * @ensures result.size <= names.length */
+export const build = (names:readonly string[]) => ${body};`;
+    expect(await check(code, 'ts')).toMatchObject({ verified: ['build'], diagnostics: [] });
+    const wrong = code.replace('===', '!==');
+    expect((await check(wrong, 'ts')).diagnostics).toMatchObject([
+      { clause: 'empty', message: expect.stringMatching(/^Postcondition failed/), counterexample: expect.any(Object) },
+    ]);
+  },
+);
+
+test('a returned set parameter has the identity of its argument', async () => {
+  const code = `/** @ensures same: result === names */
+export const keep = (names:ReadonlySet<string>) => names;`;
+  expect(await check(code, 'ts')).toMatchObject({ verified: ['keep'], diagnostics: [] });
+  expect((await check(code.replace('===', '!=='), 'ts')).diagnostics).toMatchObject([
+    { clause: 'same', message: 'Postcondition failed', counterexample: expect.any(Object) },
+  ]);
+  const changed = code.replace('=> names;', '=> { if(names.size) return new Set<string>(); return names; };');
+  expect((await check(changed, 'ts')).verified).not.toContain('keep');
+});

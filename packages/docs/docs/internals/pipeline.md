@@ -879,6 +879,8 @@ If only membership is observed, `onlyMembership` checks every use before abstrac
 
 For a local `const index = new Map(records.map(r => [r.key, r]))`, `recordIndex` in `lower-collections.ts` checks that the only uses are membership tests. A search of the field array has the same answer even if a later record replaces the value at a repeated key. This does not give the size of the map.
 
+For an inferred string Set or a Map of strings to positions, `fromStrings` lowers construction from a string array to a loop of insertions in order. Its invariant bounds the size by the number visited, including repeated strings. `returnedSetIdentity` resolves strict equality to a Set parameter when the sole return names it directly.
+
 A Map parameter or field is an array of entries with the fields `key` and `value` (`mapShape`). A value that is an object has its fields below `value` (`valueShape`). `mapValue` in `lower-records.ts` gives `m.get(k)` the path to that object at the position of the key, behind an entry that can be missing.
 
 `identityMaps` in `declared-sorts.ts` recognizes top-level object-to-object map parameters. `frontend.ts` represents the key and value arrays, the corresponding parameter types and the result with the same opaque sort. It excludes numbers, null and undefined, so SameValueZero on keys is reference equality. A missing entry still yields undefined. The ordinary Map lookup handles `get` and `has`. For weak maps these operations observe only keys held by the caller. The checker exposes no enumeration or size. A required readonly field is a function of the identity in `generic-fields.ts`, so equal identities give equal field values while equal fields imply nothing about identity.
