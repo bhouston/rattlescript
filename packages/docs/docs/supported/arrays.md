@@ -391,6 +391,8 @@ Methods can [read and write the elements of a typed array in a field](../classes
 - Unchecked callers can still supply a `Buffer`. For a `Uint8Array` parameter, prove that each `fill` position is between zero and the length, inclusive. Use a local `slice` only for reads when nothing can change the shared bytes. To return a copy or keep it across a write, use `new Uint8Array(bytes.subarray(start, end))`. A plain typed array created locally can use `slice` and negative `fill` positions directly.
 - A `subarray` can be the immediate source of a copy or `set`. Keeping the shared view, or creating a typed array from an underlying buffer or an array of numbers, is unsupported.
 - Such a function can use `every`, `some` and `forall` on the array, for example in a loop invariant.
+- A parameter can be a union of numeric typed arrays, optional or nullable when the function tests for absence and reads only the length.
+- A function can return a typed array or `null`. A checked caller cannot yet use that nullable result.
 - An async or recursive function cannot return a typed array.
 - Assignments to another array’s length do not replace the typed array’s length getter.
 - Deleting or redefining `length` may invalidate the check.

@@ -45,7 +45,7 @@ import { iterate } from './lower-arrays.js';
 import { arrayChange, arrayFields, declareArray, moveElements, readArray, writeArray } from './object-array-writes.js';
 import { literal } from './store-identity.js';
 import { plainInstances } from './class-fields.js';
-import { converted, element, newView, viewLength, viewOf, type ViewName } from './lower-views.js';
+import { converted, element, newView, nullableView, viewLength, viewOf, type ViewName } from './lower-views.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import { platformFile } from './library.js';
 import { parameterType } from './signature-types.js';
@@ -438,7 +438,10 @@ export function objectChangers(
   const found = new Set<ts.Node>(
     all.filter((fn) => {
       const signature = checker.getSignatureFromDeclaration(fn);
-      if (signature && viewOf(checker.getReturnTypeOfSignature(signature))) return true;
+      if (signature) {
+        const result = checker.getReturnTypeOfSignature(signature);
+        if (viewOf(result) || nullableView(result, checker)) return true;
+      }
       return some(fn.body, (node) => {
         if (
           ts.isCallExpression(node) &&
@@ -755,7 +758,8 @@ export class ObjectWrites {
     let sort: Sort = 'boolean';
     const output = !async && sharedArrays && arraySort(annotation, checker, policy, 'parameter');
     // No object here holds an array, so none of them can refer to the result.
-    const view = viewOf(result);
+    const maybeView = nullableView(result, checker);
+    const view = viewOf(result) ?? maybeView;
     const newArray = !view && !async && !sharedArrays && arraySort(annotation, checker, policy, 'parameter');
     if (newArray && expanded)
       fail(node, 'It changes an object and returns an array, so another function cannot call it');
@@ -772,7 +776,9 @@ export class ObjectWrites {
         );
       this.declareView(view);
       this.shareLength();
-      reference = { shape: [], view };
+      if (maybeView && expanded)
+        fail(node, 'A function that returns a typed array or null cannot be called from another checked function');
+      reference = { shape: [], view, ...(maybeView && { nil: 'null' as const }) };
       sort = 'object';
     } else if (output) {
       const dense = elementSort(output);
@@ -809,6 +815,7 @@ export class ObjectWrites {
     }
     const fn: Fn = {
       heap: this.heap,
+      ...(maybeView && { nullable: true }),
       ...(async && { promise: true }),
       ...(Object.keys(promises).length && { functions: promises }),
       ...(expanded && { expanded }),
@@ -1058,14 +1065,14 @@ export class ObjectWrites {
       return !!entry && refers(lowering, entry, scope);
     };
 
-    // The null heap reference represents undefined only for these parameters. Require a
+    // The null heap reference represents an absent parameter or a null result. Require a
     // presence proof on every other use, including arguments passed to a required parameter.
     const optionalReference = (lowering: Lowering, node: ts.Expression, scope: Scope) => {
       const id = unwrap(node);
       if (!ts.isIdentifier(id)) return;
       const name = lowering.irName(id);
       const object = known.get(name);
-      if (scope.get(name) !== 'object' || object?.nil !== 'undefined') return;
+      if (scope.get(name) !== 'object' || !object?.nil) return;
       const loc = location(node);
       const value: Expr = { kind: 'var', name, loc };
       const compare = (op: '===' | '!=='): Expr => ({
@@ -1807,7 +1814,15 @@ export class ObjectWrites {
                 ? node.right
                 : undefined;
             const found = parameter && optionalReference(lowering, parameter, scope);
-            if (found) return { sort: 'boolean', expr: found.compare(op) };
+            if (found?.object.nil === 'undefined') return { sort: 'boolean', expr: found.compare(op) };
+            const other =
+              node.right.kind === ts.SyntaxKind.NullKeyword
+                ? node.left
+                : node.left.kind === ts.SyntaxKind.NullKeyword
+                  ? node.right
+                  : undefined;
+            const nullable = other && optionalReference(lowering, other, scope);
+            if (nullable?.object.nil === 'null') return { sort: 'boolean', expr: nullable.compare(op) };
           }
         }
         if (ts.isIdentifier(node)) {
@@ -1818,7 +1833,7 @@ export class ObjectWrites {
               lowering.freshCallbackBinding(),
               value,
               compare('!=='),
-              node.text + ' can be undefined',
+              node.text + ' can be ' + found.object.nil,
               loc,
             );
             return { sort: 'object', object: found.object, expr };
@@ -1884,6 +1899,10 @@ export class ObjectWrites {
           const assignment = unwrap(node.expression);
           if (lowering.fn.sort === 'object') {
             const output = lowering.methods?.result as Reference;
+            if (output.nil === 'null' && assignment.kind === ts.SyntaxKind.NullKeyword) {
+              const loc = location(node);
+              return [{ kind: 'return', expr: { kind: 'null', loc }, loc }];
+            }
             if (!output.dense && !output.view) {
               const input = ts.isIdentifier(assignment) && checker.getSymbolAtLocation(assignment)?.valueDeclaration;
               if (!input || !ts.isParameter(input) || input.parent !== lowering.declaration)
