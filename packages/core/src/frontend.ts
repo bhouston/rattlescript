@@ -3723,6 +3723,7 @@ export function lower(
   argumentsOfBrowser: typeof browserArguments = () => [],
   // Whether the original of a projection writes to a method that the text of an array calls.
   replacesText: (file: string) => boolean = () => false,
+  closedHelperImports = false,
 ): {
   functions: Fn[];
   diagnostics: Diagnostic[];
@@ -3920,7 +3921,9 @@ export function lower(
     if (!helpers.has(d))
       helpers.set(
         d,
-        sources.includes(d.getSourceFile()) && !untrusted.has(topLevel(d)) ? helperObject(d, checker) : undefined,
+        sources.includes(d.getSourceFile()) && !untrusted.has(topLevel(d))
+          ? helperObject(d, checker, closedHelperImports ? running : undefined)
+          : undefined,
       );
     return helpers.get(d);
   };

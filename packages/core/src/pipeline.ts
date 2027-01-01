@@ -731,6 +731,7 @@ async function checkGroup(
       !config.projected && config.closedRegexImports,
       browserArguments,
       (file) => !!parsedSource(file)?.replacesText,
+      !config.projected && config.closedHelperImports,
     );
   if (sources.length !== files.length) {
     // The other problems of the modules, so that one run lists them all.
@@ -1025,6 +1026,7 @@ function proofLevel(item: Assumptions): NonNullable<CompileReport['proofLevels']
   const reasons: string[] = [];
   if (item.scope === 'isolated') reasons.push('isolated declarations and field types hold at runtime');
   if (item.closedRegexImports) reasons.push('all regular expression imports are known');
+  if (item.closedHelperImports) reasons.push('all default helper imports are known');
   if (item.smallAngleTrig) reasons.push('trigonometric accuracy of ' + item.smallAngleTrig.implementation);
   if (item.instanceFields)
     reasons.push('class fields are initialized plain data of their declared types: ' + item.instanceFields.join(', '));
@@ -1050,6 +1052,7 @@ function describeProofs(
     const inputs = {
       ...item,
       ...(config.closedRegexImports && !config.projected && { closedRegexImports: true as const }),
+      ...(config.closedHelperImports && !config.projected && { closedHelperImports: true as const }),
       ...(config.smallAngleTrigImplementation &&
         item.trusted.some(({ name }) => name === 'Math.sin' || name === 'Math.cos') && {
           smallAngleTrig: {
@@ -2003,6 +2006,7 @@ function validate(paths: string[], build: boolean, config: Options) {
       throw new Error('Expected ' + name + ' in the range 1 to 2147483647');
   }
   if (config.isolated && config.closedRegexImports) throw new Error('Closed regex imports require whole modules');
+  if (config.isolated && config.closedHelperImports) throw new Error('Closed helper imports require whole modules');
   const runtime = config.smallAngleTrigImplementation;
   if (runtime !== undefined && (typeof runtime !== 'string' || !runtime.trim()))
     throw new Error('Name the implementation that guarantees small-angle accuracy');
