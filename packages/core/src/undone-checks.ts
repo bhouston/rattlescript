@@ -1,14 +1,16 @@
 import ts from 'typescript';
-import { checksOf } from './checked-values.js';
+import { checksOf, passed as passedTests } from './checked-values.js';
 import { marker } from './lowering.js';
 import { setsField } from './class-fields.js';
 import type { UnsetField } from './early-reads.js';
 import { builtIn, typescriptFile } from './extensions.js';
 import { changed, changers } from './field-types.js';
 import { platformFile } from './library.js';
-import { memberKey, reflected, storing, unwrap, wrapper } from './module-writes.js';
+import { isConstant, memberKey, reflected, storing, unwrap, wrapper } from './module-writes.js';
 import { constructorOf, derivedClasses, mayDerive } from './patches.js';
+import { bindingOf, isGlobal, namesOf } from './scopes.js';
 import { commentReturnType, commentType } from './syntax.js';
+import { assigned } from './untrusted.js';
 import { anything, givesVoid, readSymbol, runsItself, takesAnything, tested, usesVoid } from './void-results.js';
 
 /** A store that can be wrong without a type error at the store. */
@@ -639,6 +641,54 @@ function items(value: ts.Expression, checker: ts.TypeChecker) {
   return list && ts.isArrayLiteralExpression(list) ? list.elements : undefined;
 }
 
+/**
+ * Whether a constant surely has a value because a test shows that another variable has none. After
+ * `let own = old ? undefined : []`, a missing `own` shows that `old` is there, if the code only gives `own` new objects.
+ */
+function hasAlternative(read: ts.Identifier, checker: ts.TypeChecker): boolean {
+  const old = bindingOf(read);
+  if (!old || !ts.isVariableDeclaration(old.parent) || !isConstant(old.parent)) return false;
+  // The type does not count, because an assertion or a cast can hide a missing value.
+  const isObject = (node: ts.Expression) => {
+    if (ts.isArrayLiteralExpression(node) || ts.isObjectLiteralExpression(node) || ts.isNewExpression(node))
+      return true;
+    if (!ts.isCallExpression(node) || ts.isOptionalChain(node)) return false;
+    const method = checker.getResolvedSignature(node)?.declaration;
+    return !!method?.type && builtIn(method) && ts.isMethodSignature(method) && ts.isArrayTypeNode(method.type);
+  };
+  return passedTests(read).some(([test, outcome]) => {
+    let [node, isSet] = [unwrap(test), outcome];
+    for (; ts.isPrefixUnaryExpression(node); node = unwrap(node.operand)) {
+      if (node.operator !== ts.SyntaxKind.ExclamationToken) return false;
+      isSet = !isSet;
+    }
+    const own = ts.isIdentifier(node) && !isSet ? bindingOf(node) : undefined;
+    const d = own?.parent;
+    // A `var` has no value before its declaration runs.
+    if (!own || !d || !ts.isVariableDeclaration(d) || !(d.parent.flags & ts.NodeFlags.Let) || !d.initializer)
+      return false;
+    const first = unwrap(d.initializer);
+    if (!ts.isConditionalExpression(first)) return false;
+    const [condition, nothing] = [unwrap(first.condition), unwrap(first.whenTrue)];
+    return (
+      ts.isIdentifier(condition) &&
+      bindingOf(condition) === old &&
+      (nothing.kind === ts.SyntaxKind.NullKeyword ||
+        (ts.isIdentifier(nothing) && nothing.text === 'undefined' && isGlobal(nothing))) &&
+      isObject(first.whenFalse) &&
+      namesOf(own.getSourceFile())
+        .get(own.text)!
+        .filter((use) => bindingOf(use) === own && assigned(use))
+        .every(
+          ({ parent }) =>
+            ts.isBinaryExpression(parent) &&
+            parent.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+            isObject(parent.right),
+        )
+    );
+  });
+}
+
 /** Whether a non-null assertion hides a missing value on its way to a field. */
 function assertedMissing(
   read: ts.NonNullExpression,
@@ -679,6 +729,7 @@ function assertedMissing(
     !ts.isElementAccessExpression(source)
   )
     return;
+  if (ts.isIdentifier(source) && hasAlternative(source, checker)) return;
   // TypeScript has already narrowed the operand if a test before the assertion ruled out null or undefined.
   const type = checker.getTypeAtLocation(source);
   const parts = type.isUnion() ? type.types : [type];
