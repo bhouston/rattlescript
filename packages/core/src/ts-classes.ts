@@ -680,10 +680,11 @@ export function classesAsJavaScript(
       if (clause.token === ts.SyntaxKind.ExtendsKeyword) typeSyntax(clause, twin.heritageClauses![i]!);
       else remove(clause);
     for (const member of cls.members) {
-      if (
-        ts.isIndexSignatureDeclaration(member) ||
-        (ts.isMethodDeclaration(member) && !member.body && numericGetters(cls))
-      ) {
+      if (ts.isMethodDeclaration(member) && !member.body && numericGetters(cls)) {
+        remove(member);
+        continue;
+      }
+      if (ts.isIndexSignatureDeclaration(member)) {
         remove(member);
         continue;
       }

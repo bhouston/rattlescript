@@ -272,21 +272,20 @@ export const plainClass = (node: ts.Node): node is ts.ClassDeclaration =>
 export function uncheckedPart(cls: ts.ClassDeclaration) {
   if (ts.getDecorators(cls)) return 'has a decorator';
   for (const m of cls.members) {
-    if (ts.isClassStaticBlockDeclaration(m)) return 'has a static block';
-    if (ts.isIndexSignatureDeclaration(m)) {
-      // A string index of unknown adds no runtime state or typed fields.
-      // Keep references to indexed receivers out of method bodies and contracts.
-      if (
-        m.type.kind !== ts.SyntaxKind.UnknownKeyword ||
-        m.parameters[0]?.type?.kind !== ts.SyntaxKind.StringKeyword ||
-        m.modifiers?.length ||
-        hasContractTag(m) ||
-        contains(cls, (node) => node.kind === ts.SyntaxKind.ThisKeyword) ||
-        [cls, ...cls.members].some((member) => ts.getJSDocTags(member).some((tag) => /\bthis\b/.test(tag.getText())))
-      )
-        return 'has an index signature';
+    // A string index of unknown adds no runtime state or typed fields.
+    // Keep references to indexed receivers out of method bodies and contracts.
+    if (
+      ts.isIndexSignatureDeclaration(m) &&
+      m.type.kind === ts.SyntaxKind.UnknownKeyword &&
+      m.parameters[0]?.type?.kind === ts.SyntaxKind.StringKeyword &&
+      !m.modifiers?.length &&
+      !hasContractTag(m) &&
+      !contains(cls, (node) => node.kind === ts.SyntaxKind.ThisKeyword) &&
+      ![cls, ...cls.members].some((member) => ts.getJSDocTags(member).some((tag) => /\bthis\b/.test(tag.getText())))
+    )
       continue;
-    }
+    if (ts.isClassStaticBlockDeclaration(m)) return 'has a static block';
+    if (ts.isIndexSignatureDeclaration(m)) return 'has an index signature';
     if (m.name && ts.isComputedPropertyName(m.name) && !registrySymbol(m.name))
       return 'has the computed member name ' + m.name.getText();
     if (ts.canHaveDecorators(m) && ts.getDecorators(m)) return 'has a decorator on ' + m.name?.getText();
@@ -2312,6 +2311,12 @@ export class Methods {
     return member;
   }
 
+  /** What can change the static members of a class. */
+  statics(type: ClassRef): StaticScope {
+    const cls = stable(this.resolve(type));
+    return this.checked?.statics ? this.checked.statics(cls) : { cls, files: this.program() };
+  }
+
   /** A static method stores one instance in an initially empty registry.
    * Its key and value are plain parameters. No code can replace the registry
    * or supply a different one through an override. */
@@ -2387,12 +2392,6 @@ export class Methods {
     for (const writes of this.writers([cls]))
       if (writes.properties.has(key) || writes.changesPrototype || writes.unnamed.some((t) => t !== target)) return;
     return { left: entry, write };
-  }
-
-  /** What can change the static members of a class. */
-  statics(type: ClassRef): StaticScope {
-    const cls = stable(this.resolve(type));
-    return this.checked?.statics ? this.checked.statics(cls) : { cls, files: this.program() };
   }
 
   /** Only a direct assignment on a known class can call a setter. */
