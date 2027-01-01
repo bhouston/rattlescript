@@ -20,6 +20,7 @@ import * as fp from './float64.js';
 import type { IntegerTerm } from './float64.js';
 import {
   arithmeticWord,
+  consecutiveWords,
   compareWords,
   complement,
   equalsSource,
@@ -4366,7 +4367,11 @@ class Execution {
       return { sort: 'number', z, word: word(() => toWord(a).and(toWord(b)), 'int32') };
     }
     if (a.sort === 'float64' || a.word?.native || Number.isNaN(literal)) {
-      const result = operate(e.op, toWord(a), toWord(b))!;
+      const left = toWord(a);
+      const right = toWord(b);
+      if (e.op === '&' && a.sort === 'float64' && b.sort === 'float64' && !this.quantifierDepth)
+        this.relaxFacts.push(...consecutiveWords(a.z, b.z, left, right, this.relaxed));
+      const result = operate(e.op, left, right)!;
       // Integer arithmetic cannot see that `hash & (size - 1)` is an index below the size.
       if (e.op === '&' && !this.quantifierDepth)
         for (const mask of [a, b])
