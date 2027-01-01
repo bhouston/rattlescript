@@ -1012,6 +1012,8 @@ For a class field with a numeric inline record type, `checkRecordRange` in `meth
 
 `dataName` in `records.ts` accepts quoted property names in record types and literals, including hyphenated headers. It excludes `__proto__` and quoted names containing dots, which separate fields in a nested path.
 
+A synchronous method returning a tuple or an inline record or null uses `objectResult` and `resultFields` from `record-results.ts`. As for functions, a nullable result carries a presence tag and tuple fields use their numeric indices. For a method returning only fresh literals and null, `freshResult` in `ts-classes.ts` can project a nullable record alias using the checker’s instantiated scalar types.
+
 When a class has numeric constructor properties, `untrusted.ts` can isolate checked getters and methods from conflicting declarations behind unrelated fields. It checks every contracted member's body and postconditions. A rectangle method can return a fresh record of numeric literals and direct property reads. The engine evaluates fields in declaration order, so `recordValues` permits numeric literals to move past reads while preserving the relative order of other initializers.
 
 The class lookup in `methods.ts` stops at the global `Error` and `EventTarget` constructors and, in TypeScript, at a named import of `EventEmitter` from `node:events`. For the last of these, `emitterBases` in `ts-classes.ts` checks the declaration against `@types/node` and records its instance members and internal state names in the projection. The lookup assumes they preserve the receiver, excludes collisions with their instance members and supplies no facts about inherited fields.
