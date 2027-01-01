@@ -62,6 +62,8 @@ import { emit, emitSources } from './emit.js';
 import { methodPlan, methodReplay } from './method-replay.js';
 import { regressionCase, replayPath, replayPlan } from './regression.js';
 import { classInvariants, contractClass, isStaticMember } from './methods.js';
+import { packageObject } from './lower-objects.js';
+import { packageName } from './schema-parts.js';
 import { schemaNames } from './schemas.js';
 import { taggedShape } from './tagged-unions.js';
 import { classCaller, staticCaller, classesAsJavaScript, keptClasses, type ImportClass } from './ts-classes.js';
@@ -1489,7 +1491,17 @@ function isScalar(sort: Param['sort']) {
 
 // Choose the classes with contracts, which an ordinary check skips, and rewrite those in TypeScript.
 function classInputs(
-  { program, checker, classFiles, untrusted, globals, parsedSource, unsetField, withoutNullChecks }: LoadedProgram,
+  {
+    program,
+    checker,
+    classFiles,
+    untrusted,
+    globals,
+    parsedSource,
+    unsetField,
+    withoutNullChecks,
+    approved,
+  }: LoadedProgram,
   /** The files of the run. One that only type imports reach is not checked. */
   files: ReadonlySet<string>,
   /** Every file that runs. */
@@ -1575,6 +1587,67 @@ function classInputs(
       generated.set(file + '.js', {
         ...rewritten,
         source,
+        // Only this checker knows which declaration the imported name
+        // resolves to. The isolated copy cannot distinguish it from any.
+        packageField(owner, key, member, call) {
+          const cls = statements.find(
+            (n): n is ts.ClassDeclaration => ts.isClassDeclaration(n) && n.name?.text === owner,
+          );
+          const field = cls?.members.find((m) => m.name?.getText() === key);
+          if (
+            !field ||
+            !ts.isPropertyDeclaration(field) ||
+            !ts.isPrivateIdentifier(field.name) ||
+            !field.type ||
+            !field.initializer ||
+            !ts.isNewExpression(field.initializer) ||
+            field.questionToken ||
+            ts.getDecorators(field)?.length ||
+            isStaticMember(field)
+          )
+            return;
+          // Keep the instance private. A write, a cast or handing out the
+          // object would allow other code to change the member's type.
+          const escapes = (n: ts.Node): boolean => {
+            if (!ts.isPrivateIdentifier(n) || n.text !== key || n === field.name) return !!ts.forEachChild(n, escapes);
+            const access = n.parent;
+            if (!ts.isPropertyAccessExpression(access) || access.expression.kind !== ts.SyntaxKind.ThisKeyword)
+              return true;
+            const read = access.parent;
+            if (!ts.isPropertyAccessExpression(read) || read.expression !== access) return true;
+            const use = read.parent;
+            return (
+              !ts.isReturnStatement(use) &&
+              !(ts.isCallExpression(use) && use.expression === read && ts.isReturnStatement(use.parent))
+            );
+          };
+          if (!cls || escapes(cls)) return;
+          const type = checker.getTypeFromTypeNode(field.type);
+          const lib = packageObject(type);
+          if (!lib || checker.getTypeAtLocation(field.initializer).symbol !== type.symbol) return;
+          const pkg = packageName(lib.file)!;
+          if (approved && !approved.has(pkg) && !approved.has(lib.file)) return;
+          const declarations = type.getProperty(member)?.declarations;
+          const at = declarations?.[0];
+          if (
+            !at ||
+            declarations!.length !== 1 ||
+            at.getSourceFile().fileName !== lib.file ||
+            !(ts.isMethodDeclaration(at) || ts.isGetAccessorDeclaration(at) || ts.isPropertyDeclaration(at)) ||
+            at.type?.kind !== ts.SyntaxKind.NumberKeyword ||
+            isStaticMember(at)
+          )
+            return;
+          if (ts.isMethodDeclaration(at)) {
+            if (!call || at.parameters.length || at.typeParameters || at.questionToken) return;
+          } else if (
+            call ||
+            (ts.isPropertyDeclaration(at) &&
+              (!(ts.getCombinedModifierFlags(at) & ts.ModifierFlags.Readonly) || at.questionToken))
+          )
+            return;
+          return { declaration: at, package: pkg, name: lib.unknown + '.' + member };
+        },
         tagged(offset, policy) {
           const type = named.get(offset);
           if (!type) return;
