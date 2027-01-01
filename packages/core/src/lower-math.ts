@@ -161,7 +161,7 @@ export function aliasCall(lowering: Lowering, node: ts.CallExpression, scope: Sc
   return { sort: call.spec.sort as Sort, expr: call };
 }
 
-// A call of a Math, Number or Object function that the engine models. Returns undefined for any other call.
+// A call of a Math, BigInt, Number or Object function that the engine models. Returns undefined for any other call.
 export function mathCall(
   lowering: Lowering,
   node: ts.CallExpression,
@@ -178,6 +178,28 @@ export function mathCall(
     if (value && ts.isIdentifier(value) && value.text === 'Object') receiver = value;
   }
   const name = receiver.getText();
+  if (name === 'BigInt' && (method === 'asUintN' || method === 'asIntN')) {
+    if (!builtIn(checker.getSymbolAtLocation(receiver)?.valueDeclaration))
+      fail(node, 'Expected the global BigInt object');
+    const [width, value] = node.arguments;
+    const bits = width && ts.isNumericLiteral(width) ? Number(width.text) : NaN;
+    if (node.arguments.length !== 2 || !Number.isInteger(bits) || bits < 0 || bits > 1024)
+      return fail(node, `Write BigInt.${method}(bits, value) with a literal width from 0 to 1024`);
+    const operand = lowering.expected(value!, scope, mode, 'bigint');
+    const operation = (op: string, left: Expr, n: bigint): Expr => ({
+      kind: 'binary',
+      op,
+      left,
+      right: { kind: 'literal', value: n, loc },
+      loc,
+    });
+    // Translate the interval to [0, 2^bits), take the low bits, then
+    // translate back. Even at width zero, evaluate the operand once.
+    const modulus = 1n << BigInt(bits);
+    const offset = method === 'asIntN' ? modulus / 2n : 0n;
+    const residue = operation('&', offset ? operation('+', operand, offset) : operand, modulus - 1n);
+    return { sort: 'bigint', expr: offset ? operation('-', residue, offset) : residue };
+  }
   // Specifications can refer to deterministic results. Executable calls still
   // go through the ES pack's domain obligation.
   if (float64 && lowering.proofContext(mode) && name === 'Math' && (method === 'sqrt' || trigArity(method))) {
