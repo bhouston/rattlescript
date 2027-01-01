@@ -200,3 +200,12 @@ export function same(a: ${type}, b: ${type}): boolean { return Object.is(a, b); 
       expect((await check(same(type, wrong))).messages, type).toEqual(['Postcondition failed']);
   }
 });
+
+test('push checks capacity for every value and reads all arguments before writing', async () => {
+  const source = `/** @requires points.length < 1000
+ * @ensures points.length === old(points.length) + 2 */
+export function addPoint(points: number[], x: number, y: number): void { points.push(x, y); }`;
+  expect(await check(source)).toEqual({ verified: ['addPoint'], messages: [] });
+  expect((await check(source.replace('1000', '4294967295'))).messages.join()).toContain('uint32');
+  expect((await check(source.replace('x, y);', '...points);'))).messages.join()).toContain('Give push each element');
+});

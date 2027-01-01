@@ -1656,7 +1656,7 @@ export class ObjectWrites {
           index.name.text === 'length' &&
           ts.isIdentifier(index.expression) &&
           checker.getSymbolAtLocation(target.expression) === checker.getSymbolAtLocation(index.expression);
-        return writeArray(lowering, scope, owner.expr, dense, from, index, append);
+        return writeArray(lowering, scope, owner.expr, dense, [from], index, append);
       }
       const place = isPair(shape) && isCalculated(target) ? target.argumentExpression : undefined;
       const key = place ? '0' : keyOf(target);
@@ -1927,9 +1927,8 @@ export class ObjectWrites {
           const optional = effect.questionDotToken ?? effect.expression.questionDotToken;
           if (dense && !optional && arrayChange(effect) !== 'push')
             return moveElements(lowering, scope, value.expr, dense, effect);
-          if (!dense || optional || effect.arguments.length !== 1)
-            fail(effect, 'Append one element at a time, as in xs.push(value)');
-          return writeArray(lowering, scope, value.expr, dense, effect.arguments[0]!);
+          if (!dense || optional) fail(effect, 'Use a direct method call on a dense array parameter');
+          return writeArray(lowering, scope, value.expr, dense, effect.arguments);
         }
         if (
           ts.isBinaryExpression(effect) &&
