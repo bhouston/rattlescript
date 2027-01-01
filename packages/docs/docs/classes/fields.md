@@ -256,6 +256,8 @@ export class Best {
 
 An array has at most 4294967295 elements, so the method needs a precondition or a test that bounds the length. Two fields can hold the same array, and then both lengths change. To rule that out for fields declared as `Array<number>`, write `@requires this.xs !== this.ys`.
 
+A synchronous method without checked callers or overrides can return an array of scalar values or `undefined`. Guard reads of the result, as in `@ensures implies(result !== undefined, result.length > limit)`.
+
 If the elements are numbers, strings, booleans or bigints, the contract can also say what they are, as in `@ensures Object.is(this.scores[this.scores.length - 1], score)` after `this.scores.push(score)`. The elements before it stay the same. The index can be any whole number that is proved to be below the length, such as `0`, `i` or `this.scores.length - 1`.
 
 A method can also remove the last element with `pop()` as a statement. The length then is one less, or still `0` if the array was empty. To use the element, read it first, as in `const last = this.scores[this.scores.length - 1]`.
