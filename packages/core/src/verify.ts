@@ -74,6 +74,8 @@ export interface Options {
       | { name: string; status: 'checking' | 'failed' }
       | { name: string; status: 'verified'; summary: ContractSummary; mayThrow: boolean },
   ) => void;
+  /** Publish progress immediately. Discard earlier events when onFrameRetry fires. */
+  streamProgress?: boolean;
   /** Receive clause counts for each verified declaration, including reused proofs. */
   onSummary?: (summary: ContractSummary) => void;
   /** Require an explicit ensures clause other than literal true on every executable value-returning function. */
@@ -173,7 +175,7 @@ async function checkWithFrames(paths: string[], config: Options, session?: { pas
   let selections = 0;
   const options: Options = {
     ...config,
-    onProgress: onProgress && ((event) => progress.push(event)),
+    onProgress: config.streamProgress ? onProgress : onProgress && ((event) => progress.push(event)),
     onSummary: onSummary && ((summary) => summaries.push(summary)),
     onChecked: onChecked && ((count) => counts.push(count)),
     onCheckedFrame(site) {
@@ -364,6 +366,7 @@ export function createVerificationSession() {
           proofLevels: config.proofLevels,
           onStudy: config.onStudy,
           onProgress: config.onProgress,
+          streamProgress: config.streamProgress,
           onSummary: config.onSummary,
           onCheckedFrame: config.onCheckedFrame,
           onFrameRetry: config.onFrameRetry,

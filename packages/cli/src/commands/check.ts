@@ -81,6 +81,13 @@ export const command = defineCommand({
         type: 'boolean',
         describe: 'Also list each number in code with a contract that has no numeric type, such as int or float64',
       },
+      'progress-log': {
+        type: 'string',
+        requiresArg: true,
+        implies: 'json',
+        conflicts: ['watch', 'init-proof', 'proof'],
+        describe: 'Save provisional function outcomes as JSON lines in a new file, even if checking stops early',
+      },
       'study-metrics': {
         type: 'boolean',
         implies: 'json',
@@ -194,6 +201,15 @@ export const command = defineCommand({
     if (args.traceSolver)
       options.onQuery = (timing) => console.error(JSON.stringify({ argv: process.argv.slice(2), ...timing }));
     const { genTests, json } = args;
+    const log = args.progressLog;
+    if (log !== undefined) {
+      writeFileSync(log, '', { flag: 'wx' });
+      options.streamProgress = true;
+      options.onProgress = (event) => {
+        if (event.status !== 'checking') appendFileSync(log, JSON.stringify(event) + '\n');
+      };
+      options.onFrameRetry = () => writeFileSync(log, '');
+    }
     const load = () => projectOf(args, args.isolated ? '.js' : undefined);
     const github = args.format === 'github';
     let checked = 0;
@@ -284,7 +300,11 @@ export const command = defineCommand({
       const events: Parameters<NonNullable<typeof options.onStudy>>[0][] = [];
       options.onStudy = (event) => events.push(event);
       let retries = 0;
-      options.onFrameRetry = () => retries++;
+      const reset = options.onFrameRetry;
+      options.onFrameRetry = () => {
+        reset?.();
+        retries++;
+      };
       let attempts = 0;
       let resources = 0;
       options.onQuery = (q) => {

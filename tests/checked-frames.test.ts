@@ -124,6 +124,23 @@ test('expand once after a weak summary, publishing only the final counts and pro
   expect(retries).toBe(2);
 });
 
+test('stream provisional outcomes before retry and allow the consumer to reset', async () => {
+  const source = point(leaf.replace('Object.is(this.x, 0)', 'this.x>=0'), '@ensures this.x===0');
+  const passes: string[][] = [[]];
+  await check(source, {
+    isolated: true,
+    streamProgress: true,
+    onProgress: (event) => {
+      if (event.status !== 'checking') passes.at(-1)!.push(event.status);
+    },
+    onFrameRetry: () => passes.push([]),
+  });
+  expect(passes).toEqual([
+    ['verified', 'failed'],
+    ['verified', 'verified'],
+  ]);
+});
+
 test('expand when a weak summary hides a later precondition, retaining real failures (#3068)', async () => {
   const source = point(
     inferred.replace('Object.is(this.x, 0)', 'this.x >= 0') +

@@ -36,6 +36,7 @@ vsc check search.js
 - Without files or a configured selection, it checks the project of the [nearest `tsconfig.json`](tsconfig.md).
 - `--isolated` checks only the annotated functions and instance methods of a JavaScript file.
 - `--json` prints the report as JSON.
+- `--json --progress-log progress.jsonl` creates a new file and writes one JSON line per completed function. Each line has a name and a provisional `verified` or `failed` status. Verified entries include the contract summary and whether the function may throw. If checking stops, read only newline-terminated entries. An empty file means no outcomes were recorded. Only the final JSON on stdout includes the full diagnostics and proof assumptions.
 - [`--clause-coverage`](diagnostics.md#find-clauses-that-did-not-get-a-proof) prints the status of each clause, including any the checker could not reach.
 - [`--review`](ai-agents.md#review-the-contract) says whether each verified contract determines the result. `--review-changes` also tries small changes of the bodies. [`--require-strength`](diagnostics.md#check-whether-a-contract-permits-another-result) fails CI for loose or repeated contracts unless accepted with `--allow-weak file#name`.
 - `--init-proof` and `--proof` keep [loop annotations in a separate file](loop-invariants.md#keep-loop-annotations-in-a-separate-file).

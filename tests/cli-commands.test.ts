@@ -651,3 +651,30 @@ test('the strength gate accepts named exceptions and leaves review advisory by d
   writeFileSync(config, "export default { requireStrength:true,allowWeak:['a.ts#loose','a.ts#one'] }");
   expect(await run('--config', config)).toSucceed();
 });
+
+test('save reviewed function outcomes separately from the final report', async () => {
+  await using dir = scratchDirectory();
+  await dir.create();
+  const log = join(dir.path, 'progress.jsonl');
+  const args = ['check', '--json', '--review', '--progress-log', log, refund, 'examples/failing/clamp.ts'];
+  const result = await cli.run(args);
+  expect(result.json()).toMatchObject({ verified: ['refund'], diagnostics: [expect.anything()] });
+  const entries = readFileSync(log, 'utf8');
+  expect(
+    entries
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line)),
+  ).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        name: 'refund',
+        status: 'verified',
+        summary: expect.objectContaining({ name: 'refund' }),
+      }),
+      { name: 'brokenClamp', status: 'failed' },
+    ]),
+  );
+  expect((await cli.run(args)).stderr).toContain('EEXIST');
+  expect(readFileSync(log, 'utf8')).toBe(entries);
+});
