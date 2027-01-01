@@ -379,7 +379,7 @@ const regexConstant = (d: ts.VariableDeclaration, checker: ts.TypeChecker, const
 
 /** Methods of a string whose result is a string. */
 const textMethods = new Set(
-  'charAt concat normalize padEnd padStart repeat replace replaceAll slice substr substring toLowerCase toUpperCase trim trimEnd trimStart'.split(
+  'charAt concat normalize padEnd padStart repeat replace replaceAll slice substr substring toLocaleLowerCase toLocaleUpperCase toLowerCase toUpperCase trim trimEnd trimStart'.split(
     ' ',
   ),
 );
@@ -825,7 +825,7 @@ export function exponentOfTwo(node: ts.Expression, checker: ts.TypeChecker, cons
 /** Say which power in an initializer has no known value. */
 export function inexactPower(node: ts.Node, checker: ts.TypeChecker, constants: Constants): string | undefined {
   if (powerOperands(node, checker) && constantPower(node as ts.Expression, checker, constants) === undefined)
-    return `${node.getText()} is unsupported. A power works only on integer constants of type number, with a result that is a safe integer, or in a function with the base 2 or the exponent 2. Write the value or a product instead`;
+    return `${node.getText()} is unsupported. A power works only on integer constants of type number, with a result that is a safe integer, or in a function with a finite literal base above 1 or the exponent 2 or 3. Write the value or a product instead`;
   return ts.forEachChild(node, (child) => inexactPower(child, checker, constants));
 }
 
@@ -998,9 +998,21 @@ export function closed(
       node.expression.expression.getText() === 'Math' &&
       global(node.expression.expression) &&
       // Deterministic functions only: inlining repeats the call at every use.
-      (['abs', 'sign', 'min', 'max', 'floor', 'ceil', 'round', 'trunc', 'fround', 'imul', 'clz32', 'sqrt'].includes(
-        node.expression.name.text,
-      ) ||
+      ([
+        'abs',
+        'sign',
+        'min',
+        'max',
+        'floor',
+        'ceil',
+        'round',
+        'trunc',
+        'fround',
+        'imul',
+        'clz32',
+        'sqrt',
+        'log10',
+      ].includes(node.expression.name.text) ||
         constantPower(node, checker, constants) !== undefined) &&
       node.arguments.every(recurse)
     );

@@ -14,7 +14,11 @@ import { maxTime } from './dates.js';
 import { corners, hull, operations, type Binary64Range } from './binary64-range.js';
 import type { Word, WordParts } from './int32.js';
 
-export { trigArity } from './verified-math.js';
+import { trigArity } from './verified-math.js';
+
+/** The deterministic Math calls shared by executable code and contracts. */
+export const abstractMathArity = (method: string): number =>
+  method === 'hypot' ? 2 : method === 'log10' ? 1 : trigArity(method);
 
 export type IntegerTerm = { sort: 'number' | 'bigint'; z: Arith; negativeZero?: Bool; original?: FP; word?: Word };
 /**
@@ -808,14 +812,14 @@ export const divisorSize = (divisor: FP) => {
   return value === undefined ? undefined : Math.abs(value);
 };
 
-/** Whether `x % divisor` has an exact model for every x: a power of two from 1 to 2^64. */
+/** Whether `x % divisor` has an exact model for every x: a power of two from 2^-64 to 2^64. */
 export const isExactDivisor = (divisor: number | undefined): divisor is number =>
-  divisor !== undefined && divisor >= 1 && divisor <= 2 ** 64 && 2 ** Math.round(Math.log2(divisor)) === divisor;
+  divisor !== undefined && divisor >= 2 ** -64 && divisor <= 2 ** 64 && 2 ** Math.round(Math.log2(divisor)) === divisor;
 
 /**
  * The remainder of a division by anything but 1. JavaScript truncates the quotient, where fp.rem rounds it to nearest.
  * The exact remainder is always a binary64 value, and the sign of the divisor does not matter. This is exact for a power
- * of two from 2 to 2^64, and otherwise for a dividend below twice the divisor. Elsewhere the same operands give the same
+ * of two from 2^-64 to 2^64, and otherwise for a dividend below twice the divisor. Elsewhere the same operands give the same
  * unknown number in the right range, so a model proves nothing.
  */
 function remainder(left: FloatTerm, right: FloatTerm): FloatTerm {
@@ -837,7 +841,9 @@ function remainder(left: FloatTerm, right: FloatTerm): FloatTerm {
     zeroCondition = integer(x, Math.log2(literal));
     // Scaling by a power of two is exact here. The quotient is at least 1, so it does not underflow.
     const quotient = math(ctx, 'trunc', [size.mul(rounding, val(1 / literal))])!;
-    rest = size.sub(rounding, quotient.mul(rounding, divisor));
+    const difference = size.sub(rounding, quotient.mul(rounding, divisor));
+    // Scaling up can overflow. From 2^52 times the divisor, all binary64 values are already multiples.
+    rest = literal < 1 ? (ctx.If(size.ge(2 ** 52 * literal), val(0), difference) as FP) : difference;
   } else {
     const any = ctx.Function.declare('#remainder', sort, sort, sort).call(size, divisor) as FP;
     const known = ctx.If(any.ge(0).and(any.lt(divisor)), any, val(0)) as FP;
@@ -888,7 +894,7 @@ export function shiftedRemainder(op: string, a: FloatTerm, b: FloatTerm, z: FP):
 
 /**
  * `x ** 2`. JavaScript lets an engine approximate a power, so this is not x * x. Only the cases that the specification
- * fixes are exact: NaN, the infinities and both zeros. Any other square is an unknown number from 0 to Infinity.
+ * fixes are exact: NaN, the infinities and both zeros. Trust the host to keep a square in [0, 1] for |x| <= 1.
  */
 export function square(base: FloatTerm): FloatTerm {
   const x = base.z;
@@ -896,13 +902,25 @@ export function square(base: FloatTerm): FloatTerm {
   const sort = ctx.Float.sort64();
   const zero = ctx.Float.zero(sort);
   const any = ctx.Function.declare('#square', sort, sort).call(x) as FP;
-  const finite = ctx.If(any.gt(0), any, zero);
+  // Restrict this refinement to an input or literal. Comparing a whole coordinate difference to 1
+  // makes the solver expand the subtraction even for a query about overflow alone.
+  const allowed = ctx.isConst(x) ? any.gt(0).and(x.abs().gt(1).or(any.le(1))) : any.gt(0);
+  const finite = ctx.If(allowed, any, zero);
   const known = ctx.If(x.isInf(), ctx.Float.val(Infinity, sort), ctx.If(x.isNaN(), x, finite));
   return {
     ...floating(ctx.If(x.isZero(), zero, known) as FP),
     nonnegativeOrNaN: true,
     nanCondition: classify('isNaN', base),
   };
+}
+
+// An odd power preserves both signed zeros, infinities and NaN. Leave other values abstract.
+export function cube(base: FloatTerm): FloatTerm {
+  const x = base.z;
+  const { ctx } = x;
+  const sort = ctx.Float.sort64();
+  const any = ctx.Function.declare('#cube', sort, sort).call(x) as FP;
+  return floating(ctx.If(x.isZero().or(x.isInf()).or(x.isNaN()), x, any) as FP);
 }
 
 /**
@@ -920,6 +938,28 @@ export function log2Bounds(x: FP, result: FP): Bool {
     .isNormal()
     .and(x.isPositive())
     .implies(result.gt(limit(-1)).and(result.lt(limit(1))));
+}
+
+/**
+ * A finite base above one. Keep the result abstract except at zero, NaN and infinities.
+ * The bounds leave room for host approximation, overflow and underflow.
+ */
+export function literalPower(base: number, exponent: FloatTerm): FloatTerm {
+  const x = exponent.z;
+  const { ctx } = x;
+  const sort = ctx.Float.sort64();
+  const val = (n: number) => ctx.Float.val(n, sort);
+  const any = ctx.Function.declare('#literalPower', sort, sort, sort).call(val(base), x) as FP;
+  const threshold = base <= 10 ? 300 : base <= 1e100 ? 3 : 0;
+  const above = any.gt(0.5).and(x.gt(threshold).or(any.lt(1e301)));
+  const below = any
+    .ge(0)
+    .and(any.le(1))
+    .and(x.lt(-threshold).or(any.gt(0)));
+  const approximate = ctx.If(ctx.If(x.gt(0), above, below), any, val(1));
+  const finite = ctx.If(x.isZero(), val(1), approximate);
+  const power = ctx.If(x.isNaN(), x, ctx.If(x.isInf(), ctx.If(x.isNegative(), val(0), val(Infinity)), finite));
+  return { ...floating(power as FP), nonnegativeOrNaN: true, nanCondition: classify('isNaN', exponent) };
 }
 
 /** The binary64 value of 2 ** n for an n from -1074 to 1023. */
@@ -994,6 +1034,14 @@ function integer(x: FP, power = 0): Bool {
       exponent.uge(1075 + power).or(fraction.shl(exponent.sub(1023 + power).zeroExt(41)).eq(x.ctx.BitVec.val(0, 52))),
     );
   return x.isZero().or(x.isNormal().and(whole));
+}
+
+/** The x of `Number.isInteger(x)`, as `integer` writes this test. */
+export function integerInput(test: Bool): FP | undefined {
+  const isA = (t: Bool | FP, kind: Op) => t.ctx.isApp(t) && t.decl().kind() === kind;
+  if (!isA(test, Op.Z3_OP_OR) || !isA(test.arg(0) as Bool, Op.Z3_OP_FPA_IS_ZERO)) return;
+  const x = test.arg(0).arg(0) as FP;
+  return x.sort.ebits() === 11 && x.sort.sbits() === 53 && integer(x).eqIdentity(test) ? x : undefined;
 }
 
 export function classify(method: string, term: FloatTerm): Bool {
@@ -1292,9 +1340,9 @@ export function upperInteger(path: Bool, x: FP) {
 }
 
 // Preserve identical arguments across calls without assuming that a given
-// platform rounds trigonometric functions correctly. The ES declarations
+// platform rounds Math functions correctly. The ES declarations
 // still provide domain checks and bounds at executable call sites.
-export function trig(ctx: Context, method: string, args: FP[]): FloatTerm {
+export function abstractMath(ctx: Context, method: string, args: FP[]): FloatTerm {
   const sort = ctx.Float.sort64();
   const fn =
     args.length === 1
