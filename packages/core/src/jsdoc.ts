@@ -634,7 +634,9 @@ function attachedClauses(source: ts.SourceFile): string | undefined {
       const line = range.kind === ts.SyntaxKind.SingleLineCommentTrivia;
       const doc = text.startsWith('/**', range.pos);
       const content = text.slice(range.pos + (doc ? 3 : 2), range.end - (line ? 0 : 2));
-      if (!/^\s*$/.test(text.slice(range.end, run.at(-1)?.pos ?? statement.getStart()))) break;
+      const gap = text.slice(range.end, run.at(-1)?.pos ?? statement.getStart());
+      // A blank line detaches a note such as a script bundler's @requires directive.
+      if (!/^\s*$/.test(gap) || gap.split(lineBreak).length > 2) break;
       if (!run.length && doc) {
         if (!/^[\s*]*@/.test(content)) break;
       } else {
