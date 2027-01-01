@@ -751,76 +751,6 @@ export function strayThis(member: ts.ClassElement): string | undefined {
     : undefined;
 }
 
-/** What a search for the changes of static members looks at. An isolated check knows no types, so any object can be the class. */
-export interface StaticScope {
-  /** The class as the user wrote it. The JavaScript form of a TypeScript class has no values of static fields. */
-  cls: ts.ClassDeclaration;
-  files: readonly ts.SourceFile[];
-  /** A store that can change a static member of the class or of a subclass. */
-  stored?: (key: string) => ts.Node | undefined;
-  /** Whether a class can be a subclass. */
-  derives?: (other: ts.ClassLikeDeclaration) => boolean;
-}
-
-/**
- * Why a static member may not be the one that its class declares: code can write to it, or, if code reads it from `this`,
- * a subclass has its own.
- */
-export function staticChange(
-  { cls, files, stored, derives = () => true }: StaticScope,
-  key: string,
-  inherited: boolean,
-): string | undefined {
-  const byName = () =>
-    files
-      .map(foreignWrites)
-      .flatMap(({ foreign, unnamed }) => [...(foreign.get(key) ?? []), ...unnamed])
-      .find((object) => !isNewObject(object));
-  const at = stored ? stored(key) : byName();
-  if (at) return `code in ${basename(at.getSourceFile().fileName)}:${location(at).line} can change it`;
-  for (const file of files) {
-    const name = basename(file.fileName);
-    const own = (m: ts.ClassElement) =>
-      ts.isClassStaticBlockDeclaration(m) || (isStaticMember(m) && !!m.name && (memberKey(m.name) ?? key) === key);
-    const other = inherited && derivedClasses(file).find((c) => c !== cls && c.members.some(own) && derives(c));
-    if (other) return `${nameOf(other)} in ${name} can have its own. Use ${nameOf(cls)}.${key} in place of this.${key}`;
-  }
-}
-
-/** The text of the literal that a static field always has as its value. Undefined if the class has no such field. */
-export function staticValue(scope: StaticScope, key: string, inherited: boolean): string | undefined {
-  const { cls } = scope;
-  const statics = cls.members.filter(isStaticMember);
-  const at = statics.findIndex((m) => m.name && ts.isIdentifier(m.name) && m.name.text === key);
-  const field = statics[at];
-  if (!field || !ts.isPropertyDeclaration(field)) return;
-  const label = `${nameOf(cls)}.${key}`;
-  // An earlier initializer can call a method before this field has its value.
-  const simple = (m: ts.ClassElement) =>
-    ts.isMethodDeclaration(m) || (ts.isPropertyDeclaration(m) && !!m.initializer && literalValue(m.initializer));
-  if (
-    !field.initializer ||
-    ts.isRegularExpressionLiteral(field.initializer) ||
-    !statics.slice(0, at + 1).every(simple) ||
-    statics.some((m) => m !== field && (memberKey(m.name!) ?? key) === key) ||
-    [cls, field].some(decorated)
-  )
-    throw new Error(
-      `The value of ${label} is unknown here. It needs a number, a string or a boolean as its value, and so does each static field before it`,
-    );
-  // Code outside the check can use the class.
-  if (
-    !(ts.getCombinedModifierFlags(field) & (ts.ModifierFlags.Readonly | ts.ModifierFlags.Private)) &&
-    !ts.getJSDocReadonlyTag(field)
-  )
-    throw new Error(
-      `The value of ${label} is unknown here, because code in another file can change it. Declare it as ${javascriptFile.test(cls.getSourceFile().fileName) ? '`@readonly`' : '`static readonly`'}`,
-    );
-  const change = staticChange(scope, key, inherited);
-  if (change) throw new Error(`The value of ${label} is unknown here, because ${change}`);
-  return field.initializer.getText();
-}
-
 /** A private counter initialized before any static code and written only by its own increment. */
 export function privateCounter({ cls, files, stored }: StaticScope, name: string) {
   if (!stored || !cls.name || javascriptFile.test(cls.getSourceFile().fileName) || decorated(cls)) return;
@@ -918,4 +848,74 @@ export function privateCounter({ cls, files, stored }: StaticScope, name: string
       return;
   }
   return cls.name.text + '.' + key;
+}
+
+/** What a search for the changes of static members looks at. An isolated check knows no types, so any object can be the class. */
+export interface StaticScope {
+  /** The class as the user wrote it. The JavaScript form of a TypeScript class has no values of static fields. */
+  cls: ts.ClassDeclaration;
+  files: readonly ts.SourceFile[];
+  /** A store that can change a static member of the class or of a subclass. */
+  stored?: (key: string) => ts.Node | undefined;
+  /** Whether a class can be a subclass. */
+  derives?: (other: ts.ClassLikeDeclaration) => boolean;
+}
+
+/**
+ * Why a static member may not be the one that its class declares: code can write to it, or, if code reads it from `this`,
+ * a subclass has its own.
+ */
+export function staticChange(
+  { cls, files, stored, derives = () => true }: StaticScope,
+  key: string,
+  inherited: boolean,
+): string | undefined {
+  const byName = () =>
+    files
+      .map(foreignWrites)
+      .flatMap(({ foreign, unnamed }) => [...(foreign.get(key) ?? []), ...unnamed])
+      .find((object) => !isNewObject(object));
+  const at = stored ? stored(key) : byName();
+  if (at) return `code in ${basename(at.getSourceFile().fileName)}:${location(at).line} can change it`;
+  for (const file of files) {
+    const name = basename(file.fileName);
+    const own = (m: ts.ClassElement) =>
+      ts.isClassStaticBlockDeclaration(m) || (isStaticMember(m) && !!m.name && (memberKey(m.name) ?? key) === key);
+    const other = inherited && derivedClasses(file).find((c) => c !== cls && c.members.some(own) && derives(c));
+    if (other) return `${nameOf(other)} in ${name} can have its own. Use ${nameOf(cls)}.${key} in place of this.${key}`;
+  }
+}
+
+/** The text of the literal that a static field always has as its value. Undefined if the class has no such field. */
+export function staticValue(scope: StaticScope, key: string, inherited: boolean): string | undefined {
+  const { cls } = scope;
+  const statics = cls.members.filter(isStaticMember);
+  const at = statics.findIndex((m) => m.name && ts.isIdentifier(m.name) && m.name.text === key);
+  const field = statics[at];
+  if (!field || !ts.isPropertyDeclaration(field)) return;
+  const label = `${nameOf(cls)}.${key}`;
+  // An earlier initializer can call a method before this field has its value.
+  const simple = (m: ts.ClassElement) =>
+    ts.isMethodDeclaration(m) || (ts.isPropertyDeclaration(m) && !!m.initializer && literalValue(m.initializer));
+  if (
+    !field.initializer ||
+    ts.isRegularExpressionLiteral(field.initializer) ||
+    !statics.slice(0, at + 1).every(simple) ||
+    statics.some((m) => m !== field && (memberKey(m.name!) ?? key) === key) ||
+    [cls, field].some(decorated)
+  )
+    throw new Error(
+      `The value of ${label} is unknown here. It needs a number, a string or a boolean as its value, and so does each static field before it`,
+    );
+  // Code outside the check can use the class.
+  if (
+    !(ts.getCombinedModifierFlags(field) & (ts.ModifierFlags.Readonly | ts.ModifierFlags.Private)) &&
+    !ts.getJSDocReadonlyTag(field)
+  )
+    throw new Error(
+      `The value of ${label} is unknown here, because code in another file can change it. Declare it as ${javascriptFile.test(cls.getSourceFile().fileName) ? '`@readonly`' : '`static readonly`'}`,
+    );
+  const change = staticChange(scope, key, inherited);
+  if (change) throw new Error(`The value of ${label} is unknown here, because ${change}`);
+  return field.initializer.getText();
 }

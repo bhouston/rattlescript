@@ -2300,6 +2300,15 @@ function lowerWith(
         layout)
     )
       fail(method, 'A @trusted method can take only scalar arguments and return a scalar or void');
+    const counter =
+      fn.sort === 'float64' &&
+      ts.isMethodDeclaration(method) &&
+      isStaticMember(method) &&
+      ts.isIdentifier(method.name) &&
+      method.body &&
+      [1, 3].includes(method.body.statements.length) &&
+      privateCounter(methods.statics(type), method.name.text);
+
     const entry: Body = { method, sizes, fn, type, copy: declaration, file, views, result, part, kept };
     lowered.push(entry);
     accessed.set(fn, accesses);
@@ -4048,10 +4057,10 @@ function lowerWith(
       for (let at: ts.Node = node; !ts.isStatement(at); at = at.parent)
         if (ts.isBinaryExpression(at.parent) && at.parent.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken)
           fail(node, 'Method calls in the operand of ?? are unsupported here');
-      const terminal = ts.isCallExpression(node) && abstractBranch(node);
-      if (terminal) return terminal;
       const linked = linkedCall(lowering, node, scope, mode, isStatement);
       if (linked) return linked;
+      const terminal = ts.isCallExpression(node) && abstractBranch(node);
+      if (terminal) return terminal;
       const created = ts.isNewExpression(node) ? made(node) : undefined;
       // `super(...)` runs the constructor of the base class on this object. It is lowered as for an object of that class.
       const above =
@@ -5029,15 +5038,6 @@ function lowerWith(
       }
       return statements;
     }
-
-    const counter =
-      fn.sort === 'float64' &&
-      ts.isMethodDeclaration(method) &&
-      isStaticMember(method) &&
-      ts.isIdentifier(method.name) &&
-      method.body &&
-      [1, 3].includes(method.body.statements.length) &&
-      privateCounter(methods.statics(type), method.name.text);
 
     // A single guarded addition can affect only the named data field. Even when
     // two positions alias, float64 comparison and addition are total. Never
