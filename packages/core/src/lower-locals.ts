@@ -300,7 +300,12 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
       }
       const result = ts.isCallExpression(call) && lowering.signatureOf(call.expression)?.fn;
       const named = ts.isIdentifier(call) && checker.isArrayType(checker.getTypeAtLocation(call));
-      if (named || (result && result.arrayResult && !result.missing && !result.rows)) {
+      const copy =
+        ts.isCallExpression(call) &&
+        ts.isPropertyAccessExpression(call.expression) &&
+        ['slice', 'sort', 'toSorted'].includes(call.expression.name.text) &&
+        checker.isArrayType(checker.getTypeAtLocation(call.expression.expression));
+      if (named || copy || (result && result.arrayResult && !result.missing && !result.rows)) {
         const before: Stmt[] = [];
         const array = arrayValue(lowering, call, scope, executable, undefined, false, chained(lowering, scope, before));
         if (!array) return fail(call, 'Expected a dense array of scalar values');

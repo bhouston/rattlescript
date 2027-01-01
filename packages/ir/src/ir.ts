@@ -405,6 +405,7 @@ export type Expr = { loc: Location } & (
   // Array-valued forms: an existing binding, a literal, a join or a slice.
   // With `of`, the keys, values or entry identities of a local Map or Set, in an unknown order.
   | { kind: 'array'; name: string; of?: 'key' | 'value' | 'identity' }
+  | { kind: 'filled'; length: Expr; value: Expr; sort: ArraySort }
   | { kind: 'rowCopy'; length: Expr; identity: Expr; sort: ArraySort }
   | { kind: 'elements'; values: Expr[]; sort: ArraySort }
   // The elements of several arrays of one sort in order, as in `[...xs, x]`.
@@ -502,6 +503,8 @@ export function mapChildren(e: Expr, f: (child: Expr) => Expr): Expr {
       ]);
       return { ...call, functions: Object.fromEntries(functions) };
     }
+    case 'filled':
+      return { ...e, length: f(e.length), value: f(e.value) };
     case 'rowCopy':
       return { ...e, length: f(e.length), identity: f(e.identity) };
     case 'elements':

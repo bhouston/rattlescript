@@ -517,6 +517,10 @@ class Validator {
         const element = e.of === 'key' ? key : value;
         return element && arrayOf(element as Exclude<Sort, 'object'>);
       }
+      case 'filled':
+        this.expect(e.length, 'number', scope, 'an array length');
+        this.expect(e.value, elementSort(e.sort), scope, 'a fill value');
+        return e.sort;
       case 'rowCopy':
         this.expect(e.length, 'number', scope, 'a row length');
         this.expect(e.identity, 'bigint', scope, 'a row identity');

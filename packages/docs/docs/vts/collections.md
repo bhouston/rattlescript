@@ -34,18 +34,24 @@ The checker models each method exactly as JavaScript defines it, so `every` is t
 - A callback is an arrow with one or two simple parameters and either an expression body or a block with scalar `const` locals, `if` statements and returns on every path. In TypeScript and JavaScript files it can also be the name of a `const` with such an arrow, [declared in the function](../supported/functions.md#functions-inside-functions). It can read captured bindings and other arrays, but cannot call executable functions or library methods.
 - Callback obligations are checked for every index. This is stricter than JavaScript, which stops `some`, `find` and `findIndex` at the first match, and `findLast` and `findLastIndex` at the last one.
 - A [numeric type](../numbers.md) on a parameter or the result, as in `bytes.map((x: uint8) => x + 1)`, `xs.map((x): uint8 => 1)` and `forall(0, n, (i: uint8) => ...)`, is an obligation: the proof has to show that every value fits. In JavaScript, write `(/** @type {uint8} */ x) => ...`, or `@param` and `@returns` in a comment directly before the arrow. Such a type is rejected in the contract of a package and as an alias.
-- Bind a `map` result or an array-returning call directly to a `const`, or return it.
+- Bind a `map` result or an array-returning call directly to a `const`, or return it. A callback can return a boolean, as in `lines.map(line => line !== "")`. You can also build a `boolean[]` with `push`.
 - A proof can use that `filter` keeps the matching elements in their order, and that the result is as long as the source exactly when every element matches. `xs.filter((x) => x > 0).length` counts the matches, but the exact number needs a loop or a fold invariant. Some false claims about filtered elements end as an inconclusive solver result instead of a counterexample.
 - The result of `find` can be `undefined`. [Compare it or use `??`](../supported/values.md#values-that-can-be-null-or-undefined) before you use the value. Class methods cannot use `find`.
 - `find`, `findIndex`, `findLast`, `findLastIndex`, `indexOf`, `lastIndexOf`, `map` and `filter` cannot stand inside another callback or a quantifier. Array methods that this page does not list, function references, a `thisArg` and the trailing `array` callback parameter are rejected.
 
+You can destructure a slice or a freshly sorted array directly, as in `const [a, b] = xs.slice(start, start + 2)`. Prove the array has a value at each position you bind.
+
 ## Copy or map with Array.from
+
+With `Array.from({ length: n }, (_, i) => i)`, the mapper gets `undefined` and the index at every position. The length must be a nonnegative integer no larger than 4294967295. The object literal must contain just the length property.
 
 For a named array of strings, booleans or bigints, `Array.from(new Set(xs))` and `[...new Set(xs)]` keep the first occurrence of each value. The result is at most as long as the input. Proofs about exact positions among duplicates can exceed the solver budget.
 
 For a dense array of scalars, `Array.from(xs)` creates a shallow copy in order. A mapper can read the element and its index, just as in `map`. For example, `Array.from(['a', 'bbb'], s => s.length)` gives `[1, 3]`. Both forms assume the standard array iterator. Custom iterators, strings and a `thisArg` are unsupported.
 
 ## Build an array with push
+
+To initialize every slot at once, use `new Array<boolean>(n).fill(false)`. Prove that `n` is an integer between zero and 4294967295 inclusive. A fill with start or end positions can leave holes and is unsupported.
 
 A function can create a local array from a literal, fill it with `push` or `r[i] = e` and return it. In [build.vts](https://github.com/bhouston/verifyscript/blob/main/examples/native/build.vts), `range` states the length and contents built so far as loop invariants.
 

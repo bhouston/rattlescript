@@ -3149,7 +3149,7 @@ class Execution {
     if (e.kind === 'array' || e.kind === 'call' || (e.kind === 'iterate' && e.same)) return given;
     const array = { ...given };
     // Each of these gives an array that nothing has yet. Parameters have no negative number.
-    if (e.kind === 'rowCopy' || e.kind === 'elements' || e.kind === 'join' || e.kind === 'slice')
+    if (e.kind === 'rowCopy' || e.kind === 'filled' || e.kind === 'elements' || e.kind === 'join' || e.kind === 'slice')
       this.identities.set(array, this.ctx.Int.val(-1 - this.identities.size));
     return array;
   }
@@ -3512,6 +3512,7 @@ class Execution {
       (e.kind === 'record' && !!e.elements) ||
       (e.kind === 'conditional' && this.isArrayExpr(e.yes)) ||
       e.kind === 'array' ||
+      e.kind === 'filled' ||
       e.kind === 'rowCopy' ||
       e.kind === 'elements' ||
       e.kind === 'join' ||
@@ -3696,6 +3697,18 @@ class Execution {
         const inside = index.ge(0).and(index.lt(ids.length));
         this.queries.push({ assume: this.ctx.ForAll([index], inside.implies(facts)) });
         return { length: ids.length, sort: e.sort, read };
+      }
+      case 'filled': {
+        const length = this.expr(e.length, env, path).z as Arith;
+        this.queries.push({
+          loc: e.length.loc,
+          message: 'Array length must be between 0 and 2^32 - 1',
+          formula: path.and(length.lt(0).or(length.gt(maxLength))),
+        });
+        const sort = elementSort(e.sort);
+        // Even for length zero, JavaScript evaluates the argument once.
+        const value = this.content(e.value, sort, env, path);
+        return { length, sort, read: () => value };
       }
       case 'rowCopy': {
         const length = this.expr(e.length, env, path).z as Arith;
@@ -5646,6 +5659,10 @@ class Execution {
         const [padded] = args;
         if (e.method.startsWith('pad') && padded?.sort === 'string' && padded.decimalInteger)
           counted(padded.decimalInteger, padded.z);
+        if (this.bounds.length && e.method === 'quote') {
+          const text = this.ctx.String.sort();
+          return { sort: 'string', z: this.ctx.Function.declare('#quotedText', text, text).call(args[0]!.z) as Seq };
+        }
         const define = (fact: Bool) => {
           if (this.quantifierDepth)
             throw new Unsupported(loc, `String method ${e.method} is unsupported in a quantifier or an array callback`);
@@ -5668,10 +5685,15 @@ class Execution {
               this.queries.push({ loc, kind: 'code-unit', message, formula: path.and(violation) });
             else this.queries.push({ loc, message, formula: path.and(violation) });
           },
-          define,
+          this.quantifierDepth && e.method === 'trim' ? lemma : define,
           lemma,
           e.regex,
         );
+        if (this.quantifierDepth && e.method === 'trim') {
+          // The trim function remains unconstrained under a binder except on the empty input.
+          const input = args[0]!.z as Seq;
+          return { sort: 'string', z: this.ctx.If(input.length().eq(0), input, result.z as Seq) };
+        }
         if (e.method === 'charCodeAt' && !this.quantifierDepth) {
           const [text, index] = args.map(({ z }) => z) as [Seq, Arith];
           this.units.push({ code: result.z as Arith, text, index });
@@ -5925,6 +5947,7 @@ class Execution {
         return this.concat(z, path);
       }
       case 'array':
+      case 'filled':
       case 'rowCopy':
       case 'elements':
       case 'join':
@@ -6655,6 +6678,19 @@ class Execution {
     }
     path = this.preconditions(spec, env, path, loc);
     if (spec.sort === 'void') return;
+    if (
+      this.quantifierDepth &&
+      spec.name === 'NumberConstructor.parseFloat' &&
+      spec.sort === 'float64' &&
+      spec.params.length === 1
+    ) {
+      const text = env.get(spec.params[0]!.name);
+      // One arbitrary number for the whole callback would wrongly make every input parse alike.
+      if (text?.sort === 'string')
+        return this.apply({ kind: 'apply', name: '#parseFloat', sort: 'float64', args: call.args, loc, fresh: true }, [
+          text,
+        ]);
+    }
     if (spec.name === 'Math.sqrt' && spec.sort === 'float64' && spec.params.length === 1) {
       this.hasExpensiveMath = true;
       const value = env.get(spec.params[0].name);
