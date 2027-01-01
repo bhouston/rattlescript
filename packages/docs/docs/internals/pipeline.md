@@ -95,7 +95,7 @@ For top-level preconditions and postconditions, `bodyClause` in `contract-expres
 
 **Native proof dependencies.** For a leading named `@import` from a relative `.vts` file, `checkedImport` in `proof-imports.ts` substitutes a same-length import in the checked module only. It marks that declaration for module resolution and rejects names used in source code. The native dependency is checked as a proof module. Emission reads the original file.
 
-**Tags that a comment only shows**, in a code span or a fenced example, are no contract. `withoutExamples` in `jsdoc.ts` blanks the `@` of each one when a file is read, so every later step agrees on which tags exist and every offset stays the same. A tag that is hidden by mistake would leave a guarantee unchecked, so a tag in unclear Markdown stays a real one.
+**Tags that a comment only shows**, in a code span or a fenced example, are no contract. `withoutExamples` in `jsdoc.ts` blanks the `@` of each one when a file is read, so every later step agrees on which tags exist and every offset stays the same. For a JSDoc line starting with a path like `@/config`, the same pass gives the empty tag the single character name `_` followed by a space. TypeScript then reads an ordinary unknown tag, preserving the end of the preceding clause and every source position. A tag that is hidden by mistake would leave a guarantee unchecked, so a tag in unclear Markdown stays a real one.
 
 **Other inputs** give the same `Parsed` shape:
 
