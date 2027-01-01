@@ -647,13 +647,16 @@ export class Lowering {
     const shifts = method?.name.text === 'shift';
     const left = ts.isBinaryExpression(node) && plainName(node.left);
     const target =
-      method && (shifts || method.name.text === 'push' || method.name.text === 'pop')
+      method && (shifts || method.name.text === 'push' || method.name.text === 'pop' || method.name.text === 'splice')
         ? method.expression
         : ts.isBinaryExpression(node) &&
             node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
             node.operatorToken.kind <= ts.SyntaxKind.LastAssignment &&
             left &&
-            ts.isElementAccessExpression(left)
+            (ts.isElementAccessExpression(left) ||
+              (ts.isPropertyAccessExpression(left) &&
+                left.name.text === 'length' &&
+                this.checker.isArrayType(this.checker.getTypeAtLocation(left.expression))))
           ? left.expression
           : undefined;
     const binding = target && ts.isIdentifier(target) && this.checker.getSymbolAtLocation(target);

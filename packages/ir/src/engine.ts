@@ -6074,6 +6074,22 @@ class Execution {
             this.refuse(this.heap!.among(object, [kept]), 'Cannot prove the preservation of ' + at, stmt.loc, path);
         if (map?.sort !== 'field' || !this.fits(value, field.sort))
           throw new Unsupported(stmt.loc, 'Incorrect write of ' + stmt.field);
+        if (stmt.reordered) {
+          // NaN can make the comparator inconsistent. Preserve only membership,
+          // allowing any permutation without assuming sortedness or stability.
+          const length = this.expr(stmt.reordered, env, path).z as Arith;
+          const int = this.ctx.Int.sort();
+          const order = this.ctx.Array.const('#order' + this.fresh++, int, int);
+          const zero = this.ctx.Int.val(0);
+          env.set(
+            key,
+            this.heap!.move(map, object, zero, (index) => {
+              const source = order.select(index) as Arith;
+              return this.ctx.If(source.ge(0).and(source.lt(length)), source, zero);
+            }),
+          );
+          continue;
+        }
         if (stmt.moved) {
           const { from, offset, reversed } = stmt.moved;
           const [first, z] = [from, offset].map((e) => this.expr(e, env, path).z as Arith) as [Arith, Arith];

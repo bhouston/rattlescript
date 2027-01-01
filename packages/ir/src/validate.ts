@@ -229,6 +229,7 @@ class Validator {
       case 'write': {
         this.expr(s.object, scope);
         for (const e of [s.index, s.count, s.from?.object, s.from?.index]) if (e) this.expr(e, scope);
+        if (s.reordered) this.expect(s.reordered, 'number', scope, 'an array length');
         for (const e of s.moved ? [s.moved.from, s.moved.offset] : []) this.expect(e, 'number', scope, 'an index');
         // Nothing reads the entries of a map with another type, which have no field.
         const hidden = s.field.startsWith('#') && !fn.heap?.some(({ name }) => name === s.field);

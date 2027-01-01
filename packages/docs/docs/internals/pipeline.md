@@ -241,6 +241,8 @@ body:     if (x < low) return low
 
 For a statement like `parts.pop()`, `lower-arrays.ts` lowers the new length to a `truncate` assignment on a mutable local. The empty array stays empty. In `engine.ts`, `mutate` proves the new length lies between zero and the old length and keeps the original cells. Later reads check the shorter bound, and a push overwrites the removed cell before it becomes visible again.
 
+For `xs.length = n`, `assign` in `lower-locals.ts` emits the same `truncate` on a local array. On an array parameter, `shortenArray` in `object-array-writes.ts` saves the receiver before evaluating the new length, checks the same bounds against the current length, then writes the shared length field. Both checks rule out creating holes.
+
 For an unannotated empty local array in JavaScript or TypeScript, `pushedSort` in `lower-arrays.ts` looks for a common scalar kind across direct pushes when the result type gives no array type. Each push and indexed assignment still checks its value.
 
 For a dense array parameter, `moveElements` in `object-array-writes.ts` lowers a standalone `pop()` to a write of the shared length. It subtracts one only when the length is positive. Other references see the shorter bounds, and an append writes a new value before extending the length.
@@ -248,6 +250,14 @@ For a dense array parameter, `moveElements` in `object-array-writes.ts` lowers a
 For `xs.push(x, y)` on a dense array parameter, `writeArray` in `object-array-writes.ts` evaluates the receiver and arguments once, in order. It reads the length after the arguments, checks capacity for the whole append, writes each element and finally updates the shared length.
 
 A function can change one field while leaving a nullable scalar array in another field untouched. `arrayFields` in `object-array-writes.ts` still checks the element type because the array, when present, can alias another array. `ObjectWrites.field` refuses a read or write of the nullable field itself.
+
+In a contract on a function that changes a dense array, `arrayTest` in `object-writes.ts` lowers `every` and `some` to quantifiers over the shared length and cells. The index and element are bound to the same position, and `old` selects the entry heap for both. In `heap.ts`, a quantified read uses an array of symbolic cells indexed by the pair of integer index and 32-bit array identity. Ordinary reads use the same cells through equality constraints.
+
+For a numeric array parameter sorted with a checked comparator, `moveElements` emits a `reordered` write on the shared elements. The length and identity stay fixed. The engine chooses an unknown original index in range for each result index. This overapproximation retains membership through aliases without assuming a particular order when a comparison can give NaN.
+
+A function that changes a dense array can pass it to a reader checked separately with ordinary array parameters. `ObjectWrites` builds an expanded copy of the reader with array references into the caller's heap. The copy checks the preconditions at each call and reads the current elements, even through aliases of a written parameter.
+
+When a function changes an array parameter but returns only array literals or local constants initialized with literals, `ObjectWrites.declare` selects a separate array result and the ordinary freshness checks apply. A function that can also return a parameter keeps the result on the shared heap. In that case a returned empty literal gets its own identity and length zero.
 
 For a `pop` result on a scalar array field, `withAssignments` in `lower-updates.ts` first checks evaluation order. The method lowering reads the receiver once and saves the last element or `undefined` before changing its shared length. The guard on the read excludes the empty array.
 
@@ -314,6 +324,10 @@ For destructuring assignment into scalar locals declared without an initializer 
 For a swap such as `[out[0], out[1]] = [out[1], out[0]]`, `Lowering.scan` marks the array as mutated. `literalStores` accepts numeric literal indices on named local arrays. The right side is saved before either store, and each store uses the usual checks for bounds and the element sort. A copy of an array of a type parameter keeps that parameter as its element sort.
 
 **Stable bindings.** `fillLoop` and `matchLocal` use `checkArrayBinding` to reject reassignment of a preallocated array or a regular expression match. A `var` must also pass the scope and initialization checks in `checkVars`. The loop must still initialize every element before the array escapes.
+
+For a deleting `splice` on a mutable local array, `spliceLocal` in `lower-arrays.ts` binds the start and count once. It uses a slice length to normalize a negative start, clamps the count to the available elements and saves the removed slice before assigning the concatenated prefix and suffix.
+
+For a `let` array initialized by a call or a literal and later reassigned, `lower-locals.ts` keeps a rebindable array reference through branches. The initial call may return a shared array, so only a known fresh result gives the binding ownership. Every replacement must make a new array, for example by filtering the previous value.
 
 For a local array copy, `checkArrayBinding` checks assignments to the binding before lowering a `let` or `var` to an IR constant. A separate check handles element writes. `objectKeys` diagnoses the additional enumerability and key restrictions needed to count array indexes.
 
