@@ -3343,6 +3343,15 @@ class Execution {
     if (!same) {
       const id = this.fresh++;
       same = { n: array.length, key, ...filtered(this.ctx, visit, test, id, 'bound' + this.fresh++) };
+      // A predicate and its negation partition the same index range. Compare
+      // the symbolic tests so that captures and array reads must also agree.
+      const inner = this.ctx.isNot(key) && key.arg(0);
+      const opposite = this.kept.find(
+        (other) =>
+          other.n.eqIdentity(array.length) &&
+          ((inner && inner.eqIdentity(other.key)) || (this.ctx.isNot(other.key) && other.key.arg(0).eqIdentity(key))),
+      );
+      if (opposite) same.facts = same.facts.and(same.length.add(opposite.length).eq(array.length));
       this.kept.push(same);
     }
     this.queries.push({ assume: same.facts });
