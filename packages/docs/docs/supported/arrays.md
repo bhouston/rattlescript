@@ -7,6 +7,8 @@ sidebar_label: Arrays and collections
 
 A local copy such as `var keys = xs.slice()` or `let keys = xs.map(f)` can be read like a `const` when the binding is never assigned again. The usual scope checks for `var` still apply.
 
+Two required array parameters can refer to the same array. If `a === b`, their lengths are equal. Equal lengths alone do not establish identity.
+
 Use `xs.length` to count elements. For `Object.keys(xs)` to enumerate exactly the indexes in order, each index must be an enumerable own property and there must be no extra enumerable string keys. An array type alone cannot establish these conditions.
 
 In a top-level TypeScript or JSDoc function, an assignment such as `a[i] = value` can update a dense parameter declared as `number[]`, `bigint[]`, `string[]` or `boolean[]`. The checker proves that each write is in bounds and accounts for aliases through calls. These arrays must have writable data properties. Use unrefined element types. Returning an array parameter preserves its identity and its updates in the caller.
@@ -54,6 +56,10 @@ export function swap(xs, i, j) {
 
 `Object.is` handles `NaN` and distinguishes negative zero from positive zero. Replacing the final `saved` with `xs[i]` copies the same value into both positions and fails the check. The body can also be the statement `[xs[i], xs[j]] = [xs[j], xs[i]];`, which reads both values before it writes the first one. Such a pattern has only elements or fields on the left, and as many values on the right.
 
+For a parameter `names: string | string[]`, `[names].flat().includes(name)` tests equality on a single string and membership on an array.
+
+An array spread can select a fallback for an optional list with `??` or copy a fixed tuple field whose elements have the same scalar type.
+
 ## Spread into Math.min and Math.max
 
 In a function body, `Math.min` and `Math.max` accept one spread of a dense numeric array of any length, also between other arguments.
@@ -72,6 +78,8 @@ export function smallest(values: readonly number[]): number {
 - A JavaScript engine may throw a `RangeError` for a very long argument list. If that can happen, use a loop.
 
 ## Test an array iterator
+
+A rest parameter of type `Array<Iterator<T>>` counts the iterators passed to the function. A function can also return `values.values()` as an opaque `IteratorObject`. Neither operation consumes an iterator or establishes how many values it can produce.
 
 For an array parameter with the standard iterator, `typeof values[Symbol.iterator] === 'function'` holds. Use a local constant to check whether the iterator has reached the end.
 
@@ -117,14 +125,18 @@ export function suffix(n: number): string {
 
 **Limits.**
 
-- Negative and fractional indices give `undefined`.
+- Negative and fractional indices give `undefined`. A top-level function whose result type allows `undefined` can return this read directly or as one arm of a conditional.
 - `||` also takes the fallback for an element that is `''`, `0`, `NaN` or `0n`.
 - `flags[i] || other` with boolean elements is a test, so the index must be in bounds. Write `flags[i] ?? false` if the element can be missing.
 - The fallback is checked like any other expression, so its own reads need a valid index. In `xs[i] || xs[j] || other`, only `other` does.
 - In a class method, the index must always be in bounds.
 - The check assumes a dense array with no custom numeric properties outside its range or on its prototype.
 
+A private constant array of numeric pairs supports a column projection such as `zones.map(([, to]) => to)` when all uses select a column and no row can escape.
+
 ## Arrays of arrays
+
+For a required parameter of type `unknown[][]` or an array of rows of records, the checker exposes the outer length and the length of each row. Individual cell reads are unsupported for these types.
 
 A function can read the numbers, strings, booleans or bigints in a parameter that is an array of arrays, as in `number[][]` or `readonly (readonly string[])[]`. State the length of the rows in the contract, because each index must be in bounds.
 
@@ -147,10 +159,11 @@ export function firstX(ring: number[][]): number {
 **Limits.**
 
 - The function can only read the array and its rows.
-- A row cannot be returned, passed to a function or used with an array method such as `ring[0].every`. Read its elements by index.
+- Copy a row with `rows[0].slice()`. Use a literal or a named integer for the row index and prove it is in bounds. Returning or passing the original row and calling methods such as `ring[0].every` are unsupported.
 - A call cannot pass an array literal of arrays.
 - The numbers have the type `number` or `int`, not a range such as `uint8`, and no element can be `null` or `undefined`.
-- An array of arrays of arrays, such an array in a field, and one in a class method or a function that [changes an object](../vts/records.md#change-a-record) are unsupported.
+- In a read-only function, an array of arrays in a parameter field exposes the number of rows and their lengths, including in a `some` callback.
+- An array of arrays of arrays, and an array of arrays in a class method or a function that [changes an object](../vts/records.md#change-a-record) are unsupported.
 - [Checked exports](../jsdoc.md#check-calls-at-run-time) reject such a parameter.
 
 ## Arrays of one type or another
@@ -254,7 +267,7 @@ A function can use `has`, `size`, `get(k) ?? fallback` and [updates to a local](
 
 A private top-level array of up to 16 arrow functions can be searched with `for (const pass of passes) { if (pass(a) === pass(b)) return true; }`. For pairs of a string and a regular expression, use `for (const [name, pattern] of kinds) { if (pattern.test(text)) return name; }`. Use the table only for these searches. Omit the stateful flags `g` and `y`.
 
-A function can read a table that a top-level `const` lists in full, and the contents count in the proof.
+A function can read a table that a top-level `const` lists in full, and the contents count in the proof. A lookup with a variable index preserves the kind of each value, so a list can contain both `1` and `"1"`.
 
 ```ts
 const NEWLINES = new Set([10, 13]);
@@ -361,6 +374,10 @@ export function flip(range: Range): Range {
 }
 ```
 
+- A tuple result can include a plain record or a record with `undefined`. Check `result[1] !== undefined` before using `result[1].type`.
+- A tuple result can return named arrays, including `[T[], T[]]`. Return fresh arrays for any positions a caller can change.
+- An array of functions can be a parameter when the function reads only its length. A tuple result such as `[boolean, () => void]` can contain an inline arrow. Skip it when reading the tuple.
+- In JavaScript, a numeric tuple parameter can return a mapped tuple with the same length using `return /** @type {[number, number]} */ (v.map(c => c * 2))`. Write a single-parameter arrow with an expression body.
 - Each element has its own type: a number, a bigint, a boolean, a string, a [literal union](values.md#literal-types) or a [union of them](values.md#unions-of-scalar-types), also with `null` and `undefined`.
 - Supported are a read by a literal index, `const [min, max] = range`, `range.length`, `range?.length`, `const other = range`, a call that takes the same type, and `return` of a parameter, of a call or of a new array such as `[a, b]`.
 - Such an array can also be a field of an object, as in `match.range[1]`, or an element of another array, as in `ranges[0][1]`, `ranges.some(([min, max]) => min > max)` and `for (const [min, max] of ranges)`.
@@ -372,8 +389,8 @@ export function flip(range: Range): Range {
 
 **Limits.**
 
-- Rejected types: a union with two members of the same length, optional elements or a rest element, and elements that are objects, arrays or dates.
-- A function that changes no element reads them by a literal index. Other uses of such a parameter or result are rejected, such as `range[i]`, `[...range]`, `range.map(f)`, `for...of`, `===`, and a call that takes a `readonly number[]`.
+- Rejected types: a union with two members of the same length, optional elements or a rest element, and elements that are dates. Object and array elements are supported only in results.
+- A function that changes no element reads them by a literal index. Other uses of such a parameter or result are rejected, such as `range[i]`, `[...range]`, a map with an index argument, `for...of`, `===`, and a call that takes a `readonly number[]`.
 - [A function that assigns to an element](../vts/records.md#change-a-record), as in `range[0] = 0`, can also read and write by a calculated index, as in `range[i] = 0`, if all elements have one type. It cannot be async, and it cannot also take another array or an object with one, because both could be the same array. A function that changes an object has the same rules for such a parameter, and cannot read such an array in a field.
 - Not supported: a pattern as a parameter, class methods, such an array as the whole result of a function checked with `--isolated`, functions with `@trusted` or of a package, and [runtime checks](../jsdoc.md#check-calls-at-run-time).
 
@@ -386,14 +403,16 @@ A typed array read or write can advance a cursor field, as in `this.bytes[this.p
 **Limits.**
 
 - A read from a `Uint8Array` parameter needs a proof that the index is in bounds. The exceptions are the same as for an array of numbers, such as `!bytes[0]` and `bytes[0] || 0`.
-- A function can read `length`, use `every`, `some` and `for...of` on a `Uint8Array` parameter, and pass it to a checked function with such a parameter. A read gives an integer from 0 to 255.
+- A function can read `length` and elements and use `every`, `some` and `for...of` on numeric typed array parameters. A `Float32Array` or `Float64Array` read can give `NaN`. A `Uint8Array` read gives an integer from 0 to 255. A function can pass bytes to a checked function with a `Uint8Array` parameter, including in safe-integer mode.
+- A `Uint8Array` parameter accepts `reduceRight((word, byte) => (word << 8) | byte, 0)`. Use a two-parameter inline arrow and an initial value. The checker can prove an integer result for bitwise steps.
 - The type can also be `Uint8Array | readonly number[]`, which allows the same reads. Tests such as `Array.isArray` and `instanceof` are unsupported there.
-- `at`, `includes`, `indexOf`, `byteLength` and `byteOffset` use the contracts of the [es pack](../contracts.md). A function with one of these cannot use `every` or `some`, or pass the array on.
+- `at`, `includes`, `indexOf`, `byteLength` and `byteOffset` use the contracts of the [es pack](../contracts.md). For `Uint8Array`, `Int8Array` and `Uint8ClampedArray`, `byteLength` equals `length`. A function with one of these operations cannot use `every` or `some`, or pass the array on.
 - A function can write to an element, make an array with `new Uint8Array(length)`, and return one, also of the other kinds of numbers. A write needs a proof that the index is in bounds, and converts the number as at run time.
 - `bytes.fill(value, start, end)` and `bytes.set(source, offset)` work as statements. `bytes.slice(start, end)` and `new Uint8Array(source)` need a `const` or a `return`. A source is an array literal or a typed array of the same kind.
 - VerifyScript rejects a Node.js `Buffer` argument for a `Uint8Array` parameter even though TypeScript allows it. `Buffer.slice` shares the original memory, while `Uint8Array.slice` copies it. `Buffer.fill` can throw for positions that `Uint8Array.fill` adjusts to fit.
 - Unchecked callers can still supply a `Buffer`. For a `Uint8Array` parameter, prove that each `fill` position is between zero and the length, inclusive. Use a local `slice` only for reads when nothing can change the shared bytes. To return a copy or keep it across a write, use `new Uint8Array(bytes.subarray(start, end))`. A plain typed array created locally can use `slice` and negative `fill` positions directly.
-- A `subarray` can be the immediate source of a copy or `set`. Keeping the shared view, or creating a typed array from an underlying buffer or an array of numbers, is unsupported.
+- A function can return a slice of a parameter directly when no checked caller uses it. A checked caller could observe the difference between a copy and a shared view.
+- A `subarray` can be the immediate source of a copy or `set`, a local constant or a return value. Its elements share storage with the original array. Two calls to `new Uint8Array(buffer)` with the same `ArrayBuffer` parameter also share their elements. Constructor offsets and variable arrays of numbers are unsupported.
 - Such a function can use `every`, `some` and `forall` on the array, for example in a loop invariant.
 - An async or recursive function cannot return a typed array.
 - Assignments to another array’s length do not replace the typed array’s length getter.

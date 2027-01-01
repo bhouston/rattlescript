@@ -177,7 +177,7 @@ test.each([
     'const a = [...map].slice(); const b = [...map].slice(); return Number(a[0] === b[0]);',
     'An entry of a Map has no name',
   ],
-  ['map: ReadonlyMap<{ a: number }, string>', 'return 0;', 'Object keys are unsupported'],
+  ['map: ReadonlyMap<number[], string>', 'return 0;', 'Object keys are unsupported'],
   ['map: ReadonlyMap<string, number[]>', 'return 0;', 'must be bigint, number, boolean or string'],
   ['map?: ReadonlyMap<string, number>', "return map?.get('a')!;", 'Expected map.get(key)'],
 ])('refuses %s with %s', async (parameter, body, message) => {
@@ -444,6 +444,45 @@ export function wide(counts: ReadonlyMap<string, int>): number { return byte(cou
   ]);
 });
 
+test('lookup and membership of a readonly set in a map', async () => {
+  const code = `/** @ensures missing: tables.has(key) || !result
+ * @ensures result === (tables.get(key)?.has(name) === true) */
+export const hasName = (tables: ReadonlyMap<string, ReadonlySet<string>>, key: string, name: string) =>
+  tables.get(key)?.has(name) === true;`;
+  expect(await check(code)).toMatchObject({ verified: ['hasName'], diagnostics: [] });
+  for (const wrong of ['tables.has(key) || result', '!tables.has(key) || result', '!result']) {
+    expect((await check(code.replace('tables.has(key) || !result', wrong))).diagnostics).toMatchObject([
+      { clause: 'missing', message: 'Postcondition failed', counterexample: expect.any(Object) },
+    ]);
+  }
+});
+test('a sole mutable map parameter has its updated entries at exit', async () => {
+  const code = `/** @ensures set: map.has(key) */
+export const addCount = (map: Map<string, number>, key: string) => {
+  map.set(key, (map.get(key) ?? 0) + 1);
+};`;
+  expect(await check(code)).toMatchObject({ verified: ['addCount'], diagnostics: [] });
+  for (const wrong of [
+    code.replace('set: map.has', 'set: !map.has'),
+    code.replace('  map.set', '  if(!key) return; map.set'),
+  ]) {
+    expect((await check(wrong)).diagnostics).toMatchObject([
+      { clause: 'set', message: 'Postcondition failed', counterexample: expect.any(Object) },
+    ]);
+  }
+  const caller =
+    code +
+    `
+/** @ensures result === 0 */
+export function caller(key:string):number {
+  const values = new Map<string,number>();
+  addCount(values,key);
+  return values.size;
+}`;
+  expect((await check(caller)).diagnostics[0]?.message).toContain('change a Map parameter');
+  const aliased = code.replace('key: string', 'key: string, other: ReadonlyMap<string, number>');
+  expect((await check(aliased)).diagnostics[0]?.message).toContain('cannot be changed or aliased');
+});
 test.each(['Map', 'ReadonlyMap'])('%s with a union of string values keeps its return invariant', async (kind) => {
   const source = `type Color = 'red' | 'green';
 /** @ensures missing: implies(!colors.has(id), result === undefined) */

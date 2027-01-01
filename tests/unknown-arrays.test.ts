@@ -182,8 +182,8 @@ test.each([
     'const a: number[] = [1]; const b: readonly unknown[] = a; a.push(2); return b.length === 1;',
     'cannot be aliased',
   ],
-  // Where no value of any type can be, its arrays cannot be either.
-  ['xs: readonly unknown[][]', 'return true;', 'found an array of unknown'],
+  // A row exposes its length but no cell values.
+  ['xs: readonly unknown[][]', 'return xs[0][0] === 1;', 'only the length can be read'],
 ])('refuses f(%s) { %s }', async (params, body, message) => {
   const { verified, messages } = await check(f(params, body));
   expect(verified).not.toContain('f');

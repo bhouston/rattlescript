@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
+import { expectProofPair } from './proof-pair.js';
 import { compile, verify } from '../packages/core/src/verify.js';
 
 const root = mkdtempSync(join(tmpdir(), 'verifyscript-map-of-objects-'));
@@ -195,4 +196,56 @@ test('an entry callback can read the key and an object value by index', async ()
   expect((await verify([save(unguarded)])).diagnostics[0]?.message).toMatch(/undefined|bounds/);
   const compared = source.replace('return range', 'return entry === entry && range');
   expect((await verify([save(compared)])).diagnostics[0]?.message).toContain('Name the key and the value');
+});
+const membership = [
+  {
+    name: 'place',
+    source: `/** @ensures target: result === true */
+export function place(id: string): boolean {
+  const boxes = new Map<string, { x: number; y: number }>()
+  boxes.set(id, { x: 0, y: 0 })
+  return boxes.has(id)
+}`,
+    property: 'result === true',
+    replacement: 'result === false',
+  },
+  {
+    name: 'hasBounds',
+    source: `type Node = { readonly kind: 'node'; readonly width: number }
+type Group = { readonly kind: 'group'; readonly label: string }
+
+/** @ensures target: result === bounds.has(id) */
+export function hasBounds(bounds: ReadonlyMap<string, Node | Group>, id: string): boolean {
+  return bounds.has(id)
+}`,
+    property: 'result === bounds.has(id)',
+    replacement: 'result !== bounds.has(id)',
+  },
+  {
+    name: 'hasState',
+    source: `type State = { readonly id: string; readonly width: number }
+
+/** @ensures target: states.length > 0 || !result */
+export function hasState(states: readonly State[], id: string): boolean {
+  const byId = new Map<string, State>(states.map((state) => [state.id, state]))
+  return byId.has(id)
+}`,
+    property: 'states.length > 0 || !result',
+    replacement: 'states.length > 0 || result',
+  },
+];
+test.each(membership)('prove membership without reading object values in $name', async (pair) => {
+  await expectProofPair({ ...pair, witness: {} });
+});
+
+test('an observed value or an evaluated initializer prevents erasing stores', async () => {
+  const { source, name } = membership[0]!;
+  for (const changed of [
+    source.replace('return boxes.has(id)', 'return boxes.get(id)!.x === 0'),
+    source.replace('x: 0', 'x: Number(id)'),
+  ]) {
+    const report = await verify([save(changed)]);
+    expect(report.verified).not.toContain(name);
+    expect(report.diagnostics[0]?.message).toContain('Map values');
+  }
 });

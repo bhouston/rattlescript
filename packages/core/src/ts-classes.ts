@@ -692,6 +692,16 @@ export function classesAsJavaScript(
           else if (ts.isStringLiteral(member.initializer)) document(member, ['@type {string}']);
           else {
             const same = twin.members[cls.members.indexOf(member)]!;
+            const init = member.initializer;
+            if (
+              ts.isNewExpression(init) &&
+              ts.isIdentifier(init.expression) &&
+              init.expression.text === 'Map' &&
+              init.typeArguments?.length === 2 &&
+              checker.getTypeAtLocation(same).getSymbol() ===
+                checker.resolveName('Map', undefined, ts.SymbolFlags.Type, false)
+            )
+              document(member, [`@type {Map<${init.typeArguments.map((arg) => type(arg)).join(', ')}>}`]);
             const symbol = checker.getTypeAtLocation(same).getSymbol();
             const view = viewNamed(symbol?.name);
             if (view && checker.resolveName(view, undefined, ts.SymbolFlags.Type, false) === symbol)

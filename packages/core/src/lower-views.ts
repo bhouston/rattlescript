@@ -6,7 +6,8 @@ import ts from 'typescript';
 import type { Expr, HeapField, Stmt } from '@verifyscript/ir';
 import { written } from './array-reads.js';
 import { arrayType } from './declared-sorts.js';
-import { packFile, platformFile } from './library.js';
+import { viewOf, type ViewName } from './library.js';
+export { viewOf, viewNamed, type ViewName } from './library.js';
 import type { Scope } from './loop-inference.js';
 import { marker, type Lowering, type Mode } from './lowering.js';
 import { resolveSymbol } from './module-scope.js';
@@ -34,19 +35,6 @@ const fields = {
   '#view start': { sort: 'bigint' },
 } satisfies Record<string, Omit<HeapField, 'name'>>;
 export const viewLength = fields.length;
-const viewNames = [
-  'Float64Array',
-  'Float32Array',
-  'Int8Array',
-  'Uint8Array',
-  'Uint8ClampedArray',
-  'Int16Array',
-  'Uint16Array',
-  'Int32Array',
-  'Uint32Array',
-] as const;
-export type ViewName = (typeof viewNames)[number];
-export const viewNamed = (name?: string) => viewNames.find((view) => view === name);
 export type Slot = (name: string, declared: Omit<HeapField, 'name'>) => void;
 /** Declare the fields of an element, and give the one with its value. */
 export function element(slot: Slot, view: ViewName) {
@@ -62,8 +50,15 @@ export function element(slot: Slot, view: ViewName) {
   return { key, declared };
 }
 
-/** Statements that make a view with a buffer of its own. All its elements are zero. */
-export function newView(name: string, view: ViewName, length: Expr, loc: Expr['loc'], slot: Slot): Stmt[] {
+/** Statements that make a view with a new zeroed buffer or sharing an existing buffer. */
+export function newView(
+  name: string,
+  view: ViewName,
+  length: Expr,
+  loc: Expr['loc'],
+  slot: Slot,
+  shared?: { object: Expr; index: Expr },
+): Stmt[] {
   const { key, declared } = element(slot, view);
   const object: Expr = { kind: 'var', name, loc };
   const zero: Expr = { kind: 'literal', value: 0, floating: declared.sort !== 'number', loc };
@@ -71,18 +66,11 @@ export function newView(name: string, view: ViewName, length: Expr, loc: Expr['l
   return [
     { kind: 'const', name: size.name, expr: length, loc },
     { kind: 'assert', expr: binary('>=', size, { ...zero, floating: false }), refinement: viewLength.refinement, loc },
-    { kind: 'const', name, expr: { kind: 'new', loc }, loc },
+    { kind: 'const', name, expr: { kind: 'new', loc, ...(shared && { shared }) }, loc },
     { kind: 'write', object, field: 'length', value: size, loc },
     // Without an index, this writes every element.
-    { kind: 'write', object, field: key, value: zero, loc },
+    ...(shared ? [] : [{ kind: 'write' as const, object, field: key, value: zero, loc }]),
   ];
-}
-
-/** The kind of typed array that a type is. The project can declare a type with such a name. */
-export function viewOf(type: ts.Type): ViewName | undefined {
-  const symbol = type.getSymbol();
-  const known = symbol?.declarations?.every((d) => platformFile(d.getSourceFile()) || packFile(d.getSourceFile()));
-  return known ? viewNamed(symbol?.name) : undefined;
 }
 
 /** The members of a parameter type that has `Uint8Array` and else only arrays of numbers, without `Uint8Array` itself. */
@@ -103,17 +91,24 @@ function besideBytes(param: ts.ParameterDeclaration | undefined, checker: ts.Typ
 }
 
 /**
- * The array that stands for a `Uint8Array` parameter, or for one that can also be an array of numbers. The function only
+ * The array that stands for a numeric view, or for bytes that can also be an array of numbers. The function only
  * does what gives the same for both: it reads the length and the elements, and passes the array to such a parameter of
  * another function. Other uses need the contract of the library.
  */
-export function byteInput(
+export function viewInput(
   param: ts.ParameterDeclaration,
   checker: ts.TypeChecker,
-): { refinement?: string } | undefined {
-  const others = besideBytes(param, checker);
-  if (!others) return;
+  mixed = true,
+): { refinement?: string; sort?: 'float64[]' } | undefined {
+  if (param.initializer || param.dotDotDotToken || param.questionToken) return;
+  const type = parameterType(param, checker);
+  const view = type && viewOf(checker.getTypeFromTypeNode(type));
+  const others = view ? undefined : besideBytes(param, checker);
+  if (!view && !others) return;
+  const floating = view === 'Float32Array' || view === 'Float64Array';
+  if (!mixed && (floating || !view)) return;
   const symbol = checker.getSymbolAtLocation(param.name);
+  let iterated = false;
   const reads = (at: ts.Node): boolean => {
     if (ts.isShorthandPropertyAssignment(at)) return checker.getShorthandAssignmentValueSymbol(at) !== symbol;
     if (!ts.isIdentifier(at) || at === param.name || checker.getSymbolAtLocation(at) !== symbol)
@@ -121,16 +116,27 @@ export function byteInput(
     let node: ts.Expression = at;
     while (ts.isParenthesizedExpression(node.parent) || ts.isNonNullExpression(node.parent)) node = node.parent;
     const { parent } = node;
-    if (ts.isPropertyAccessExpression(parent)) return ['length', 'every', 'some'].includes(parent.name.text);
+    if (ts.isForOfStatement(parent) || (ts.isPropertyAccessExpression(parent) && parent.name.text !== 'length'))
+      iterated = true;
+    if (ts.isPropertyAccessExpression(parent))
+      return (
+        ['length', 'every', 'some'].includes(parent.name.text) ||
+        (view === 'Uint8Array' && parent.name.text === 'reduceRight')
+      );
     if (ts.isElementAccessExpression(parent)) return parent.expression === node && !written(parent);
     if (ts.isForOfStatement(parent)) return parent.expression === node;
+    if (view && view !== 'Uint8Array') return false;
     if (!ts.isCallExpression(parent) || parent.expression === node) return false;
     const [callee, ...more] = resolveSymbol(parent.expression, checker)?.declarations ?? [];
     const fn = callee && ts.isVariableDeclaration(callee) ? callee.initializer : callee;
     if (more.length || !fn || !(ts.isFunctionDeclaration(fn) || ts.isArrowFunction(fn))) return false;
     return !!besideBytes(fn.parameters[parent.arguments.indexOf(node)], checker);
   };
-  return reads(param.parent) ? { ...(!others.length && { refinement: 'Uint8Array[]' }) } : undefined;
+  if (!reads(param.parent)) return;
+  // The pack supplies the trusted index contract for an ordinary integer view read.
+  if (view && view !== 'Uint8Array' && !floating && !iterated) return;
+  if (floating) return { sort: 'float64[]' };
+  return others?.length ? {} : { refinement: (view ?? 'Uint8Array') + '[]' };
 }
 
 /** What the clauses of a method say about paths such as `this.array`. */

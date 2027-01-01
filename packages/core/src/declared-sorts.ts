@@ -1442,10 +1442,21 @@ export function collectionSort(
   };
 }
 
+export const symbolOrText = '<#symbolOrText>';
+
 /** The sort of the keys, or of the values if `i` is 1. */
 function collectionPart(a: ts.TypeNode, i: number, checker: ts.TypeChecker, policy: Policy, checked = false): Sort {
   if (policy.method) refuseNil(a, checker, i ? 'Map values in a method' : 'Map and Set keys in a method');
   const type = checker.getTypeFromTypeNode(a);
+  if (
+    i === 1 &&
+    !policy.method &&
+    type.isUnion() &&
+    type.types.some((t) => t.flags & ts.TypeFlags.ESSymbolLike) &&
+    type.types.some((t) => t.flags & ts.TypeFlags.String) &&
+    type.types.every((t) => t.flags & (ts.TypeFlags.String | ts.TypeFlags.ESSymbolLike))
+  )
+    return symbolOrText;
   const nil = nilIn(a, checker);
   let base: Sort;
   try {
@@ -1555,10 +1566,10 @@ export function hasIdentityMap(fn: Fn) {
   return fn.params.some((p) => p.sort === arrayOf(identitySort));
 }
 
-/** Object-to-object maps in a first-order function. Use the same domain for
- * entries, other parameters and the result, independent of record shape. */
+/** Object keys in a first-order function. All object identities share one domain.
+ * Plain scalar values keep their own sort, regardless of the key type. */
 export function identityMaps(node: CheckedFunction, checker: ts.TypeChecker) {
-  const maps = new Set<ts.ParameterDeclaration>();
+  const maps = new Map<ts.ParameterDeclaration, Sort>();
   const identities = new Set<ts.Type>();
   for (const param of node.parameters) {
     const type = parameterType(param, checker);
@@ -1571,17 +1582,21 @@ export function identityMaps(node: CheckedFunction, checker: ts.TypeChecker) {
     )
       continue;
     const parts = type.typeArguments.map((t) => checker.getTypeFromTypeNode(t));
-    if (
-      !parts.every(
-        (t) =>
-          t.flags & ts.TypeFlags.NonPrimitive ||
-          (t.flags & ts.TypeFlags.Object &&
-            !admitsNumber(t, checker) &&
-            !checker.isArrayType(t) &&
-            t.getProperties().every((p) => p.declarations?.every(ts.isPropertySignature))),
-      )
-    )
-      continue;
+    const object = (t: ts.Type) =>
+      t.flags & ts.TypeFlags.NonPrimitive ||
+      (t.flags & ts.TypeFlags.Object &&
+        !admitsNumber(t, checker) &&
+        !checker.isArrayType(t) &&
+        t.getProperties().every((p) => p.declarations?.every(ts.isPropertySignature)));
+    const [key, value] = parts;
+    if (!object(key!)) continue;
+    const scalar = [
+      ts.SyntaxKind.StringKeyword,
+      ts.SyntaxKind.NumberKeyword,
+      ts.SyntaxKind.BooleanKeyword,
+      ts.SyntaxKind.BigIntKeyword,
+    ].includes(type.typeArguments[1]!.kind);
+    if (!scalar && !object(value!)) continue;
     if (param.initializer || checker.isOptionalParameter(param) || node.typeParameters || !node.body)
       fail(param, 'An object map needs a required parameter in a non-generic function');
     const binding = checker.getSymbolAtLocation(param.name);
@@ -1600,11 +1615,14 @@ export function identityMaps(node: CheckedFunction, checker: ts.TypeChecker) {
       ts.forEachChild(use, check);
     }
     check(node.body);
-    maps.add(param);
-    for (const part of parts) identities.add(part);
+    maps.set(param, scalar ? primitive(value!, param) : identitySort);
+    identities.add(key!);
+    if (!scalar) identities.add(value!);
   }
   return maps.size ? { maps, identities } : undefined;
 }
+
+export const stringSetIdentity = '<#stringSet without null, undefined, number>';
 
 /** The entries of a parameter that is a Map. Without arrays it stays a collection. */
 export function mapShape(
@@ -1620,6 +1638,13 @@ export function mapShape(
   if (types?.length !== 2) return;
   const ranges = checked && readonlyCollection(type, checker);
   return types.map((type, i) => {
+    if (
+      i &&
+      ranges &&
+      readonlyCollection(type, checker) &&
+      collectionTypes(type, checker, 'Set')?.[0]?.kind === ts.SyntaxKind.StringKeyword
+    )
+      return { name: 'value', sort: stringSetIdentity };
     const sort = i ? objects?.(type) : undefined;
     if (sort) return { name: 'value', sort };
     const generic = parameterizedSort(checker.getTypeFromTypeNode(type), type, type, checker, policy);
