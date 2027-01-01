@@ -1454,12 +1454,13 @@ function lowerWith(
   function inferredResult(type: ClassRef, method: Callable, declaration: Callable, checker: ts.TypeChecker): Declared {
     let value: ts.Expression | undefined;
     some(declaration.body!, (node) => ts.isReturnStatement(node) && !!(value = node.expression));
-    if (value!.kind === ts.SyntaxKind.ThisKeyword) return { sort: 'object', type };
+    if (!value) return fail(method, 'Void functions cannot be used as values');
+    if (value.kind === ts.SyntaxKind.ThisKeyword) return { sort: 'object', type };
     const parameter = method.parameters.find(({ name }) => name.getText() === value!.getText());
     if (parameter) return annotated(method, parameter)?.declared ?? number;
-    const known = objectOf(value!, type, method);
+    const known = objectOf(value, type, method);
     if (known) return known;
-    const { flags, symbol } = checker.getTypeAtLocation(value!);
+    const { flags, symbol } = checker.getTypeAtLocation(value);
     // Its classes are those of this file.
     const instance = symbol?.valueDeclaration && ts.isClassDeclaration(symbol.valueDeclaration);
     if (instance) return { sort: 'object', type: { file: method.getSourceFile(), name: symbol.name } };
