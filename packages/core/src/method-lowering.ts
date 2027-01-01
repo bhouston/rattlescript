@@ -5098,7 +5098,7 @@ function lowerWith(
       const outer = active.has(target);
       active.add(target);
       const prior = receiver && scratchFields.get(receiver.expr);
-      const field =
+      const commonField =
         !part &&
         receiver &&
         scratchFields.has(receiver.expr) &&
@@ -5117,7 +5117,7 @@ function lowerWith(
         receiver?.object?.path === 'this' && !part ? views : undefined,
         part ? undefined : sizes,
         part,
-        field === prior ? field : undefined,
+        commonField === prior ? commonField : undefined,
       );
       if (frame)
         sources.frames.onCheckedFrame?.({
@@ -5254,7 +5254,7 @@ function lowerWith(
           object: { ...reference(result!), ...(created && { path: local + temporaries++ }) },
         }),
       };
-      if (field && value.object) scratchFields.set(value.expr, field);
+      if (commonField && value.object) scratchFields.set(value.expr, commonField);
       return value;
     }
 
