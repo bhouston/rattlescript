@@ -193,7 +193,11 @@ test.each([
     `f(): void { if (this.items.some(i => i.id > 0)) this.items.push(${item}); }`,
     'push is supported only on a local array',
   ],
-  ['a new array in the field', 'f(): number { this.items = []; return 1; }', 'Assignment only supported'],
+  [
+    'reading a record after replacement',
+    'f(): number { this.items = []; return this.items[0]!.id; }',
+    'Assignment only supported',
+  ],
   [
     'a new length',
     'f(): number { this.items.length = 0; return this.items.some((i) => i.id > 3) ? 1 : 0; }',
@@ -469,4 +473,19 @@ test('a getter forwards a scalar property of the same name on its record field',
   const other = await run(source + '\nclass Unstable { get x() { return Math.random(); } }');
   expect(other.verified).toEqual([]);
   expect(other.messages.join()).toMatch(/accessor/);
+});
+
+test('replacing a record list gives it a new length and keeps its entry length', async () => {
+  const source = (post: string) => `${head}
+    /** @requires this.items.length > 0
+      * @ensures ${post} */
+    clear(): this { this.items = []; return this; }
+  }`;
+  expect(await check(source('this.items.length === 0 && old(this.items.length) > 0'))).toEqual({
+    verified: ['Cart.clear'],
+    messages: [],
+  });
+  expect((await check(source('this.items.length === old(this.items.length)'))).messages).toEqual([
+    expect.stringContaining('Postcondition failed'),
+  ]);
 });

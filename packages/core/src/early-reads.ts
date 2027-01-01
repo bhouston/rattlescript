@@ -2817,6 +2817,51 @@ function walk(
     const d = ts.isIdentifier(node) && resolveSymbol(node, checker)?.valueDeclaration;
     return !!d && ts.isClassDeclaration(d) && !d.getSourceFile().isDeclarationFile;
   };
+  /** A plain helper only stores parameters in its own fields. The caller omits the argument that could cause a throw. */
+  function storesOnly(node: ts.NewExpression) {
+    if (!isClassName(node.expression) || node.arguments?.some(ts.isSpreadElement)) return false;
+    const symbol = resolveSymbol(node.expression, checker);
+    const cls = symbol?.valueDeclaration;
+    if (
+      !cls ||
+      !ts.isClassDeclaration(cls) ||
+      cls.heritageClauses ||
+      ts.getDecorators(cls)?.length ||
+      writesOf(cls.getSourceFile(), checker).has(symbol)
+    )
+      return false;
+    const ctor = constructorOf(cls);
+    if (
+      !ctor ||
+      ctor.parameters.some((p) => !!p.modifiers || !!p.initializer || !ts.isIdentifier(p.name) || !!p.dotDotDotToken)
+    )
+      return false;
+    const own = new Set<string>();
+    for (const member of cls.members) {
+      if (member === ctor) continue;
+      if (!ts.isPropertyDeclaration(member) || member.initializer || member.modifiers || !ts.isIdentifier(member.name))
+        return false;
+      own.add(member.name.text);
+    }
+    return ctor.body.statements.every((line) => {
+      if (
+        ts.isIfStatement(line) &&
+        !line.elseStatement &&
+        skippedForOmission(line, line.expression, ctor, node.arguments?.length ?? 0)
+      )
+        return true;
+      if (!ts.isExpressionStatement(line) || !ts.isBinaryExpression(line.expression)) return false;
+      const { left, operatorToken, right } = line.expression;
+      return (
+        operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+        ts.isPropertyAccessExpression(left) &&
+        left.expression.kind === ts.SyntaxKind.ThisKeyword &&
+        own.has(left.name.text) &&
+        ts.isIdentifier(right) &&
+        ctor.parameters.some((p) => checker.getSymbolAtLocation(p.name) === checker.getSymbolAtLocation(right))
+      );
+    });
+  }
   /** Look at the code that a node can run and that the walk does not follow, once other code can have the object. */
   function outside(node: ts.Node, self: boolean) {
     if (!reached || !set) return;
@@ -2860,7 +2905,11 @@ function walk(
         ];
     const unknown =
       step.unknown || (!follows && (handed!.unknown || passedOn.some((one) => typeof one !== 'object' || one.weak)));
-    if (!caught && (leaked || released || scheduled) && (ts.isThrowStatement(node) || reached().canThrow(code))) {
+    if (
+      !caught &&
+      (leaked || released || scheduled) &&
+      (ts.isThrowStatement(node) || (reached().canThrow(code) && !(ts.isNewExpression(node) && storesOnly(node))))
+    ) {
       const { file, line } = location(node);
       for (const key of unset) {
         if (abandoned.has(key)) continue;
@@ -2888,7 +2937,7 @@ function walk(
         !(own && chain.includes(one.parent as ts.ClassLikeDeclaration)) &&
         !(ts.isConstructorDeclaration(one) && args.some(Boolean)),
     );
-    const any = (unknown && !exact) || given?.some(isGiven);
+    const any = (unknown && !exact) || given?.some((part) => known(part, self) !== 'object' && isGiven(part));
     // If a function that is not found throws, the callbacks that wait for a promise still run.
     const waiting = scheduled && !caught && (any || reached().canThrow(code, true));
     possible(node, rest, any || waiting, waiting);
@@ -2956,9 +3005,14 @@ function walk(
     return ts.isVariableDeclaration(d) && !!d.initializer && isOther(d.initializer);
   }
 
-  /** An explicit super() leaves a plain parameter undefined until its first use. */
-  function skippedBySuper(node: ts.Node, test: ts.Expression) {
-    if (!omittedIn || node.parent !== omittedIn.body || !ts.isBinaryExpression(test)) return false;
+  /** An omitted argument leaves a plain parameter undefined until its first use. */
+  function skippedForOmission(
+    node: ts.Node,
+    test: ts.Expression,
+    constructor: Code | undefined = omittedIn,
+    supplied = 0,
+  ) {
+    if (!constructor || node.parent !== constructor.body || !ts.isBinaryExpression(test)) return false;
     const { left, right, operatorToken } = test;
     if (operatorToken.kind !== ExclamationEqualsEqualsToken || !ts.isIdentifier(left) || !ts.isIdentifier(right))
       return false;
@@ -2966,9 +3020,15 @@ function walk(
     const parameter = checker.getSymbolAtLocation(left);
     if (!symbol || !checker.isUndefinedSymbol(symbol) || parameter?.declarations?.length !== 1) return false;
     const [declaration] = parameter.declarations;
-    if (!declaration || !ts.isParameter(declaration) || declaration.parent !== omittedIn || declaration.dotDotDotToken)
+    if (
+      !declaration ||
+      !ts.isParameter(declaration) ||
+      declaration.parent !== constructor ||
+      declaration.dotDotDotToken
+    )
       return false;
-    if (omittedIn.parameters.some((p) => !!p.initializer || !ts.isIdentifier(p.name))) return false;
+    if (constructor.parameters.indexOf(declaration) < supplied) return false;
+    if (constructor.parameters.some((p) => !!p.initializer || !ts.isIdentifier(p.name))) return false;
     // A function below the test can run before it, including assignments through destructuring or direct eval.
     // Require every reference to the parameter to be within this guarded statement.
     const used = (at: ts.Node): boolean => {
@@ -2976,7 +3036,7 @@ function walk(
       if (ts.isIdentifier(at)) return at.text === 'eval' || at.text === left.text;
       return !!ts.forEachChild(at, used);
     };
-    return !used(omittedIn.body);
+    return !used(constructor.body);
   }
 
   function visit(node: ts.Node, self: boolean): void {
@@ -3117,7 +3177,7 @@ function walk(
         ? [node.expression, node.thenStatement, node.elseStatement]
         : [node.condition, node.whenTrue, node.whenFalse];
       next(test);
-      if (skippedBySuper(node, test)) return next(no);
+      if (skippedForOmission(node, test)) return next(no);
       const before = copy(set);
       // At the top level of a constructor only one arm can run. Retain either leak after the join.
       const separate =
