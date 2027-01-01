@@ -22,6 +22,7 @@ import {
   type Stmt,
   tags,
 } from '@verifyscript/ir';
+import { builtIn } from './extensions.js';
 import { platformGlobal } from './library.js';
 import type { Scope } from './loop-inference.js';
 import { convert, executable, type Lowering, type Mode } from './lowering.js';
@@ -259,6 +260,60 @@ function opaqueMember(
 
 /** `x.length` where x can be any value, and `x[i]` after `Array.isArray(x)`. */
 export function unknownRead(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+  if (
+    ts.isPropertyAccessExpression(node) &&
+    !ts.isOptionalChain(node) &&
+    ts.isIdentifier(node.expression) &&
+    (node.name.text === 'message' || node.name.text === 'name') &&
+    !lowering.proofContext(mode) &&
+    scope.get(lowering.nameOf(node.expression)) === 'unknown'
+  ) {
+    const { checker } = lowering;
+    const type = checker.getTypeAtLocation(node.expression).getSymbol();
+    const owner = type?.name;
+    if (
+      (owner === 'Error' || owner === 'DOMException') &&
+      type?.declarations?.every(builtIn) &&
+      builtIn(checker.getSymbolAtLocation(node.name)?.valueDeclaration)
+    ) {
+      const loc = location(node);
+      const name = owner + '.' + node.name.text;
+      const operand = tested(lowering, 'instanceof', node.expression, scope, mode);
+      const id = lowering.freshCallbackBinding();
+      const check: Expr = { kind: 'test', test: 'instanceof', of: owner, operand: { kind: 'var', name: id, loc }, loc };
+      return {
+        sort: 'string',
+        expr: {
+          kind: 'binding',
+          name: id,
+          value: operand,
+          check: { expr: check, message: 'Check instanceof ' + owner + ' before reading ' + name },
+          body: {
+            kind: 'external',
+            receiver: '',
+            args: [],
+            loc,
+            spec: {
+              name,
+              params: [],
+              fields: new Set(),
+              float64: true,
+              sort: 'string',
+              requires: [],
+              ensures: [],
+              throws: true,
+              declaration: {
+                name,
+                ...loc,
+                declaration: name + ' returns a string when read successfully on a platform exception.',
+              },
+            },
+          },
+          loc,
+        },
+      };
+    }
+  }
   if (ts.isCallExpression(node)) return everyType(lowering, node, scope, mode);
   if (
     ts.isPropertyAccessExpression(node) &&
