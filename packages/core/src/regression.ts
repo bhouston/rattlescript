@@ -38,6 +38,7 @@ function render(expr: Expr, bindings: Map<string, string>, depth?: number): stri
       const operand = expr.operand && print(expr.operand);
       if (!operand) return;
       if (expr.test === 'typeof') return `(typeof ${operand} === ${JSON.stringify(expr.of)})`;
+      if (expr.test === 'isView') return `ArrayBuffer.isView(${operand})`;
       return expr.test === 'isArray' ? `Array.isArray(${operand})` : `(${operand} instanceof ${expr.of})`;
     }
     case 'iterate': {

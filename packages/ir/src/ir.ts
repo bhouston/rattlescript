@@ -74,6 +74,7 @@ export type StringMethod =
   | 'repeat'
   | 'padStart'
   | 'padEnd'
+  | 'reverseCodePoints'
   | 'trim'
   | 'trimStart'
   | 'trimEnd'
@@ -306,7 +307,7 @@ export type Expr = { loc: Location } & (
   | { kind: 'coerce'; to: 'float64' | 'string'; operand: Expr; text?: true; primitive?: true }
   // A test of the type of an unknown value. `of` is the text that typeof gives, or the name of a global class. `defined`
   // asks whether that global exists, and has no operand.
-  | { kind: 'test'; test: 'typeof' | 'instanceof' | 'isArray' | 'defined'; of: string; operand?: Expr }
+  | { kind: 'test'; test: 'typeof' | 'instanceof' | 'isArray' | 'isView' | 'defined'; of: string; operand?: Expr }
   // `x.length` of an unknown value. Oblige it not to be null or undefined. After Array.isArray(x), `array` is set, and the
   // length is that of an array where x is one.
   | { kind: 'lengthOf'; operand: Expr; array?: true }

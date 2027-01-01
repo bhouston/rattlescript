@@ -240,6 +240,12 @@ For an unannotated empty local array in JavaScript or TypeScript, `pushedSort` i
 
 A function can change one field while leaving a nullable scalar array in another field untouched. `arrayFields` in `object-array-writes.ts` still checks the element type because the array, when present, can alias another array. `ObjectWrites.field` refuses a read or write of the nullable field itself.
 
+For a `pop` result on a scalar array field, `withAssignments` in `lower-updates.ts` first checks evaluation order. The method lowering reads the receiver once and saves the last element or `undefined` before changing its shared length. The guard on the read excludes the empty array.
+
+For a synchronous void writer with a direct store from `value: T` to `xs: T[]`, `genericArrayWriter` checks that both use the same unconstrained type parameter. The engine gives heap cells the same opaque generic terms as ordinary inputs. The call expansion path refuses to reuse that heap with a concrete type.
+
+For a numeric matrix beside an array write, `ObjectWrites` maps each outer index to a row identity after checking the outer length. Rows and vector parameters share the same indexed element heap, so a write through either name is visible through the other. Only in-bounds stores are supported, since an empty matrix can also be an empty vector. An array literal of vector names creates a fresh outer identity with those same row identities. A nullable vector result uses the null heap reference on the null path.
+
 For indexed writes and appends to a scalar array parameter, `indexedStore` routes the function and callers through the object heap. This keeps old values and aliasing visible when two indices coincide. In isolated functions a write inside a nested callback alone leaves the function with the read-only array parameter checker, which rejects the write at its source. A tuple result selects mixed mode for its fixed positions. A returned array reference retains its identity. `writeArray` checks the length limit for an append and checks that an index computed from the length before evaluating the right side still equals the length.
 
 For a chain such as `a.child.x = b.y = f()`, `store` in `object-writes.ts` saves each owner from left to right before the call. It writes the scalar result from right to left. Each assignment passes its saved value along the chain even if the call replaced `a.child`.
@@ -261,6 +267,10 @@ For `for...of` over an array literal, `literalList` in `lower-loops.ts` stores t
 A `let` local initialized with an array literal can take another literal, including a spread. `lower-locals.ts` checks the same element sort on every replacement. The engine evaluates the new array before updating the local in the path environment. Other bindings keep their old array, and a loop forgets the replaced value before checking the invariant.
 
 For an unannotated string local assigned in a loop, `lower-loops.ts` proposes membership in its inferred union of string literals. This goes through the usual candidate limit and the checks at entry and on each back edge.
+
+An array parameter of records with required scalar fields can hold a fresh record literal at a checked index or receive it through `push` or `splice`. These operations use the scalar array length checks, including the uint32 capacity bound. The element map stores identities. `recordLiteral` evaluates the fields in source order and writes them on a fresh identity. A synchronous function with no other object parameters or call expansion keeps this heap separate from differently typed arrays.
+
+For a loop that appends a field of each record to a scalar array, `projectedRecords` supplies the unchanged record columns to `forOf`. The arrays can coincide only when both are empty, in which case the loop does no writes. The loop checks the invariant that the destination length is its entry length plus the number of records visited. The caller must provide enough capacity.
 
 A record parameter can contain an untouched array of records. `object-array-writes.ts` tracks these arrays across the functions sharing a heap and rejects a scalar array in that heap because an empty array could have both types. `ObjectWrites.field` refuses reads and writes of the array itself.
 
@@ -382,7 +392,7 @@ A call returned directly from a function can give a different specialization of 
 
 **Calls that supply fields.** `unnamed` in `record-results.ts` binds the single record in a read such as `read(text).color` once. `canRunFirst` checks that the binding cannot move ahead of another check. A returned literal whose fields are all such calls binds them in source order. For a single required record with only refinements and literal `true` guarantees, the engine uses the checked body under its usual inlining restrictions. A meaningful postcondition still supplies a modular summary.
 
-**Function defaults.** `closed` admits the non-coercing `Number` predicates when checking a parameter initializer. It also admits a known field of a constant object and a scalar data field of an earlier record parameter. For a frozen constant object, `objectLiteralDefault` uses the literal under `Object.freeze` to check both the default and omitted arguments. `defaultOf` substitutes the earlier arguments in the caller. `repeatableArgument` permits only deterministic numeric calls with repeatable operands and no spread or quotient rewrite. A user call still needs a local binding.
+**Function defaults.** `closed` admits the non-coercing `Number` predicates when checking a parameter initializer. It also admits a known field of a constant object and a scalar data field of an earlier record parameter. It also accepts a direct `byteLength` read from an earlier typed array parameter. For a frozen constant object, `objectLiteralDefault` uses the literal under `Object.freeze` to check both the default and omitted arguments. `defaultOf` substitutes the earlier arguments in the caller. `repeatableArgument` permits only deterministic numeric calls with repeatable operands and no spread or quotient rewrite. A user call still needs a local binding.
 
 For an empty array default, `functionCall` supplies an empty array of the parameter's element sort when the argument is missing or explicitly undefined. The function body still checks every possible array. For an unread function parameter, `isUnread` allows a default that only names a function declaration of the same module.
 
@@ -434,6 +444,8 @@ A synchronous parameter used for its function metadata supplies stable data fiel
 
 ## 4. Execute symbolically
 
+The frontend recognizes `Array.from(text).reverse().join('')` as one string operation on a fresh array, `reverseCodePoints`. For a literal the engine reverses whole code points. For a symbolic input it preserves UTF-16 length and leaves strings of at most one code unit unchanged. Reversing twice need not restore unpaired surrogates.
+
 `solve` in [engine.ts](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/engine.ts) first calls `validate` in [validate.ts](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/validate.ts). It checks that names are declared once and before use, that sorts agree, that every jump has a target and that calls match a signature. It also reads code that no execution can reach, which the engine skips. A function that fails has no proof, and neither have its callers. Its diagnostic asks for a report, because only a bug in the lowering can cause it. When lowering already refused a callee, the validator can lack the sort of a result such as `f().slice(2)`. In that case it leaves the missing dependency to `solve`, which rejects the caller.
 
 For the ordinary CLI check, `checkGroup` forwards progress from `solve` through `Options.onProgress`. The engine reports a result only after the whole recursive group finishes. It delays the result of a method with additional override contracts until it knows whether all of them hold. The CLI prints proof summaries as results arrive and uses the final report for diagnostics, warnings, totals and the exit code.
@@ -470,13 +482,13 @@ For a function with result type `any` that always returns an empty object litera
 
 **Defaults in object patterns.** `tableProblem` checks mutation and escape of the whole table before `defaultsPattern` selects fields from `options ?? DEFAULTS`. A nested literal or imported array can coexist with scalar fields. `tableIn` refuses to read its contents because an alias can mutate them independently.
 
+**Typed array inputs.** `viewInput` in `lower-views.ts` represents a numeric typed array parameter as an array of numbers when the function only reads the length and elements or iterates over them. An integer view other than `Uint8Array` that needs no iteration keeps the index contract of the ES pack. The array representation also allows passing bytes to another checked function. The input is `typed`, so its length can exceed that of an ordinary array. A concrete integer view refines the range of its elements. Both floating views allow every binary64 value, which includes every possible read from a binary32 view. Any other use, such as `Array.isArray(bytes)`, keeps the library object. For ES views with one byte per element, `lowerBody` constrains the library inputs `length` and `byteLength` to be equal.
+
 **BigInt OR and XOR.** `commonBits` in `engine.ts` computes the intersection recursively, removing the low bit of each operand until one becomes 0 or −1. Subtracting that intersection once or twice from the sum gives OR or XOR. The first proof attempt uses only the sign bits.
 
 **BigInt shifts and powers.** The frontend lowers `2n ** n` to `1n << n`. In `engine.ts`, `bitwiseValue` checks the count is between 0 and 1024. It multiplies or floor-divides by a power of two for a constant shift. For a variable shift it composes one conditional shift for each bit of the count.
 
 **BigInt widths.** In `lower-math.ts`, `mathCall` lowers [`BigInt.asUintN`](https://tc39.es/ecma262/#sec-bigint.asuintn) to a low-bit mask. For [`BigInt.asIntN`](https://tc39.es/ecma262/#sec-bigint.asintn) it adds half the modulus before masking and subtracts it afterwards. The operand appears once, even for a zero width.
-
-**Byte inputs.** `byteInput` in `lower-views.ts` replaces a `Uint8Array` parameter by an array of numbers, if the function only does what gives the same for both. The input is `typed`, so its length can be greater than that of an ordinary array, and its elements are from 0 to 255 without a union. Any other use, such as `Array.isArray(bytes)`, keeps the library object.
 
 **Typed array parameters.** `libraryOf` uses `viewOf` to resolve the platform declaration through a type alias before looking up the contract pack. A project interface with the same name keeps its own fields.
 
@@ -541,6 +553,8 @@ For a function with result type `any` that always returns an empty object litera
 **The text of `typeof`.** `typeTest` in `lower-unknown.ts` binds the operand of `typeof` once and selects the text with the same tag tests as a comparison. Objects and `null` both give `'object'`.
 
 **Exhaustive branches.** For a string passed to the built-in `String`, `Lowering.expression` uses the actual lowered value even when TypeScript narrows it to `never`. It still checks the branch and the call.
+
+**Buffer view tests.** `typeTest` recognizes the platform call `ArrayBuffer.isView(value)` and emits an `isView` test. For an unknown input, `classTest` gives each object identity a stable answer. It returns false for primitives and functions. A positive test gives no extra information about element types or lengths. Runtime guards and regression tests emit the platform call.
 
 **Generic type tests.** `tested` in `lower-unknown.ts` gives `typeof` and `Array.isArray` the unknown view of a generic value. The engine uses `anyValue` in `terms.ts` so repeated tests preserve the same tag and identity. A narrowed array length uses `lengthOf`. A relational comparison between generic operands in `scalar.ts` emits a checked conversion to string for each operand. Both obligations must hold where the comparison runs.
 
@@ -728,6 +742,8 @@ For an integer bound `k` with `|k| < 2^52`, `roundedComparison` in `float64.ts` 
 
 Comparisons with literals that hold for the whole query also give a range for each operand. Interval arithmetic with the corners of these ranges, as in `binary64-range.ts`, bounds the results, such as a polynomial of an input from 0 to 1. The difference `b - a` is not negative if `a <= b` holds. If the ranges and the other facts leave only one case of an implication or an `||`, that case counts too, such as the limits of `Math.cos(x)` for an `x` that is finite. A converted safe integer keeps its order relative to the others. What a quantifier says about its own variable gets no such facts.
 
+For an argument whose range excludes NaN, the order proof discards the failure of a comparison like `x <= x` or `x >= x`. This lets a domain check on both inputs of `Math.atan2` establish bounds through a rounded calculation. When a Math call depends on rounding to a whole number the solver tries these bounds before expanding binary64 operations.
+
 Rounding to an integer in any mode preserves the sign, including that of zero, and leaves integer bounds in place. The order proof uses the integer literals in the query as bounds. For an interval, the real-number proof can bound the result between the floor of the lower end and the ceiling of the upper end. This also bounds the integer that a checked conversion passes to a call.
 
 In the order proof, equal float64 values agree on `Number.isInteger`. Both zeros and promoted integers pass the test. Neither infinity nor NaN passes, and promoting a safe integer keeps it between the two safe limits. This lets a call bound a whole position by a string length. For `s.slice(i, i + target.length)`, the first conversion checks `i`. With a safe string length, the integer sum gives the same end position because an unsafe sum and its rounded value both clamp to the end.
@@ -801,6 +817,8 @@ For `vsc build`, `analyze` continues only if there are no diagnostics:
 ## Methods and classes
 
 **Arrays that a constructor keeps.** `keptIn` in `method-lowering.ts` finds an array parameter that a constructor only stores in a field. It becomes a boolean input that nothing reads, and the store changes no heap field. `keptArgument` refuses an array that another name could change. At the end, `lowerWith` refuses the check if any other code uses such a field.
+
+**Static registry values.** For a method returning a spread of a new Set of `Object.values` of its own static dictionary, `registryValues` checks the class binding, static declaration, element type and global names. The return creates a fresh array with an arbitrary unsigned length. The field initializer does not imply an empty registry on later calls.
 
 **Accessor contracts.** `lowerMethod` checks static getters and setters without a receiver and rejects `this` and `super` there. A checked instance getter can return early after a comparison of plain fields, constants and literals. Executable reads of that getter rely on its separately checked contract, including the proof of each return path.
 
@@ -957,6 +975,20 @@ For an empty local Map or Set, `newCollection` retains the numeric ranges of bot
 For a returned record with optional fields and a single final spread, `recordResult` keeps only fields declared by the spread source. An extra key could overwrite an earlier property. `recordArgument` still evaluates earlier values and refuses an optional field that might keep a prior value. Checked exports continue to refuse spreads because extra keys can have getters.
 
 `mergedLocal` in `lower-records.ts` lowers a `const` with an object spread to one constant for each scalar field, in the order of the members. For a nested object literal, `conditionalField` recognizes a spread such as `...(proof ? { proof } : {})`. The new optional scalar field must have no other definition. `recordArgument` evaluates the field only on the true branch and supplies `undefined` on the other. A spread from a structural type drops every earlier field that its type does not declare. Where an optional field reads as `undefined`, an unknown boolean decides whether it replaces the earlier value.
+
+In `lower-calls.ts`, a record parameter can supply required Set fields of the same element type to another function. The caller already has the Set invariants on those arrays. A fresh record or an array cast to a Set cannot establish them through ordinary field projection.
+
+In `shapes.ts`, `arrayInputs` marks the ordered values of a Set field even when an object binding pattern renames it. An optional field keeps a separate presence flag, so `has` reads the values only on the branch where the Set exists.
+
+In `lower-locals.ts`, a local constant naming a Map field of a record parameter keeps the same entry arrays and presence flag. Taking the reference requires the enclosing record to exist. Reading an entry also requires the Map to exist.
+
+In `declared-sorts.ts`, `setSort` represents elements of `Set<unknown>` with the unconstrained generic domain. It includes null, undefined, NaN and both zeros. This preserves the existing Set key comparison without assuming a specific scalar type.
+
+For a checked Map parameter whose value type lists string literals, `mapShape` attaches that list to the value array. Each call must prove the restriction for every stored value. A missing key can still yield undefined.
+
+In `lower-records.ts`, `entryProjections` checks that an arrow callback reads an entry only at literal positions zero and one. These reads share the iterator position of the destructuring form. The pair itself cannot escape or be compared for identity. For a callback constant initialized by `map.get(key)` with object values, `callbackBody` in `lower-arrays.ts` binds the position and presence checks from `behindOptional` inside the callback expression.
+
+In `lower-arrays.ts`, `uniqueArray` lowers `[...new Set(xs)]` and `Array.from(new Set(xs))` to a filter that retains the first occurrence of each value. A bounded quantifier compares the element with every earlier one. It accepts string, bigint and boolean arrays, where strict equality and SameValueZero agree.
 
 A Map parameter or field is an array of entries with the fields `key` and `value` (`mapShape`). A value that is an object has its fields below `value` (`valueShape`). `mapValue` in `lower-records.ts` gives `m.get(k)` the path to that object at the position of the key, behind an entry that can be missing.
 
