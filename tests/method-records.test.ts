@@ -342,6 +342,63 @@ export class D extends C { get ${name}${body} set ${name}(v) {} }
   200_000,
 );
 
+test('a private dictionary lookup preserves the entry, including inherited values', async () => {
+  const source = `export class Labels {
+ private offsets: Record<string, number> = { start: 0 }
+ /** @ensures Object.is(result, this.offsets[name]) */
+ getLabel(name:string):unknown { return this.offsets[name] }
+ }`;
+  expect(await check(source)).toEqual({ verified: ['Labels.getLabel'], messages: [] });
+  expect((await check(source.replace('Object.is', '!Object.is'))).verified).toEqual([]);
+  expect((await check(source.replace(':unknown', ':number | undefined'))).messages.join()).toContain(
+    'inherited property',
+  );
+  expect((await check(source.replace('private offsets', 'offsets'))).verified).toEqual([]);
+  for (const post of [
+    'result!==undefined',
+    'this.offsets[name]!==undefined',
+    'result!==null',
+    'typeof result==="number"',
+  ])
+    expect((await check(source.replace('Object.is(result, this.offsets[name])', post))).verified, post).toEqual([]);
+});
+
+test('an entry write does not change a separate numeric field', async () => {
+  const source = `export class Labels {
+ private last=0
+ private offsets: Record<string, number> = { start: 0 }
+ /** @ensures Object.is(this.last, offset) */
+ addLabel(name:string,offset:number):this {
+ this.offsets[name]=offset
+ this.last=offset
+ return this
+ }
+ }`;
+  expect(await check(source)).toEqual({ verified: ['Labels.addLabel'], messages: [] });
+  expect((await check(source.replace('this.last=offset', 'this.last=0'))).verified).toEqual([]);
+  expect((await check(source.replace('Object.is(this.last', 'Object.is(this.offsets[name]'))).verified).toEqual([]);
+});
+
+test('copying opaque entries between private dictionaries preserves a counter', async () => {
+  const source = `export class Clip {
+ private count=0
+ private starts: Record<string, any> = {}
+ private ends: Record<string, any> = {}
+ /** @ensures Object.is(this.count,old(this.count)) */
+ swap(name:string):void {
+ const start=this.starts[name]
+ this.starts[name]=this.ends[name]
+ this.ends[name]=start
+ }
+ }`;
+  expect(await check(source)).toEqual({ verified: ['Clip.swap'], messages: [] });
+  expect((await check(source.replace('=start\n', '=start; this.count=0\n'))).verified).toEqual([]);
+  expect((await check(source.replace('=start\n', '=this.starts[name]\n'))).verified).toEqual([]);
+  expect(
+    (await check(source.replace('private count', 'get entries(){return this.starts} private count'))).verified,
+  ).toEqual([]);
+});
+
 test('elements that can be missing are refused', async () => {
   const { verified, messages } = await check(`export interface Item { id: number }
 export class Cart {
@@ -448,61 +505,19 @@ export class Cart {
   200_000,
 );
 
-test('a private dictionary lookup preserves the entry, including inherited values', async () => {
-  const source = `export class Labels {
- private offsets: Record<string, number> = { start: 0 }
- /** @ensures Object.is(result, this.offsets[name]) */
- getLabel(name:string):unknown { return this.offsets[name] }
- }`;
-  expect(await check(source)).toEqual({ verified: ['Labels.getLabel'], messages: [] });
-  expect((await check(source.replace('Object.is', '!Object.is'))).verified).toEqual([]);
-  expect((await check(source.replace(':unknown', ':number | undefined'))).messages.join()).toContain(
-    'inherited property',
-  );
-  expect((await check(source.replace('private offsets', 'offsets'))).verified).toEqual([]);
-  for (const post of [
-    'result!==undefined',
-    'this.offsets[name]!==undefined',
-    'result!==null',
-    'typeof result==="number"',
-  ])
-    expect((await check(source.replace('Object.is(result, this.offsets[name])', post))).verified, post).toEqual([]);
-});
-
-test('an entry write does not change a separate numeric field', async () => {
-  const source = `export class Labels {
- private last=0
- private offsets: Record<string, number> = { start: 0 }
- /** @ensures Object.is(this.last, offset) */
- addLabel(name:string,offset:number):this {
- this.offsets[name]=offset
- this.last=offset
- return this
- }
- }`;
-  expect(await check(source)).toEqual({ verified: ['Labels.addLabel'], messages: [] });
-  expect((await check(source.replace('this.last=offset', 'this.last=0'))).verified).toEqual([]);
-  expect((await check(source.replace('Object.is(this.last', 'Object.is(this.offsets[name]'))).verified).toEqual([]);
-});
-
-test('copying opaque entries between private dictionaries preserves a counter', async () => {
-  const source = `export class Clip {
- private count=0
- private starts: Record<string, any> = {}
- private ends: Record<string, any> = {}
- /** @ensures Object.is(this.count,old(this.count)) */
- swap(name:string):void {
- const start=this.starts[name]
- this.starts[name]=this.ends[name]
- this.ends[name]=start
- }
- }`;
-  expect(await check(source)).toEqual({ verified: ['Clip.swap'], messages: [] });
-  expect((await check(source.replace('=start\n', '=start; this.count=0\n'))).verified).toEqual([]);
-  expect((await check(source.replace('=start\n', '=this.starts[name]\n'))).verified).toEqual([]);
-  expect(
-    (await check(source.replace('private count', 'get entries(){return this.starts} private count'))).verified,
-  ).toEqual([]);
+test('a named export leaves one class declaration for the subclass check (#2954)', async () => {
+  const result = await check(`export class Clip { duration = 0 }
+    type Entry = { node: Clip; offset: number }
+    export class Track {
+      private entries: Entry[] = [];
+      /** @ensures implies(this.entries.length === 0, !result) */
+      has(node: Clip): boolean {
+        return this.entries.some(entry => entry.node === node);
+      }
+    }`);
+  expect(result.messages).toEqual([
+    expect.stringContaining('Cannot check whether a subclass of Clip replaces duration with an accessor'),
+  ]);
 });
 
 test('replacing a record list gives it a new length and keeps its entry length', async () => {
