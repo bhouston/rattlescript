@@ -364,7 +364,7 @@ export function above(order: Order, limit: number): boolean {
 
 - **Arguments.** Pass `order.items` to a checked function with an array parameter, `order` to one that reads the field, or a literal such as `{ id: 1, items: xs, tags: order.tags }`, where `xs` is the name of an array.
 - **Missing values.** The parameter or the array can be `null` or `undefined`, as in `order?: Order` and `items?: Item[]`. Test it before a read, as for [an array parameter that can be missing](../supported/values.md#arrays-and-objects-that-can-be-missing). In an `async` function, test it again after each `await`.
-- **Arrays inside elements.** Of an array inside an element of an array, only the length can be read, as in `orders[i].items.length`. To read more, pass that array as a parameter of its own.
+- **Arrays inside elements.** Read the length as in `orders[i].items.length`. For an array parameter of records in a synchronous function, a required field of type `string[]`, `boolean[]`, `bigint[]` or `number[]` also supports an indexed read such as `orders[i].tags[j]`. Check both lengths first. Pass an inner array of objects as a parameter of its own to read those objects.
 - **Identity.** Two fields can hold the same array. Two arrays cannot be compared with `===`.
 - **Rejected.** An array in a tagged union, and an array of arrays, which only a [parameter](../supported/arrays.md#arrays-of-arrays) can be. A [class method](../classes.md) cannot read an element of such an array. `--float64` rejects arrays.
 
