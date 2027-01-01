@@ -24,7 +24,7 @@ import {
   scalarAnnotation,
   type Policy,
 } from './declared-sorts.js';
-import { type Libraries, packOf } from './library.js';
+import { type Libraries, packOf, platformGlobal } from './library.js';
 import { libraryInputs } from './lower-objects.js';
 import { hasContractTag, trustedBody } from './contract-expression.js';
 import { FieldUsage, type MethodFields } from './field-access.js';
@@ -4151,6 +4151,66 @@ function lowerWith(
     ): Typed | undefined {
       const { condition = false } = use;
       const loc = location(node);
+      // A membership query does not need a layout for the dictionary's values.
+      if (
+        ts.isCallExpression(node) &&
+        !ts.isOptionalChain(node) &&
+        ts.isPropertyAccessExpression(node.expression) &&
+        node.expression.name.text === 'hasOwn' &&
+        platformGlobal(node.expression.expression, checker) &&
+        node.expression.expression.text === 'Object' &&
+        node.arguments.length === 2 &&
+        !lowering.proofContext(mode) &&
+        !mode.loopTest &&
+        !mode.inCallback
+      ) {
+        const [target, key] = node.arguments;
+        if (
+          target &&
+          ts.isPropertyAccessExpression(target) &&
+          target.expression.kind === ts.SyntaxKind.ThisKeyword &&
+          key &&
+          ts.isIdentifier(key) &&
+          ts.isClassLike(method.parent)
+        ) {
+          const field = method.parent.members.find(
+            (m) => m.name && ts.isIdentifier(m.name) && m.name.text === target.name.text,
+          );
+          if (
+            field &&
+            ts.isPropertyDeclaration(field) &&
+            field.initializer &&
+            ts.isObjectLiteralExpression(field.initializer)
+          ) {
+            const arg = lowering.expected(key, scope, mode, 'string');
+            return {
+              sort: 'boolean',
+              expr: {
+                kind: 'external',
+                receiver: '',
+                spec: {
+                  name: 'Object.hasOwn',
+                  declaration: {
+                    ...loc,
+                    name: 'Object.hasOwn',
+                    declaration:
+                      'An own-property query on an ordinary dictionary returns a boolean without changing it.',
+                  },
+                  throws: true,
+                  params: [{ name: 'key', sort: 'string' }],
+                  fields: new Set(),
+                  float64: true,
+                  sort: 'boolean',
+                  requires: [],
+                  ensures: [],
+                },
+                args: [arg],
+                loc,
+              },
+            };
+          }
+        }
+      }
       if (
         ts.isPrefixUnaryExpression(node) &&
         node.operator === ts.SyntaxKind.PlusToken &&

@@ -29,6 +29,7 @@ const one = (param: string, body: string, post = 'true', result = 'string') =>
 
 describe('reads of a literal key', () => {
   test.each([
+    ['r: Text', "return Object.hasOwn(r, 'a') ? '' : 'x';", "result === '' || result === 'x'"],
     ["r: Pick<License, 'name'>", 'return r.name;', 'result === r.name'],
     ['r: Text', "return r.a ?? '';", "r.a === undefined ? result === '' : result === r['a']"],
     ['r: Text', "return r['a'] === undefined ? '' : r.a;", "r.a === undefined ? result === '' : result === r.a"],
@@ -121,7 +122,6 @@ describe('reads of a literal key', () => {
     ['r: Text', "return r.__proto__ ?? '';", 'The key "__proto__" is unsupported'],
     ['r: Text', "return r['a-b'] ?? '';", 'The key "a-b" is unsupported'],
     ['r: Text, k: string', "return r[k] ?? '';", 'Read record fields by name'],
-    ['r: Text', "return Object.hasOwn(r, 'a') ? '' : 'x';", 'Unsupported library method ObjectConstructor.hasOwn'],
     ['r: Text', "r.a = 'x'; return '';", 'Object parameter r.a is changed here'],
     ['r: Text', "delete r.a; return '';", 'Object parameter r.a is changed here'],
     ['r: Text | null', "return r ? '' : 'x';", "TypeScript accepts values such as '' and 0"],

@@ -23,11 +23,12 @@ import {
   tags,
 } from '@verifyscript/ir';
 import { builtIn } from './extensions.js';
+import { nodeImport } from './lower-node-classes.js';
 import { platformGlobal } from './library.js';
 import type { Scope } from './loop-inference.js';
 import { convert, executable, type Lowering, type Mode } from './lowering.js';
 import { regexOf } from './module-scope.js';
-import { assignments } from './patches.js';
+import { assignments, webType } from './patches.js';
 import { opaque, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 import { localDeclaration } from './var-scope.js';
@@ -214,6 +215,53 @@ function freshMember(sort: 'unknown' | 'boolean', loc: Location): Expr {
   };
 }
 
+/** The intrinsic globalThis symbol has no declaration. Never use a cast as evidence of a member type. */
+function intrinsicGlobal(node: ts.Expression, checker: ts.TypeChecker): boolean {
+  if (!ts.isIdentifier(node) || node.text !== 'globalThis') return false;
+  const symbol = checker.getSymbolAtLocation(node);
+  return !!symbol && !symbol.declarations?.length;
+}
+
+function globalCast(node: ts.Expression, checker: ts.TypeChecker) {
+  const cast = inner(node);
+  return ts.isAsExpression(cast) && intrinsicGlobal(inner(cast.expression), checker);
+}
+
+function globalMember(node: ts.Node): Expr {
+  const member = freshMember('unknown', location(node));
+  if (member.kind === 'external') member.spec.throws = true;
+  return member;
+}
+
+/** The binding snapshots a single read. Even an asserted property can be missing. */
+export function globalPattern(lowering: Lowering, d: ts.VariableDeclaration, scope: Scope): Stmt[] | undefined {
+  if (
+    !d.initializer ||
+    !ts.isObjectBindingPattern(d.name) ||
+    !globalCast(d.initializer, lowering.checker) ||
+    (d.parent.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const ||
+    lowering.methods ||
+    lowering.fn.spec ||
+    lowering.fn.lemma
+  )
+    return;
+  // Even an empty pattern throws if globalThis is absent. Without a member read,
+  // the lowering below would drop that path entirely.
+  if (!d.name.elements.length) fail(d.name, 'An empty binding pattern on globalThis is unsupported');
+  return d.name.elements.map((item) => {
+    if (
+      item.initializer ||
+      item.dotDotDotToken ||
+      !ts.isIdentifier(item.name) ||
+      (item.propertyName && !ts.isIdentifier(item.propertyName))
+    )
+      return fail(item, 'Use simple names without defaults or rest when reading globalThis');
+    const name = lowering.introduce(item.name, scope, true);
+    scope.set(name, 'unknown');
+    return { kind: 'const', name, expr: globalMember(item), calls: true, loc: location(item) };
+  });
+}
+
 /** A membership test gives no guarantee about the value, even for an inherited key. */
 function opaqueMember(
   lowering: Lowering,
@@ -276,6 +324,70 @@ export function messageOf(value: Expr, loc: Location, name: string): Expr {
 
 /** `x.length` where x can be any value, `x.message` after `x instanceof Error`, and `x[i]` after `Array.isArray(x)`. */
 export function unknownRead(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+  if (
+    ts.isPropertyAccessExpression(node) &&
+    !ts.isOptionalChain(node) &&
+    ts.isIdentifier(node.expression) &&
+    (node.name.text === 'message' || node.name.text === 'name') &&
+    !lowering.proofContext(mode) &&
+    scope.get(lowering.nameOf(node.expression)) === 'unknown'
+  ) {
+    const { checker } = lowering;
+    const type = checker.getTypeAtLocation(node.expression).getSymbol();
+    const owner = type?.name;
+    if (
+      owner === 'DOMException' &&
+      type?.declarations?.every(builtIn) &&
+      builtIn(checker.getSymbolAtLocation(node.name)?.valueDeclaration)
+    ) {
+      const loc = location(node);
+      const name = owner + '.' + node.name.text;
+      const operand = tested(lowering, 'instanceof', node.expression, scope, mode);
+      const id = lowering.freshCallbackBinding();
+      const check: Expr = { kind: 'test', test: 'instanceof', of: owner, operand: { kind: 'var', name: id, loc }, loc };
+      return {
+        sort: 'string',
+        expr: {
+          kind: 'binding',
+          name: id,
+          value: operand,
+          check: { expr: check, message: 'Check instanceof ' + owner + ' before reading ' + name },
+          body: {
+            kind: 'external',
+            receiver: '',
+            args: [],
+            loc,
+            spec: {
+              name,
+              params: [],
+              fields: new Set(),
+              float64: true,
+              sort: 'string',
+              requires: [],
+              ensures: [],
+              throws: true,
+              declaration: {
+                name,
+                ...loc,
+                declaration: name + ' returns a string when read successfully on a platform exception.',
+              },
+            },
+          },
+          loc,
+        },
+      };
+    }
+  }
+  if (
+    ts.isPropertyAccessExpression(node) &&
+    !node.questionDotToken &&
+    !lowering.methods &&
+    !lowering.proofContext(mode) &&
+    !mode.inCallback &&
+    !mode.quantified &&
+    globalCast(node.expression, lowering.checker)
+  )
+    return { sort: 'unknown', expr: globalMember(node) };
   if (ts.isCallExpression(node)) return everyType(lowering, node, scope, mode);
   if (
     ts.isPropertyAccessExpression(node) &&
@@ -479,6 +591,31 @@ export function typeTest(lowering: Lowering, node: ts.Expression, scope: Scope, 
   };
   if (ts.isBinaryExpression(node) && /^[!=]==?$/.test(node.operatorToken.getText())) {
     const [left, right] = [inner(node.left), inner(node.right)];
+    // Object(x) returns x exactly for objects, including functions. Compare the same binding.
+    const [call, id] = ts.isCallExpression(left) ? [left, right] : [right, left];
+    if (
+      node.operatorToken.getText().length === 3 &&
+      ts.isCallExpression(call) &&
+      !ts.isOptionalChain(call) &&
+      call.arguments.length === 1 &&
+      platformGlobal(call.expression, checker) &&
+      call.expression.text === 'Object' &&
+      ts.isIdentifier(id) &&
+      ts.isIdentifier(call.arguments[0]!) &&
+      checker.getSymbolAtLocation(id) &&
+      checker.getSymbolAtLocation(id) === checker.getSymbolAtLocation(call.arguments[0]!) &&
+      scope.get(lowering.nameOf(id)) === 'unknown'
+    ) {
+      const value = tested(lowering, 'Object', id, scope, mode);
+      const object = predicate('object', value, 'unknown')!;
+      return {
+        sort: 'boolean',
+        expr:
+          node.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken
+            ? object
+            : { kind: 'unary', op: '!', operand: object, loc },
+      };
+    }
     const asks = (side: ts.Expression) => ts.isTypeOfExpression(side) || !!kept(side);
     const [question, answer] = asks(left) ? [left, right] : [right, left];
     if (!asks(question)) return;
@@ -538,11 +675,21 @@ export function typeTest(lowering: Lowering, node: ts.Expression, scope: Scope, 
         sort: 'boolean',
         expr: { kind: 'literal', loc, value: (answer.text === 'object') === (node.operatorToken.getText()[0] === '=') },
       };
+    if (intrinsicGlobal(value, checker) && answer.text === 'undefined') {
+      const exists = test('defined', 'globalThis');
+      return node.operatorToken.getText()[0] === '!'
+        ? exists
+        : { sort: 'boolean', expr: { kind: 'unary', op: '!', operand: exists.expr, loc } };
+    }
     if (platformGlobal(value, checker) && value.text !== 'NaN' && value.text !== 'Infinity') {
-      if (answer.text !== 'undefined')
+      const constructor =
+        answer.text === 'function' &&
+        !!checker.getSymbolAtLocation(value)?.declarations?.some((d) => ts.isVariableDeclaration(d) && webType(d)) &&
+        checker.getTypeAtLocation(value).getConstructSignatures().length > 0;
+      if (answer.text !== 'undefined' && !constructor)
         fail(node, `The only test of a global is whether it exists, as in typeof ${value.text} === 'undefined'`);
       const exists = test('defined', value.text);
-      if (node.operatorToken.getText()[0] === '!') return exists;
+      if ((node.operatorToken.getText()[0] === '!') !== constructor) return exists;
       return { ...exists, expr: { kind: 'unary', op: '!', operand: exists.expr, loc } };
     }
     const { sort, expr } = test(
@@ -580,6 +727,8 @@ export function typeTest(lowering: Lowering, node: ts.Expression, scope: Scope, 
     return { sort: 'string', expr: { kind: 'binding', name, value, body, loc } };
   }
   if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword) {
+    if (nodeImport(node.right, checker) === 'Stream')
+      return test('instanceof', 'node:stream.Stream', tested(lowering, 'instanceof', node.left, scope, mode));
     if (!platformGlobal(node.right, checker))
       fail(
         node.right,

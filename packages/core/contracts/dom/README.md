@@ -4,6 +4,8 @@ The [browser declarations](index.d.ts) are loaded when `lib` in `tsconfig.json` 
 
 A function can read [`AbortSignal.aborted`](https://dom.spec.whatwg.org/#dom-abortsignal-aborted) on a parameter that stays unchanged during the call. A [new controller](https://dom.spec.whatwg.org/#dom-abortcontroller-abortcontroller) in a local constant starts with `signal.aborted === false`. Only direct reads of that flag are supported on this local.
 
+The [NodeList](https://dom.spec.whatwg.org/#interface-nodelist) length bound also applies to `NodeListOf<T>`. An optional `HTMLElement` field of a parameter exposes only its presence. A nullable [EventTarget](https://dom.spec.whatwg.org/#interface-eventtarget) can be tested with `instanceof Element`. On a nullable [SVGPathElement](https://svgwg.org/svg2-draft/paths.html#InterfaceSVGPathElement), check for null before calling [`getTotalLength()`](https://svgwg.org/svg2-draft/types.html#__svg__SVGGeometryElement__getTotalLength). The proof allows any floating-point result or a throw.
+
 A function can return [`new Response(text, { status: 404 })`](https://fetch.spec.whatwg.org/#dom-response) and check `result.status`. The default is 200. Use a literal integer from 200 to 599 and omit the body or use null for 204, 205 and 304.
 
 A local constant can hold a [detached HTML element](https://dom.spec.whatwg.org/#dom-document-createelement) created with a plain tag name and no options. Code can set `textContent`, `id`, `className` and `title` to strings. Return the element or null and compare the result directly with null.

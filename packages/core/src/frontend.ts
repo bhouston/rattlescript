@@ -167,6 +167,9 @@ import {
   cancelTimer,
   defineProperty,
   globalRead,
+  pagePresence,
+  documentTest,
+  elementTest,
   hostResult,
   measuredField,
   selectorMatch,
@@ -181,6 +184,7 @@ import {
   presence,
   whole,
 } from './lower-objects.js';
+import { nodeClass, nodeImport, nodeObject } from './lower-node-classes.js';
 import { socketImport } from './lower-socket.js';
 import { pathMember, pathValue } from './lower-path.js';
 import { counterCache } from './module-cache.js';
@@ -212,6 +216,7 @@ import {
   checkDefaults,
   hasElement,
   memberTest,
+  entryCount,
   descriptorQuery,
   freezeParameter,
   objectAnd,
@@ -422,6 +427,8 @@ import {
   checkNarrow,
   checkPostcondition,
   fulfilled,
+  returnedPromise,
+  promiseValue,
   givesPromise,
   isAsync,
   isGenerator,
@@ -966,6 +973,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     };
   const processRead = processValue(lowering, node, mode);
   if (processRead) return processRead;
+  const promiseObject = returnedPromise(lowering, node, scope, mode);
+  if (promiseObject) return promiseObject;
   const pathResult = pathValue(lowering, node, scope, mode);
   if (pathResult) return pathResult;
   const ofModule = moduleVariable(lowering, node, scope, mode);
@@ -1145,7 +1154,10 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   }
   const joined = join(lowering, node, scope, mode);
   if (joined) return joined;
-  const asksMember = descriptorQuery(lowering, node, scope, mode) ?? memberTest(lowering, node, scope, mode);
+  const asksMember =
+    entryCount(lowering, node, scope, mode) ??
+    descriptorQuery(lowering, node, scope, mode) ??
+    memberTest(lowering, node, scope, mode);
   if (asksMember) return asksMember;
   const entry = maybeMissing(lowering, node, scope, mode);
   if (entry) {
@@ -1183,6 +1195,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     return value;
   }
   const always = (value: boolean): Typed => ({ sort: 'boolean', expr: { kind: 'literal', value, loc } });
+  const document = documentTest(lowering, node, !!use.condition);
+  if (document) return document;
   if (use.condition && neverMissing(lowering, node, scope, true)) return always(true);
   // An object is true, and only null is not.
   const there = use.condition && objectPath(lowering, node) && presence(lowering, node);
@@ -1212,6 +1226,10 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     )
       return always(differs);
     const [side, other] = missing(node.right) ? [node.left, node.right] : [node.right, node.left];
+    if (node.operatorToken.getText().length === 3 && isUndefined(lowering, other, scope)) {
+      const page = pagePresence(lowering, side, differs, mode);
+      if (page) return page;
+    }
     const element =
       missing(other) && (foundPart(lowering, side, scope, mode) ?? hasElement(lowering, side, scope, mode));
     if (element) {
@@ -1232,7 +1250,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       };
   }
   const tested = lowering.nullable
-    ? (objectAnd(lowering, node, scope, mode) ??
+    ? (elementTest(lowering, node, mode) ??
+      objectAnd(lowering, node, scope, mode) ??
       typeTest(lowering, node, scope, mode) ??
       dateValue(lowering, node, scope, mode))
     : asksTypeof(node)
@@ -1248,6 +1267,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     const name = lowering.freshCallbackBinding();
     return { ...value, expr: checked(name, value.expr, holds, 'Type invariant failed: never', loc) };
   }
+  const platformObject = nodeObject(lowering, node, scope, mode);
+  if (platformObject) return platformObject;
   const simple = scalar(
     node,
     loc,
@@ -3961,6 +3982,13 @@ export function lower(
       for (const d of (use ? use.symbol : resolveSymbol(node, checker))?.declarations ?? [])
         // The declaration of a name in a pattern does not have its value.
         if (!ts.isSourceFile(d) && !d.getSourceFile().isDeclarationFile) noTypeError(topLevel(d) as ts.Declaration);
+    // A computed name of an interface member is erased along with the interface.
+    if (
+      ts.isComputedPropertyName(node.parent) &&
+      ts.isPropertySignature(node.parent.parent) &&
+      ts.isInterfaceDeclaration(node.parent.parent.parent)
+    )
+      return;
     const type = ts.isPartOfTypeNode(use?.node ?? node);
     if (!use) {
       const symbol = resolveSymbol(node, checker);
@@ -4031,6 +4059,15 @@ export function lower(
         ['platform', 'cwd', 'nextTick'].includes(node.parent.name.text)
       ) {
         if (!library.approves(use.module.text)) fail(node, 'The contracts of node:process are not approved');
+        return;
+      }
+      const builtinClass = !type && nodeImport(node, checker);
+      if (
+        builtinClass &&
+        (builtinClass !== 'http' ||
+          (ts.isPropertyAccessExpression(node.parent) && node.parent.name.text === 'globalAgent'))
+      ) {
+        if (!library.approves(use.module.text)) fail(node, 'The contracts of ' + use.module.text + ' are not approved');
         return;
       }
       if (!type && use.module.text === 'node:net' && socketImport(node, checker)) {
@@ -4430,6 +4467,16 @@ export function lower(
             return libs.get('TemporalZonedDateTime');
           const view = viewOf(actual);
           if (view) return libs.get(view);
+          // NodeListOf<T> refines the item type. Its length is still the NodeList input.
+          if (
+            ts.isTypeReferenceNode(type) &&
+            ts.isIdentifier(type.typeName) &&
+            type.typeName.text === 'NodeListOf' &&
+            checker.getSymbolAtLocation(type.typeName)?.declarations?.every((d) => builtIn(d)) &&
+            libs.has('NodeList') &&
+            packOf(libs.get('NodeList')!.file) === 'dom'
+          )
+            return libs.get('NodeList');
           return ts.isTypeReferenceNode(type) &&
             ts.isIdentifier(type.typeName) &&
             !type.typeArguments &&
@@ -4745,7 +4792,23 @@ export function lower(
             continue;
           }
           const given = checker.getTypeAtLocation(param);
-          if (!external && !trusted && !param.initializer && !param.dotDotDotToken && opaquePlatformInput(given)) {
+          if (
+            !external &&
+            !trusted &&
+            !param.initializer &&
+            !param.dotDotDotToken &&
+            nodeClass(checker.getNonNullableType(given), 'Agent')
+          ) {
+            params.push({ name: id, sort: nullable(identitySort, nilOf(given)) });
+            continue;
+          }
+          if (
+            !external &&
+            !trusted &&
+            !param.initializer &&
+            !param.dotDotDotToken &&
+            (opaquePlatformInput(given) || (!isAsync(node) && promiseValue(given, checker)))
+          ) {
             params.push({ name: id, sort: 'unknown' });
             continue;
           }
@@ -5124,7 +5187,9 @@ export function lower(
           (float64 && !numericPolicy.mixed)
         );
         // Nothing reads a field of a Date or a function.
-        const identityResult = identity?.identities.has(checker.getNonNullableType(result));
+        const identityResult =
+          identity?.identities.has(checker.getNonNullableType(result)) ||
+          (plain && !external && nodeClass(checker.getNonNullableType(result), 'AsyncLocalStorage'));
         const written = resultAnnotation(node, checker);
         const unionResult =
           plain && !external && !givesPromise(node) ? arrayUnion(written, result, checker, numericPolicy) : undefined;
@@ -5340,7 +5405,17 @@ export function lower(
               ? 'number'
               : returnsVoid || fields
                 ? (object?.nil ?? 'boolean')
-                : descriptor || iteratorResult || sentinel || scalarOrArray || lookup
+                : descriptor ||
+                    iteratorResult ||
+                    sentinel ||
+                    scalarOrArray ||
+                    lookup ||
+                    (!trusted &&
+                      !external &&
+                      !isAsync(node) &&
+                      !givesPromise(node) &&
+                      written &&
+                      promiseValue(result, checker))
                   ? 'unknown'
                   : projection
                     ? scalarSort(checker.getTypeFromTypeNode(projection), node, projection, checker, numericPolicy)

@@ -69,7 +69,7 @@ import {
   unnamed,
 } from './record-results.js';
 import { patternLocal, splitLocal, splitPattern } from './lower-strings.js';
-import { storedTypeof, typeofLocal } from './lower-unknown.js';
+import { globalPattern, storedTypeof, typeofLocal } from './lower-unknown.js';
 import { contract, convert, executable, isUndefined, nothing, plainName, type Lowering } from './lowering.js';
 import { binary as scalarBinary, common, compoundOperator, numeric, truth, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
@@ -273,7 +273,8 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
     }
     const record =
       !ghost &&
-      (undefinedLocal(lowering, d, scope) ??
+      (globalPattern(lowering, d, scope) ??
+        undefinedLocal(lowering, d, scope) ??
         (d.initializer &&
           (localRows(lowering, d) ??
             moduleSnapshot(lowering, d, scope) ??

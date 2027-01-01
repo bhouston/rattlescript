@@ -13,7 +13,15 @@ import {
   sortParts,
 } from '@verifyscript/ir';
 import { nilOf } from './declared-sorts.js';
-import { type Library, packFile, packOf, platformFile, platformGlobal, timerFunctions } from './library.js';
+import {
+  type Library,
+  packFile,
+  packOf,
+  pageObjects,
+  platformFile,
+  platformGlobal,
+  timerFunctions,
+} from './library.js';
 import type { Scope } from './loop-inference.js';
 import { convert, executable, type Lowering, type Mode } from './lowering.js';
 import { unwrap } from './module-writes.js';
@@ -349,6 +357,21 @@ export function external(
   const global = receiver === 'Math' ? receiver : ['Number', 'Date'].includes(receiver) && receiver + 'Constructor';
   const method = mathMethod ?? (ts.isPropertyAccessExpression(access) ? access.name.text : access.getText());
   if (object?.unknown) return packageCall(lowering, call, path!, object.unknown, scope, mode);
+  if (
+    object &&
+    object === libs.get('SVGPathElement') &&
+    webMethod(call, 'getTotalLength', checker) &&
+    !call.arguments.length
+  ) {
+    if (!mixed && !float64) fail(call, 'getTotalLength requires float64 mode');
+    if (lowering.proofContext(mode) || mode.quantified)
+      fail(call, 'Read the SVG length into a local before checking it');
+    const spec = unknownField('SVGPathElement.getTotalLength', 'float64');
+    spec.throws = true;
+    const at = checker.getResolvedSignature(call)!.declaration!;
+    spec.declaration = { name: spec.name, declaration: at.getText(), ...location(at) };
+    return { kind: 'external', receiver, spec, loc: location(call), args: [], guard: guardOf(lowering, receiver) };
+  }
   if (object && webMethod(call, 'matches', checker)) return matchCall(lowering, call, path!, scope, mode);
   const spec = (object ?? (global ? libs.get(global) : undefined))?.external.get(method);
   if (!spec) return;
@@ -464,6 +487,28 @@ function matchCall(
   };
 }
 
+/**
+ * A null target is never an Element. On a real target the answer can go either way,
+ * including for an element from another realm.
+ */
+export function elementTest(lowering: Lowering, node: ts.Expression, mode: Mode): Typed | undefined {
+  if (
+    !ts.isBinaryExpression(node) ||
+    node.operatorToken.kind !== ts.SyntaxKind.InstanceOfKeyword ||
+    !platformGlobal(node.right, lowering.checker) ||
+    node.right.text !== 'Element' ||
+    lowering.proofContext(mode) ||
+    mode.quantified
+  )
+    return;
+  const path = objectPath(lowering, node.left);
+  if (!path || lowering.objects.get(path) !== lowering.libs.get('EventTarget')) return;
+  const loc = location(node);
+  const present = presence(lowering, node.left);
+  const test: Expr = { kind: 'apply', name: '#element', sort: 'boolean', args: [], fresh: true, loc };
+  return { sort: 'boolean', expr: present ? { kind: 'binary', op: '&&', left: present, right: test, loc } : test };
+}
+
 /** The object whose `getBoundingClientRect()` an expression calls. */
 function measuredObject(lowering: Lowering, givenNode: ts.Expression): string | undefined {
   const node = unwrap(givenNode);
@@ -513,6 +558,71 @@ const unknownField = (name: string, sort: Sort): ExternalMethod => ({
   requires: [],
   ensures: [],
 });
+
+/** The Window contract guarantees both the document and its element factory on a page.
+ * Check the global first, even when the result is needed only as a condition. */
+export function documentTest(lowering: Lowering, node: ts.Expression, condition: boolean): Typed | undefined {
+  if (!ts.isPropertyAccessExpression(node) || node.questionDotToken) return;
+  const { checker, libs } = lowering;
+  const call = node.parent;
+  if (
+    !condition &&
+    !(
+      ts.isCallExpression(call) &&
+      call.arguments[0] === node &&
+      platformGlobal(call.expression, checker) &&
+      call.expression.text === 'Boolean'
+    )
+  )
+    return;
+  const doc = node.name.text === 'createElement' ? node.expression : node;
+  if (
+    !ts.isPropertyAccessExpression(doc) ||
+    doc.questionDotToken ||
+    doc.name.text !== 'document' ||
+    !platformGlobal(doc.expression, checker) ||
+    doc.expression.text !== 'window' ||
+    !libs.get('Window')?.objects.has('document')
+  )
+    return;
+  const loc = location(node);
+  const spec = unknownField(doc === node ? 'Window.document' : 'Window.document.createElement', 'boolean');
+  // The pack declares the document. The factory is a method from TypeScript's DOM library.
+  if (doc !== node) {
+    const declarations = checker.getSymbolAtLocation(node.name)?.declarations;
+    const at = declarations?.[0];
+    if (!at || !declarations!.every(webType)) return;
+    spec.declaration = { name: spec.name, declaration: at.getText(), ...location(at) };
+  }
+  spec.requires.push({ kind: 'test', test: 'defined', of: 'window', loc });
+  spec.asks = ["window does not exist everywhere. Test typeof window !== 'undefined' first"];
+  spec.ensures.push({ kind: 'var', name: 'result', loc });
+  return { sort: 'boolean', expr: { kind: 'external', receiver: 'window', spec, args: [], loc } };
+}
+
+/** Direct lookup can throw where the binding is missing. On normal return it tests the same
+ * presence bit as a typeof check. */
+export function pagePresence(lowering: Lowering, id: ts.Expression, differs: boolean, mode: Mode): Typed | undefined {
+  if (
+    !platformGlobal(id, lowering.checker) ||
+    !pageObjects.includes(id.text) ||
+    !lowering.libs.get('Window')?.objects.has(id.text) ||
+    lowering.proofContext(mode) ||
+    mode.quantified
+  )
+    return;
+  const loc = location(id);
+  const spec = unknownField('Window.' + id.text, 'boolean');
+  spec.throws = true;
+  spec.ensures.push({
+    kind: 'binary',
+    op: differs ? '===' : '!==',
+    left: { kind: 'var', name: 'result', loc },
+    right: { kind: 'test', test: 'defined', of: id.text, loc },
+    loc,
+  });
+  return { sort: 'boolean', expr: { kind: 'external', receiver: id.text, spec, args: [], loc } };
+}
 
 /** Browser operations with a fresh scalar result on each normal return. Keep the throw path for
  * missing globals, invalid encoded data and invalid URLs. */

@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
-import { compile, verify } from '../packages/core/src/verify.js';
+import { compile, verify, verifyWithAssumptions } from '../packages/core/src/verify.js';
 
 // `Object.keys(o)` is an array of strings about which nothing else is known. Each refuted claim below would pass if the
 // proof relied on the fields in the type of the object.
@@ -204,4 +204,63 @@ test.each(['var', 'let'])('stable %s array bindings keep the length of their sou
       messages: [],
     });
   }
+});
+
+test('Object.hasOwn permits inherited and extra fields', async () => {
+  const body = "return key !== '' && Object.hasOwn(table,key)";
+  for (const post of ["implies(key === '', !result)", '!result']) {
+    const success = post !== '!result';
+    const expected = success ? [] : ['Postcondition failed'];
+    expect((await one('(table:Readonly<Record<string,string>>,key:string)', 'boolean', body, post)).messages).toEqual(
+      expected,
+    );
+    expect(
+      (
+        await check(`export class View {
+ private readonly fields:Record<string,unknown>={};
+ /** @ensures ${post} */
+ complete(key:string):boolean { ${body.replace('table', 'this.fields')} }
+ }`)
+      ).messages,
+    ).toEqual(expected);
+  }
+});
+
+test('counts of names and filtered entries have no fixed upper bound from the type', async () => {
+  for (const [param, body] of [
+    ['(o:object)', 'return Object.getOwnPropertyNames(o).length'],
+    ['(o:{camera?:boolean,usb?:boolean})', 'return Object.entries(o).filter(([,value])=>value).length'],
+  ] as const) {
+    expect(await one(param, 'number', body, 'result >= 0')).toEqual({ verified: ['f'], messages: [] });
+    expect(await one(param, 'number', body, 'result <= 2')).toEqual({
+      verified: [],
+      messages: ['Postcondition failed'],
+    });
+  }
+  expect((await one(point, 'number', 'return Object.entries(o).filter(([,v])=>v>0).length')).messages.join()).toContain(
+    'Object.entries is unsupported',
+  );
+});
+test('strict identity with Object distinguishes objects from null and other primitives', async () => {
+  const body = 'return Object(x) === x';
+  expect(await one('(x:unknown)', 'boolean', body, 'implies(x === null,!result)')).toEqual({
+    verified: ['f'],
+    messages: [],
+  });
+  expect(await one('(x:unknown)', 'boolean', body, '!result')).toEqual({
+    verified: [],
+    messages: ['Postcondition failed'],
+  });
+  expect((await one('(x:unknown)', 'boolean', 'return Object(x) == x')).verified).toEqual([]);
+});
+
+test('the trust report describes class dictionary membership', async () => {
+  const file = save(`export class View {
+  private readonly fields:Record<string,unknown>={};
+  /** @ensures true */
+  complete(key:string):boolean {return Object.hasOwn(this.fields,key)}
+}`);
+  const report = await verifyWithAssumptions([file]);
+  expect(report.verified).toEqual(['View.complete']);
+  expect(report.assumptions.flatMap((a) => a.trusted.map((t) => t.name))).toContain('Object.hasOwn');
 });

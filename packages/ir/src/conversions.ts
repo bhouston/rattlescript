@@ -51,12 +51,40 @@ export interface Conversions {
  * does a function that it calls. Elsewhere, the value of a conversion has to be proved to be no object.
  */
 export function conversions(functions: Fn[]): Map<string, Conversions> {
+  const terminal = new Map<string, Conversions>();
   const found = new Map<string, Conversions & { called: string[]; runs: boolean }>();
   for (const fn of functions) {
     if (fn.trusted || fn.spec || fn.lemma || fn.heap || fn.globals || fn.records || fn.callback) continue;
     if (fn.arrayResult || fn.recordResult || fn.fields) continue;
     if (fn.params.some(({ sort }) => !isMixed(sort) && !scalars.has(sort))) continue;
     const body = [...statements(fn.body)];
+    // An initial instanceof guard can return a platform exception field before any conversion.
+    // The fallback can then run user code because no later observation depends on the guard.
+    // Keep these functions out of the transitive set: a caller could convert before calling one.
+    const [guard, last] = fn.body;
+    if (
+      !fn.functions &&
+      fn.body.length === 2 &&
+      guard?.kind === 'if' &&
+      guard.test.kind === 'test' &&
+      guard.test.test === 'instanceof' &&
+      guard.test.operand?.kind === 'var' &&
+      !guard.else.length &&
+      guard.yes.length === 1 &&
+      guard.yes[0]?.kind === 'return' &&
+      guard.yes[0].expr.kind === 'binding' &&
+      guard.yes[0].expr.body.kind === 'apply' &&
+      guard.yes[0].expr.body.name === '#Error.message' &&
+      last?.kind === 'return' &&
+      steady(last.expr) &&
+      converts(last) &&
+      steadyContract(fn) &&
+      body.every((s) => expressions(s).every((e) => calls(e).length === 0))
+    )
+      terminal.set(fn.name, {
+        objects: new Set(fn.params.filter((p) => p.sort === 'unknown').map((p) => p.name)),
+        prints: false,
+      });
     if (
       !steadyContract(fn) ||
       !body.every((s) => s.kind !== 'write' && s.kind !== 'external' && expressions(s).every(steady))
@@ -84,6 +112,7 @@ export function conversions(functions: Fn[]): Map<string, Conversions> {
         if (!entry[effect] && entry.called.some((callee) => found.get(callee)?.[effect]))
           changed = entry[effect] = true;
   }
-  return new Map([...found].flatMap(([name, entry]) => (entry.runs || entry.prints ? [[name, entry] as const] : [])));
+  for (const [name, entry] of found) if (entry.runs || entry.prints) terminal.set(name, entry);
+  return terminal;
 }
 const scalars = new Set<string>(['number', 'float64', 'float32', 'bigint', 'boolean', 'string']);

@@ -418,3 +418,7 @@ interface CaretPosition {
 interface DOMStringList {
   readonly length: uint32;
 }
+
+// Only a length measurement and a test for Element, respectively.
+interface SVGPathElement {}
+interface EventTarget {}
