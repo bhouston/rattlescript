@@ -116,6 +116,7 @@ export function lostMembers(
   checker: ts.TypeChecker,
   open: readonly ts.Expression[] = [],
   invocation?: { call: ts.CallExpression; parameters: readonly ts.ParameterDeclaration[] },
+  variant?: ts.Type,
 ) {
   const found = new Map<string, Loss>();
   const source = ts.isObjectLiteralExpression(object)
@@ -134,7 +135,7 @@ export function lostMembers(
       })
     : source;
   const own = typeAt(invocation?.call ?? object, checker);
-  const place = checker.getContextualType(invocation?.call ?? object) ?? own;
+  const place = variant ?? checker.getContextualType(invocation?.call ?? object) ?? own;
   /** The type that the object says its member has. A pattern such as `const { size } = object` says nothing. */
   const declared = (name: string) => {
     const [first, second] = [place, own].map((type) => {

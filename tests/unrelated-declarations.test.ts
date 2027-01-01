@@ -486,7 +486,7 @@ ${abs}export class D {
   ])('a function for console whose name can have another value: %s, %s', async (accepted, code) => {
     const vendor = `(function () { ${code} Object.defineProperties(console, { log: { value: off } }); })();`;
     const main = `import './vendor.cjs';
-function call(): any { return console.log('x'); }
+function call(): string { console.log('x'); return ''; }
 export class D {
   t: string = '';
   mark(): void { this.t = call(); }

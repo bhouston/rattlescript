@@ -62,6 +62,7 @@ import {
   hiddenIn,
   literalProperty,
   lostMember,
+  lostMembers,
   membersOf,
   missingCopies,
   optional,
@@ -301,12 +302,25 @@ function isTested(value: ts.Expression, checker: ts.TypeChecker): boolean {
   return !!kind && ts.isIdentifier(value) && testedKind(value) === kind;
 }
 
-/** The text of a key such as `'on' + 'click'`. */
-function textOf(given: ts.Expression): string | undefined {
+/** Match only fixed text. A numeric operand of `+` might take part in addition before concatenation. */
+function matchesKey(given: ts.Expression, name: string): boolean {
   const key = unwrap(given);
-  if (!ts.isBinaryExpression(key) || key.operatorToken.kind !== ts.SyntaxKind.PlusToken) return literalKey(key);
-  const [left, right] = [textOf(key.left), textOf(key.right)];
-  return left === undefined || right === undefined ? undefined : left + right;
+  const literal = literalKey(key);
+  if (literal !== undefined) return literal === name;
+  if (ts.isTemplateExpression(key)) {
+    const prefix = key.head.text;
+    const suffix = key.templateSpans.at(-1)!.literal.text;
+    return name.length >= prefix.length + suffix.length && name.startsWith(prefix) && name.endsWith(suffix);
+  }
+  if (ts.isBinaryExpression(key) && key.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+    const left = unwrap(key.left);
+    const right = unwrap(key.right);
+    if (ts.isStringLiteralLike(left))
+      return name.startsWith(left.text) && matchesKey(right, name.slice(left.text.length));
+    if (ts.isStringLiteralLike(right))
+      return name.endsWith(right.text) && matchesKey(left, name.slice(0, name.length - right.text.length));
+  }
+  return true;
 }
 
 /** A private dictionary builder cannot change an existing record. Check
@@ -1446,9 +1460,7 @@ export function wrongStores(
     if (!isAnyText || otherLoopKeys(index, key, checker)) return false;
     // An explicit string annotation can widen a constant whose initializer names a single key.
     const initial = constantBinding(index, checker)?.declaration.initializer;
-    if (initial && ts.isStringLiteralLike(initial)) return initial.text === key;
-    const text = textOf(index);
-    if (text !== undefined) return text === key;
+    if (!matchesKey(initial ?? index, key)) return false;
     const name = ts.isIdentifier(index) ? bindingOf(index) : undefined;
     if (!name) return true;
     if (seen.has(name)) return false;
@@ -2259,7 +2271,7 @@ export function wrongStores(
    * Whether a new object can have the type `owner`. TypeScript compares a literal such as `{ kind: 'open' }` with a whole
    * union, so the members of the union with another `kind` say nothing about it. A cast of `kind` counts as its type.
    */
-  const mayMake = (literal: ts.ObjectLiteralExpression, owner: ts.Type) => {
+  const variantsOf = (literal: ts.ObjectLiteralExpression) => {
     const own = typeAt(literal, checker);
     const units = (type: ts.Type) => (partsOf(type).every((part) => part.flags & ts.TypeFlags.Unit) ? type : undefined);
     const isOther = (part: ts.Type) =>
@@ -2271,8 +2283,10 @@ export function wrongStores(
         return !!value && !!units(value) && partsOf(value).every((one) => !checker.isTypeAssignableTo(one, wanted));
       });
     const parts = partsOf(typeOfLiteral(literal));
-    return parts.some((part) => (parts.length < 2 || !isOther(part)) && mayFitType(part, owner, true));
+    return parts.length < 2 ? parts : parts.filter((part) => !isOther(part));
   };
+  const mayMake = (literal: ts.ObjectLiteralExpression, owner: ts.Type) =>
+    variantsOf(literal).some((part) => mayFitType(part, owner, true));
   /** The members of literals whose values `follow` still has to trace, and all that it knows. */
   const untraced: ts.ObjectLiteralElementLike[] = [];
   const tracedMembers = new Set<ts.Node>();
@@ -2306,10 +2320,18 @@ export function wrongStores(
         !(ts.isCallExpression(node) && reflected(node) === 'assign')
       )
         return;
+      const contextual = checker.getContextualType(node);
+      // A union can allow undefined on one branch while the tag of the new object selects another.
+      if (ts.isObjectLiteralExpression(node) && contextual?.isUnion() && ts.isAssertionExpression(outermost(node))) {
+        for (const variant of variantsOf(node)) {
+          const lost = lostMembers(node, checker, [node], undefined, variant);
+          if (lost.size) found.push({ node, types: [variant], lost });
+        }
+        return;
+      }
       const lost = membersOf(node, checker, [node]);
       if (!lost.size) return;
       // A typed local exposes its declared shape. A later spread can replace an optional member.
-      const contextual = checker.getContextualType(node);
       const types =
         contextual &&
         ts.isVariableDeclaration(node.parent) &&
@@ -2451,6 +2473,37 @@ export function wrongStores(
       if (!isEmpty(to)) for (const use of held.get(emptyKey(from)) ?? []) found.push({ ...use, node, to });
     return found;
   };
+  // A cast to T in a return hides the dictionary until a call chooses a concrete result type.
+  const genericDictionaries = () => {
+    const returns = new Map<ts.Node, ts.Type[]>();
+    const calls: ts.CallExpression[] = [];
+    for (const source of [...files, ...apart])
+      visitAll(source, (node) => {
+        if (ts.isCallExpression(node)) calls.push(node);
+        if (!ts.isAsExpression(node) && !ts.isTypeAssertionExpression(node)) return;
+        const value = outermost(node);
+        const parent = value.parent;
+        const fn = ts.isReturnStatement(parent)
+          ? ts.findAncestor(parent, ts.isFunctionLike)
+          : ts.isArrowFunction(parent) && parent.body === value
+            ? parent
+            : undefined;
+        if (!fn || !(checker.getTypeAtLocation(node).flags & ts.TypeFlags.TypeParameter)) return;
+        const given = checker.getTypeAtLocation(unwrap(node.expression));
+        for (const part of partsOf(given))
+          if (part.getStringIndexType()) returns.set(fn, [...(returns.get(fn) ?? []), part]);
+      });
+    const uses: ReturnType<typeof dictionaryUses> = [];
+    if (returns.size)
+      for (const node of calls) {
+        const declaration = checker.getResolvedSignature(node)?.declaration;
+        if (!declaration) continue;
+        for (const from of returns.get(declaration) ?? [])
+          uses.push({ node, from, values: from.getStringIndexType()!, to: checker.getTypeAtLocation(node) });
+      }
+    return uses;
+  };
+  let genericPlaces: ReturnType<typeof genericDictionaries> | undefined;
   let dictionaryPlaces: ReturnType<typeof dictionaryUses> | undefined;
   /** Assignments to a descriptor map after its declaration do not change the type of the map. */
   const addedAccessor = (map: ts.Expression, key: string) => {
@@ -2888,6 +2941,21 @@ export function wrongStores(
       if (!read && !copy) {
         const other = !path?.length && value && copiedElement(value);
         if (other) return sharedProblem(key, other);
+        // Keep the more specific diagnostics for copies of elements and members of any. In JavaScript an
+        // unannotated parameter can have type any, so keep the existing checks there. pickedStore checks casts.
+        if (
+          cls &&
+          value &&
+          wanted &&
+          !(wanted.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) &&
+          replaces(store.node) &&
+          !javascriptFile.test(source.fileName) &&
+          isAny(value) &&
+          isAny(unwrap(value)) &&
+          // A chain of constants starting at an object literal cannot name an instance of this class.
+          outside.holds(store.object)
+        )
+          return `Field ${key} is given a value of another type ${whereOf(value)}: ${value.getText()} has type any. Read it once into a constant and check that it has type ${checker.typeToString(wanted)} before storing it`;
         continue;
       }
       const place = placeOf(source, store.node.getStart());
@@ -2952,14 +3020,23 @@ export function wrongStores(
         return `Field ${key} is given a value of another type in line ${place.line} of ${basename(place.file)}: ${message}`;
       }
     }
-    if (literal && target && property && property.flags & ts.SymbolFlags.Optional && !generic)
-      for (const { node, from: dictionary, values, to } of (dictionaryPlaces ??= dictionaryUses())) {
+    if (literal && target && property && !generic) {
+      const places = (genericPlaces ??= genericDictionaries());
+      const isOptionalField = property.flags & ts.SymbolFlags.Optional;
+      for (const { node, from: dictionary, values, to } of isOptionalField
+        ? (dictionaryPlaces ??= places.concat(dictionaryUses()))
+        : places) {
         if (checker.getPropertyOfType(dictionary, key) || !mayFitType(to, literal, true)) continue;
-        const problem = mismatchAt(values, target, from ?? []);
+        const problem =
+          mismatchAt(values, target, from ?? []) ??
+          (!isOptionalField && !checker.isTypeAssignableTo(checker.getUndefinedType(), target)
+            ? { message: 'The dictionary can lack this member' }
+            : undefined);
         if (!problem) continue;
         const given = checker.typeToString(dictionary);
         return `Field ${key} can have a value of another type, because a ${given} becomes an object with this field ${whereOf(node)}: ${problem.message}. Check the value of ${key} and put it in a new object`;
       }
+    }
     for (const type of target ? literals(target, seen) : [])
       for (const { name: member } of checker.getPropertiesOfType(type)) {
         if (path && member !== path[0]) continue;
