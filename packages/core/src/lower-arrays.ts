@@ -1421,7 +1421,7 @@ function mutableCopy(
   const made = arrayValue(lowering, init, scope, executable, target);
   if (!made || !makesNewArray(lowering, made.expr)) return;
   if (!isGeneric(elementSort(made.sort)) && !['float64[]', 'number[]', 'bigint[]', 'string[]'].includes(made.sort))
-    fail(d, 'A local array that changes needs elements of a numeric, boolean, bigint or string type');
+    fail(d, 'A local array that changes needs elements of a numeric, bigint or string type');
   if (!annotation) countElements(lowering, d, name, made.sort);
   else refuseAny(d, checker, made.sort);
   const loc = location(init);
@@ -1546,6 +1546,11 @@ export function mutableLocal(lowering: Lowering, d: ts.VariableDeclaration, name
         : annotation
           ? undefined
           : (fn.arrayResult ?? pushedSort(d, lowering)));
+  if (sort && sortParts(elementSort(sort)).base === 'boolean' && isNullable(elementSort(sort)))
+    fail(
+      d,
+      'A mutable boolean array needs non-nullable elements. For nullable elements use a numeric, bigint or string type',
+    );
   if (!annotation) countElements(lowering, d, name, sort);
   if (annotation) refuseAny(d, checker, sort);
   if (!sort)
