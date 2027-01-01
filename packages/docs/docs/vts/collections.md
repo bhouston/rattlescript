@@ -26,6 +26,7 @@ The checker models each method exactly as JavaScript defines it, so `every` is t
 
 **Limits.**
 
+- A checked function can read a literal passed directly as an argument, as in `head([42])`, or a list of scalar literals frozen with `Object.freeze` in a module constant.
 - An array parameter has the type `readonly number[]`, `ReadonlyArray<number>`, `Readonly<number[]>`, `number[]` or `Array<number>`. With the last two, the function can only read the array, pass it directly to another checked function or [return it](#return-an-array). An alias such as `type Row = readonly number[]` works, also from another file, unless it has type parameters.
 - Elements are numbers, bigints, booleans or strings, also under an alias such as `type Id = number`, and can be [`null` or `undefined`](../supported/values.md#values-that-can-be-null-or-undefined). They can also be [records](#read-an-array-of-records) or [values of any type](../supported/values.md#arrays-of-any-values).
 - A callback is an arrow with one or two simple parameters and either an expression body or a block with scalar `const` locals, `if` statements and returns on every path. In TypeScript and JavaScript files it can also be the name of a `const` with such an arrow, [declared in the function](../supported/functions.md#functions-inside-functions). It can read captured bindings and other arrays, but cannot call executable functions or library methods.

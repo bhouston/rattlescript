@@ -41,7 +41,7 @@ import {
 } from './declared-sorts.js';
 import { unionMembers } from './field-types.js';
 import { checked } from './tagged-unions.js';
-import { iterate } from './lower-arrays.js';
+import { iterate, literalArgument } from './lower-arrays.js';
 import { arrayChange, arrayFields, declareArray, moveElements, readArray, writeArray } from './object-array-writes.js';
 import { literal } from './store-identity.js';
 import { plainInstances } from './class-fields.js';
@@ -1292,6 +1292,10 @@ export class ObjectWrites {
         }
         if (passed.includes(arg)) fail(arg, cannotPass(arg));
         if (isArray(sort) || isCollection(sort)) {
+          if (isArray(sort) && !target.fn.params[i]!.set) {
+            const literal = literalArgument(lowering, arg, scope, mode, sort);
+            if (literal) return literal;
+          }
           if (!ts.isIdentifier(arg) || scope.get(lowering.irName(arg)) !== sort)
             fail(arg, `Expected the name of a ${sort}${isArray(sort) ? ' array' : ''}`);
           if (lowering.mutable.has(lowering.irName(arg)))
