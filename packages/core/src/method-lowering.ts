@@ -2942,6 +2942,88 @@ function lowerWith(
         access(object, key, kind, node, mode);
         return { object, key: slot, declared };
       }
+      // A reset followed by one insertion gives the receiver a private,
+      // fresh table. Only that exact key has a known value at exit.
+      const dict = object.object?.type;
+      if (
+        dict &&
+        methods.dictionary(dict) &&
+        ts.isPropertyAccessExpression(node.expression) &&
+        node.expression.expression.kind === ts.SyntaxKind.ThisKeyword &&
+        ts.isIdentifier(node.argumentExpression) &&
+        !expanded &&
+        !part &&
+        !code &&
+        isMethod &&
+        !isAsync(method) &&
+        !trusted &&
+        ts.isMethodDeclaration(method) &&
+        method.body?.statements.length === 3
+      ) {
+        const key = node.expression.name.text;
+        const annotation = methods.fieldTypeNode(self.object!.type!, key);
+        const item = annotation && ts.isTypeReferenceNode(annotation) && annotation.typeArguments?.[1];
+        const declared = item && namedType(item);
+        const [reset, put, end] = method.body.statements;
+        const parameter = checker.getSymbolAtLocation(node.argumentExpression)?.valueDeclaration;
+        const assignment = (s?: ts.Statement) =>
+          s &&
+          ts.isExpressionStatement(s) &&
+          ts.isBinaryExpression(s.expression) &&
+          s.expression.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+          s.expression;
+        const first = assignment(reset);
+        const second = assignment(put);
+        if (
+          declared &&
+          methods.classDeclaration(declared) &&
+          first &&
+          second &&
+          end &&
+          ts.isReturnStatement(end) &&
+          end.expression?.kind === ts.SyntaxKind.ThisKeyword &&
+          ts.isObjectLiteralExpression(first.right) &&
+          !first.right.properties.length &&
+          ts.isPropertyAccessExpression(first.left) &&
+          first.left.expression.kind === ts.SyntaxKind.ThisKeyword &&
+          first.left.name.text === key &&
+          ts.isElementAccessExpression(second.left) &&
+          ts.isIdentifier(second.left.argumentExpression) &&
+          second.left.argumentExpression.text === node.argumentExpression.text &&
+          ts.isPropertyAccessExpression(second.left.expression) &&
+          second.left.expression.expression.kind === ts.SyntaxKind.ThisKeyword &&
+          second.left.expression.name.text === key &&
+          ts.isIdentifier(second.right) &&
+          parameter &&
+          ts.isParameter(parameter) &&
+          parameter.parent === declaration &&
+          (kind === 'write' || (mode.post && !mode.entry))
+        ) {
+          const arg = lowering.expected(node.argumentExpression, scope, mode, 'string');
+          const loc = location(node);
+          const test: Expr = {
+            kind: 'binary',
+            op: '!==',
+            left: arg,
+            right: { kind: 'literal', value: '__proto__', loc },
+            loc,
+          };
+          const index = withCheck(
+            '#ownKey' + temporaries++,
+            arg,
+            test,
+            'Exclude __proto__ before storing a dictionary entry',
+            loc,
+          );
+          if (kind === 'write') accesses.push({ root: 'this', key, kind, element: true, type: self.object!.type });
+          return {
+            object: self,
+            index,
+            key: field('#dictionary ' + key, { sort: 'object', keys: 'string' }, node),
+            declared: { sort: 'object', type: declared },
+          };
+        }
+      }
       if (object.object?.sequence) fail(node, 'The elements of an array of records are unsupported');
       if (object.object?.view) {
         // Each object of the class would need the elements of the others to stay the same.
