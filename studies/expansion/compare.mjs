@@ -57,6 +57,7 @@ mkdirSync('study-results', { recursive: true });
 function verify(label, params = args, executable = cli) {
   // These whole-project checks exhaust the default 4 GiB heap on Linux runners.
   const nodeArgs = ['hono', 'motion', 'react-three-fiber'].includes(name) ? ['--max-old-space-size=8192'] : [];
+  if (nodeArgs.length) nodeArgs.push('--import', new URL('./study-memory.mjs', import.meta.url).href);
   const result = spawnSync(process.execPath, [...nodeArgs, executable, 'check', '--json', ...params], {
     cwd,
     encoding: 'utf8',
