@@ -144,7 +144,7 @@ import {
 import { setsField, structural } from './class-fields.js';
 import { constant, importsOne, type Constants } from './module-scope.js';
 import { memberKey, moduleWrites, wrapper } from './module-writes.js';
-import { builtinUse, staticChange, staticValue } from './patches.js';
+import { builtinUse, staticChange, staticStrings, staticValue } from './patches.js';
 import { arrayArgument, instantiation } from './lower-calls.js';
 import { recordResult } from './record-results.js';
 import { jsdocFields, maybeOf, members, presentType } from './records.js';
@@ -4777,8 +4777,50 @@ function lowerWith(
       return statements;
     }
 
+    function listAt(node: ts.Expression) {
+      if (!ts.isPropertyAccessExpression(node) || node.expression.kind !== ts.SyntaxKind.ThisKeyword) return;
+      const owner = staticOwner(node);
+      return owner && staticStrings(methods.statics(owner), node.name.text);
+    }
+
     function statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[] | undefined {
       const loc = location(node);
+      if (ts.isReturnStatement(node) && node.expression && !expanded && !part) {
+        const value = node.expression;
+        const literal = (value: string): Expr => ({ kind: 'literal', value, loc });
+        if (
+          arrayResult === 'string[]' &&
+          ts.isArrayLiteralExpression(value) &&
+          value.elements.length === 1 &&
+          ts.isSpreadElement(value.elements[0]!)
+        ) {
+          const list = listAt(value.elements[0]!.expression);
+          if (list)
+            return [
+              { kind: 'return', expr: { kind: 'elements', values: list.map(literal), sort: arrayResult, loc }, loc },
+            ];
+        }
+        if (
+          fn.sort === 'boolean' &&
+          !fields &&
+          ts.isCallExpression(value) &&
+          ts.isPropertyAccessExpression(value.expression) &&
+          value.expression.name.text === 'includes' &&
+          value.arguments.length === 1 &&
+          ts.isIdentifier(value.arguments[0]!)
+        ) {
+          const list = listAt(value.expression.expression);
+          if (list) {
+            const arg = lowering.expression(value.arguments[0]!, scope, {});
+            if (arg.sort === 'string' && arg.expr.kind === 'var') {
+              const expr = list
+                .map((text): Expr => ({ kind: 'binary', op: '===', left: arg.expr, right: literal(text), loc }))
+                .reduce((left, right): Expr => ({ kind: 'binary', op: '||', left, right, loc }));
+              return [{ kind: 'return', expr, loc }];
+            }
+          }
+        }
+      }
       const keeping = kept.size && keptStore(node);
       if (keeping && kept.has(keeping.value.text)) {
         const { name } = keeping.target;
