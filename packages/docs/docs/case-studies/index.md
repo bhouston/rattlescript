@@ -4,13 +4,13 @@ title: Case studies
 
 # Case studies
 
-We used VerifyScript to find **601 bugs in 73 of 82 projects**. Each study lists the bugs, the functions they affect and the limits of the contracts.
+We used VerifyScript to find **609 bugs in 73 of 82 projects**. Each study lists the bugs, the functions they affect and the limits of the contracts.
 
 We count a mistake once, even if it affects several functions. We reproduce each bug through the original project’s public API. We list suspected bugs separately and exclude them from the totals.
 
 ## Open source case studies
 
-We checked forks of 67 open-source projects. We found **561 bugs affecting 847 functions and methods** in 60 of them. Some bugs require unusual inputs or extreme values.
+We checked forks of 67 open-source projects. We found **569 bugs affecting 855 functions and methods** in 60 of them. Some bugs require unusual inputs or extreme values.
 
 | Project                                       | Bugs | Functions affected | What we found                                                                                                                                           |
 | --------------------------------------------- | ---: | -----------------: | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -65,19 +65,19 @@ We checked forks of 67 open-source projects. We found **561 bugs affecting 847 f
 | [Pretext](pretext.md)                         |    1 |                  3 | Text with emoji measured too wide if the font size was written as `calc(24px / 2)` or `12PX`.                                                           |
 | [qs](qs.md)                                   |    3 |                  1 | A large parameter limit and very large array indexes lost parameters.                                                                                   |
 | [Ramda](ramda.md)                             |    2 |                 19 | Large moduli changed remainders and 18 functions threw on an object without `hasOwnProperty`.                                                           |
-| [React](react.md)                             |    5 |                  5 | React did not warn about a caption or column outside a table although hydration then failed, and it did not retry an error in hidden content.           |
+| [React](react.md)                             |    6 |                  5 | React did not warn about a caption or column outside a table although hydration then failed, and it did not retry an error in hidden content.           |
 | [React Three Fiber](react-three-fiber.md)     |   11 |                 10 | Removing a prop of a light set it to 0, and the viewport size ignored the zoom of a perspective camera.                                                 |
 | [Recharts](recharts.md)                       |    1 |                  1 | Interpolation missed its endpoint.                                                                                                                      |
 | [Recordly](recordly.md)                       |    5 |                  5 | Chinese captions get spaces between the words, and a GIF that should play once plays twice.                                                             |
 | [Simple Statistics](simple-statistics.md)     |    8 |                  9 | Repeated values broke class breaks and density estimates, and a permutation test missed ties.                                                           |
-| [T3 Code](t3code.md)                          |    1 |                  1 | A duration of almost one second shows as 1000 milliseconds.                                                                                             |
+| [T3 Code](t3code.md)                          |    3 |                  9 | Two spellings of the same accented letter gave different folder and branch names.                                                                       |
 | [Three.js](threejs.md)                        |   10 |                 85 | Sharing an object broke 50 methods, a scene could lose a subtree and large angles never finished.                                                       |
 | [TLA-ts](tla-ts.md)                           |    2 |                  2 | Names that start with `WF_` or `SF_` give a syntax error in TLA+, and a model file with a dot in its name does not parse.                               |
 | [TradingAgents](tradingagents.md)             |   15 |                 27 | A currency pair cannot be combined with a stock in dollars, and a citation such as `[e7-e7]` makes the program hang.                                    |
 | [Turf](turf.md)                               |   21 |                 27 | Mean directions to the west and south were wrong, reducers skipped items, and weights had no effect.                                                    |
 | [tween.js](tweenjs.md)                        |    2 |                  4 | Bézier interpolation returned `NaN` with 172 control values.                                                                                            |
 | [Underscore](underscore.md)                   |    2 |                  2 | A range dropped its last value and a backward search returned an excluded index.                                                                        |
-| [Understand-Anything](understand-anything.md) |   51 |                 48 | Two steps with the same name become one, and an answer of the language model is lost if one of its texts contains a code fence.                         |
+| [Understand-Anything](understand-anything.md) |   56 |                 48 | Two steps with the same name become one, and an answer of the language model is lost if one of its texts contains a code fence.                         |
 | [uuid](uuid.md)                               |    1 |                  1 | The browser version of `v3` returned another UUID than the Node version for names of 256 MiB and more.                                                  |
 | [validator.js](validatorjs.md)                |   35 |                 26 | `isCreditCard` accepted `5108`, and the rules for many countries rejected valid numbers or accepted invalid ones.                                       |
 | [World Monitor](worldmonitor.md)              |   10 |                 21 | Bold and plain text change places in a brief, and “Bank holds rates” counts as a headline about Boeing.                                                 |

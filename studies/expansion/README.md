@@ -33,8 +33,10 @@ A TypeScript type guard makes a claim about both branches. The following studies
 - gods-eye-view checks coordinate limits that the point type does not express.
 - excalidraw, hyperframes, Recordly and worldmonitor check for finite or bounded numbers, and Recharts rejects `NaN`. The type `number` also contains the rejected values.
 - deepseek-harness, hyperframes, TradingAgents and worldmonitor have record guards that exclude functions, and most of them exclude arrays too. TypeScript can give both the type `Record<string, unknown>`, through a type such as `{ length: number }`. The callers assert the record type on values that the original guard narrowed.
-- astryx excludes blank text, t3code accepts only some tag names and Understand-Anything requires a line range in ascending order.
+- astryx excludes blank text.
 - es-toolkit accepts some boxed primitives, excludes some numbers and checks both Blob and File. The weak collection predicates retain their type guards with the full `WeakKey` domain. The two type tests that expect a number after `isFinite` or `isSafeInteger` rely on the original annotations and do not type-check on this disposable copy.
+
+The t3code and Understand-Anything forks carry the boolean checks directly. The first accepts only some tag names and the second requires a line range in ascending order.
 
 ## Contracts on the original project
 
