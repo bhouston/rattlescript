@@ -280,11 +280,15 @@ export function writeArray(
     before.push({ kind: 'assert', expr: op('===', key, length), refinement: 'unchanged array length', loc });
   const overwrite = !append && key;
   const test = overwrite ? inside(overwrite, length) : op('<=', next, number(0xffffffff, length));
+  // projectedRecords admits exactly one push per input record.
+  const source = !at && lowering.fn.records?.find((record) => record.array);
   const refinement = overwrite
     ? 'array index in bounds'
     : append
       ? 'uint32. To append at the length, prove that the array length is less than 4294967295'
-      : 'uint32';
+      : source && object.kind === 'var'
+        ? `uint32. To push one value per record, prove ${object.name}.length + ${source.name}.length <= 4294967295 before the loop`
+        : `uint32. Before push, prove that the array length is at most ${0xffffffff - values.length}`;
   before.push({ kind: 'assert', expr: test, refinement, loc });
   values.forEach((value, i) => {
     const index = key ?? (i ? op('+', length, number(i, length)) : length);

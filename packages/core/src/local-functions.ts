@@ -1,10 +1,18 @@
 import ts from 'typescript';
 import { arrayWrites } from './array-reads.js';
-import { hasDate, parameterSort, refuseRestricted, scalarAnnotation, scalarSort } from './declared-sorts.js';
+import {
+  arrayType,
+  hasDate,
+  parameterSort,
+  readonlyCollection,
+  refuseRestricted,
+  scalarAnnotation,
+  scalarSort,
+} from './declared-sorts.js';
 import { unwrap } from './constant-tables.js';
 import { builtIn } from './extensions.js';
 import { changedParameter } from './field-types.js';
-import type { Expr, Fn, FunctionArgument, FunctionType, Param, Sort, Stmt } from '@verifyscript/ir';
+import type { ArraySort, Expr, Fn, FunctionArgument, FunctionType, Param, Shape, Sort, Stmt } from '@verifyscript/ir';
 import {
   integerDomain,
   byPlace,
@@ -16,7 +24,7 @@ import {
   sortParts,
 } from '@verifyscript/ir';
 import { constantFits, numericAnnotationName, typeFits } from './jsdoc-numeric.js';
-import { isAccess, reflected } from './module-writes.js';
+import { isAccess, pureParameters, reflected } from './module-writes.js';
 import { parameterType } from './signature-types.js';
 import { platformFile } from './library.js';
 import { givesPromise, resultAnnotation } from './lower-await.js';
@@ -455,11 +463,32 @@ function isolatedArrow(lowering: Lowering, fn: Inner) {
     ts.isFunctionDeclaration(owner) &&
     ts.isSourceFile(owner.parent) &&
     ts.isArrowFunction(fn) &&
-    !ts.isBlock(fn.body) &&
-    !ts.isArrayLiteralExpression(strip(fn.body)) &&
+    (ts.isBlock(fn.body) || !ts.isArrayLiteralExpression(strip(fn.body))) &&
     ts.isVariableStatement(statement) &&
     statement.parent === owner.body
   );
+}
+
+/** A projected arrow may give intermediate computations local names. Check
+ * the same expression subset as a concise body, in declaration order. */
+function isolatedBody(lowering: Lowering, fn: ts.ArrowFunction, scope: Scope) {
+  if (!ts.isBlock(fn.body)) return;
+  const own = new Set(fn.parameters.map((p) => lowering.irName(parameterName(p))));
+  for (const statement of fn.body.statements) {
+    if (ts.isReturnStatement(statement) && statement.expression) {
+      onlyComputes(lowering, statement.expression, scope, own);
+      continue;
+    }
+    if (ts.isVariableStatement(statement) && statement.declarationList.flags & ts.NodeFlags.Const) {
+      for (const d of statement.declarationList.declarations) {
+        if (!ts.isIdentifier(d.name) || !d.initializer) fail(d, 'Use a named constant in an isolated local arrow');
+        onlyComputes(lowering, d.initializer, scope, own);
+        own.add(lowering.irName(d.name));
+      }
+      continue;
+    }
+    fail(statement, 'Use only constants and a return expression in an isolated local arrow');
+  }
 }
 
 function checkCall(lowering: Lowering, node: ts.CallExpression, fn: Inner, values?: Typed[]) {
@@ -536,10 +565,18 @@ export function inline(
   values?: Typed[],
 ): Typed {
   const running = checkCall(lowering, node, fn, values);
+  if (lowering.projected && ts.isArrowFunction(fn)) isolatedBody(lowering, fn, scope);
   const calls = (at: ts.Node): boolean =>
     (ts.isCallExpression(at) && (callsInner(lowering, at) || !!lowering.signatureOf(at.expression))) ||
     !!ts.forEachChild(at, calls);
-  if (!single(fn) || (values && calls(fn.body!))) return expand(lowering, node, fn, scope, mode, use, values);
+  // A scalar binding cannot hold an array. Use the expanded function's array inputs
+  // for a direct call even if its body consists of a single expression.
+  if (
+    !single(fn) ||
+    (values && calls(fn.body!)) ||
+    (!values && fn.parameters.some((p) => readonlyInput(p, lowering.checker)))
+  )
+    return expand(lowering, node, fn, scope, mode, use, values);
   const value = bodyOf(fn, undefined, !!values);
   if (lowering.projected)
     onlyComputes(lowering, value, scope, new Set(fn.parameters.map((p) => lowering.irName(parameterName(p)))));
@@ -579,7 +616,7 @@ export function inline(
 }
 
 const onlyScalars =
-  'A function inside a function whose body has statements reads only the numbers, bigints, booleans and strings of the function around it';
+  'A function inside a function whose body has statements reads only the numbers, bigints, booleans and strings, required scalar records, readonly scalar arrays and readonly sets of the function around it';
 
 /** The declarations of a function that give a name a value: variables, parameters and functions. */
 const binds = (d: ts.Declaration) =>
@@ -611,6 +648,23 @@ function captures(lowering: Lowering, fn: Inner, found = new Map<ts.Symbol, ts.I
   };
   visit(fn);
   return found;
+}
+
+/** Only the plain, unchanged array inputs have an array value that can cross
+ * the expanded call unchanged. Exclude views, optional inputs and refinements. */
+function readonlyInput(param: ts.Node | undefined, checker: ts.TypeChecker) {
+  if (!param || !ts.isParameter(param) || param.questionToken || param.initializer || param.dotDotDotToken)
+    return false;
+  const array = arrayType(parameterType(param, checker), checker);
+  return (
+    array?.readonly &&
+    [
+      ts.SyntaxKind.NumberKeyword,
+      ts.SyntaxKind.BigIntKeyword,
+      ts.SyntaxKind.BooleanKeyword,
+      ts.SyntaxKind.StringKeyword,
+    ].includes(array.element.kind)
+  );
 }
 
 /**
@@ -680,8 +734,9 @@ function expand(
     return names(owner);
   });
   // JavaScript evaluates every argument before the body, in the scope of the call.
-  const params = fn.parameters.map((p, i): Param & { sort: Sort } => {
+  const params = fn.parameters.map((p, i): Param & { sort: Sort | ArraySort } => {
     const sort = hasDate(checker.getTypeAtLocation(p)) ? undefined : parameterSort(p, checker, policy, true);
+    if (isArray(sort) && !values && readonlyInput(p, checker)) return { name: p.name.getText(), sort };
     if (!isScalar(sort))
       fail(
         node.arguments[i] ?? p,
@@ -691,13 +746,35 @@ function expand(
   });
   const given = (values ?? node.arguments).map((from, i) => {
     const arg = values ? fn.parameters[i]! : node.arguments[i]!;
+    const expected = params[i]!.sort;
+    if (isArray(expected)) {
+      if (!ts.isIdentifier(arg)) return fail(arg, 'Pass an unchanged readonly array parameter by name');
+      const name = lowering.irName(arg);
+      const declaration = checker.getSymbolAtLocation(arg)?.valueDeclaration;
+      if (
+        !readonlyInput(declaration, checker) ||
+        scope.get(name) !== expected ||
+        lowering.mutable.has(name) ||
+        !lowering.fn.params.some((p) => p.name === name && p.sort === expected && !p.typed && !p.when)
+      )
+        return fail(arg, 'Pass an unchanged readonly array parameter by name');
+      return { kind: 'var', name, loc: location(arg) } as Expr;
+    }
     const value = 'expr' in from ? from : lowering.expression(arg as ts.Expression, scope, mode);
     if (!isScalar(value.sort) || value.object)
       fail(arg, 'An argument of a function inside a function has to be a number, a bigint, a boolean or a string');
-    return convert(value, params[i]!.sort, arg);
+    return convert(value, expected, arg);
   });
   // The names that the body reads, with the values that they have at the call.
-  const reads: { id: ts.Identifier; from?: string; sort?: Sort }[] = [];
+  const reads: { id: ts.Identifier; from?: string; sort?: Sort | ArraySort }[] = [];
+  const recordReads: {
+    id: ts.Identifier;
+    symbol: ts.Symbol;
+    name: string;
+    sort: Shape;
+    fields: { name: string; sort: Sort }[];
+  }[] = [];
+  const sets: { id: ts.Identifier; input: Param }[] = [];
   for (const [symbol, at] of read) {
     const id = ts.getNameOfDeclaration(symbol.valueDeclaration);
     if (!id || !ts.isIdentifier(id)) return fail(at, `${onlyScalars}, and ${at.text} is none of them`);
@@ -705,6 +782,39 @@ function expand(
     if (called) {
       // A function declaration has its value from the start. A const is marked if its declaration has run.
       if (!ts.isFunctionDeclaration(called) && declared(lowering, at, called, scope)) reads.push({ id });
+      continue;
+    }
+    // Keep the record's original binding and supply each scalar slot separately.
+    // Nested objects, optional inputs and discriminated alternatives need guards
+    // that this expansion cannot reconstruct.
+    const record = lowering.recordParams.get(symbol);
+    const declaration = symbol.valueDeclaration;
+    if (
+      record &&
+      declaration &&
+      ts.isParameter(declaration) &&
+      declaration.parent === lowering.declaration &&
+      !record.array &&
+      !record.index &&
+      !record.kinds &&
+      !record.nil &&
+      !record.when &&
+      !record.indexed &&
+      !changedParameter(declaration) &&
+      typeof record.sort !== 'string'
+    ) {
+      const fields = record.sort.map((field) => {
+        const name = record.name + '.' + field.name;
+        if (
+          typeof field.sort !== 'string' ||
+          !isScalar(field.sort) ||
+          Object.keys(field).some((k) => k !== 'name' && k !== 'sort') ||
+          !lowering.fn.params.some((p) => p.name === name && p.sort === field.sort && !p.when)
+        )
+          return fail(at, 'Capture only a required record with plain scalar fields in a local function');
+        return { name: field.name, sort: field.sort };
+      });
+      recordReads.push({ id, symbol, name: record.name, sort: record.sort, fields });
       continue;
     }
     const from = lowering.irName(at);
@@ -722,6 +832,31 @@ function expand(
       lowering.recordParams.has(symbol) ||
       mode.callbackLocals?.has(symbol) ||
       mode.callbackDeclared?.has(symbol);
+    if (
+      !special &&
+      isArray(sort) &&
+      readonlyInput(symbol.valueDeclaration, checker) &&
+      lowering.fn.params.some((p) => p.name === from && p.sort === sort && !p.typed && !p.when)
+    ) {
+      reads.push({ id, from, sort });
+      continue;
+    }
+    if (
+      !special &&
+      isArray(sort) &&
+      declaration &&
+      ts.isParameter(declaration) &&
+      !changedParameter(declaration) &&
+      readonlyCollection(parameterType(declaration, checker), checker)
+    ) {
+      const input = lowering.fn.params.find(
+        (p) => p.set && p.name === from && p.sort === sort && !p.when && !p.refinement,
+      );
+      if (input) {
+        sets.push({ id, input });
+        continue;
+      }
+    }
     if (special || !isScalar(sort)) fail(at, `${onlyScalars}, and ${at.text} is none of them`);
     reads.push({ id, from, sort: sort as Sort });
   }
@@ -769,6 +904,21 @@ function expand(
       known.set(local, kind);
       lowered.params.push({ name: local, sort: kind });
     }
+    for (const { id, symbol, sort, fields } of recordReads) {
+      const name = inner.introduce(id, known, true);
+      inner.recordParams.set(symbol, { name, sort });
+      for (const field of fields) {
+        const slot = name + '.' + field.name;
+        known.set(slot, field.sort);
+        lowered.params.push({ name: slot, sort: field.sort });
+      }
+    }
+    // The array of the set's values needs the set marker for has and size.
+    for (const { id, input } of sets) {
+      const name = inner.introduce(id, known, true);
+      known.set(name, input.sort);
+      lowered.params.push({ ...input, name });
+    }
   };
   const running = active(lowering);
   running.add(fn);
@@ -786,6 +936,9 @@ function expand(
     running.delete(fn);
   }
   const known = reads.flatMap(({ from }): Expr[] => (from ? [{ kind: 'var', name: from, loc }] : []));
+  for (const { name, fields } of recordReads)
+    for (const field of fields) known.push({ kind: 'var', name: name + '.' + field.name, loc });
+  for (const { input } of sets) known.push({ kind: 'var', name: input.name, loc });
   if (lowered.params.length !== given.length + known.length) fail(node, 'Unsupported parameters');
   return { sort, expr: { kind: 'call', loc, name, args: [...given, ...known] } };
 }
@@ -828,7 +981,13 @@ export function returnsClosure(node: Lowering['declaration'], checker: ts.TypeCh
   return (
     !!type &&
     ts.isFunctionTypeNode(type) &&
-    node.body.statements.some((s) => ts.isReturnStatement(s) && s.expression && ts.isArrowFunction(s.expression))
+    node.body.statements.some((s) => {
+      if (!ts.isReturnStatement(s) || !s.expression) return false;
+      if (isFunctionValue(s.expression)) return true;
+      if (!ts.isIdentifier(s.expression)) return false;
+      const declaration = checker.getSymbolAtLocation(s.expression)?.valueDeclaration;
+      return !!declaration && ts.isVariableDeclaration(declaration) && !!declares(declaration);
+    })
   );
 }
 
@@ -844,15 +1003,17 @@ export function localFunction(
   use: Use,
 ): Typed | undefined {
   if (
-    ts.isArrowFunction(node) &&
+    (isFunctionValue(node) || ts.isIdentifier(node)) &&
     ts.isReturnStatement(node.parent) &&
     node.parent.parent === lowering.declaration.body &&
-    !ts.isBlock(node.body) &&
     lowering.fn.ensures.some((post) => !post.refinement) &&
     returnsClosure(lowering.declaration, lowering.checker)
   ) {
-    checkHead(node);
-    onlyComputes(lowering, node.body, scope, new Set(node.parameters.map((p) => lowering.irName(parameterName(p)))));
+    const fn = ts.isIdentifier(node) ? named(lowering, node) : node;
+    if (!fn || ts.isFunctionDeclaration(fn)) return fail(node, elsewhere);
+    if (ts.isIdentifier(node) && !declared(lowering, node, fn, scope)) early(node);
+    const body = bodyOf(fn);
+    onlyComputes(lowering, body, scope, new Set(fn.parameters.map((p) => lowering.irName(parameterName(p)))));
     // Evaluating the literal creates a callable. Give it an arbitrary identity and no call contract.
     const loc = location(node);
     const operand: Expr = { kind: 'var', name: 'result', loc };
@@ -864,7 +1025,7 @@ export function localFunction(
         args: [],
         loc,
         spec: {
-          name: 'arrow function',
+          name: ts.isArrowFunction(fn) ? 'arrow function' : 'function expression',
           sort: 'unknown',
           fields: new Set(),
           params: [],
@@ -1224,7 +1385,11 @@ export function functionArgument(
   const value = strip(arg);
   const param = ts.isIdentifier(value) ? checker.getSymbolAtLocation(value)?.valueDeclaration : undefined;
   const forwarded = param && ts.isParameter(param) && param.parent === declaration;
-  if (type.promise || type.void || type.params.some((sort) => (!forwarded && isArray(sort)) || isCollection(sort)))
+  if (
+    type.promise ||
+    (type.void && !pureParameters(to.parent).includes(parameter)) ||
+    type.params.some((sort) => (!forwarded && isArray(sort)) || isCollection(sort))
+  )
     fail(
       arg,
       `A call cannot pass a function for ${parameter}, because its type takes an array, a Set or a Map, or returns nothing`,
@@ -1232,7 +1397,11 @@ export function functionArgument(
   if (forwarded) {
     const name = param.name.getText();
     const own = caller.functions?.[name];
-    if (!own || JSON.stringify(own) !== JSON.stringify(type))
+    if (
+      !own ||
+      (type.void && !pureParameters(declaration).includes(name)) ||
+      JSON.stringify(own) !== JSON.stringify(type)
+    )
       fail(
         arg,
         `The parameter ${name} can only be passed on if the contract names it with @pure and its type is the type of the parameter ${parameter} of ${calleeOf(arg)}`,
@@ -1246,7 +1415,9 @@ export function functionArgument(
   if (lowering.projected) fail(arg, 'A function is passed only by a function at the top level of a module');
   const { fn, scope: outer } = passed(lowering, arg, scope);
   takesAll(lowering, arg, fn, type, to, callee);
-  const body = bodyOf(fn, outer === scope ? undefined : checker);
+  const empty = type.void && ts.isArrowFunction(fn) && ts.isBlock(fn.body) && !fn.body.statements.length;
+  if (empty) checkHead(fn);
+  const body = empty ? undefined : bodyOf(fn, outer === scope ? undefined : checker);
   if (fn.parameters.length > type.params.length)
     fail(arg, `The type of ${parameter} gives a function ${type.params.length} arguments, and this one takes more`);
   const inner = new Map(outer);
@@ -1260,6 +1431,9 @@ export function functionArgument(
     inner.set(name, sort as Sort);
     return { name, sort: sort as Sort };
   });
+  const loc = location(arg);
+  const discarded: Expr = { kind: 'literal', value: true, loc };
+  if (!body) return { params, body: discarded };
   onlyComputes(lowering, body, inner, new Set(params.map((p) => p.name)));
   const running = active(lowering);
   running.add(fn);
@@ -1267,7 +1441,11 @@ export function functionArgument(
     let value = lowering.expression(body, inner, { quantified: true, inCallback: true });
     // The check of a function of the module proves the type of its result.
     if (outer === scope) value = typedResult(lowering, fn, value);
-    const result = convert(value, type.sort, body);
+    // The application still evaluates the supplied expression and proves its safety
+    // for every argument, even though the callee never sees the result.
+    const result: Expr = type.void
+      ? { kind: 'binding', loc, name: lowering.freshCallbackBinding(), value: value.expr, body: discarded }
+      : convert(value, type.sort, body);
     return { params, body: moved(result, location(arg), arg) };
   } finally {
     running.delete(fn);

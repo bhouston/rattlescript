@@ -626,7 +626,6 @@ export function f(ps: readonly Pg[], rows: readonly number[]): number { ${made} 
 
 test.each([
   ['const q = old(1, rows); const all = [...ps, q];', 'Add a claim to it, such as @ensures result.rows.length >= 0'],
-  ['const all = [...ps, p];', 'Read it first, as in const size = p.rows.length'],
   ['const m = [1]; const all = [...ps, { id: 1, rows: m }]; m.push(2);', 'cannot hold a mutable local array'],
 ])('a new element without a known length: %s', async (body, message) => {
   const { verified, messages } = await functions(
@@ -671,8 +670,9 @@ export function f(ps: readonly O[], o: O): ${result} { ${body} }`;
     expect(verified).toEqual(['count']);
     expect(messages).toContain('Postcondition failed');
   }
-  const { messages } = await functions(code('result >= 0', 'const all = [o, ...ps]; return all[0].rows.length;'));
-  expect(messages).toContain('a new array that starts with a spread of one');
+  const body = 'const all = [o, ...ps]; return all[0].rows.length;';
+  expect(await functions(code('result >= 0', body))).toEqual({ verified: ['count', 'f'], messages: '' });
+  expect((await functions(code('result > 0', body))).messages).toContain('Postcondition failed');
 }, 60_000);
 
 test('integers given where any number fits stay the same array', async () => {

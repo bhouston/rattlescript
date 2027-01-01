@@ -207,18 +207,23 @@ export function classProblem(cls: ts.ClassDeclaration, checker: ts.TypeChecker):
 }
 
 /**
- * Whether the instances of a class are plain data that any code may change: it has only public fields and maybe a
- * constructor, no contract, and no other class in the program derives from it.
+ * Whether the instances of a class are plain data that any code may change: public methods can specify their
+ * own effects, but outside writes must never bypass a class invariant or a subclass restriction.
  */
-export function plainInstances(cls: ts.Declaration | undefined, checker: ts.TypeChecker): boolean {
+export function plainInstances(cls: ts.Declaration | undefined, checker: ts.TypeChecker, contracted: boolean): boolean {
   if (!cls || !ts.isClassDeclaration(cls) || ambient(cls) || cls.heritageClauses || cls.typeParameters) return false;
-  if (classProblem(cls, checker) || hasContractTag(cls) || subclasses(cls, checker)?.length !== 0) return false;
+  if (classProblem(cls, checker) || /@invariant\b/.test(cls.getFullText()) || subclasses(cls, checker)?.length !== 0)
+    return false;
+  if (cls.members.some((m) => !ts.isMethodDeclaration(m) && hasContractTag(m))) return false;
   const hidden = ts.ModifierFlags.Private | ts.ModifierFlags.Protected | ts.ModifierFlags.Accessor;
   const open = checker
     .getPropertiesOfType(checker.getTypeAtLocation(cls))
     .every(
       ({ valueDeclaration: d }) =>
-        !!d && !ts.isFunctionLike(d) && !decorated(d) && !(ts.getCombinedModifierFlags(d) & hidden),
+        !!d &&
+        (!ts.isFunctionLike(d) || (contracted && ts.isMethodDeclaration(d))) &&
+        !decorated(d) &&
+        !(ts.getCombinedModifierFlags(d) & hidden),
     );
   return open && !cls.members.some((m) => !!m.name && ts.isPrivateIdentifier(m.name));
 }
@@ -254,7 +259,7 @@ export function fieldProblem(field: ClassField, type: ts.Type, checker: ts.TypeC
   if (builtIn && checker.getTypeAtLocation(builtIn).getProperty(key))
     return `${key} is also a property of ${builtIn.getText()}, which can be a getter`;
   const others = subclasses(cls, checker);
-  if (!others) return 'The subclasses of this class are unknown here';
+  if (!others) return `Cannot check whether a subclass of ${nameOf(cls)} replaces ${key} with an accessor here`;
   for (const other of others) {
     const found = replaced(other) ?? taken(other);
     if (found) return found;

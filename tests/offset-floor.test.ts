@@ -33,3 +33,17 @@ export function subject(r: number, min: int, max: int): number {
     witness: { r: '1', min: '1', max: '2' },
   });
 });
+
+test('a nonnegative int fallback and a clamped floor have a common lower bound', async () => {
+  await expectProofPair({
+    source: `import type { int } from '@verifyscript/core';
+/** @requires fallback >= 0
+ * @ensures target: result >= 0 */
+export function subject(value: number | undefined, fallback: int): number {
+  return value === undefined || !Number.isFinite(value) ? fallback : Math.max(0, Math.floor(value));
+}`,
+    property: 'result >= 0',
+    replacement: 'value !== undefined || result > 0',
+    witness: { fallback: '0', value: 'undefined' },
+  });
+});

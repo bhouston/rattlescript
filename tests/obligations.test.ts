@@ -189,9 +189,22 @@ test.each([
     ['.js', jsBody, true],
   ] as const) {
     const path = fixture(source + fn, ext);
-    expect((await verify([path], { isolated: project })).verified).toEqual(['f']);
+    const good = await verify([path], { isolated: project });
+    expect(good.diagnostics).toEqual([]);
+    expect(good.verified).toEqual(['f']);
     const bad = fixture(source.replace('result === x', 'result !== x') + fn, ext);
-    expect(await messages(bad, project)).toEqual([expect.stringContaining('Postcondition failed')]);
+    const report = await verify([bad], { isolated: project });
+    const before = source.slice(0, source.indexOf('result')).split('\n');
+    expect(report.verified).toEqual([]);
+    expect(report.diagnostics).toEqual([
+      expect.objectContaining({
+        file: bad,
+        line: before.length,
+        column: before.at(-1)!.length + 1,
+        message: 'Postcondition failed',
+        counterexample: expect.any(Object),
+      }),
+    ]);
   }
 });
 
@@ -234,4 +247,30 @@ test('compact comments map both host and compiler file names on Windows', () => 
     const diagnostic = { file, line: 1, column: 13, message: 'Postcondition failed' };
     expect(moved.back(diagnostic)).toEqual({ ...diagnostic, column: file.endsWith('other.ts') ? 13 : 12 });
   }
+});
+
+test('a path at the start of a JSDoc line is prose', async () => {
+  const code = `/**
+ * The page uses the same limit, see
+ * @/config/limits for the server.
+ */
+export const LIMIT = 10;
+
+/**
+ * @param {number} value
+ * @ensures result <= 10 || Number.isNaN(result)
+ */
+export function limited(value) {
+  return Math.min(value, LIMIT);
+}`;
+  const good = await verify([fixture(code)]);
+  expect(good.diagnostics).toEqual([]);
+  expect(good.verified).toEqual(['limited']);
+  const bad = await verify([fixture(code.replace('<= 10', '< 10').replace('@/config', '@/ensures'))]);
+  expect(bad.diagnostics[0]).toMatchObject({
+    line: 9,
+    column: 13,
+    message: 'Postcondition failed',
+    counterexample: expect.any(Object),
+  });
 });
