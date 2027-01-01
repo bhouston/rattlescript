@@ -560,7 +560,7 @@ For a function with result type `any` that always returns an empty object litera
 
 **Properties on a local function.** `localFunctionField` uses a separate scalar local for each property of a function declared directly in the enclosing body. A single assignment there captures the value at the write. Reads need that assignment in scope. The function cannot escape or be captured, and built-in function properties are excluded.
 
-**Named helpers in an object.** `helperObject` follows a shorthand field such as `{ isString }` to a module function or a constant arrow. A private object must occur only as the receiver of a direct call to one of those functions. An object shared through an export needs `Object.freeze` because an importer could replace a property. `checkNames` records the target so the regular call lowering checks preconditions and uses the function's guarantees.
+**Named helpers in an object.** `helperObject` follows a shorthand field such as `{ isString }` or a named field such as `{ isString: predicate }` to a module function or a constant arrow. A private object must occur only as the receiver of a direct call to one of those functions. An object shared through an export needs `Object.freeze` because an importer could replace a property. `checkNames` records the target so the regular call lowering checks preconditions and uses the function's guarantees.
 
 **Search loops.** For a private array of arrows or labelled patterns, `iterationTable` checks all uses of the table and the bound functions or patterns. For up to 16 entries, `searchTable` expands the conditional returns in source order. Each arrow call uses `inline` and each test uses the regular expression of its row.
 

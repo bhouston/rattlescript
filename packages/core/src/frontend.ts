@@ -338,6 +338,7 @@ import {
   functionBinding,
   functionNames,
   helperObject,
+  mutableHelpers,
   functionStrings,
   functionStringStore,
   implementation,
@@ -4353,6 +4354,10 @@ export function lower(
                 !(m.kind === ts.SyntaxKind.AsyncKeyword && !isNative(file)),
             ))
         ) {
+          if (ts.isExportAssignment(node) && !isNative(file)) {
+            const reason = mutableHelpers(node, checker);
+            if (reason) fail(node, reason);
+          }
           return fail(node, unsupportedStatement(node, isNative(file)));
         }
         if (!external) checkOverloads(node, checker);
