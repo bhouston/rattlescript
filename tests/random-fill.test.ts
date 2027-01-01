@@ -65,3 +65,19 @@ test('a fill with an offset remains unsupported', async () => {
   expect(report.verified).toEqual([]);
   expect(report.diagnostics[0]?.message).toContain('Cannot use randomFillSync');
 });
+
+test('randomFillSync can overwrite a Buffer slice observed through a Uint8Array parameter', async () => {
+  const report = await check(`import crypto from 'node:crypto';
+ /** @param {Uint8Array} bytes
+  * @returns {boolean}
+  * @requires bytes.length === 1
+  * @ensures result */
+ export function stale(bytes) {
+   const copy = bytes.slice();
+   const before = copy[0];
+   crypto.randomFillSync(bytes);
+   return copy[0] === before;
+ }`);
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics[0]?.message).toContain('Buffer.slice shares memory');
+});

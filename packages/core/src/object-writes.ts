@@ -1571,6 +1571,8 @@ export class ObjectWrites {
           if (ts.isPropertyAccessExpression(use)) return !/^(?:length|every|some)$/.test(use.name.text);
           return !ts.isElementAccessExpression(use) || use.expression !== node;
         }
+        // A Buffer slice can observe the bytes overwritten through the original view.
+        if (randomFill(node, checker)) return true;
         const target = written(node);
         if (target && ts.isElementAccessExpression(target) && shares(target.expression)) return true;
         const call = ts.isExpression(node) ? viewCall(node, checker) : undefined;
