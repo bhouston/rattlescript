@@ -5,6 +5,7 @@ import { mapEntries } from './module-maps.js';
 import { proofImport } from './proof-imports.js';
 import {
   iterationTable,
+  projectedPairs,
   arrowIn,
   filledTable,
   frozenValue,
@@ -315,7 +316,7 @@ function keyNames(key: ts.Expression, checker: ts.TypeChecker, seen: readonly ts
 
 /** Why the contents of a lookup table are unknown, or undefined if they are known. */
 function unknownTable(d: ts.VariableDeclaration, table: Table | string, checker: ts.TypeChecker, constants: Constants) {
-  if (typeof table === 'object' && iterationTable(d, table)) return;
+  if (typeof table === 'object' && (iterationTable(d, table) || projectedPairs(d))) return;
   return typeof table === 'string'
     ? table
     : tableProblem(
