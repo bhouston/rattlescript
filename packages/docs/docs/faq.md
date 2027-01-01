@@ -8,7 +8,7 @@ description: Learn how VerifyScript compares with TypeScript and testing, which 
 
 TypeScript can check that a function takes two numbers and returns a number. VerifyScript can also check that the result never exceeds the first argument.
 
-## Why not just write tests?
+## Why not write tests?
 
 Tests run the code you ship and catch behavior the model may miss. VerifyScript checks the properties you specify for every permitted input in its model. Use `--gen-tests` to turn a counterexample into a [regression test](tutorial.md#4-keep-it-as-a-regression-test).
 

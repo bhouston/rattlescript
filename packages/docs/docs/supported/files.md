@@ -42,6 +42,8 @@ clamp.ts:12:10  Math may be replaced by code that is not checked, at patch.ts:3.
 
 An override with a contract is [checked against that of the base class](../classes/inheritance.md#override-a-method). Every other change is assumed not to happen. [Changes to built-ins, prototypes and methods](../verification.md#changes-to-built-ins-prototypes-and-methods) has the complete list.
 
+With `--isolated`, a JavaScript file with a leading `// @flow` comment can use ordinary parameter types, return types and local type aliases.
+
 ## Imports and exports
 
 In default mode, these forms name a function of another file or of a [package](../contracts.md#contracts-of-packages). A call means the function that TypeScript resolves it to, through any number of re-exports:

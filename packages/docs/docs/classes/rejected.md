@@ -171,7 +171,7 @@ export class Span {
 
 VerifyScript follows the code that `new` runs, in its order: base classes, class fields, the constructor, and the methods, functions and callbacks that get `this` from them. If the check finds a read of a field before it is set, everything that relies on the class, a base class of it or one of its objects is rejected with `` `start` is read before the constructor sets it ``. Move `this.start = start` to the top, or give the field an initial value. If a value can be missing, add `undefined` to the type of the field.
 
-Other code can get the new object while some of its fields are not set: a call such as `list.push(this)`, a store in another object, a callback that uses `this`, or a call such as `this.onInit()` of a function that came from outside, which gets the object as its own `this`. From then on, VerifyScript looks for every function that a call, a getter, a setter or a conversion can run, by its name and the type of its object. If such a function can read an unset field, or if the function cannot be found, VerifyScript refuses proofs that rely on fields of the class. It also follows the unset field into other objects that copy it. The message says `` `start` can be read before the constructor sets it ``.
+Other code can get the new object while some of its fields are not set: a call such as `list.push(this)`, a store in another object, or a callback that uses `this`. If a function that runs from then on can read an unset field, or if VerifyScript cannot find the function, it refuses the proofs that rely on fields of the class. The message says `` `start` can be read before the constructor sets it ``.
 
 ```js
 export class Task {
@@ -184,32 +184,6 @@ export class Task {
 ```
 
 Set all fields first, and give the object to other code at the end of the constructor.
-
-A helper function can spread the field into a new object early if the type of its parameter says that the field can be missing:
-
-```js
-/**
- * @param {{ options?: { size: number } }} object
- * @returns {{ size: number }}
- */
-function withDefaults(object) {
-  return { size: 1, ...object.options };
-}
-
-export class Shape {
-  constructor() {
-    /** @type {{ size: number }} */
-    this.options = withDefaults(this);
-    this.count = 0;
-  }
-  /** @ensures result === (this.count === 0) */
-  isEmpty() {
-    return this.count === 0;
-  }
-}
-```
-
-A spread adds nothing if the value is `undefined`. The other properties of the object have to give each field that the declared result requires, with no other spread and no calculated key after them. The type of the value has to give each of these fields too, or leave it out, but not make it optional. The constructor has to store the result directly in a field. The helper can also test the value or replace it, as in `object.options ?? { size: 1 }`.
 
 A method can also read a field that the constructor leaves without a value:
 
@@ -230,23 +204,15 @@ VerifyScript rejects a method if its code or its contract reads a field that som
 
 **Limits.**
 
-- A field counts as set if a function that certainly runs before the read sets it. The code has to call that function by its name, as a method of `this`, as a parameter of the function that runs, or through a field, a static method or a constant object that no other code writes to. A value that a callback, a helper function or a pattern such as `[this.x] = pair` stores does not count.
-- In a method, the `@ensures` and the code below an unconditional store of the field can read it. So can a postcondition after a direct, unconditional call such as `this.set(0)` to a method of the same class that subclasses leave in place. An `old(...)` read still needs an entry value.
-- A read that only tests the value, as in `if (this.cache === undefined)`, or passes it to the global `clearTimeout` or `clearInterval` is accepted in a constructor and in a method that it calls. It is not accepted in a method with a contract, in a class with an `@invariant`, or in a method that these call.
-- An async function that the constructor calls can read a field below a statement such as `await ready;` or `const data = await load();` if no constructor sets the field. The statement has to run on every path to the read. A field that a constructor sets after the call still counts as read early, because the constructor can throw before it sets the field. After an `await` inside a larger expression or a `for await`, and in a `finally` block, any read still counts as early.
-- An early read in a spread is not accepted if the constructor, the helper or the code that calls them has a contract, or if the class has an `@invariant`. It is also not accepted if the type of the value leaves out `undefined`, as with `any`, `object`, the class itself or an index signature.
-- In a JavaScript file, a statement such as `this.start;`, or `Timer.prototype.start;` after the class, with a `@type` comment in front of it only declares the field, like `start: number;` in TypeScript. It gives no value, so the constructor still has to set the field.
-- A field in a JavaScript file that has no `@type` and gets a number that can be `undefined`, such as an optional parameter, counts as a field that may not be set.
-- A field that only an interface with the name of the class declares has to be declared in the class itself if its type is `any` or a union such as `number | undefined`, or if it comes from an index signature.
+- A field counts as set if a function that certainly runs before the read sets it, and the code calls that function by its name or as a method of `this`. A value that a callback or a pattern such as `[this.x] = pair` stores does not count.
+- In a JavaScript file, a statement such as `this.start;` with a `@type` comment in front of it only declares the field, like `start: number;` in TypeScript. The constructor still has to set the field.
 - `undefined!`, `null as any` and the like count as no value where a class field or a constructor stores them. In a method they count as a [value of another type](#stores-that-do-not-fit-the-type-of-a-field).
-- With `interface Clock { start: number }`, a call such as `show(new Timer())` gives a `clock: Clock` that has no `start`. VerifyScript rejects a function or a method that reads the field through that type. It does not see an object inside a larger one, as where a `{ timer: Timer }` becomes a `{ timer: Clock }`.
+- A function from a package without a source cannot be found. So a call such as `emitter.on('change', this.update, this)` of a package has to come after the last field is set. A timer, `then` of a promise and `addEventListener` run their function after the constructor.
 - With `--isolated`, VerifyScript looks at the classes with contracts and at those whose members they use, in the checked file and the files that it imports. There, a field that the class neither declares nor sets with `this.x = value` is an input, which you can [check in a test](isolated.md#check-field-assumptions-in-library-tests).
-- A function that comes from a parameter of the constructor, from an element of a list or a map, or from a package without a source cannot be found. So a call such as `emitter.on('change', this.update, this)` of a package has to come after the last field. After `Object.assign(this, options)`, a call such as `this.init()` has to come after it too, because `options` can have more members than its type says.
-- A timer, `then` of a promise and `addEventListener` run their function after the constructor. `this.update.bind(this)` runs nothing.
-- A function that uses the new object, such as `this.update = this.update.bind(this)`, can stay in a field of that object before the last field is set. Passing it to other code or storing it elsewhere has to come after the last field.
 
 **Not found.** A proof can rely on a field that is `undefined` in these cases:
 
 - code that replaces a method of a class under a key known only at run time, in an object of type `any`
 - `undefined` copied from an optional member with `Object.assign(this, options)`, from an element that an array does not have, as in `this.start = times[3]`, or from a field that another object has not set
 - code without a source, such as a package with only a `.d.ts` file, whose classes are trusted to set their fields
+- an object inside a larger one that gets an interface type with the field, as where a `{ timer: Timer }` becomes a `{ timer: Clock }` and `Clock` declares a `start` that the `Timer` has not set

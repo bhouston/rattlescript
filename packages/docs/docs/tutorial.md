@@ -17,7 +17,7 @@ npm install --save-dev verifyscript
 npm pkg set scripts.verify="vsc check"
 ```
 
-This installs VerifyScript as a development dependency and adds a `verify` script to `package.json` that runs its `vsc` command.
+This adds a `verify` script to `package.json` that runs the `vsc` command.
 
 ## 2. Write a contract
 
@@ -161,9 +161,7 @@ While you edit, `npm run verify -- --watch pages.js` checks again after each sav
 
 ## 7. Check an existing file
 
-You can adopt VerifyScript incrementally: start with one function in a file that you already have and grow coverage over time.
-
-Real files contain code VerifyScript cannot check. Add this function to the end of `pages.js`:
+Real files contain code that VerifyScript cannot check. Add this function to the end of `pages.js`:
 
 ```js
 export async function load(url) {
@@ -251,14 +249,12 @@ The action writes a job summary and these outputs, which you read as `${{ steps.
 | `core-coverage`, `conditional-coverage` | Percentage at each level using the same denominator as total coverage                         |
 | `coverage`                              | 100 × verified / (checked + trusted + skipped), or zero for an empty scope                    |
 
-With `--review` in `args`, the summary also shows [how much the contracts rule out](ai-agents.md#review-the-contract), and the outputs `exact`, `loose`, `none`, `inconclusive` and `unsupported` count the verified functions with each status. The `independent` output counts exact contracts where the review found no repetition of the body. The `independent-share` output gives that count as a percentage of all verified functions, including those outside the review’s scope. It is zero if none verified. Use an action revision with these outputs as well as a CLI release that supports them.
-
-Details:
+With `--review` in `args`, the summary also shows [how much the contracts rule out](ai-agents.md#review-the-contract), and the outputs `exact`, `loose`, `none`, `inconclusive` and `unsupported` count the verified functions with each status. `independent` counts the exact contracts that do not repeat the body, and `independent-share` gives that count as a percentage of all verified functions.
 
 - The action needs Node.js 22.12 or later from `actions/setup-node`. It installs the latest CLI unless you set `version`.
-- `files` accepts globs, but paths cannot contain spaces and `**` needs bash 4 or later. Omit `files` and `args` to check the current TypeScript project.
-- `minimum-coverage` accepts a percentage from 0 (default) to 100 and is compared before the output is truncated to two decimal places. Verification errors always fail the step.
-- Skipped includes the checker's unchecked functions and those left out without contracts. Project checks include top-level functions, arrow functions, function expressions assigned to variables, and class methods and accessors in unannotated source files. They exclude test files without contracts. Explicit file lists limit the scope: `--isolated` selects annotated code.
+- `files` accepts globs. Paths cannot contain spaces. Omit `files` and `args` to check the current TypeScript project.
+- `minimum-coverage` is a percentage from 0 (the default) to 100. A verification error always fails the step.
+- Skipped functions are the ones that the checker left unchecked and the ones without contracts.
 
 The [badge guide](https://github.com/bhouston/verifyscript/blob/main/badge/README.md) shows how to publish the coverage output in your README. If you use a coding agent, [install the VerifyScript skill](ai-agents.md#install-the-skill), which also covers the action.
 

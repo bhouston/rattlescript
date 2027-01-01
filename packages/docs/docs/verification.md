@@ -89,7 +89,15 @@ VerifyScript reads your code with the TypeScript compiler in strict mode. It fol
 - **Properties of a global object.** For a function that [uses properties of `window`](supported/values.md#properties-of-a-global-object), each property is assumed to be an ordinary one without a getter or setter, to have its declared type or be `undefined` when the function starts, and to be writable.
 - **The `length` of a value of type `unknown` or `any`.** It is assumed to be a data property whose value does not change during the call.
 - **Length of strings.** A string is assumed to have [fewer than 2^32 characters](strings.md#the-longest-string).
-- **Dates.** The host clock must stay at least four days inside the limits of a time value (±8.64e15 milliseconds). A value that passes `x instanceof Date` is assumed to be an object that `Date` or a subclass made, and not one such as `Object.create(Date.prototype)`. A subclass must not override `getTime`, `valueOf` or `Symbol.toPrimitive`. Its other getters must stay in the ranges of the ES pack and return `NaN` exactly for an invalid date. While the checked function runs, no other code may change the `Date`. A [setter on a parameter](supported/dates.md#change-a-date-parameter) must change only its time. The time zone of the host, which can be any, stays the same for a whole run: for all calls of all functions that one run of `vsc` checks. In Node.js, setting `process.env.TZ` changes it. So one string always gives the same `new Date(text)`. A [local setter](supported/dates.md#change-a-date) is assumed to use offsets from UTC of at most 26 hours and a whole number of seconds. The setters and UTC getters of a `Date` that a function with [`@fresh`](supported/dates.md#return-a-new-date) returns are assumed to work like those of `Date`, also for a subclass.
+- **Dates.** A value that passes `x instanceof Date` is assumed to be an object that `Date` or a subclass made, and not one such as `Object.create(Date.prototype)`. A subclass must not override `getTime`, `valueOf` or `Symbol.toPrimitive`. Its other getters must stay in the ranges of the ES pack and return `NaN` exactly for an invalid date. While the checked function runs, no other code may change the `Date`. The time zone of the host, which can be any, stays the same for a whole run: for all calls of all functions that one run of `vsc` checks. In Node.js, setting `process.env.TZ` changes it. So one string always gives the same `new Date(text)`. A [local setter](supported/dates.md#change-a-date) is assumed to use offsets from UTC of at most 26 hours and a whole number of seconds. The setters and UTC getters of a `Date` that a function with [`@fresh`](supported/dates.md#return-a-new-date) returns are assumed to work like those of `Date`, also for a subclass.
+- **Receivers.** A method is assumed to run with an object of its class as `this`. `Grid.scale.call({ size: 5 }, 1)` runs it with another object, and its contract can be false there.
+- **Records.** The fields of a record parameter are assumed to be own data properties whose values no other code changes during the call. See [pass a record](vts/records.md#pass-a-record).
+- **Overloads.** Overload signatures are not checked. Callers outside the check rely on their types without a proof.
+- **Trusted functions.** For a function with `@trusted`, VerifyScript rejects a direct write to a parameter in the body, but does not find a write in a function that the body calls or in a callback.
+- **Schemas.** For `parse` of a Zod schema or a decoder of an Effect schema, you trust that the installed library enforces its rules, that the input does not change while the library reads it, and that no code changes the schema object or replaces `parse`.
+- **Regular expressions from a caller.** A parameter of type `RegExp` is assumed to come from a literal or `new RegExp`, not from a class that extends `RegExp`. See [match a pattern from a caller](strings.md#match-a-pattern-from-a-caller). `--closed-regex-imports` assumes that every consumer of an exported regular expression is in the checked program.
+- **Math functions.** The ES pack assumes ranges for the trigonometric functions. See [supported operations](numbers.md#supported-operations). With `smallAngleTrigImplementation`, the accuracy of sine and cosine on the named runtime is trusted, not tested.
+- **JSX.** For a function that returns an intrinsic JSX element, the React factory is assumed to return a non-null element, or throw, without changing program values.
 - **Tests.** A project check assumes that [test files without a contract](tsconfig.md#which-files-are-checked) do not run together with the program, so it does not look for changes in them.
 - **Contracts that are not there.** A contract tag with one wrong letter, or one in an ordinary `//` or `/* */` comment, fails the check. A tag from another tool, such as `@postcondition`, is ignored. Look for the number of postconditions printed under each name, or pass `--require-postconditions`.
 - **Execution.** For native builds, the JavaScript emitter must preserve the behavior of the checked source and write its contracts with the same meaning. The runtime must implement the modeled operations. VerifyScript checks some of its own arithmetic helpers with itself. These [helper proofs](https://github.com/bhouston/verifyscript/blob/main/docs/engineering-notes.md#how-verifyscript-checks-its-own-arithmetic) leave the overall verifier and compiler in the trusted code. Running the emitted JavaScript in your tests exercises the compiler and runtime.
@@ -107,40 +115,7 @@ The second command enables an experimental check. You can also set `strictStores
 
 Strict stores tracks fresh local objects by default. For example, in a function with `const tmp = { x: 0 }; const alias = tmp; alias.x = value;`, the write cannot change a caller’s `point.x`. The experiment checks all uses of the local object. Returning it, capturing it or writing a new key keeps the ordinary strict check. Writes to `this.x` and caller-supplied parameters still count.
 
-A local helper can also initialize the temporary object. For example, these statements can appear together in a function body.
-
-```js
-const tmp = { x: 0 };
-const init = (p, value) => {
-  p.x = value;
-};
-init(tmp, 1);
-```
-
-Every use of `init` must be a direct call like this one, with a confined first argument and scalar literals for the rest. The helper may only assign existing data fields from scalar values. An additional call such as `init(point, 1)` on a parameter or returning `init` restores the ordinary audit for all its calls.
-
-Strict stores remains off by default. The audit adds no runtime guards and only considers the supplied program. The other assumptions above still apply.
-
-## An example from Three.js
-
-A passing formula contract can miss a geometric error. In the [Three.js audit](https://github.com/bhouston/three.js/blob/proofscript-math/verification/threejs-formal-verification.md), `Sphere.containsPoint` accepts a distant point when both squared quantities overflow. An independent coordinate bound exposes the error. See the [Three.js coverage report](classes/recipes.md#check-threejs-contracts) for the methods covered.
-
-## How it fits with FormalJS and TLA-ts
-
-[FormalJS](https://formaljs.com) collects models of npm packages and checks them in CI. A TLA-ts model can explore sequences of calls to a published package. VerifyScript can prove a contract on the function body for every permitted input in its model. See [how the checks complement each other](exports/formaljs.md) on a function that returns the sign of an integer.
-
-## How it compares with Rattle
-
-[Anthropic’s Rattle](https://github.com/anthropics/rattle) and VerifyScript both let callers rely on several guarantees about a result. See [how to specify a pair of values](comparisons/rattle.md) and use both guarantees in a proof.
-
-| In Rattle                                | In VerifyScript                                                                                                                                                     |
-| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Preconditions and postconditions         | Write [`@requires` and `@ensures`](jsdoc.md) on JavaScript or TypeScript functions.                                                                                 |
-| Loop invariants and termination measures | [Describe what each iteration preserves](loop-invariants.md) and use `@decreases` to show progress.                                                                 |
-| Reusable proofs                          | [Define a lemma](jsdoc.md#state-and-use-a-lemma) and invoke it where the fact is needed.                                                                            |
-| Ownership and mutation                   | [Limit field access](classes/aliasing-and-calls.md#limit-field-access-and-notification-writes) and account for aliases. VerifyScript has no general borrow checker. |
-
-Rattle’s [backend theorem](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/compiler/backend/refinement/README.md) relates a model of x86-64 Linux execution to its intermediate representation. VerifyScript checks a model of the source. You still [trust the emitter and runtime](#what-you-still-have-to-trust).
+The check is off by default. It adds no runtime guards and considers only the program that you give it. The other assumptions above still apply.
 
 ## Explore aliases at runtime
 
@@ -165,14 +140,7 @@ A fixture exports synchronous functions:
 
 An exception aborts the run.
 
-**Details**
-
-- The explorer tries the original graph and each pair of objects with identical prototypes in enumerable own data fields. It visits each object once in depth-first order and assigns the later slot to the earlier object.
-- This covers one direction per pair and excludes ancestor assignments and read-only targets.
-- Use small ordinary object graphs, since listing skipped pairs takes quadratic space.
-- The budget (default 64) includes rejected preconditions.
-- Shrinking tries zero and signed unit values on up to 32 writable finite nonzero numbers per failure, and keeps only valid failing changes.
-- Each generated Node test recreates its graph and checks identity before invoking the implementation.
+The explorer tries the original graph and each pair of objects that have the same prototype, in one direction for each pair. The budget of 64 runs by default includes the runs whose preconditions are rejected. Each generated Node test builds its graph again and checks that the two objects are the same before it calls the implementation.
 
 ## Changes to built-ins, prototypes and methods
 
@@ -180,16 +148,14 @@ A proof relies on what `Math.abs`, `xs.every` or a method of a class does. Chang
 
 **Refused.** The code that depends on the change is an error:
 
-- **A write to a built-in object, a class or its prototype,** as in `Math.max = f`, `Array.prototype.at = f`, `Counter.prototype.next = f` and `delete Counter.prototype.next`. A literal key in brackets and `window.Math = f` count too, and so does a class under the name that an import or an export gives it, as in `m.Counter.prototype`. In a script that is no module, `window.f = g` counts as a change of the function `f`. Below a member with the name of a built-in, as in `g.Math.abs = f`, a write counts for any object `g`. The exception is a `const` with an object literal of plain data that the file only uses as `settings.member`, as in `const settings = { Date: { format: 'iso' } }; settings.Date.format = 'x'`. A settings object that is exported, passed on or has methods is refused.
-- **A built-in as a receiver.** This includes a direct alias such as `const m = Math; m.max = f`, a method called with `Reflect.apply(f, Array.prototype, args)`, and a constructor that can reach a built-in prototype through `Reflect.construct(K, args, Array)`. A local derived class that takes `Array.prototype` as an argument can initialize its fields on that object if the base constructor can return a value. VerifyScript refuses these cases even when the code may leave the built-in alone.
-- **`Object.assign`, `Object.defineProperty`, `Object.defineProperties` and `Object.setPrototypeOf`,** and the same functions of `Reflect`, also under the name of a constant as in `const { assign } = Object`, if the first argument names a built-in object, an object of the platform such as `performance`, a class or its prototype, as in `Object.assign(Counter.prototype, methods)`.
-- **A write to a method of an object,** as in `this.next = f`, `counter.next = f` and `Object.assign(counter, { next: f })`. This goes by the name `next`. For a method of a class in another file, an object does not count if the code shows that `new` of an unrelated class makes it. This holds for `this` in the constructor of such a class, for a `const` with `new Texture()`, and for a static field such as `Texture.EMPTY` if every store under the name `EMPTY` in the project is a statement with such an object, as in `Texture.EMPTY = new Texture()`, and if the project never uses the class `Texture` as a value, as in `register(Texture)` and `Texture[key]`. A class counts as unrelated if the code shows all its base classes, and none of them has a decorator or a constructor that returns a value. A base class from a package is accepted if the constructor calls `super()` without arguments. The type of an object shows nothing, so a parameter with the type of another class counts, and so does `this` in a method. In the file of the class, and with `--isolated`, every object counts. For a method of a built-in, as in `set.has(x)`, two kinds of objects do not count, because they cannot be a built-in one: the prototype of a function or class of the project that extends nothing, and a `const` with an object literal. A write to `test` on a parameter declared callable also leaves `RegExp.prototype.test` alone if the parameter has no default or reassignment and no file appears to expose that prototype. For a method that texts have but arrays do not, such as `match`, an object also does not count if its type does not accept a `String` object, as in `this.match = f` with `this: Router`. That needs a project without `getPrototypeOf`, `__proto__` and `constructor` in expressions, where `String` is only called or passed as an argument. This relies on the assumptions below about indirect access to prototypes. For a built-in that a class method uses, `this` in the constructor or an initializer of a class that extends nothing does not count either, because it is a new object. With `--isolated`, and for a class method in its own file, all of these count too, except for [plain data in another file](classes/accessors.md#getters-setters-and-replaced-methods).
+- **A write to a built-in object, a class or its prototype,** as in `Math.max = f`, `Array.prototype.at = f`, `Counter.prototype.next = f` and `delete Counter.prototype.next`. A literal key in brackets and `window.Math = f` count too.
+- **A built-in as a receiver.** This includes a direct alias such as `const m = Math; m.max = f` and a method called with `Reflect.apply(f, Array.prototype, args)`. VerifyScript refuses these cases even when the code may leave the built-in alone.
+- **`Object.assign`, `Object.defineProperty`, `Object.defineProperties` and `Object.setPrototypeOf`,** and the same functions of `Reflect`, if the first argument names a built-in object, an object of the platform such as `performance`, a class or its prototype, as in `Object.assign(Counter.prototype, methods)`.
+- **A write to a method of an object,** as in `this.next = f`, `counter.next = f` and `Object.assign(counter, { next: f })`. This goes by the name `next`, so an object of another class can count too. The type of an object shows nothing. In the file of the class, and with `--isolated`, every object counts, except for [plain data in another file](classes/accessors.md#getters-setters-and-replaced-methods).
 - **A definition of a getter,** as in `Object.defineProperty(counter, 'total', { value: 3 })`, if the class has a getter or a field `total`. For a field only an accessor counts.
 - **A declaration with the name of a built-in,** such as `const Math = {}`, and [`eval`, `Function`](supported/older-javascript.md#eval-and-function) and [`with`](supported/older-javascript.md#with).
 
-A new name on a prototype changes no method, so `Vector.prototype.isVector = true` is accepted. So are writes that keep `stack` a text of the engine: `Error.prepareStackTrace = undefined`, `Error.stackTraceLimit = 50` with a number, and a write that puts back what a local variable saved, as in `const saved = Error.prepareStackTrace; …; Error.prepareStackTrace = saved`. A function in `Error.prepareStackTrace` can make `stack` anything, so it is refused.
-
-React turns the methods of `console` off for a short time with `Object.defineProperties(console, { log: { value: disabledLog } })`, where `disabledLog` is an empty function, and then puts the old ones back. This form is accepted. Any other write to a member of `console` is refused.
+A new name on a prototype changes no method, so `Vector.prototype.isVector = true` is accepted.
 
 **Assumed not to happen.** VerifyScript may report nothing, and a contract could be reported as verified although it is false:
 
