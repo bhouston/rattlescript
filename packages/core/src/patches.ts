@@ -2,7 +2,7 @@ import { basename, resolve } from 'node:path';
 import ts from 'typescript';
 import { builtIn, javascriptFile } from './extensions.js';
 import { hasContractTag } from './contract-expression.js';
-import { foreignWrites, isAccess, isNewObject, memberKey, wrapper, unwrap } from './module-writes.js';
+import { foreignWrites, namedWrites, isAccess, isNewObject, memberKey, wrapper, unwrap } from './module-writes.js';
 import { constantTable, resolveSymbol, valueSymbol, type Constants } from './module-scope.js';
 import { bindingOf } from './scopes.js';
 import { location, Unsupported } from './unsupported.js';
@@ -827,6 +827,21 @@ export function strayThis(member: ts.ClassElement): string | undefined {
   return ts.forEachChild(member, stray)
     ? 'A static method can use this only to read a static field or to call a static method, as in this.size'
     : undefined;
+}
+
+/** Direct replacements can change the result of Object.hasOwn on a fresh receiver. */
+export function hasOwnChanged(files: Iterable<ts.SourceFile>) {
+  for (const file of files) {
+    if (file.isDeclarationFile) continue;
+    try {
+      const writes = namedWrites(file);
+      if (writes.properties.has('hasOwn') || writes.bindings.has('Object')) return true;
+    } catch (error) {
+      if (error instanceof Unsupported) return true;
+      throw error;
+    }
+  }
+  return false;
 }
 
 /** A private counter initialized before any static code and written only by its own increment. */
