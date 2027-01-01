@@ -60,6 +60,7 @@ export const schema = z
     allowWeak: z.array(text).optional(),
     clauseCoverage: flag,
     requireClauseCoverage: flag,
+    workers: z.int().positive().optional(),
     watch: flag,
     reporter: z.enum(['default', 'plain']).optional(),
     format: z.literal('github').optional(),

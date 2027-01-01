@@ -24,6 +24,10 @@ Put shared options in [`verify.config.ts` or `verify.config.js`](config.md) and 
 
 ## Check contracts
 
+Run `vsc check --workers 4` to use up to four solver processes, or set `workers: 4` in `verify.config.ts` for bare `vsc`. The default is one. Use `--workers 1` to override a project setting. Each process needs its own JavaScript heap and solver memory, so choose a count that fits your machine.
+
+Independent groups of modules can run in parallel during ordinary checks and reviews. Files connected by runtime imports or method proofs stay together. A single group, watch sessions, proof replay, clause coverage, evidence collection and test generation use the sequential solver.
+
 `vsc check` checks contracts and built-in rules. `vsc checkout.js` is shorthand for `vsc check checkout.js`.
 
 ```sh
