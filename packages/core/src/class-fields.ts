@@ -294,7 +294,7 @@ export function fieldProblem(field: ClassField, type: ts.Type, checker: ts.TypeC
   if (builtIn && checker.getTypeAtLocation(builtIn).getProperty(key))
     return `${key} is also a property of ${builtIn.getText()}, which can be a getter`;
   const others = subclasses(cls, checker);
-  if (!others) return 'The subclasses of this class are unknown here';
+  if (!others) return `Cannot check whether a subclass of ${nameOf(cls)} replaces ${key} with an accessor here`;
   for (const other of others) {
     const found = replaced(other) ?? taken(other);
     if (found) return found;
