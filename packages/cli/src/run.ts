@@ -4,6 +4,7 @@ import { fromYargs } from '@clidoc/yargs';
 import yargs from 'yargs';
 import type { CommandModule } from 'yargs';
 import { configArguments } from './load-config.js';
+import { recovery } from './recovery.js';
 import { printError } from './crash-report.js';
 
 const name = 'vsc';
@@ -48,6 +49,7 @@ export async function runCli(argv: string[], loadCommands: () => Promise<Command
         .parseAsync();
     }
   } catch (error) {
+    recovery.send?.({ error: error instanceof Error ? error.message : String(error) });
     await printError(error);
     process.exitCode = 2;
   }

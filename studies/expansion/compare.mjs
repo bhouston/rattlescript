@@ -5,6 +5,7 @@ import { stripTypeScriptTypes } from 'node:module';
 import { join, resolve } from 'node:path';
 
 import { assurance } from './assurance.mjs';
+import { check as runCheck } from './check.mjs';
 import { checkInventory } from './inventory.mjs';
 import { compareEffects, compareStores } from './strict-stores.mjs';
 
@@ -58,15 +59,7 @@ mkdirSync('study-results', { recursive: true });
 function verify(label, params = args, executable = cli) {
   // These whole-project checks exhaust the default 4 GiB heap on Linux runners.
   const nodeArgs = ['hono', 'motion', 'react-three-fiber'].includes(name) ? ['--max-old-space-size=8192'] : [];
-  const result = spawnSync(process.execPath, [...nodeArgs, executable, 'check', '--json', ...params], {
-    cwd,
-    encoding: 'utf8',
-    maxBuffer: 50 * 1024 * 1024,
-  });
-  if (result.stderr) console.error(result.stderr);
-  if (result.status !== 0 && result.status !== 1) throw result.error ?? new Error('Check failed for ' + label);
-  writeFileSync('study-results/' + label + '.json', result.stdout);
-  const report = JSON.parse(result.stdout);
+  const report = runCheck(cwd, resolve('study-results', label), [...nodeArgs, executable], params);
   console.log(label, report.verified.length, 'verified,', report.diagnostics.length, 'diagnostics');
   for (const d of report.diagnostics) console.log(d.file, d.line, d.message);
   return report;

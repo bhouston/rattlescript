@@ -23,7 +23,7 @@ test('distinct literal tags do not fill the TypeScript cache with pairs of store
   const types = source.statements.map((node) => checker.getTypeAtLocation(node));
   const dictionary = types.pop()!;
   const wide = types.pop()!;
-  const { maySame } = outsideStores([source], checker, new Map());
+  const { maySame } = outsideStores([source], program, new Map());
   const compare = vi.spyOn(checker, 'isTypeAssignableTo');
   for (const a of types) expect(types.filter((b) => maySame(a, b))).toEqual([a]);
   expect(compare.mock.calls.length).toBeLessThan(types.length * 2);

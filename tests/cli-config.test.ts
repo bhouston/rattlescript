@@ -166,3 +166,98 @@ test('strict stores tracks confined objects through config and CLI', () => {
   expect(run('check', '--no-store-identity').status).toBe(2);
   expect(check('--no-config', '--isolated', '--strict-stores', '--json', 'local.js').verified).toEqual(['Counter.ok']);
 }, 60000);
+
+test('bare vsc and JSON checks contain a worker crash after a completed proof', () => {
+  const { run, write } = fixture();
+  write(
+    'verify.config.js',
+    `
+    const send = process.send.bind(process);
+    process.send = (event) => {
+      if (event.status === 'verified') {
+        send(event);
+        process.kill(process.pid, 'SIGKILL');
+      } else send(event);
+    };
+    export default { files: ['discount.js'] };
+  `,
+  );
+  const plain = run();
+  expect(plain.status).toBe(2);
+  expect(plain.stderr).toContain('Partial results');
+  expect(plain.stderr).toContain('verified discount');
+  const json = run('check', '--json', '--review');
+  expect(json.status).toBe(2);
+  expect(JSON.parse(json.stdout)).toMatchObject({
+    complete: false,
+    outcomes: [{ name: 'discount', status: 'verified', summary: { name: 'discount' } }],
+  });
+}, 60000);
+
+test('near the heap limit, stop before checking stores and report only completed proofs', () => {
+  const { run, write } = fixture();
+  write(
+    'verify.config.js',
+    `
+    const v8 = process.getBuiltinModule('node:v8');
+    v8.getHeapStatistics = () => ({ heap_size_limit: 100, used_heap_size: 99 });
+    export default { files: ['discount.js', 'lamp.js'], json: true };
+  `,
+  );
+  write(
+    'lamp.js',
+    `export class Lamp {
+    constructor() {
+      /** @type {boolean} */
+      this.f = false;
+    }
+    /** @ensures result === true || result === false */
+    read() { return this.f; }
+  }`,
+  );
+  const result = run();
+  expect(result.status).toBe(2);
+  expect(JSON.parse(result.stdout)).toMatchObject({
+    complete: false,
+    error: expect.stringContaining('heap'),
+    outcomes: [{ name: 'discount', status: 'verified' }],
+  });
+}, 60000);
+
+test('limit the worker heap to 1 GiB by default and respect explicit Node limits', () => {
+  const { cwd, write } = fixture();
+  write(
+    'verify.config.js',
+    `
+    console.log(process.getBuiltinModule('node:v8').getHeapStatistics().heap_size_limit / 2 ** 20);
+    export default {files: ['discount.js']};
+  `,
+  );
+  function heap(nodeArgs: string[], options = '') {
+    const result = spawnSync(process.execPath, [...nodeArgs, resolve('packages/cli/dist/cli.js')], {
+      cwd,
+      encoding: 'utf8',
+      env: { ...process.env, NODE_OPTIONS: options },
+    });
+    expect(result.status, result.stderr).toBe(0);
+    return Number(result.stdout.split('\n')[0]);
+  }
+  expect(heap([])).toBe(1024);
+  expect(heap(['--max-heap-size=768'])).toBe(768);
+  expect(heap(['--max-old-space-size=8192'])).toBeGreaterThanOrEqual(8192);
+  expect(heap([], '--max-old-space-size=2048')).toBeGreaterThanOrEqual(2048);
+}, 60000);
+
+test('solver attempts default to ten seconds and CLI timeouts override the project setting', () => {
+  const { run, write } = fixture();
+  function timeout(...args: string[]) {
+    const result = run('check', '--trace-solver', ...args, 'discount.js');
+    expect(result.status, result.stderr).toBe(0);
+    return JSON.parse(result.stderr.split('\n')[0]).timeoutMs;
+  }
+  expect(timeout()).toBe(10_000);
+  write('verify.config.js', 'export default { queryTimeoutMs: 30000 }');
+  expect(timeout()).toBe(30_000);
+  expect(timeout('--query-timeout-ms', '15000')).toBe(15_000);
+  expect(run('check', '--query-timeout-ms', '0', 'discount.js').status).toBe(2);
+}, 60000);

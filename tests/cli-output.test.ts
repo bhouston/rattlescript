@@ -169,7 +169,7 @@ test('watch rechecks after a save, a replaced file and an edited import', async 
   const next = async (summary: RegExp | undefined, diagnostic?: RegExp) => {
     await vi.waitFor(
       () => {
-        expect(stdout).toContain('Watching for changes');
+        expect(stdout, stderr).toContain('Watching for changes');
         if (summary) expect(stdout).toMatch(summary);
         if (diagnostic) expect(stderr).toMatch(diagnostic);
       },

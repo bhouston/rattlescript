@@ -211,14 +211,26 @@ const functionOf = (node: ts.Node) => ts.findAncestor(node.parent, (n) => ts.isF
  */
 export function outsideStores(
   files: ts.SourceFile[],
-  checker: ts.TypeChecker,
+  program: ts.Program,
   generated: NonNullable<MethodSources['generated']>,
   apart?: ts.SourceFile[],
   /** The search in the files apart, which can break the range of a field too. */
   elsewhere?: { rangeStore(read: Read, cls: ts.ClassLikeDeclaration, type: string): ts.Node | undefined },
   everywhere = false,
 ) {
+  const checker = program.getTypeChecker();
   const searched = apart ?? files;
+  // One comparison can add many pairs to TypeScript's cache. Leave space for that work
+  // and for reporting the failure. Never treat an unfinished search as proof of disjointness.
+  let comparisons = 0;
+  const checkSpace = () => {
+    if ((comparisons++ & 4095) !== 0) return;
+    checkStoreSpace(
+      program.getRelationCacheSizes(),
+      typeof process === 'undefined' ? undefined : process.getBuiltinModule?.('node:v8')?.getHeapStatistics(),
+    );
+  };
+  checkSpace();
   // Only the texts matter: the base classes are found by name, and no type, library or other finding is read.
   const sources = new MethodSources(
     {},
@@ -307,7 +319,10 @@ export function outsideStores(
       return (type.isStringLiteral() || type.isNumberLiteral()) && value !== type.value;
     });
   };
-  const assignable = (from: ts.Type, to: ts.Type) => !lacks(from, to) && checker.isTypeAssignableTo(from, to);
+  const assignable = (from: ts.Type, to: ts.Type) => {
+    checkSpace();
+    return !lacks(from, to) && checker.isTypeAssignableTo(from, to);
+  };
   const fits = (a: ts.Type, b: ts.Type) => assignable(a, b) || assignable(b, a);
 
   // The type of a type parameter is not known, and neither is that of a member which a mapped type makes.
@@ -617,6 +632,7 @@ export function outsideStores(
    * `Record<string, unknown>` gets a narrower type only with a conversion, which counts by itself.
    */
   const sees = (type: ts.Type, other: ts.Type): boolean => {
+    checkSpace();
     if (other.isIntersection() && checker.isTypeAssignableTo(other, type)) return true;
     if (!dictionary(other)) return overlaps(type, other);
     if (type.isUnion()) return type.types.some((t) => sees(t, other));
@@ -678,6 +694,7 @@ export function outsideStores(
   const namedDisguises = new Map<ts.Type, Set<ts.Type>>();
   /** Whether an object of one type may be the object of the other, also under a type that the code gives it. */
   function maySame(type: ts.Type, owner: ts.Type | undefined, namedOnly = false): boolean {
+    checkSpace();
     if (!owner || (namedOnly ? names(type, owner) : overlaps(type, owner))) return true;
     const cache = namedOnly ? namedDisguises : disguises;
     let others = cache.get(owner);
@@ -1249,3 +1266,15 @@ export function outsideStores(
 }
 
 const isCollection = (type: ts.Type) => ['Map', 'Set'].includes(type.getSymbol()?.name ?? '');
+
+/** Stop the store search before a V8 Map reaches 2^24 entries or the heap runs out. */
+export function checkStoreSpace(
+  sizes: ReturnType<ts.Program['getRelationCacheSizes']>,
+  heap?: { heap_size_limit: number; used_heap_size: number },
+) {
+  for (const [name, size] of Object.entries(sizes))
+    if (size >= 16_000_000)
+      throw new Error(`Stopped checking stores because the TypeScript ${name} cache reached ${size} entries`);
+  if (heap && heap.heap_size_limit - heap.used_heap_size < Math.min(256 * 1024 ** 2, heap.heap_size_limit / 20))
+    throw new Error('Stopped checking stores because the Node.js heap is nearly full');
+}

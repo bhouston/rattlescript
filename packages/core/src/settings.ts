@@ -23,8 +23,15 @@ export function checkSettings({ isolated, numericMode, ...options }: Options, cl
   const projected = classesOnly || !!isolated;
   // Classes have no mixed mode.
   const mode = classesOnly && numericMode === 'mixed' ? 'float64' : (numericMode ?? (projected ? 'float64' : 'mixed'));
+  const { onProgress, onAttemptProgress } = options;
   return {
     ...options,
+    onProgress: onAttemptProgress
+      ? (event) => {
+          onAttemptProgress(event);
+          onProgress?.(event);
+        }
+      : onProgress,
     projected,
     classesOnly,
     float64: mode === 'float64',

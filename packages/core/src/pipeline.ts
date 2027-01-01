@@ -1,3 +1,4 @@
+import { parallelGroups } from './proof-workers.js';
 import { validQueryLimit } from './verified-es.js';
 import type { ClauseInventory } from './clause-coverage.js';
 import {
@@ -683,6 +684,7 @@ async function checkGroup(
   config: Settings,
   { tape, pass, review, evidence }: Collectors,
   contractHelper?: ContractHelper,
+  run = solve,
 ): Promise<GroupResult> {
   const { program, checker, libs, usage, rejectedSources, parsedSource } = loaded;
   const { sources, diagnostics, unmodeled, ...types } = checkTypes(files, loaded, library.verbatim, config.projected);
@@ -735,7 +737,7 @@ async function checkGroup(
       trustedElsewhere,
       (object, cls) =>
         elsewhere.has(object.getSourceFile())
-          ? (stores ??= outsideStores([...all, ...others], checker, new Map(), [...elsewhere])).holds(object, cls)
+          ? (stores ??= outsideStores([...all, ...others], program, new Map(), [...elsewhere])).holds(object, cls)
           : mayBe(object, cls),
       config.contractsOnly && !config.projected,
       program.getCompilerOptions(),
@@ -969,7 +971,7 @@ async function checkGroup(
   const throws = mayThrow(functions);
   const { onProgress } = config;
   const firstReplacement = review?.cases.length ?? 0;
-  const { verified, diagnostics: failures } = await solve(functions, config, {
+  const { verified, diagnostics: failures } = await run(functions, config, {
     onProgress:
       onProgress &&
       ((id, status) => {
@@ -1317,7 +1319,7 @@ async function checkProgram(
   // A store in any of the files can give a static field another object.
   const unrelated = unrelatedObjects(all, loaded.checker);
   const mayBe: MayBe = (object, cls) => !unrelated(object, cls);
-  for (const files of connected) {
+  const check = async (files: string[], settings: Settings, review: Review | undefined, run: typeof solve) => {
     const others = sourcesOf(runs(files));
     const own = new Set([...sourcesOf(files), ...others]);
     const elsewhere = new Set(all.filter((file) => !own.has(file)));
@@ -1332,11 +1334,29 @@ async function checkProgram(
       names,
       library,
       mayBe,
-      config,
-      collectors,
+      settings,
+      { ...collectors, review },
       contractHelper,
+      run,
     );
-    config.onStudy?.({ kind: 'group', files: [...files], elapsedMs: performance.now() - start });
+    settings.onStudy?.({ kind: 'group', files: [...files], elapsedMs: performance.now() - start });
+    return group;
+  };
+  // Sessions, replay, evidence and clause collection keep identity-sensitive engine state.
+  const parallel =
+    (config.workers ?? 1) > 1 &&
+    connected.length > 1 &&
+    !pass &&
+    !clauses &&
+    !collectors.tape &&
+    !collectors.replay &&
+    !collectors.evidence &&
+    !collectors.loops &&
+    !collectors.tests
+      ? await parallelGroups(connected, config, collectors.review, check)
+      : undefined;
+  for (const [index, files] of connected.entries()) {
+    const group = parallel ? parallel[index]! : await check(files, config, collectors.review, solve);
     if (collectors.loops)
       for (const fn of group.functions) {
         if (fn.expanded || fn.trusted || fn.linked) continue;
@@ -1866,7 +1886,7 @@ function classInputs(
           files,
           derives,
           stored: (key) =>
-            (staticStores ??= outsideStores(files, checker, generated, undefined, undefined, true)).staticStore(
+            (staticStores ??= outsideStores(files, program, generated, undefined, undefined, true)).staticStore(
               named,
               key,
             ),
@@ -2165,7 +2185,7 @@ function warnNumbers({ program, options, sourceHost, native, parsedSource }: Loa
 }
 
 function validate(paths: string[], build: boolean, config: Options) {
-  for (const name of ['queryResourceLimit', 'queryTimeoutMs'] as const) {
+  for (const name of ['queryResourceLimit', 'queryTimeoutMs', 'workers'] as const) {
     const limit = config[name];
     if (limit !== undefined && !validQueryLimit(limit))
       throw new Error('Expected ' + name + ' in the range 1 to 2147483647');
