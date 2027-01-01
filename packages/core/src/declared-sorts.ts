@@ -1475,6 +1475,9 @@ export function setSort(type: ts.TypeNode | undefined, checker: ts.TypeChecker, 
   const element =
     policy.method || (policy.floating && !policy.mixed) ? undefined : collectionTypes(type, checker, 'Set')?.[0];
   if (!element) return;
+  // Opaque values retain identity and SameValueZero, including NaN and
+  // signed zeros. An unknown scalar has no collection key encoding.
+  if (element.kind === ts.SyntaxKind.UnknownKeyword) return arrayOf('<#unknown>');
   const generic = parameterizedSort(checker.getTypeFromTypeNode(element), element, element, checker, policy);
   if (generic && isNullable(generic)) fail(element, nullableElements);
   return arrayOf((generic ?? collectionPart(element, 0, checker, policy)) as Exclude<Sort, 'object' | 'unknown'>);
