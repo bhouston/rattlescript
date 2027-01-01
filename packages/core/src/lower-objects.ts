@@ -13,7 +13,7 @@ import {
   sortParts,
 } from '@verifyscript/ir';
 import { nilOf } from './declared-sorts.js';
-import { type Library, packFile, platformFile, platformGlobal, timerFunctions } from './library.js';
+import { type Library, packFile, packOf, platformFile, platformGlobal, timerFunctions } from './library.js';
 import type { Scope } from './loop-inference.js';
 import { convert, executable, type Lowering, type Mode } from './lowering.js';
 import { unwrap } from './module-writes.js';
@@ -312,7 +312,13 @@ export function external(
     fail(call, 'Expected the global ' + receiver + ' object');
   if (!mixed && spec.float64 !== float64)
     fail(call, spec.name + ' requires ' + (spec.float64 ? 'float64' : 'safe-integer') + ' mode');
-  if (lowering.proofContext(mode) || mode.quantified)
+  const parsed =
+    mode.inCallback &&
+    !lowering.proofContext(mode) &&
+    !object &&
+    spec.name === 'NumberConstructor.parseFloat' &&
+    spec.sort === 'float64';
+  if (!parsed && (lowering.proofContext(mode) || mode.quantified))
     fail(call, 'External methods are only supported in executable code');
   const required = spec.params.filter((p) => !p.optional).length;
   if (call.typeArguments || call.arguments.length < required || call.arguments.length > spec.params.length)
@@ -348,22 +354,33 @@ const identifier = '-?[A-Za-z_][\\w-]*';
 const compound = `(?=[^\\s,])(?:${identifier}|\\*)?(?:[.#]${identifier}|\\[${identifier}(?:[~^$*]?="[^"\\\\\\n\\r\\f]*")?\\])*`;
 const plainSelector = new RegExp(`^${compound}(?:\\s*,\\s*${compound})*$`);
 
-/** The input for whether an object matches a selector. */
-export function matchInput({ fn }: Lowering, path: string, selector: string): string {
-  const name = `${path}.matches(${JSON.stringify(selector)})`;
+/** A literal selector or membership query is stable until the page changes. */
+export function matchInput({ fn }: Lowering, path: string, selector: string, method = 'matches'): string {
+  const name = `${path}.${method}(${JSON.stringify(selector)})`;
   if (!fn.params.some((p) => p.name === name)) fn.params.push({ name, sort: 'boolean' });
   return name;
 }
 
 /** `element.matches('button')`, which stays the same until something changes the page, like a field of the element. */
 export function selectorMatch(lowering: Lowering, node: ts.Expression): Typed | undefined {
-  if (!webMethod(node, 'matches', lowering.checker)) return;
+  const has = webMethod(node, 'has', lowering.checker);
+  if (!has && !webMethod(node, 'matches', lowering.checker)) return;
   const [selector] = node.arguments;
   const path = objectPath(lowering, node.expression.expression);
-  if (!path || !selector || !ts.isStringLiteralLike(selector) || !plainSelector.test(selector.text)) return;
+  if (!path || !selector || !ts.isStringLiteralLike(selector) || node.arguments.length !== 1) return;
+  if (has) {
+    const object = lowering.objects.get(path)!;
+    if (
+      packOf(object.file) !== 'dom' ||
+      !['Headers', 'FormData', 'URLSearchParams'].some((type) => object === lowering.libs.get(type))
+    )
+      return;
+    if (object === lowering.libs.get('Headers') && !/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(selector.text))
+      fail(selector, 'Headers.has needs a valid HTTP field name');
+  } else if (!plainSelector.test(selector.text)) return;
   // Any method of an object of a package can change the page, so `packageCall` gives each call a value of its own.
   if (lowering.objects.get(path)?.unknown) return;
-  const name = matchInput(lowering, path, selector.text);
+  const name = matchInput(lowering, path, selector.text, has ? 'has' : 'matches');
   return { sort: 'boolean', expr: input(lowering, location(node), name, guardOf(lowering, path)) };
 }
 
@@ -452,6 +469,86 @@ const unknownField = (name: string, sort: Sort): ExternalMethod => ({
   requires: [],
   ensures: [],
 });
+
+/** Browser operations with a fresh scalar result on each normal return. Keep the throw path for
+ * missing globals, invalid encoded data and invalid URLs. */
+export function hostResult(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+  if (!ts.isCallExpression(node) && !(ts.isPropertyAccessExpression(node) && ts.isNewExpression(node.expression)))
+    return;
+  const { checker, libs } = lowering;
+  const loc = location(node);
+  const call = (name: string, spec: ExternalMethod, args: Expr[]): Typed => {
+    if (lowering.proofContext(mode) || mode.quantified || mode.inCallback)
+      fail(node, name + ' requires executable code outside a callback');
+    if (ts.isCallExpression(node) && name !== 'performance') {
+      const at = checker.getResolvedSignature(node)?.declaration;
+      if (at) spec.declaration = { name: spec.name, declaration: at.getText(), ...location(at) };
+    }
+    return {
+      sort: spec.sort as Sort,
+      expr: { kind: 'external', receiver: name, spec: { ...spec, throws: true }, loc, args },
+    };
+  };
+  const dom = (type: string) => libs.has(type) && packOf(libs.get(type)!.file) === 'dom';
+  const text = (name: string, arg: ts.Expression, decode = false) => {
+    const spec = unknownField(name, 'string');
+    spec.params.push({ name: 'text', sort: 'string' });
+    if (decode) {
+      const empty = (key: string): Expr => ({
+        kind: 'binary',
+        op: '===',
+        left: { kind: 'var', name: key, loc },
+        right: { kind: 'literal', value: '', loc },
+        loc,
+      });
+      spec.ensures.push({
+        kind: 'binary',
+        op: '||',
+        left: { kind: 'unary', op: '!', operand: empty('text'), loc },
+        right: empty('result'),
+        loc,
+      });
+    }
+    return call(name, spec, [lowering.expected(arg, scope, mode, 'string')]);
+  };
+  if (ts.isPropertyAccessExpression(node) && !node.questionDotToken && ts.isNewExpression(node.expression)) {
+    const made = node.expression;
+    if (!platformGlobal(made.expression, checker) || made.expression.text !== 'URL' || !dom('URL')) return;
+    if (made.arguments?.length !== 1 || libs.get('URL')!.fields.get(node.name.text)?.sort !== 'string')
+      fail(node, 'Read a string property of new URL(text) with one argument');
+    return text('URL.' + node.name.text, made.arguments[0]!);
+  }
+  if (!ts.isCallExpression(node) || node.questionDotToken || node.typeArguments) return;
+  const access = node.expression;
+  if (platformGlobal(access, checker) && (access.text === 'decodeURI' || (access.text === 'atob' && dom('Window')))) {
+    if (node.arguments.length !== 1) fail(node, access.text + ' needs one string');
+    return text(access.text, node.arguments[0]!, true);
+  }
+  if (
+    !ts.isPropertyAccessExpression(access) ||
+    access.questionDotToken ||
+    !platformGlobal(access.expression, checker) ||
+    !dom('Window') ||
+    node.arguments.length
+  )
+    return;
+  if (
+    access.expression.text === 'crypto' &&
+    access.name.text === 'randomUUID' &&
+    webMethod(node, 'randomUUID', checker)
+  )
+    return call('crypto', unknownField('Crypto.randomUUID', 'string'), []);
+  if (
+    access.expression.text === 'performance' &&
+    access.name.text === 'now' &&
+    webMethod(node, 'now', checker) &&
+    dom('Performance')
+  ) {
+    const spec = libs.get('Performance')!.external.get('now')!;
+    if (!lowering.mixed && !lowering.float64) fail(node, 'performance.now requires float64 mode');
+    return call('performance', spec, []);
+  }
+}
 
 /** Whether an expression is the global `clearTimeout` or `clearInterval`. */
 export function stopsTimer(callee: ts.Expression, checker: ts.TypeChecker): callee is ts.Identifier {
@@ -811,4 +908,172 @@ export function methodCall(
     sort: 'number',
     expr: { loc, kind: 'read', name: bound, method, offset, littleEndian, spec, guard: guardOf(lowering, bound) },
   };
+}
+
+function constantGetter(descriptor: ts.ObjectLiteralExpression): boolean {
+  const getter = descriptor.properties.at(0);
+  if (
+    descriptor.properties.length !== 1 ||
+    !getter ||
+    !ts.isPropertyAssignment(getter) ||
+    !ts.isIdentifier(getter.name) ||
+    getter.name.text !== 'get'
+  )
+    return false;
+  const read = getter.initializer;
+  return (
+    ts.isArrowFunction(read) &&
+    !read.parameters.length &&
+    !read.modifiers &&
+    [
+      ts.SyntaxKind.TrueKeyword,
+      ts.SyntaxKind.FalseKeyword,
+      ts.SyntaxKind.StringLiteral,
+      ts.SyntaxKind.NumericLiteral,
+    ].includes(read.body.kind)
+  );
+}
+
+function descriptorValue(descriptor: ts.ObjectLiteralExpression): ts.Expression | undefined {
+  let value: ts.Expression | undefined;
+  for (const p of descriptor.properties) {
+    if (!(ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p)) || !ts.isIdentifier(p.name)) return;
+    if (p.name.text === 'value' && !value) value = ts.isShorthandPropertyAssignment(p) ? p.name : p.initializer;
+    else if (
+      !['configurable', 'enumerable', 'writable'].includes(p.name.text) ||
+      !ts.isPropertyAssignment(p) ||
+      ![ts.SyntaxKind.TrueKeyword, ts.SyntaxKind.FalseKeyword].includes(p.initializer.kind)
+    )
+      return;
+  }
+  return value;
+}
+
+// A fresh object may gain an unobserved getter immediately before it is returned. A dictionary can
+// receive a string when it is otherwise unused and only scalar arguments remain visible to the proof.
+export function defineProperty(lowering: Lowering, call: ts.CallExpression, scope: Scope): Stmt[] | undefined {
+  const { checker, declaration, fn } = lowering;
+  const method = call.expression;
+  if (
+    !ts.isPropertyAccessExpression(method) ||
+    method.name.text !== 'defineProperty' ||
+    !platformGlobal(method.expression, checker) ||
+    method.expression.text !== 'Object'
+  )
+    return;
+  const target = call.arguments[0]!;
+  const key = call.arguments[1]!;
+  const descriptor = call.arguments[2]!;
+  const name = 'Object.defineProperty';
+  const reject = () =>
+    fail(
+      call,
+      'Object.defineProperty needs an extra constant getter on a new object or a string value on a write-only dictionary, immediately before return',
+    );
+  if (
+    call.arguments.length !== 3 ||
+    call.questionDotToken ||
+    method.questionDotToken ||
+    !ts.isIdentifier(target) ||
+    !ts.isObjectLiteralExpression(descriptor) ||
+    !declaration.body ||
+    !ts.isBlock(declaration.body) ||
+    lowering.methods ||
+    lowering.outer ||
+    fn.expanded ||
+    fn.spec ||
+    fn.lemma ||
+    fn.promise ||
+    fn.generator ||
+    fn.callback ||
+    fn.page
+  )
+    return reject();
+  const lines = declaration.body.statements;
+  const last = lines.at(-1);
+  const binding = checker.getSymbolAtLocation(target)?.valueDeclaration;
+  if (!last || !ts.isReturnStatement(last) || !last.expression || lines.at(-2) !== call.parent || !binding)
+    return reject();
+  const otherUse = (node: ts.Node): boolean =>
+    (ts.isIdentifier(node) && node.text === target.text && node !== target) || !!ts.forEachChild(node, otherUse);
+  const args: Expr[] = [];
+  if (ts.isVariableDeclaration(binding)) {
+    const literal = binding.initializer;
+    const result = checker.getReturnTypeOfSignature(checker.getSignatureFromDeclaration(declaration)!);
+    if (
+      lines.at(-3) !== binding.parent.parent ||
+      !ts.isVariableDeclarationList(binding.parent) ||
+      binding.parent.declarations.length !== 1 ||
+      !(binding.parent.flags & ts.NodeFlags.Const) ||
+      !literal ||
+      !ts.isObjectLiteralExpression(literal) ||
+      !ts.isStringLiteralLike(key) ||
+      result.isUnion() ||
+      checker.getIndexInfosOfType(result).length ||
+      checker.getPropertyOfType(result, key.text) ||
+      !ts.isIdentifier(last.expression) ||
+      checker.getSymbolAtLocation(last.expression)?.valueDeclaration !== binding ||
+      literal.properties.some(
+        (p) =>
+          !(ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p)) ||
+          !(ts.isIdentifier(p.name) || ts.isStringLiteralLike(p.name)) ||
+          p.name.text === key.text ||
+          p.name.text === '__proto__',
+      ) ||
+      !constantGetter(descriptor)
+    )
+      return reject();
+  } else if (ts.isParameter(binding) && binding.parent === declaration) {
+    const type = binding.type;
+    if (
+      !type ||
+      !ts.isTypeReferenceNode(type) ||
+      !ts.isIdentifier(type.typeName) ||
+      type.typeName.text !== 'Record' ||
+      !builtIn(checker.getSymbolAtLocation(type.typeName)?.declarations?.[0]) ||
+      type.typeArguments?.length !== 2 ||
+      !type.typeArguments.every((t) => t.kind === ts.SyntaxKind.StringKeyword) ||
+      declaration.parameters.some(
+        (p) =>
+          p !== binding &&
+          !(
+            checker.getTypeAtLocation(p).flags &
+            (ts.TypeFlags.StringLike | ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike | ts.TypeFlags.BigIntLike)
+          ),
+      ) ||
+      ts.forEachChild(declaration.body, otherUse)
+    )
+      return reject();
+    const value = descriptorValue(descriptor);
+    if (!value) return reject();
+    args.push(
+      lowering.expected(key, scope, executable, 'string'),
+      lowering.expected(value, scope, executable, 'string'),
+    );
+  } else return reject();
+  fn.standaloneEffect = 'defines a property';
+  const loc = location(call);
+  return [
+    {
+      kind: 'external',
+      receiver: 'Object',
+      args,
+      loc,
+      spec: {
+        name,
+        params: args.map((_, i) => ({ name: i ? 'value' : 'key', sort: 'string' })),
+        fields: new Set(),
+        float64: false,
+        sort: 'void',
+        requires: [],
+        ensures: [],
+        throws: true,
+        declaration: {
+          name,
+          ...loc,
+          declaration: 'Defining one property on an ordinary object leaves its other fields unchanged.',
+        },
+      },
+    },
+  ];
 }

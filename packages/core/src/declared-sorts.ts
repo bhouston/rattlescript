@@ -1370,7 +1370,7 @@ export function arraySort(
     const sort = parameterizedSort(checker.getTypeFromTypeNode(element), element, element, checker, policy);
     if (sort) {
       if (plain === 'local' && isNullable(sort)) fail(element, nullableElements);
-      if (plain !== 'local' || sort !== 'boolean') return arrayOf(sort as Exclude<Sort, 'object' | 'unknown'>);
+      return arrayOf(sort as Exclude<Sort, 'object' | 'unknown'>);
     }
     const missing = nil.null || nil.undefined;
     const value = missing ? scalarAnnotation(element)! : element;
@@ -1379,7 +1379,7 @@ export function arraySort(
     const { flags } = checker.getTypeFromTypeNode(value);
     if (flags & ts.TypeFlags.BigInt) return of('bigint');
     if (flags & ts.TypeFlags.String) return of('string');
-    if (plain !== 'local' && flags & ts.TypeFlags.Boolean) return of('boolean');
+    if (flags & ts.TypeFlags.Boolean) return of('boolean');
     if (flags & ts.TypeFlags.Number || annotationSort(value, checker))
       return of(declared('number', value, checker, policy) as Scalar);
     // The refinement of the parameter says what each element is.

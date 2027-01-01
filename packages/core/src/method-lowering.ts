@@ -11,6 +11,7 @@ import { builtIn } from './extensions.js';
 import { switchStatement } from './lower-switch.js';
 import { componentSwitch } from './component-switch.js';
 import {
+  isDate,
   arraySort,
   arrayType,
   readonlyCollection,
@@ -23,6 +24,8 @@ import {
   scalarAnnotation,
   type Policy,
 } from './declared-sorts.js';
+import { type Libraries, packOf } from './library.js';
+import { libraryInputs } from './lower-objects.js';
 import { hasContractTag, trustedBody } from './contract-expression.js';
 import { FieldUsage, type MethodFields } from './field-access.js';
 import { unionMembers } from './field-types.js';
@@ -202,6 +205,8 @@ export interface LoweredMethod {
   /** The code of the method and its callees. */
   texts: string[];
   functions: Fn[];
+  /** The stable fields the root method takes from its graphics parameters. */
+  graphics?: Libraries;
   /** Calls that link to a top-level trusted contract or proof after ordinary functions are lowered. */
   contractHelpers?: { name: string; params: Param['sort'][]; sort?: Sort; lemma?: true; loc: Location }[];
   /** The verified functions of the ordinary pass that the method calls, and those that their proofs need. */
@@ -694,6 +699,7 @@ function lowerWith(
     (a && 'overrides' in a) === (b && 'overrides' in b) &&
     !!(a && 'overrides' in a && a.frame) === !!(b && 'overrides' in b && b.frame);
   const lowered: Body[] = [];
+  const graphicsInputs: Libraries = new Map();
   const active = new Set<ts.Node>();
   /** Every class in use that has invariants, by its name in the clauses. */
   const invariant = new Map<ts.ClassDeclaration, { name: string; known?: true }>();
@@ -964,7 +970,12 @@ function lowerWith(
       return { declared: { ...object, nil, nullable: nil === 'null' }, supported: true, problem: undefined };
     const { declaration, checker } = withContract(sources, method);
     const copy = param ? declaration.parameters[method.parameters.indexOf(param)]! : declaration;
-    const array = arrayType(param ? commentType(copy) : returnType(copy), checker);
+    const annotation = param ? commentType(copy) : returnType(copy);
+    if (annotation && isDate(checker.getTypeFromTypeNode(annotation))) {
+      const declared: Declared = { sort: 'unknown' };
+      return { declared, supported: true, problem: undefined };
+    }
+    const array = arrayType(annotation, checker);
     if (!array) {
       const declared = param ? objectKey(node) : declaredType(node);
       const problem = some(node, ts.isImportTypeNode)
@@ -1876,6 +1887,7 @@ function lowerWith(
       ? [{ name: 'this', sort: 'object', ...(receiverClass && { class: receiverClass }) }]
       : [];
     const objects = new Map<string, ObjectType>();
+    const graphics: Libraries = expanded || part ? new Map() : graphicsInputs;
     const bothMissing = new Set<string>();
     const accesses: Access[] = [];
     let missingInput = false;
@@ -1886,6 +1898,32 @@ function lowerWith(
       if (promise) {
         if (expanded) fail(param, 'A method cannot pass a promise to a method or function. Await it first');
         promises[param.name.getText()] = promise;
+        continue;
+      }
+      const note = commentType(param);
+      const host = note && namedType(note);
+      const library =
+        host &&
+        !host.hidden &&
+        !host.generic &&
+        !host.element &&
+        /^(WebGL|GPU)/.test(host.name) &&
+        !sources.generated &&
+        !methods.classDeclaration(host) &&
+        sources.libs().get(host.name);
+      if (
+        library &&
+        packOf(library.file) === 'dom' &&
+        !canBeOmitted(param) &&
+        !param.initializer &&
+        !param.dotDotDotToken
+      ) {
+        if (expanded || part || waits || trusted || isAsync(method) || constructs || !ts.isMethodDeclaration(method))
+          fail(param, 'A graphics parameter needs a standalone synchronous method');
+        found.numeric = true;
+        const name = param.name.getText();
+        graphics.set(name, library);
+        params.push(...libraryInputs(name, library, true, param));
         continue;
       }
       if (arrayLengths.has(param.name.getText())) {
@@ -5229,7 +5267,7 @@ function lowerWith(
       }
     };
     const again = lowerOnce(
-      { declaration, policy, returnsVoid, preconditions: 0, methods: forms, fn, objects: new Map(), captured },
+      { declaration, policy, returnsVoid, preconditions: 0, methods: forms, fn, objects: graphics, captured },
       {
         signatures: new Map(),
         checker,
@@ -5242,6 +5280,8 @@ function lowerWith(
       locals,
     );
     if (again) throw new Again();
+    if (fn.standaloneEffect && (expanded || part || trusted))
+      fail(method, `A method that ${fn.standaloneEffect} must be checked on its own`);
     const ranged = (e: Expr): boolean => ('name' in e && kept.has(String(e.name))) || children(e).some(ranged);
     if (kept.size && fn.requires.some(ranged))
       fail(
@@ -5533,6 +5573,7 @@ function lowerWith(
     ),
     texts: [...texts, ...[...elementTypes].map((type) => `/** @type {${type}} */`)],
     functions: bodies.map(({ fn }) => fn),
+    ...(graphicsInputs.size && { graphics: graphicsInputs }),
     contractHelpers,
     linkedFunctions,
     callees: [...bodies.map(({ method }) => method), ...expandedGetters],

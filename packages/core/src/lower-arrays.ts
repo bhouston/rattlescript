@@ -1,6 +1,6 @@
 import ts from 'typescript';
 import { parameterType } from './signature-types.js';
-import { fillLoop } from './refused-features.js';
+import { denseFill, fillLoop } from './refused-features.js';
 import { invariantFirst } from './contract-expression.js';
 import { callbackArgument, noteCall } from './inner-functions.js';
 import {
@@ -19,6 +19,7 @@ import { builtIn } from './extensions.js';
 import { promiseAll, refuseStarted, startedMap } from './lower-await.js';
 import type { ArrayMethod, ArraySort, Expr, Fn, Scalar, Sort, Stmt } from '@verifyscript/ir';
 import {
+  mapChildren,
   identities,
   instantiateSort,
   arrayOf,
@@ -39,7 +40,7 @@ import { sortedNumbers } from './comparators.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import type { Scope } from './loop-inference.js';
 import { unwrap, frozenValue, projectedColumn, projectedPairs } from './constant-tables.js';
-import { namedConstant, resolveSymbol, valueSymbol } from './module-scope.js';
+import { constantTable, namedConstant, resolveSymbol, valueSymbol } from './module-scope.js';
 import {
   convert,
   nothing,
@@ -74,7 +75,7 @@ import {
   unsupportedCall,
   visitedPath,
 } from './lower-records.js';
-import { codePoints, mappedMatchLengths, splitArray, stringType } from './lower-strings.js';
+import { callbackSplit, codePoints, mappedMatchLengths, splitArray, stringType } from './lower-strings.js';
 import { numeric, untested, type Typed } from './scalar.js';
 import { canBe, checked } from './tagged-unions.js';
 import { typedParameter, typedResult, typeOf } from './typed-callbacks.js';
@@ -92,7 +93,7 @@ export function aliasing(operation: string) {
 function newArrayOf(sort: Sort, node: ts.Node): ArraySort {
   const { base } = sortParts(sort);
   if (!base) fail(node, 'Declare the type of an array whose first element is null or undefined');
-  if (base === 'boolean' || sort === 'object') return fail(node, 'Array elements must be strings, bigint or numeric');
+  if (sort === 'object') return fail(node, 'Array elements must be scalars');
   if (isGeneric(base) && isNullable(sort)) fail(node, nullableElements);
   return arrayOf(sort);
 }
@@ -156,7 +157,7 @@ function callbackBody(
   if (complexity > 8) fail(body, 'Array callback has too many branches');
   const callbackDeclared = new Set(mode.callbackDeclared);
   function collectLocals(node: ts.Node) {
-    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)) {
+    if ((ts.isVariableDeclaration(node) || ts.isBindingElement(node)) && ts.isIdentifier(node.name)) {
       const symbol = checker.getSymbolAtLocation(node.name);
       if (symbol) callbackDeclared.add(symbol);
     }
@@ -194,6 +195,14 @@ function callbackBody(
       function bind(index: number, env: ReadonlyMap<ts.Symbol, Typed>): Typed {
         if (index === bindings.length) return lowerCallback(rest, env);
         const d = bindings[index]!;
+        const split = callbackSplit(lowering, d, scope, { ...inner, callbackLocals: env });
+        if (split) {
+          const result = bind(index + 1, split.next);
+          return {
+            sort: result.sort,
+            expr: { kind: 'binding', name: split.name, value: split.value, body: result.expr, loc: location(d) },
+          };
+        }
         if (!ts.isIdentifier(d.name) || !d.initializer)
           return fail(d, 'Array callback locals need a simple const initializer');
         const outer = scope.get(d.name.text);
@@ -561,6 +570,52 @@ function chosenRows(
   };
 }
 
+export function tablePredicate(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+  if (
+    !ts.isCallExpression(node) ||
+    !ts.isPropertyAccessExpression(node.expression) ||
+    ts.isOptionalChain(node) ||
+    mode.inCallback
+  )
+    return;
+  const method = node.expression.name.text;
+  if (method !== 'some' && method !== 'every') return;
+  const table = constantTable(node.expression.expression, lowering.checker, lowering.constants);
+  if (
+    table?.kind !== 'array' ||
+    !table.entries.length ||
+    !table.entries.every((e) => e.part !== undefined || ts.isStringLiteralLike(e.value))
+  )
+    return;
+  const loc = location(node);
+  const literal = (value: number | string): Expr => ({ kind: 'literal', value, loc });
+  const { expr } = iterate(lowering, node, scope, mode, lowering.freshCallbackBinding(), 'string[]', method);
+  if (expr.kind !== 'iterate') return;
+  // Bind each known entry to the same checked callback body. JavaScript short-circuits in list order.
+  const tests = table.entries.map((entry, i): Expr => {
+    const body: Expr = expr.position
+      ? { kind: 'binding', name: expr.position, value: literal(i), body: expr.body, loc }
+      : expr.body;
+    return {
+      kind: 'binding',
+      name: expr.element,
+      value: literal(entry.part ?? (entry.value as ts.StringLiteralLike).text),
+      body,
+      loc,
+    };
+  });
+  return {
+    sort: 'boolean',
+    expr: tests.reduce((left, right): Expr => ({
+      kind: 'binary',
+      op: method === 'some' ? '||' : '&&',
+      left,
+      right,
+      loc,
+    })),
+  };
+}
+
 export function iterate(
   lowering: Lowering,
   node: ts.CallExpression,
@@ -612,6 +667,55 @@ export function iterate(
     };
     const expr: Expr = { kind: 'iterate', method, name, element, body, sort, loc };
     return { sort, expr };
+  }
+  if (
+    method === 'filter' &&
+    !records &&
+    !node.typeArguments &&
+    node.arguments.length === 1 &&
+    arrow &&
+    ts.isIdentifier(arrow) &&
+    !mode.inContract &&
+    !mode.inCallback
+  ) {
+    const target = lowering.signatureOf(arrow);
+    if (target && ts.isFunctionDeclaration(target.declaration) && target.declaration.parameters.length === 1) {
+      const { fn, declaration } = target;
+      const [param] = fn.params;
+      const [statement] = fn.body;
+      const input = declaration.parameters[0]!;
+      const scalar = (expr: Expr): boolean =>
+        expr.kind === 'var'
+          ? expr.name === param?.name && !expr.guard
+          : ['binary', 'literal', 'convert', 'unary', 'conditional'].includes(expr.kind) &&
+            children(expr).every(scalar);
+      if (
+        !input.initializer &&
+        !input.dotDotDotToken &&
+        ts.isIdentifier(input.name) &&
+        !fn.requires.length &&
+        !fn.trusted &&
+        !fn.promise &&
+        !fn.spec &&
+        !fn.lemma &&
+        fn.sort === 'boolean' &&
+        fn.params.length === 1 &&
+        param &&
+        !param.refinement &&
+        !param.range &&
+        param.sort === elementSort(sort) &&
+        fn.body.length === 1 &&
+        statement?.kind === 'return' &&
+        scalar(statement.expr)
+      ) {
+        const element = lowering.freshCallbackBinding();
+        const replace = (expr: Expr): Expr =>
+          expr.kind === 'var' ? { ...expr, name: element } : mapChildren(expr, replace);
+        const expr: Expr = { kind: 'iterate', method, name, element, body: replace(statement.expr), sort, loc };
+        ((lowering.outer ?? lowering).fn.passes ??= []).push({ name: fn.name, loc, called: true });
+        return { sort, expr };
+      }
+    }
   }
   if (
     node.typeArguments ||
@@ -1325,6 +1429,22 @@ export function isArrayFrom(
   );
 }
 
+export function literalArgument(lowering: Lowering, arg: ts.Expression, scope: Scope, mode: Mode, sort: ArraySort) {
+  if (ts.isArrayLiteralExpression(arg) && !arg.elements.some(ts.isSpreadElement))
+    return arrayValue(lowering, arg, scope, mode, sort)?.expr;
+  const table = constantTable(arg, lowering.checker, lowering.constants);
+  if (table?.kind !== 'array' || !table.frozen) return;
+  const init = namedConstant(arg, lowering.checker, lowering.constants)?.initializer;
+  const value = init && frozenValue(init)?.node;
+  if (
+    value &&
+    ts.isArrayLiteralExpression(value) &&
+    value.elements.every(
+      (e) => ts.isLiteralExpression(e) || e.kind === ts.SyntaxKind.TrueKeyword || e.kind === ts.SyntaxKind.FalseKeyword,
+    )
+  )
+    return arrayValue(lowering, value, new Map(), mode, sort)?.expr;
+}
 /** Both spread and Array.from visit a fresh Set in insertion order.
  * For these scalar types SameValueZero is strict equality, and storing
  * an element does not change its representation. */
@@ -1403,6 +1523,7 @@ export function arrayValue(
   while (ts.isParenthesizedExpression(node)) node = node.expression;
   const loc = location(node);
   let result: { sort: ArraySort; expr: Expr } | undefined;
+  const fill = denseFill(node, lowering.checker);
   const all = promiseAll(lowering, node);
   if (all) {
     const map = startedMap(lowering, node, all, mode, returning);
@@ -1483,6 +1604,13 @@ export function arrayValue(
         loc,
       },
     };
+  } else if (fill) {
+    const length = lowering.expected(fill.length, scope, mode, 'number');
+    const initial = lowering.expression(fill.value, scope, mode);
+    if (initial.sort === 'object' || initial.sort === 'unknown') fail(fill.value, 'Fill an array with a scalar value');
+    const sort = target ?? arrayOf(initial.sort);
+    const value = convert(initial, elementSort(sort), fill.value);
+    result = { sort, expr: { kind: 'filled', sort, length, value, loc } };
   } else if (
     ts.isCallExpression(node) &&
     !ts.isOptionalChain(node) &&
@@ -1525,7 +1653,8 @@ export function arrayValue(
       // iterate by code point, so an arbitrary iterable's length is not a count of its values.
       const { checker } = lowering;
       const message = 'Array.from needs a dense array of scalars with the standard iterator';
-      if (!checker.isArrayType(checker.getTypeAtLocation(input))) return fail(input, message);
+      if (!checker.isArrayType(checker.getTypeAtLocation(input)) && !(mapper && ts.isObjectLiteralExpression(input)))
+        return fail(input, message);
       const source = receiver(lowering, input, scope, mode, naming, mapper ? undefined : target);
       const sort = source && scope.get(source.name);
       if (!source || source.records || !isArray(sort)) return fail(input, message);
@@ -1719,6 +1848,7 @@ export function isNewArray(lowering: Lowering, expr: Expr): boolean {
       return isArray(expr.spec.sort as Sort);
     default:
       return [
+        'filled',
         'rowCopy',
         'elements',
         'join',
@@ -1915,13 +2045,18 @@ export function mutableLocal(lowering: Lowering, d: ts.VariableDeclaration, name
         : annotation
           ? undefined
           : (fn.arrayResult ?? pushedSort(d, lowering)));
+  if (sort && sortParts(elementSort(sort)).base === 'boolean' && isNullable(elementSort(sort)))
+    fail(
+      d,
+      'A mutable boolean array needs non-nullable elements. For nullable elements use a numeric, bigint or string type',
+    );
   if (!annotation) countElements(lowering, d, name, sort);
   if (annotation) refuseAny(d, checker, sort);
   if (!sort)
     return fail(
       d,
       annotation
-        ? 'A local array that changes needs elements of a numeric, bigint or string type'
+        ? 'A local array that changes needs elements of a numeric, boolean, bigint or string type'
         : 'Annotate the element type of a mutable array local, for example number[]',
     );
   const converted = values.map((v, i) => convert(v, elementSort(sort), init.elements[i]!));

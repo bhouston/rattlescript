@@ -196,7 +196,7 @@ export function isUnsafe(path: string): boolean {
 }
 ```
 
-For another use, give the array a name first, except in `for (const word of line.split(' '))`, a `return`, a spread and a chain that is returned or stored in a `const`, such as `return line.split(',').filter((part) => part !== '')`.
+For another use, give the array a name first, except in a checked call such as `count(text.split(' '))`, `for (const word of line.split(' '))`, a `return`, a spread and a chain that is returned or stored in a `const`, such as `return line.split(',').filter((part) => part !== '')`.
 
 Of a part at a variable index, VerifyScript knows that:
 

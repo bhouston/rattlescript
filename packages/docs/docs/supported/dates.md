@@ -47,10 +47,10 @@ export function timeOf(date: Date | null): number {
 
 **Limits.**
 
-- A checked function can change only a `Date` that it [makes itself](#change-a-date).
+- A function can change a `Date` that it [makes itself](#change-a-date) or [returns immediately after a setter](#change-a-date-parameter).
 - A module constant such as `const start = Date.parse('0001-01-01T00:00:00.000Z')` has its exact timestamp when the literal is in the UTC format that `toISOString()` produces.
 - Unsupported are other uses of `Date.parse`, a `new Date(x)` as an argument, other methods that give text, and either clock read in contracts.
-- A `Date` is unsupported in a class method, for a type parameter without a `Date` constraint, and for a function of a package. Pass the time as a number there.
+- A `Date` is unsupported for a type parameter without a `Date` constraint, and for a function of a package. Pass the time as a number there.
 - `new Date(year, month)` is unsupported in an array callback and in a `spec` function.
 - Getters such as `getMonth()` are unsupported in a quantifier, an array callback and a `spec` function. `getTime()` and `+new Date(x)` work there.
 - Two equal calls of a local setter are not known to give the same time.
@@ -101,6 +101,20 @@ export function startOfUTCDay(date: Date): number {
 - The result of a setter is unsupported. A function that returns the `Date` cannot change it in a `finally` block.
 - In a `try` block, a setter can reach the handler even with a literal argument, as in `e.setTime(8)`, because the proof covers a full stack, as with [other calls](statements.md#try-catch-and-finally). The date keeps its previous time on that path, and an abstract counterexample identifies the interrupted setter and line under `$throw`. A call such as `e.setTime(compute())` can also stop while evaluating the argument.
 - Only the range of the new time is known for a year or a month above one million in size, and for another argument above one billion.
+
+## Change a Date parameter
+
+A function or class method can call a setter on a `Date` parameter immediately before returning that parameter. The proof can compare identities. It cannot read the changed time in the postcondition, including through another argument or a call. VerifyScript checks the function on its own and rejects checked callers.
+
+```ts
+/** @ensures result === date */
+export function setHour(date: Date, value: number): Date {
+  date.setHours(value, 0, 0, 0);
+  return date;
+}
+```
+
+A class method can also read a `Date` parameter or a parameter constrained by `Date`, call a checked helper returning a fresh date and reassign the parameter. Reassignment keeps the caller’s original object unchanged.
 
 ## Return a new Date
 

@@ -575,7 +575,7 @@ test('rejects callbacks outside the pure inline subset', async () => {
       'xs.concat(xs) === xs',
       'Unsupported array method concat. Expected every, some, find, findIndex, findLast, findLastIndex, includes, indexOf, lastIndexOf, map, flatMap, filter, slice, join or reduce',
     ],
-    ['xs.map(x => x > 0)[0]', 'Array elements must be strings, bigint or numeric'],
+    ['xs.map(x => x > 0)[0]', 'Array index out of bounds'],
     ['xs.every(x => { return x > 0; })', ''],
   ];
   for (const [body, message] of cases) {
@@ -587,7 +587,7 @@ test('rejects callbacks outside the pure inline subset', async () => {
     await messages(
       `export function f(xs: readonly number[]): number { const ys = xs.map(x => x > 0); return ys.length; }`,
     ),
-  ).toEqual(['Array elements must be strings, bigint or numeric']);
+  ).toEqual([]);
   expect(
     await messages(
       `export function f(xs: readonly number[]): number { let ys: readonly number[] = xs.map(x => x); ys = xs; return ys.length; }`,

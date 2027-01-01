@@ -395,6 +395,7 @@ export type Expr = { loc: Location } & (
   // Array-valued forms: an existing binding, a literal, a join or a slice.
   // With `of`, the keys, values or entry identities of a local Map or Set, in an unknown order.
   | { kind: 'array'; name: string; of?: 'key' | 'value' | 'identity' }
+  | { kind: 'filled'; length: Expr; value: Expr; sort: ArraySort }
   | { kind: 'rowCopy'; length: Expr; identity: Expr; sort: ArraySort }
   | { kind: 'elements'; values: Expr[]; sort: ArraySort }
   // The elements of several arrays of one sort in order, as in `[...xs, x]`.
@@ -492,6 +493,8 @@ export function mapChildren(e: Expr, f: (child: Expr) => Expr): Expr {
       ]);
       return { ...call, functions: Object.fromEntries(functions) };
     }
+    case 'filled':
+      return { ...e, length: f(e.length), value: f(e.value) };
     case 'rowCopy':
       return { ...e, length: f(e.length), identity: f(e.identity) };
     case 'elements':
@@ -624,7 +627,7 @@ export type Stmt = {
   // For a direct scalar store through an object parameter, the owner temporary
   // always names that same parameter throughout a loop.
   // With a count, it writes that many elements of a view from the index on: the value, or what the elements of the
-  // view `from` were before.
+  // view `from` were before. Without either, each index gets an independent unknown element.
   // With `moved`, each element of an array from the index `from` on gets the one at `offset + index`, or at
   // `offset - index` if reversed. Without such an element it gets an unknown value.
   | {
@@ -766,7 +769,7 @@ export interface HeapField {
 }
 /** Whether the lowering made up the name of a field, such as `#map size`. The name of a private field has no space. */
 /** The elements of one kind of typed array. A write to them can change those of every other kind. */
-export const isViewCells = (field: string) => /^#(?:view|\w+Array) cells$/.test(field);
+export const isViewCells = (field: string) => /^#(?:view|DataView|\w+Array) cells$/.test(field);
 export const isHidden = (field: string) => field.startsWith('#') && field.includes(' ');
 // A readonly record parameter. Each leaf field is a separate scalar parameter
 // named by its path, such as `p.x` or `p.min.y`.
@@ -980,6 +983,8 @@ export interface Fn {
   noReturn?: true;
   // Declared by a library or marked with `@trusted`. Calls assume its contract, and its body is never checked.
   trusted?: boolean;
+  /** An effect that a caller cannot account for, such as a setter on a Date parameter. */
+  standaloneEffect?: string;
   /** Marked with `@fresh`: each call makes the object that it returns, and nothing else holds it. */
   fresh?: true;
   loc: Location;

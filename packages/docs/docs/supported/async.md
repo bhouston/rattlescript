@@ -39,10 +39,54 @@ In a JavaScript file, declare the types with `@param {Promise<bigint>} p` and `@
 
 - In a `try` statement, `return p` and `return f(x)` are rejected, because JavaScript leaves the block before the promise settles and no `catch` sees a rejection. Write `return await p` there.
 - An object, a `Map`, a `Set`, a `Date` or a `readonly` array as the result is rejected.
-- Rejected are a local promise that escapes or is left unobserved, a call without `await`, `p.then(...)`, `Promise.race`, `Promise.any`, `Promise.allSettled`, `new Promise`, thenables, a promise that can be `null`, a call of a function that takes a promise, and `await` in a loop condition.
+- Rejected are a local promise that escapes or is left unobserved, a call without `await`, `p.then(...)`, `Promise.race`, `Promise.any`, `Promise.allSettled`, `new Promise` outside the [socket probe](#socket-probes) below, thenables, a promise that can be `null`, a call of a function that takes a promise, and `await` in a loop condition.
 - Loops need a measure as in any function. VerifyScript does not prove that a promise ever settles, so a function that waits forever is outside the model.
 - Not checked: async functions inside a function, `await` at the top level of a module, async functions in `.vts` files, and overloads of an async function.
 - [`--checked-exports`](../jsdoc.md#check-calls-at-run-time) reports an exported async function as an error, and `--gen-tests` writes no test for one.
+
+## Socket probes
+
+An awaited promise can report whether a [Node socket](https://nodejs.org/api/net.html#netcreateconnectionport-host-connectlistener) connected before a deadline.
+
+```ts
+import net from 'node:net';
+
+/**
+ * @requires 0 <= ms && ms <= 2147483647
+ * @ensures !result || (ms !== 0 && deadline > 0)
+ */
+export async function probe(port: number, host: string, ms: number, deadline: number): Promise<boolean> {
+  if (ms === 0) return false;
+  try {
+    return await new Promise<boolean>((resolve) => {
+      const socket = net.createConnection(port, host);
+      const timer = setTimeout(() => {
+        socket.destroy();
+        resolve(false);
+      }, ms);
+      socket.once('connect', () => {
+        clearTimeout(timer);
+        if (performance.now() < deadline) {
+          socket.end();
+          resolve(true);
+        } else {
+          socket.destroy();
+          resolve(false);
+        }
+      });
+      socket.once('error', () => {
+        clearTimeout(timer);
+        socket.destroy();
+        resolve(false);
+      });
+    });
+  } catch {
+    return false;
+  }
+}
+```
+
+Use one local socket, one timer and one listener each for `connect` and `error`. A handler can clear the timer, call `end()` or `destroy()`, and resolve with a boolean literal. It can test `performance.now() < deadline` with a numeric deadline parameter. The clock is nonnegative. No ordering of samples or punctual timer delivery is assumed. The first resolution wins. A synchronous setup failure can reach the catch block, and the promise can stay pending. The proof concerns the result, with no guarantee about when resources are released. Handlers that change captured state or pass the socket to another function remain unsupported.
 
 ## Bounded async iteration
 

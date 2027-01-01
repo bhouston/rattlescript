@@ -831,6 +831,7 @@ export const webIdl: Record<string, Record<string, string>> = {
     'unsigned long': 'startOffset endOffset',
   },
   ResizeObserverSize: { 'unrestricted double': 'inlineSize blockSize' },
+  Request: { string: 'method' },
   Response: {
     string: 'type url statusText',
     boolean: 'redirected ok bodyUsed',

@@ -4,6 +4,14 @@ The [browser declarations](index.d.ts) are loaded when `lib` in `tsconfig.json` 
 
 A function can read [`AbortSignal.aborted`](https://dom.spec.whatwg.org/#dom-abortsignal-aborted) on a parameter that stays unchanged during the call. A [new controller](https://dom.spec.whatwg.org/#dom-abortcontroller-abortcontroller) in a local constant starts with `signal.aborted === false`. Only direct reads of that flag are supported on this local.
 
+A function can return [`new Response(text, { status: 404 })`](https://fetch.spec.whatwg.org/#dom-response) and check `result.status`. The default is 200. Use a literal integer from 200 to 599 and omit the body or use null for 204, 205 and 304.
+
+A local constant can hold a [detached HTML element](https://dom.spec.whatwg.org/#dom-document-createelement) created with a plain tag name and no options. Code can set `textContent`, `id`, `className` and `title` to strings. Return the element or null and compare the result directly with null.
+
+Read [`Request.method` and `RequestInit.method`](https://fetch.spec.whatwg.org/#request-class) on parameters. The latter can be absent. Code and contracts can use `has` with one string literal on [Headers](https://fetch.spec.whatwg.org/#dom-headers-has), [FormData](https://xhr.spec.whatwg.org/#dom-formdata-has) and [URLSearchParams](https://url.spec.whatwg.org/#dom-urlsearchparams-has). Use a valid HTTP field name for headers. The answer stays the same while the object stays unchanged.
+
+The global [`crypto.randomUUID()`](https://www.w3.org/TR/webcrypto-2/#Crypto-method-randomUUID) gives a fresh string with no uniqueness guarantee in a proof. String fields such as `hostname` can be read directly on [`new URL(text)`](https://url.spec.whatwg.org/#dom-url-url). Invalid addresses can throw. Both [`atob`](https://html.spec.whatwg.org/multipage/webappapis.html#dom-atob) and [`decodeURI`](https://tc39.es/ecma262/#sec-decodeuri-encodeduri) return an empty string on empty input. Only the result type is known for other inputs, which can also throw.
+
 ## Fields
 
 | File                            | Specification                                                                                                                                                                          | Coverage                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
@@ -58,7 +66,7 @@ export function bufferedAhead(buffered: TimeRanges, media: HTMLMediaElement): fl
 
 `TimeRanges.start` and `end` require an index below `length`. Without the test for an empty range, the call fails the check.
 
-Event handlers can call `preventDefault`, `stopPropagation` and `stopImmediatePropagation`. The pack also covers `performance.now`, `hasAttribute`, `hasChildNodes`, `DOMTokenList.contains`, `URLSearchParams.has`, `getPropertyValue`, `substringData`, `hasPointerCapture`, timer cancellation, and calls such as `disconnect` that release a resource. Each `performance.now()` call has a fresh finite result. Nothing relates two samples.
+Event handlers can call `preventDefault`, `stopPropagation` and `stopImmediatePropagation`. The pack also covers `performance.now`, `hasAttribute`, `hasChildNodes`, `DOMTokenList.contains`, `URLSearchParams.has`, `getPropertyValue`, `substringData`, `hasPointerCapture`, timer cancellation, and calls such as `disconnect` that release a resource. Each [`performance.now()`](https://www.w3.org/TR/hr-time-3/#dom-performance-now) call has a fresh finite, nonnegative result. Nothing relates two samples.
 
 A verified call must keep every modeled field unchanged. The pack leaves out methods that can change one, such as `pause`, `scrollTo`, `focus`, `setSelectionRange` and `WebSocket.close`. It also leaves out fields that can change while a script runs, such as `AudioContext.currentTime`, `AudioParam.value`, [`HTMLImageElement.complete`](https://html.spec.whatwg.org/multipage/embedded-content.html#dom-img-complete), `Document.cookie` and `lastModified`, `buffered`, `played` and `seekable` of a media element, which are [computed at each read](https://html.spec.whatwg.org/multipage/media.html#dom-media-buffered), fields that a method in the pack changes: [`defaultPrevented`](https://dom.spec.whatwg.org/#dom-event-defaultprevented), `returnValue`, `cancelBubble`, `MediaStreamTrack.readyState`, and [`XMLHttpRequest.responseText`](https://xhr.spec.whatwg.org/#the-responsetext-attribute), which can throw, as can `Window.localStorage`, `Window.sessionStorage` and `SourceBuffer.buffered`.
 
@@ -106,6 +114,8 @@ Code can also read a scalar field of a global such as `navigator` or `screen`, a
 Also missing are methods whose result can be null, such as `getAttribute` and `Storage.getItem`, the ARIA fields such as `role` and `ariaLabel`, `Window.top` and `Window.parent`, `XMLHttpRequest.responseXML`, which can throw, and fields with several object types, such as `FileReader.result` and `HTMLMediaElement.srcObject`.
 
 ## Checking graphics calls
+
+An isolated synchronous method can call a graphics method on a required parameter, such as `gl.drawArrays(gl.TRIANGLES, 0, 3)` on a `WebGL2RenderingContext` or `buffer.destroy()` on a `GPUBuffer`. The verifier assumes the graphics object is a host object distinct from the class instance. It checks the arguments and keeps the receiver’s fields unchanged by the host call. In isolated JavaScript without an explicit `lib`, a graphics type in a JSDoc `@param` selects the WebGL and WebGPU declarations. Explicit contract approvals still apply.
 
 ```text
 function draw(gl: WebGL2RenderingContext, firstIndex: int, count: int): void
