@@ -211,6 +211,8 @@ body:     if (x < low) return low
 
 For an unannotated empty local array in JavaScript or TypeScript, `pushedSort` in `lower-arrays.ts` looks for a common scalar kind across direct pushes when the result type gives no array type. Each push and indexed assignment still checks its value.
 
+For a dense array parameter, `moveElements` in `object-array-writes.ts` lowers a standalone `pop()` to a write of the shared length. It subtracts one only when the length is positive. Other references see the shorter bounds, and an append writes a new value before extending the length.
+
 A function can change one field while leaving a nullable scalar array in another field untouched. `arrayFields` in `object-array-writes.ts` still checks the element type because the array, when present, can alias another array. `ObjectWrites.field` refuses a read or write of the nullable field itself.
 
 For indexed writes and appends to a scalar array parameter, `indexedStore` routes the function and callers through the object heap. This keeps old values and aliasing visible when two indices coincide. In isolated functions a write inside a nested callback alone leaves the function with the read-only array parameter checker, which rejects the write at its source. A tuple result selects mixed mode for its fixed positions. A returned array reference retains its identity. `writeArray` checks the length limit for an append and checks that an index computed from the length before evaluating the right side still equals the length.

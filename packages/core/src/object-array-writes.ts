@@ -97,13 +97,13 @@ export function readArray(
 }
 
 /** The method of an array that a call names, if a function can call it on an array parameter to change the array. */
-export function arrayChange(node: ts.Node): 'push' | 'reverse' | 'splice' | undefined {
+export function arrayChange(node: ts.Node): 'pop' | 'push' | 'reverse' | 'splice' | undefined {
   if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return;
   const name = node.expression.name.text;
-  return name === 'push' || name === 'reverse' || name === 'splice' ? name : undefined;
+  return name === 'pop' || name === 'push' || name === 'reverse' || name === 'splice' ? name : undefined;
 }
 
-/** `xs.reverse()` or `xs.splice(start, count, ...items)` as a statement. */
+/** `xs.pop()`, `xs.reverse()` or `xs.splice(start, count, ...items)` as a statement. */
 export function moveElements(
   lowering: Lowering,
   scope: Scope,
@@ -125,6 +125,13 @@ export function moveElements(
   const move = (from: Expr, offset: Expr, reversed?: true) =>
     statements.push({ kind: 'write', object: array, field: item, moved: { from, offset, reversed }, loc });
   const choose = (test: Expr, yes: Expr, no: Expr): Expr => ({ kind: 'conditional', test, yes, else: no, loc });
+  if (arrayChange(call) === 'pop') {
+    if (call.arguments.length) fail(call, 'Call pop without arguments');
+    const length = size(array);
+    const value = choose(op('>', length, zero), op('-', length, number(1, array)), zero);
+    statements.push({ kind: 'write', object: array, field: 'length', value, loc });
+    return statements;
+  }
   if (arrayChange(call) === 'reverse') {
     move(zero, op('-', size(array), number(1, array)), true);
     return statements;
