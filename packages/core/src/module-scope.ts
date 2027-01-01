@@ -177,6 +177,54 @@ function moduleTable(
   return table;
 }
 
+function helperFields(node: ts.ObjectLiteralExpression, checker: ts.TypeChecker) {
+  const file = node.getSourceFile();
+  const helpers = new Map<string, ts.Declaration>();
+  for (const field of node.properties) {
+    const value =
+      ts.isShorthandPropertyAssignment(field) && !field.objectAssignmentInitializer
+        ? field.name
+        : ts.isPropertyAssignment(field) && ts.isIdentifier(field.initializer)
+          ? field.initializer
+          : undefined;
+    if (
+      !value ||
+      !field.name ||
+      !ts.isIdentifier(field.name) ||
+      field.name.text === '__proto__' ||
+      helpers.has(field.name.text)
+    )
+      return;
+    const target = resolveSymbol(value, checker)?.valueDeclaration;
+    if (!target || target.getSourceFile() !== file) return;
+    if (ts.isFunctionDeclaration(target) && ts.isSourceFile(target.parent) && target.name && target.body) {
+      if (
+        contains(target, (n) => n.kind === ts.SyntaxKind.ThisKeyword) ||
+        namesOf(file)
+          .get(target.name.text)
+          ?.some((id) => assigned(id) && valueSymbol(id, checker)?.valueDeclaration === target)
+      )
+        return;
+    } else if (
+      !inertArrowBinding(target) ||
+      !(target.parent.flags & ts.NodeFlags.Const) ||
+      !ts.isSourceFile(target.parent.parent.parent) ||
+      target.end > node.pos
+    )
+      return;
+    helpers.set(field.name.text, target);
+  }
+  if (usesEval(file)) return;
+  return helpers;
+}
+
+/** Explain why the check cannot rely on the properties of a mutable default export. */
+export function mutableHelpers(d: ts.ExportAssignment, checker: ts.TypeChecker) {
+  const node = unwrap(d.expression);
+  if (!d.isExportEquals && ts.isObjectLiteralExpression(node) && node.properties.length && helperFields(node, checker))
+    return 'An importer can replace a function on the default export. Use export default Object.freeze({ ... }) or export the functions by name';
+}
+
 /** A private table of named functions, or a frozen one shared with importers. */
 export function helperObject(d: ts.Declaration | undefined, checker: ts.TypeChecker) {
   if (!d || !(ts.isVariableDeclaration(d) || ts.isExportAssignment(d))) return;
@@ -191,35 +239,8 @@ export function helperObject(d: ts.Declaration | undefined, checker: ts.TypeChec
   const literal = initializer && frozenValue(initializer);
   if (!literal || !ts.isObjectLiteralExpression(literal.node) || !literal.node.properties.length) return;
   const file = d.getSourceFile();
-  const helpers = new Map<string, ts.Declaration>();
-  for (const field of literal.node.properties) {
-    if (
-      !ts.isShorthandPropertyAssignment(field) ||
-      field.objectAssignmentInitializer ||
-      field.name.text === '__proto__' ||
-      helpers.has(field.name.text)
-    )
-      return;
-    const target = resolveSymbol(field.name, checker)?.valueDeclaration;
-    if (!target || target.getSourceFile() !== file) return;
-    if (ts.isFunctionDeclaration(target) && ts.isSourceFile(target.parent) && target.name && target.body) {
-      if (
-        contains(target, (n) => n.kind === ts.SyntaxKind.ThisKeyword) ||
-        namesOf(file)
-          .get(target.name.text)
-          ?.some((id) => assigned(id) && valueSymbol(id, checker)?.valueDeclaration === target)
-      )
-        return;
-    } else if (
-      !inertArrowBinding(target) ||
-      !(target.parent.flags & ts.NodeFlags.Const) ||
-      !ts.isSourceFile(target.parent.parent.parent) ||
-      target.end > d.pos
-    )
-      return;
-    helpers.set(field.name.text, target);
-  }
-  if (usesEval(file)) return;
+  const helpers = helperFields(literal.node, checker);
+  if (!helpers) return;
   if (literal.frozen) return helpers;
   if (
     !ts.isVariableDeclaration(d) ||
@@ -796,6 +817,10 @@ export function moduleValue(
   closedImports = false,
 ) {
   const [a, value] = imported ? ['an imported', 'Import'] : ['a module', name];
+  if (declaration && ts.isExportAssignment(declaration)) {
+    const reason = mutableHelpers(declaration, checker);
+    if (reason) return reason;
+  }
   if (declaration && ts.isEnumDeclaration(declaration)) return enumUnsupported(name);
   if (declaration && ts.isModuleDeclaration(declaration)) return namespaceUnsupported(name);
   if (!declaration || (!ts.isVariableDeclaration(declaration) && !ts.isBindingElement(declaration)))

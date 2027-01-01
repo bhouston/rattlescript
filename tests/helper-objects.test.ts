@@ -36,15 +36,19 @@ const imported = "import checks from './helper.js';\n";
 const local = fn + 'const checks = { isString };\n';
 const exported = fn + 'export default Object.freeze({ isString });\n';
 
+const predicate = fn.replace('isString', 'predicate');
+
 test.each([
-  [local, undefined],
-  [imported, exported],
-])('calls a named function through a table %s', async (before, helper) => {
+  [local, undefined, 'isString'],
+  [imported, exported, 'isString'],
+  [predicate + 'const checks = { isString: predicate };\n', undefined, 'predicate'],
+  [imported, predicate + 'export default Object.freeze({ isString: predicate });\n', 'predicate'],
+])('calls a named function through a table %s', async (before, helper, target) => {
   const report = await check(before + caller, helper);
   expect(report.diagnostics).toEqual([]);
-  expect(report.verified.toSorted()).toEqual(['isString', 'isText']);
+  expect(report.verified.toSorted()).toEqual([target, 'isText'].toSorted());
   const wrong = await check(before + caller.replace("'', result", "'', !result"), helper, true);
-  expect(wrong.verified).toEqual(['isString']);
+  expect(wrong.verified).toEqual([target]);
   expect(wrong.diagnostics).toMatchObject([
     { clause: 'text', message: 'Postcondition failed', counterexample: { value: '""' } },
   ]);
@@ -73,9 +77,26 @@ test.each([
   ['an export', local + 'export { checks };\n'],
   ['a spread', local.replace('{ isString }', '{ isString, ...{isString: () => false} }')],
   ['a reassigned declaration', local.replace('const checks', 'isString = () => false;\nconst checks')],
+  [
+    'a later field with the same name',
+    local
+      .replace('{ isString }', '{ isString: isString, isString: bad }')
+      .replace('const checks', 'function bad() { return false; }\nconst checks'),
+  ],
   ['an unfrozen default', imported, fn + 'export default { isString };'],
 ])('refuses to trust the method after %s', async (_, code, helper?: string) => {
   const report = await check(code + caller, helper);
   expect(report.verified).not.toContain('isText');
   expect(report.diagnostics.length).toBeGreaterThan(0);
 });
+
+test.each([true, false])(
+  'a mutable default export suggests a stable binding, contractsOnly=%s',
+  async (contractsOnly) => {
+    const report = await check(imported + caller, fn + 'export default { isString };', contractsOnly);
+    expect(report.verified).not.toContain('isText');
+    expect(report.diagnostics.map((d) => d.message).join()).toContain(
+      'An importer can replace a function on the default export. Use export default Object.freeze',
+    );
+  },
+);
