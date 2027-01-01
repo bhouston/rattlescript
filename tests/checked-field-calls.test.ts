@@ -45,6 +45,11 @@ test.each([
     'if (stack.current === null) return; clear(stack);',
     'Object.is(stack.current, stack.other);',
   ],
+  [
+    'operators on numbers, lists and texts',
+    'if (stack.current === null) return; clear(stack);',
+    "let sum = 0; for (const one of kept) sum += one.other * 2; stack.label = `${sum}` + [...'ab'].length;",
+  ],
   ['a store in another field', 'if (stack.current === null) return; clear(stack);', "stack.label = '';"],
   [
     'a store in a new object',
@@ -77,6 +82,13 @@ test.each([
   ['passes a function', `${checked} clear(stack);`, 'kept.forEach(inner);'],
   ['runs a setter', `${checked} clear(stack);`, 'new Holder(stack).value = 1;'],
   ['stores it in an object of the module', `${checked} clear(stack);`, 'shared.current = null;'],
+  ['converts an object to a number', `${checked} clear(stack);`, 'if (+odd > 0) return;'],
+  ['compares an object', `${checked} clear(stack);`, 'if (odd < { valueOf: () => 2 }) return;'],
+  ['converts an object to a text', `${checked} clear(stack);`, 'stack.label = `${odd}`;'],
+  ['iterates over an object', `${checked} clear(stack);`, 'for (const _ of odd) return;'],
+  ['spreads an object', `${checked} clear(stack);`, 'stack.label = [...odd].join();'],
+  ['takes an object apart', `${checked} clear(stack);`, 'const [first] = odd; if (first) return;'],
+  ['tests an instance', `${checked} clear(stack);`, 'if (stack instanceof Odd) return;'],
   [
     'breaks out of a loop',
     `for (;;) { if (stack.current === null) return; if (stack.label) { clear(stack); break; } }`,
@@ -99,6 +111,9 @@ test.each([
 const shared: Stack = { current: null, other: 0, label: '' };
 kept.push(shared);
 function inner(stack: Stack): void { stack.current = null; }
+const wipe = (): number => { shared.current = null; return 1; };
+const odd = { valueOf: wipe, toString: () => String(wipe()), *[Symbol.iterator]() { yield wipe(); } };
+class Odd { static [Symbol.hasInstance](value: unknown): boolean { wipe(); return !value; } }
 class Holder { constructor(private stack: Stack) {} set value(v: number) { this.stack.current = null; } }
 function clear(stack: Stack): void { ${body} }`,
   );

@@ -21,6 +21,32 @@ function check(files: Record<string, string>, names = ['main.js']) {
   );
 }
 
+test('an isolated function reads the value from an explicit package module', async () => {
+  const files = {
+    'node_modules/lib/package.json': JSON.stringify({ name: 'lib', type: 'module' }),
+    'node_modules/lib/flags.js': 'export const FlagA = 1;',
+    'main.js': `import {FlagA} from 'lib/flags.js';
+      /** @param {uint32} flags
+       * @returns {boolean}
+       * @ensures result === ((flags & 1) !== 0) */
+      export function hasA(flags) { return (flags & FlagA) !== 0; }`,
+  };
+  expect(await check(files)).toMatchObject({ verified: ['hasA'], diagnostics: [] });
+  const bad = await check({ ...files, 'main.js': files['main.js'].replace('!== 0', '=== 0') });
+  expect(bad.diagnostics[0]).toMatchObject({
+    message: 'Postcondition failed',
+    line: 4,
+    counterexample: expect.anything(),
+  });
+  files['node_modules/lib/package.json'] = JSON.stringify({
+    name: 'lib',
+    type: 'module',
+    exports: { './flags.js': './other.js' },
+  });
+  const mapped = await check({ ...files, 'node_modules/lib/other.js': 'export const FlagA = 2;' });
+  expect(mapped.diagnostics[0]?.message).toContain('FlagA is imported');
+});
+
 test('a rest parameter can flow to an imported contract through a renamed binding', async () => {
   const files = {
     'helper.js': `/** @param {number} x
@@ -316,4 +342,27 @@ test('a caller of a contract can throw an imported error', async () => {
   expect(await check(files)).toMatchObject({ verified: ['first', 'head'], diagnostics: [] });
   files['main.js'] = main.replace('if (xs.length === 0)', 'if (xs.length === 1)');
   expect((await check(files)).verified).toEqual(['first']);
+});
+
+test('an isolated caller imports an arrow through its checked binding', async () => {
+  const files = {
+    'helper.js': `/** @param {number} a
+      * @returns {number}
+      * @ensures Object.is(result, a * 2) */
+      export const twice = a => a * 2;`,
+    'main.js': `import { twice as scale } from './helper.js';
+      /** @param {number} a
+       * @returns {number}
+       * @ensures Object.is(result, a * 2) */
+      export function viaArrow(a) { return scale(a); }`,
+  };
+  expect(await check(files)).toMatchObject({ verified: ['twice', 'viaArrow'], diagnostics: [] });
+  const bad = await check({ ...files, 'main.js': files['main.js'].replace('a * 2', '3') });
+  expect(bad.diagnostics[0]).toMatchObject({
+    message: expect.stringContaining('Postcondition failed'),
+    line: 4,
+    counterexample: expect.anything(),
+  });
+  files['helper.js'] = files['helper.js'].replace('const twice', 'let twice') + '\ntwice = a => 0;';
+  expect((await check(files)).verified).not.toContain('viaArrow');
 });

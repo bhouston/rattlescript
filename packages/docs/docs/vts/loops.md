@@ -129,15 +129,17 @@ for (const [i, x] of xs.entries())
 
 `for (let i = a; test; update) body` means `let i = a; while (test) { body; update }`. `for (let i = 0; i < xs.length; i++)` infers its bounds and progress like the [integer scan](#infer-bounds-and-progress-for-an-integer-scan).
 
+Omitting the test gives a loop with a constant true condition. Supply an invariant and a decreasing measure and leave the loop with a `return` or `break`.
+
 The loop can also assign a local from above it, as in `let i; for (i = 0; i < n; i++)` or `for (i = 0, n = xs.length; i < n; i++)`. The local keeps its last value after the loop, also after a `break`.
 
 **Limits.**
 
-- The update of a counted `for` loop runs after the body, also where a `continue` ends it and after any `finally` block. It is `i++`, `i--`, `i += c`, `i -= c` or any assignment to a `let` local. A loop without an update fails the progress check.
-- `for...of` visits a readonly array parameter, a `const` array local such as a `map` result, [`Object.keys(o)`](records.md#visit-the-keys-of-an-object), a [local `Map` or `Set`](collections.md#visit-a-local-map-or-set) or a [`Set` or `Map` parameter](collections.md#read-a-set-parameter).
+- The update of a counted `for` loop runs after the body, also where a `continue` ends it and after any `finally` block. It is `i++`, `i--`, `i += c`, `i -= c` or any assignment to a `let` local. Multiple updates run from left to right. For example, `j = i, i += 1` saves the old index in `j` before advancing `i`.
+- `for...of` visits a nonempty array literal of scalars, a module constant with known array contents, a readonly array parameter, a `const` array local such as a `map` result, [`Object.keys(o)`](records.md#visit-the-keys-of-an-object), a [local `Map` or `Set`](collections.md#visit-a-local-map-or-set) or a [`Set` or `Map` parameter](collections.md#read-a-set-parameter).
 - The element is bound after the invariants, so an invariant cannot mention `x`. The index `i` cannot be assigned.
 - Both forms of `for...of` assume the standard array iterator.
-- `for...of` over strings, array literals or other iterables, `for...in` and `for await` are rejected. An `Iterable<T>` can be endless, so take a `readonly T[]` and let callers write `[...items]`.
+- `for...of` over strings or other iterables, `for...in` and `for await` are rejected. An `Iterable<T>` can be endless, so take a `readonly T[]` and let callers write `[...items]`.
 
 ## Run the body first with do and while
 
@@ -228,11 +230,12 @@ This search needs only its contract. `while (++i < n) body` is checked as `i = i
 - `i++` and `i--` have the value before the update, which requires an integer or a `bigint` counter.
 - `while (n--)` runs until `n` was zero, and `while (n-- && ok)` also stops when `ok` is false. Such a loop is accepted only for an integer that starts at zero or above, so a function that takes any `n` needs `@requires n >= 0`. Every other condition must be a boolean.
 - Bounds and progress are inferred for `++i < limit`, `i++ < limit`, `--i >= 0`, `i-- > 0` and `i--`, alone or before `&&`. Other conditions need annotations.
-- Elsewhere, only an [index](#update-a-counter-in-an-index) can have a `++` or `--` that is used as a value. The right side of `&&`, `||` or a comparison, the branches of `?:`, the condition of a `for` loop and contracts cannot. Update the variable in its own statement.
+- A boolean variable can choose between two leading updates, as in `while (fromRight ? index-- : ++index < array.length)`. Only the selected branch updates the counter. Write invariants and a measure for the state after the update.
+- Elsewhere, only an [index or a direct argument](#update-a-counter-in-an-index) can have a `++` or `--` that is used as a value. The right side of `&&`, `||` or a comparison, the condition of a `for` loop and contracts cannot. Update the variable in its own statement.
 
 ## Update a counter in an index
 
-An index can update a numeric `let` local or parameter, as in `result[count++] = value`, `const last = xs[--i]` or `return xs[i++]`.
+An index or a direct call argument such as `text.charCodeAt(i++)` can update a numeric `let` local or parameter, as in `result[count++] = value`, `const last = xs[--i]` or `return xs[i++]`.
 
 ```js
 /**
@@ -261,7 +264,7 @@ export function positives(xs) {
 
 **Limits.**
 
-- The statement has to be an assignment, a declaration or a `return` that always evaluates the update and does not use the variable anywhere else. No function inside the function can use the variable, because the statement could call it. The update cannot be in an argument of a call, in a `try` statement or in the default of a destructuring pattern, which runs only for `undefined`.
+- The statement has to be an assignment, a declaration or a `return` that always evaluates the update and does not use the variable anywhere else. No function inside the function can use the variable, because the statement could call it. The update cannot be in a `try` statement or in the default of a destructuring pattern, which runs only for `undefined`. An update inside an argument must be the entire argument, so `Math.abs(i++)` works and `Math.abs(xs[i++])` does not.
 - A store in a local array has to be inside the array. `result[count++] = value` and `result[result.length] = value` can also add an element at the end, so `count` can be the length, but no more than that.
 
 ## Call a function in the condition

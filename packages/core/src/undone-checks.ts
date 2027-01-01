@@ -783,7 +783,8 @@ function takesElement(call: ts.CallExpression, checker: ts.TypeChecker, target: 
         (ts.isPrefixUnaryExpression(node) && assigned(node.operand)) ||
         (ts.isPropertyAccessExpression(node) &&
           !!((checker.getSymbolAtLocation(node.name)?.flags ?? 0) & ts.SymbolFlags.Accessor)) ||
-        modifies(node);
+        modifies(node) ||
+        runsHidden(node, checker);
       return (ends && acts) || !!ts.forEachChild(node, runs);
     };
     return !runs(around);
@@ -1422,8 +1423,71 @@ function endsWithout(fn: ts.SignatureDeclaration, checker: ts.TypeChecker) {
   );
 }
 
+const missing = ts.TypeFlags.Null | ts.TypeFlags.Undefined | ts.TypeFlags.Void | ts.TypeFlags.Never;
+
+/** Whether a conversion of a value to a text or a number can run a method of an object, such as `valueOf`. */
+function convertsObject(value: ts.Expression, checker: ts.TypeChecker): boolean {
+  const object = (type: ts.Type): boolean => {
+    if (type.isUnion()) return type.types.some(object);
+    if (type.isIntersection()) return type.types.every(object);
+    if (type.flags & (primitive | missing)) return false;
+    if (type.flags & ts.TypeFlags.Instantiable) {
+      const constraint = checker.getBaseConstraintOfType(type);
+      return !constraint || constraint === type || object(constraint);
+    }
+    return !(type.symbol?.name === 'Date' && type.symbol.declarations?.every(builtIn));
+  };
+  return object(checker.getTypeAtLocation(value));
+}
+
+/** Whether an iteration over a value can run an iterator that is not built in. */
+function iteratesObject(value: ts.Node, checker: ts.TypeChecker): boolean {
+  const known = (type: ts.Type): boolean =>
+    type.isUnion()
+      ? type.types.every(known)
+      : !!(type.flags & ts.TypeFlags.StringLike) ||
+        checker.isArrayType(type) ||
+        checker.isTupleType(type) ||
+        (/^(?:Readonly)?(?:Map|Set)$/.test(type.symbol?.name ?? '') && !!type.symbol.declarations?.every(builtIn));
+  return !known(checker.getTypeAtLocation(value));
+}
+
+/** Whether an operator or a statement without a call runs code of an object: a conversion, an iterator or `hasInstance`. */
+function runsHidden(node: ts.Node, checker: ts.TypeChecker): boolean {
+  const converts = (value: ts.Expression) => convertsObject(value, checker);
+  if (ts.isTemplateExpression(node))
+    return !ts.isTaggedTemplateExpression(node.parent) && node.templateSpans.some((span) => converts(span.expression));
+  if (ts.isPrefixUnaryExpression(node))
+    return node.operator !== ts.SyntaxKind.ExclamationToken && converts(node.operand);
+  if (ts.isPostfixUnaryExpression(node)) return converts(node.operand);
+  if (ts.isElementAccessExpression(node)) return converts(node.argumentExpression);
+  if (ts.isComputedPropertyName(node)) return converts(node.expression);
+  if (ts.isForOfStatement(node)) return iteratesObject(node.expression, checker);
+  if (ts.isSpreadElement(node)) return iteratesObject(node.expression, checker);
+  if (ts.isArrayBindingPattern(node)) {
+    const { parent } = node;
+    return iteratesObject((ts.isVariableDeclaration(parent) && parent.initializer) || node, checker);
+  }
+  if (!ts.isBinaryExpression(node)) return false;
+  const { left, right } = node;
+  const operator = node.operatorToken.getText();
+  if (operator === '=') return ts.isArrayLiteralExpression(unwrap(left)) && iteratesObject(right, checker);
+  if (operator === 'in') return converts(left);
+  if (operator === 'instanceof')
+    return checker
+      .getTypeAtLocation(right)
+      .getProperties()
+      .some((p) => p.name.startsWith('__@hasInstance') && !p.declarations?.every(builtIn));
+  if (/^(?:[!=]==|&&=?|\|\|=?|\?\?=?|,)$/.test(operator)) return false;
+  const isMissing = (value: ts.Expression) =>
+    !(checker.getTypeAtLocation(value).flags & ~(ts.TypeFlags.Null | ts.TypeFlags.Undefined));
+  if (/^[!=]=$/.test(operator) && (isMissing(left) || isMissing(right))) return false;
+  return converts(left) || converts(right);
+}
+
 /** Whether a node runs code that is not written in it, other than a built-in function. */
 function runsCode(node: ts.Node, checker: ts.TypeChecker) {
+  if (runsHidden(node, checker)) return true;
   if (ts.isAwaitExpression(node) || ts.isYieldExpression(node) || ts.isTaggedTemplateExpression(node)) return true;
   if (!ts.isCallExpression(node) && !ts.isNewExpression(node)) return false;
   if (ts.isCallExpression(node) && marker(checker, node)) return false;

@@ -34,6 +34,7 @@ test.each([
   'if (this.xs.length === 0) return; this.last = this.xs.pop()!;',
   'if (!this.xs.length || n > 0) return; this.last = this.xs.pop()!;',
   'this.last = this.xs.length > 1 ? this.xs.pop()! : 0;',
+  'if (this.xs.length > 0 && n * 2 > 1) this.last = this.xs.pop()!;',
 ])('takes an element after a test: %s', async (body) => {
   expect(await check(queue(body))).toMatchObject({ verified: expect.arrayContaining(['Queue.get']), messages: [] });
 });
@@ -54,6 +55,9 @@ test.each([
   'if (this.xs.length > 0 && this.emptied) this.last = this.xs.pop()!;',
   'if (this.xs.length > 0) queueMicrotask(() => { this.last = this.xs.pop()!; });',
   'const xs = this.xs; if (xs.length > 0) { const xs: number[] = []; this.last = xs.pop()!; }',
+  'const o = { valueOf: () => { this.xs = []; return 1; } }; if (this.xs.length > 0 && +o > 0) this.last = this.xs.pop()!;',
+  'const o = { toString: () => { this.xs = []; return ""; } }; if (this.xs.length > 0 && `${o}` === "") this.last = this.xs.pop()!;',
+  'const o = { valueOf: () => { this.xs = []; return 1; } }; if (this.xs.length > 0 && o < { valueOf: () => n }) this.last = this.xs.pop()!;',
 ])('does not trust an assertion that can hide a missing element: %s', async (body) => {
   const { verified, messages } = await check(queue(body));
   expect(verified).not.toContain('Queue.get');

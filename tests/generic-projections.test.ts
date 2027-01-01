@@ -22,3 +22,15 @@ export function subject<T extends { a: number; b: number }>(object: T): ${type} 
     witness: {},
   });
 });
+
+test('a generic key can select an opaque value', async () => {
+  await expectProofPair({
+    source: `/** @ensures target: typeof key === 'string' || typeof key === 'number' || typeof key === 'symbol' */
+export function subject<T extends object>(object: T, key: keyof T): T[keyof T] {
+  return object[key];
+}`,
+    property: "typeof key === 'string' || typeof key === 'number' || typeof key === 'symbol'",
+    replacement: 'result !== undefined',
+    witness: {},
+  });
+});

@@ -1,6 +1,7 @@
 import { isEntryDeclaration } from './entry-value.js';
 import { basename, dirname, resolve } from 'node:path';
 import ts from 'typescript';
+import { mapEntries } from './module-maps.js';
 import { proofImport } from './proof-imports.js';
 import { arrowIn, frozenValue, onlyTested, tableOf, tableProblem, unwrap, type Table } from './constant-tables.js';
 import {
@@ -130,10 +131,28 @@ function moduleTable(
     const n = Number(digits.text);
     return Number.isSafeInteger(n) ? String(negative ? -n : n) : undefined;
   };
-  return tableOf(d, numericKey, (value) => {
+  const table = tableOf(d, numericKey, (value) => {
     const file = namedConstant(value, checker, constants)?.getSourceFile();
     return file === d.getSourceFile() ? constantTable(value, checker, constants) : undefined;
   });
+  const init = d.initializer;
+  if (
+    typeof table === 'string' &&
+    init &&
+    ts.isNewExpression(init) &&
+    init.expression.getText() === 'Map' &&
+    init.arguments?.length === 1
+  ) {
+    const entries = mapEntries(unwrap(init.arguments[0]!), (id) => {
+      const source = namedConstant(id, checker, constants);
+      if (!source || source.end > d.pos || source.getSourceFile() !== d.getSourceFile()) return;
+      // Only expand direct literal tables. Chaining repeated spreads can grow exponentially.
+      const input = tableOf(source);
+      return typeof input === 'object' ? input : undefined;
+    });
+    if (entries) return { kind: 'Map', entries, frozen: false };
+  }
+  return table;
 }
 
 /** Whether an expression reads a field of a constant object by its name, and the value of the field is known. */
@@ -218,7 +237,8 @@ function unknownTable(d: ts.VariableDeclaration, table: Table | string, checker:
         (value) =>
           closed(value, checker, constants) ||
           (table.kind === 'object' &&
-            (ts.isRegularExpressionLiteral(value) ||
+            (value.kind === ts.SyntaxKind.NullKeyword ||
+              ts.isRegularExpressionLiteral(value) ||
               importedArray(value, checker) ||
               !!arrowIn(value) ||
               (!isNative(d.getSourceFile()) &&
@@ -621,6 +641,56 @@ function otherUse(
   }
 }
 
+// An update can discard the old contents only when no other use reads or exposes the Map.
+export function writeOnlyMap(use: ts.Identifier, checker: ts.TypeChecker) {
+  const d = checker.getSymbolAtLocation(use)?.valueDeclaration;
+  if (
+    !d ||
+    !ts.isVariableDeclaration(d) ||
+    !isModuleValue(d) ||
+    !ts.isIdentifier(d.name) ||
+    !(d.parent.flags & ts.NodeFlags.Const) ||
+    !ts.isExternalModule(d.getSourceFile()) ||
+    ts.getCombinedModifierFlags(d) & ts.ModifierFlags.Export ||
+    isNative(d.getSourceFile())
+  )
+    return false;
+  const made = d.initializer;
+  if (
+    !made ||
+    !ts.isNewExpression(made) ||
+    made.arguments?.length ||
+    made.expression.getText() !== 'Map' ||
+    !globalObject(made.expression, checker)
+  )
+    return false;
+  const name = d.name;
+  const update = (id: ts.Identifier) => {
+    const access = id.parent;
+    if (!ts.isPropertyAccessExpression(access) || access.expression !== id) return false;
+    const call = access.parent;
+    if (
+      !ts.isCallExpression(call) ||
+      call.expression !== access ||
+      ts.isOptionalChain(call) ||
+      !ts.isExpressionStatement(call.parent)
+    )
+      return false;
+    const method = access.name.text;
+    return (
+      (method === 'set' || method === 'delete' || method === 'clear') &&
+      call.arguments.length === { set: 2, delete: 1, clear: 0 }[method] &&
+      !call.arguments.some(ts.isSpreadElement)
+    );
+  };
+  return (
+    update(use) &&
+    namesOf(d.getSourceFile())
+      .get(name.text)
+      ?.every((id) => id === name || !bindingsOf(id).includes(name) || update(id))
+  );
+}
+
 /** Why a function cannot use a name from the top level of a file that is no checked function or constant. */
 export function moduleValue(
   name: string,
@@ -741,15 +811,34 @@ export function inexactPower(node: ts.Node, checker: ts.TypeChecker, constants: 
   return ts.forEachChild(node, (child) => inexactPower(child, checker, constants));
 }
 
+// The module containing the literal can come later in the list of input files. Check the declaration
+// itself, since the set of constants is still being built and a literal type alone can be wrong.
+function importedLiteral(node: ts.Identifier, checker: ts.TypeChecker, files: ReadonlySet<ts.SourceFile>) {
+  const d = resolveSymbol(node, checker)?.valueDeclaration;
+  if (!d || !ts.isVariableDeclaration(d) || !d.initializer || !ts.isNumericLiteral(d.initializer)) return false;
+  const source = d.getSourceFile();
+  return (
+    source !== node.getSourceFile() &&
+    files.has(source) &&
+    !source.isDeclarationFile &&
+    ts.isSourceFile(d.parent.parent.parent) &&
+    ts.isIdentifier(d.name) &&
+    (ts.getCombinedNodeFlags(d) & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const &&
+    !(ts.getCombinedModifierFlags(d) & ts.ModifierFlags.Ambient) &&
+    !source.statements.some((s) => moduleSpecifier(s) ?? ts.isImportEqualsDeclaration(s))
+  );
+}
+
 /**
- * `imports` admits imported constants. A module can run before one that it imports, if they import each other.
+ * `imports` admits imported constants in a function. In a module initializer a set of files limits it
+ * to imported numeric literals from modules with no dependencies. A cycle can otherwise read a name too early.
  * `earlier` admits a read of these parameters, and the length or an element of an array, for the default of a later one.
  */
 export function closed(
   node: ts.Expression,
   checker: ts.TypeChecker,
   constants: Constants,
-  imports = false,
+  imports: boolean | ReadonlySet<ts.SourceFile> = false,
   earlier?: readonly ts.Declaration[],
 ): boolean {
   const global = (id: ts.Expression) => globalObject(id, checker);
@@ -813,7 +902,7 @@ export function closed(
     return node.templateSpans.every((span) => closed(span.expression, checker, constants, imports));
   if (ts.isParenthesizedExpression(node)) return recurse(node.expression);
   // Only the default of a parameter can be null.
-  if (imports && node.kind === ts.SyntaxKind.NullKeyword) return true;
+  if (imports === true && node.kind === ts.SyntaxKind.NullKeyword) return true;
   if (ts.isPrefixUnaryExpression(node))
     return (
       (node.operator === ts.SyntaxKind.MinusToken || node.operator === ts.SyntaxKind.ExclamationToken) &&
@@ -847,7 +936,9 @@ export function closed(
       recurse(node.right)
     );
   }
-  if (imports && (namedConstant(node, checker, constants) || constantField(node, checker, constants))) return true;
+  if (imports === true && (namedConstant(node, checker, constants) || constantField(node, checker, constants)))
+    return true;
+  if (typeof imports !== 'boolean' && ts.isIdentifier(node) && importedLiteral(node, checker, imports)) return true;
   if (ts.isIdentifier(node)) {
     const declaration = checker.getSymbolAtLocation(node)?.valueDeclaration;
     return (
@@ -1010,6 +1101,76 @@ export function symbolConstant(d: ts.VariableDeclaration, checker: ts.TypeChecke
   );
 }
 
+// Only the canonical UTC format has a portable round trip, independent
+// of the host's time zone and its handling of nonstandard date strings.
+export function constantEpoch(node: ts.Expression, checker: ts.TypeChecker): number | undefined {
+  if (
+    !ts.isCallExpression(node) ||
+    node.questionDotToken ||
+    !ts.isPropertyAccessExpression(node.expression) ||
+    node.expression.questionDotToken ||
+    node.expression.name.text !== 'parse' ||
+    node.expression.expression.getText() !== 'Date' ||
+    !globalObject(node.expression.expression, checker) ||
+    node.arguments.length !== 1 ||
+    !ts.isStringLiteralLike(node.arguments[0]!)
+  )
+    return;
+  const text = node.arguments[0].text;
+  if (!text.endsWith('Z')) return;
+  const time = Date.parse(text);
+  if (Number.isFinite(time) && new Date(time).toISOString() === text) return time;
+}
+
+/** A standard function is truthy, so a fallback function is never evaluated. */
+export function builtinAlias(value: ts.Expression, checker: ts.TypeChecker) {
+  if (ts.isIdentifier(value) && ['Object', 'isNaN', 'isFinite'].includes(value.text) && globalObject(value, checker))
+    return value;
+  const member =
+    ts.isBinaryExpression(value) &&
+    value.operatorToken.kind === ts.SyntaxKind.BarBarToken &&
+    (ts.isFunctionExpression(value.right) || ts.isArrowFunction(value.right))
+      ? value.left
+      : value;
+  if (
+    ts.isPropertyAccessExpression(member) &&
+    ['Date.now', 'Object.keys'].includes(member.getText()) &&
+    globalObject(member.expression, checker)
+  )
+    return member;
+}
+
+// A private instance cannot acquire an own segment method or escape to unchecked code.
+function privateSegmenter(d: ts.VariableDeclaration, checker: ts.TypeChecker) {
+  const made = d.initializer;
+  const file = d.getSourceFile();
+  if (
+    !made ||
+    !ts.isNewExpression(made) ||
+    !ts.isIdentifier(d.name) ||
+    !ts.isExternalModule(file) ||
+    ts.getCombinedModifierFlags(d) & ts.ModifierFlags.Export ||
+    !ts.isPropertyAccessExpression(made.expression) ||
+    made.expression.getText() !== 'Intl.Segmenter' ||
+    !globalObject(made.expression.expression, checker) ||
+    !builtIn(checker.getSymbolAtLocation(made.expression.name)?.valueDeclaration)
+  )
+    return false;
+  return namesOf(file)
+    .get(d.name.text)
+    ?.every((use) => {
+      if (use === d.name || !bindingsOf(use).includes(d.name as ts.Identifier)) return true;
+      const access = use.parent;
+      return (
+        ts.isPropertyAccessExpression(access) &&
+        access.expression === use &&
+        access.name.text === 'segment' &&
+        ts.isCallExpression(access.parent) &&
+        access.parent.expression === access
+      );
+    });
+}
+
 /** Add the constants of a statement whose value is known, and give `unknown` the other declarations. */
 export function constant(
   node: ts.VariableStatement,
@@ -1032,12 +1193,14 @@ export function constant(
     }
     const known =
       !!d.initializer &&
-      (closed(d.initializer, checker, constants) ||
+      (closed(d.initializer, checker, constants, files) ||
         constantText(d.initializer, checker, constants, d.pos) !== undefined ||
+        (kind === ts.NodeFlags.Const && constantEpoch(d.initializer, checker) !== undefined) ||
         (kind === ts.NodeFlags.Const &&
-          ts.isPropertyAccessExpression(d.initializer) &&
-          d.initializer.getText() === 'Array.isArray' &&
-          globalObject(d.initializer.expression, checker)));
+          (!!builtinAlias(d.initializer, checker) ||
+            (ts.isPropertyAccessExpression(d.initializer) &&
+              d.initializer.getText() === 'Array.isArray' &&
+              globalObject(d.initializer.expression, checker)))));
     const type = d.type ?? commentType(d);
     const table = !known && moduleTable(d, checker, constants, files);
     const regex = regexConstant(d, checker, constants);
@@ -1048,7 +1211,8 @@ export function constant(
       unknown(d, 'Only top-level const declarations are supported');
     else if (!kind && varProblem(d, checker)) unknown(d, varProblem(d, checker)!);
     else if (lost) unknown(d, lost);
-    else if (kind === ts.NodeFlags.Const && !type && symbolConstant(d, checker)) constants.add(d);
+    else if (kind === ts.NodeFlags.Const && !type && (symbolConstant(d, checker) || privateSegmenter(d, checker)))
+      constants.add(d);
     else if (regex) {
       const problem = regexProblem(d, regex, checker, running, closedImports);
       if (problem) unknown(d, problem);
@@ -1163,7 +1327,15 @@ export function loadsNothing(node: ts.Node, verbatim: boolean) {
 }
 
 /** Whether declarations give the type of a file that is not code: `declare module '*.frag'`, or `a.d.frag.ts` for `a.frag`. */
-function describesAsset(source: ts.SourceFile, path: string, declared: ts.Declaration[] = []) {
+export function describesAsset(source: ts.SourceFile, path: string, declared: ts.Declaration[] = []) {
+  if (path.endsWith('.json') && declared.length === 1) {
+    const target = declared[0]!;
+    return (
+      ts.isSourceFile(target) &&
+      !!(target.flags & ts.NodeFlags.JsonFile) &&
+      assetFile(source.fileName, path, /\.json$/) === resolve(target.fileName)
+    );
+  }
   const asset = declared.length && assetFile(source.fileName, path);
   const own = asset && asset.replace(/(\.[^.]+)$/, '.d$1.ts');
   return !!asset && declared.every((d) => !ts.isSourceFile(d) || (d.isDeclarationFile && resolve(d.fileName) === own));
