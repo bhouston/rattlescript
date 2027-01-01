@@ -602,13 +602,31 @@ export function methodContracts(source: ts.SourceFile) {
 const tagColon = (source: ts.SourceFile, tag: ts.JSDocTag) =>
   /^[ \t]*:/.exec(source.text.slice(tag.tagName.end, tag.end));
 
-/** Attach a single-line clause between export and function without moving the function or its body. */
+/** Prepare attached clauses that need column mapping before the type and proof passes. */
 export function exportClauses(source: ts.SourceFile) {
   const { text } = source;
-  if (!/export[ \t]*\/\*\*/.test(text)) return;
+  const compact = /\/[/*]@(?:requires|ensures)\b/i.test(text);
+  if (!compact && !/export[ \t]*\/\*\*/.test(text)) return;
   let chars: string[] | undefined;
   const width = 'export'.length;
   const moved: { line: number; start: number; end: number }[] = [];
+  const spaces = new Map<number, number[]>();
+  // The ordinary comment reader needs a space for the extra star in the JSDoc opener.
+  // Insert it only inside a leading comment, never inside code or a string literal.
+  if (compact)
+    for (const statement of source.statements) {
+      if (!(ts.isFunctionDeclaration(statement) && statement.body) && !boundArrow(statement)) continue;
+      for (const range of ts.getLeadingCommentRanges(text, statement.pos) ?? []) {
+        const at = range.pos + 2;
+        if (!/^@(?:requires|ensures)\b/i.test(text.slice(at, range.end))) continue;
+        const { line, character } = source.getLineAndCharacterOfPosition(at);
+        const columns = spaces.get(line + 1) ?? [];
+        columns.push(character + 1 + columns.length);
+        spaces.set(line + 1, columns);
+        chars ??= text.split('');
+        chars[at - 1] += ' ';
+      }
+    }
   for (const fn of source.statements) {
     if (
       !ts.isFunctionDeclaration(fn) ||
@@ -649,9 +667,11 @@ export function exportClauses(source: ts.SourceFile) {
   if (!chars) return;
   const back = <T extends Diagnostic>(d: T): T => {
     if (d.file !== source.fileName && d.file !== methodFile(source.fileName)) return d;
-    const range = moved.find((r) => r.line === d.line && r.start <= d.column && d.column < r.end);
-    if (!range) return d;
-    const column = d.column < range.end - width ? d.column + width : range.start + d.column - (range.end - width);
+    const spacesBefore = spaces.get(d.line)?.filter((position) => position < d.column).length ?? 0;
+    const here = d.column - spacesBefore;
+    const range = moved.find((r) => r.line === d.line && r.start <= here && here < r.end);
+    if (!range) return spacesBefore ? { ...d, column: here } : d;
+    const column = here < range.end - width ? here + width : range.start + here - (range.end - width);
     return { ...d, column };
   };
   return { text: chars.join(''), back };
