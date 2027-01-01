@@ -2125,7 +2125,7 @@ function lowerWith(
       );
     const typed = constructs || elements || fields || optionalArray ? undefined : annotated(method);
     const missing =
-      lookup || constructs || fields || elements || optionalArray || typed?.supported || typed?.declared
+      constructs || fields || elements || optionalArray || typed?.supported || typed?.declared
         ? undefined
         : nullableDomain(returnType(method));
     // Map aliases can store keys of a wider type. Keep the result opaque so
@@ -2239,14 +2239,14 @@ function lowerWith(
     const promises: NonNullable<Fn['functions']> = {};
     const kept: Body['kept'] = new Set();
     for (const [i, param] of method.parameters.entries()) {
-      if (listeners === 'push') {
-        params.push({ name: param.name.getText(), sort: 'unknown' });
-        continue;
-      }
       const promise = promiseType(declaration.parameters[i]!, checker, policy);
       if (promise) {
         if (expanded) fail(param, 'A method cannot pass a promise to a method or function. Await it first');
         promises[param.name.getText()] = promise;
+        continue;
+      }
+      if (listeners === 'push') {
+        params.push({ name: param.name.getText(), sort: 'unknown' });
         continue;
       }
       const note = commentType(param);
