@@ -109,6 +109,8 @@ export interface FloatTerm {
   product?: { factor: FloatTerm; bound: IntegerTerm };
   /** Math.floor applied to such a product. */
   floorProduct?: { factor: FloatTerm; bound: IntegerTerm };
+  /** The integer range of an offset plus a floored product, when the guard holds. */
+  floorRange?: { guard: Bool; low: Arith; high: Arith };
   /** The value is that of the first test that holds, and NaN if none does. */
   choices?: { test: Bool; value: number }[];
   /** The value as an integer, for a time value and what is calculated from one. */

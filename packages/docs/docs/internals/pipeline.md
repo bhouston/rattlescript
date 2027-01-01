@@ -623,6 +623,8 @@ A rounded float64 is a whole number, an infinity or NaN, and so are sums, differ
 
 For a nonzero safe integer scale `k`, `Math.round(x * k) / k` equals an integer input `x` when the product is safe. The product and the division are then exact. `roundTrip` computes the largest such input magnitude by integer division. Outside that bound the original binary64 operations still decide the comparison.
 
+For `Math.floor(t * n) + offset` with integer `n` and `offset`, `floorRange` carries the bounds from `offset` through `offset + n - 1` into comparisons and conversions to `int`. The guard requires `0 <= t && t < 1`, a positive safe integer `n` and safe endpoints. The largest such `t` is `1 - 2 ** -53`, so the product rounds strictly below `n`. The addition is exact within these endpoints.
+
 A safe integer plus a quotient equals the original integer under `===` if the dividend is zero and the divisor is a finite nonzero literal. `unchangedInteger` in `float64.ts` tests the dividend and compares the two integers before promotion. This condition is sufficient. A nonzero fraction can also disappear in rounding. `Object.is` still needs the exact sum because adding zero can change its sign.
 
 For a finite dividend and a nonzero divisor other than NaN, the result of subtracting the remainder from its dividend lies between zero and the dividend. The proof uses these bounds directly because rounding cannot cross either endpoint. When a safe-integer guard projects a comparison to integers, `restate` expresses it on the same float64 as the bound before solving the relaxed query.
