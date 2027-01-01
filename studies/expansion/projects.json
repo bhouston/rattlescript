@@ -7512,10 +7512,14 @@
   "Understand-Anything": {
     "upstream": "KnowifyLab/Understand-Anything",
     "base": "c52a8315e7e6df3c56cac6313a3d3dd9cbd7900a",
-    "ref": "3899b16e1e256f62021dd1ddb45fdd2b4a606b21",
+    "ref": "e531ced54617dee01c6a1c215054dd18fd371af8",
     "manager": "pnpm@10.6.2",
     "setup": ["prepare"],
     "args": [],
+    "moreArgs": [
+      ["--config", "verify.extra.config.js"],
+      ["--config", "verify.loops.config.js"]
+    ],
     "roots": [
       "understand-anything-plugin/packages/core/src",
       "understand-anything-plugin/packages/dashboard/src/utils",
@@ -7609,7 +7613,7 @@
       "understand-anything-plugin/packages/core/src/staleness.ts#parseChangedFiles",
       "understand-anything-plugin/packages/core/src/staleness.ts#relationOf",
       "understand-anything-plugin/packages/core/src/staleness.ts#splitNulDelimited",
-      "understand-anything-plugin/packages/dashboard/src/utils/codeLessons.ts#isLineRange (codeLessons.ts)",
+      "understand-anything-plugin/packages/dashboard/src/utils/codeLessons.ts#isLineRange",
       "understand-anything-plugin/packages/dashboard/src/utils/codeLessons.ts#isValidLineRange",
       "understand-anything-plugin/packages/dashboard/src/utils/edgeAggregation.ts#containerPairKey",
       "understand-anything-plugin/packages/dashboard/src/utils/edgeAggregation.ts#layerPairKey",
@@ -7632,7 +7636,7 @@
       "understand-anything-plugin/src/explain-builder.ts#symbolPath",
       "understand-anything-plugin/src/onboard-builder.ts#fileMapRow",
       "understand-anything-plugin/src/query-session.ts#count",
-      "understand-anything-plugin/src/source-snippets.ts#isLineRange (source-snippets.ts)",
+      "understand-anything-plugin/src/source-snippets.ts#isLineRange",
       "understand-anything-plugin/src/source-snippets.ts#lastShownLine",
       "understand-anything-plugin/src/understand-chat.ts#joinPrompt"
     ]
@@ -9866,9 +9870,10 @@
   "t3code": {
     "upstream": "pingdotgg/t3code",
     "base": "6e9e48ccb4560914e9bd1013ead8555a9d5b0437",
-    "ref": "da71ba8a7c57b92ae112223f6b995c2bdd1f0c2b",
+    "ref": "2e4642c5b9288b106c7455be0e073f37ef092cb6",
     "manager": "pnpm@12.26.0",
     "args": [],
+    "moreArgs": [["--project", "verifyscript.release.json"]],
     "roots": ["packages/shared/src"],
     "total": 4185,
     "proofs": [

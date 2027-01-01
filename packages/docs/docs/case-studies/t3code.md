@@ -16,7 +16,7 @@ pnpm install --frozen-lockfile
 pnpm verify
 ```
 
-The check verifies the contracts of 259 functions. Its count of 265 includes 6 functions without a claim. Last checked with VerifyScript 0.0.25.
+The two checks verify contracts on 259 functions. Their combined count of 265 includes 6 functions without a claim. The release helpers and the version parser have their own check because VerifyScript treats a write to an unrelated dictionary in the app as a possible change to a release helper’s environment variables. Last checked with VerifyScript 0.0.25.
 
 ## Example contract
 
@@ -157,9 +157,11 @@ The branch makes these changes without altering runtime behavior.
 - Patterns that need no `u` flag lose it, and four calls of `exec` use `match`.
 - Two loops over the parts of a text use an index. The version parser and `lastPathSegment` split a text in separate steps.
 - `shiftedBracketKey` and `ctrlShiftPunctuationKey` name their result types, and one parameter spells out a union type.
+- The text clipping helper returns as soon as it sees a high surrogate at the cut.
+- In the contracts package, one [spread](https://github.com/bhouston/verifyscript/issues/4149) uses `Object` to box its input, and a schema builds a [computed key](https://github.com/bhouston/verifyscript/issues/4147) with `Object.fromEntries`. VerifyScript otherwise treats these writes as changes to unrelated objects.
 - The check for a structural tag returns a boolean. Its caller states the type of the accepted tag.
 - Two constants are frozen, a private field of the trace recorder has another name, and two imports are relative.
 
-We ran the tests of `packages/shared` before and after these changes, with the same results: 1,919 tests pass and 4 are skipped. The type check of the package passes too. We did not run the other tests of the project.
+We ran the tests of `packages/shared` before and after these changes, with the same results: 1,919 tests pass and 4 are skipped. The type check of the package passes too, as do 25 tests of settings and base schemas in the contracts package. We did not run the other tests of the project.
 
 [`verifyscript.test.mjs`](https://github.com/bhouston/t3code/blob/verifyscript-contracts/verifyscript.test.mjs) checks 56 properties with generated inputs, mostly for functions that VerifyScript cannot verify. Run `node verifyscript.test.mjs --find-bugs` to include nine properties that fail on the two accent bugs. The property for `formatDuration` starts at one second, so it leaves out the rounding bug.

@@ -246,12 +246,16 @@ For example, [`lineNumber`](https://github.com/bhouston/Understand-Anything/blob
 
 In Markdown, a link on the first line gets line number one, and every link gets a positive line number at most its offset plus one. For shell references, unquoted paths stay unchanged and stripping quotes removes exactly two characters. The solver cannot prove that the extracted text occurs inside the quotes ([#4142](https://github.com/bhouston/verifyscript/issues/4142)). Generated inputs check the actual paths.
 
-[`vsc check --review`](../ai-agents.md#review-the-contract) finds that 21 of the 112 contracts allow only one result, and 3 of these repeat the body. 55 allow more than one, because they state only part of the behavior. The review gives no answer for the other 36.
+Of the 112 contracts, 24 allow only one result, and 3 of those repeat the body. Another 59 allow more than one result. The review is inconclusive for 3 and does not support the other 26.
+
+The study checks three TypeScript projects. Their file lists cover [the first group](https://github.com/bhouston/Understand-Anything/blob/verifyscript-contracts/verify.base.json), [the second group](https://github.com/bhouston/Understand-Anything/blob/verifyscript-contracts/verify.extra.json) and [the loops](https://github.com/bhouston/Understand-Anything/blob/verifyscript-contracts/verify.loops.json). This separates unrelated writes to fields with the same name, such as the graph’s list of nodes and the search engine’s map ([#4148](https://github.com/bhouston/verifyscript/issues/4148)). Each check assumes that the code outside its project respects the declared types. Run `pnpm verify` for all three groups. Bare `vsc` checks only the first.
 
 The branch rewrites some code so that VerifyScript can check it:
 
 - Calculations inside larger functions, methods and callbacks are functions of their own, and the original functions call them. This adds 62 functions to the total.
 - Loops with `push` replace some chains of `split`, `map` and `filter`, and positions in a text replace some shortened texts.
+- The loop over file paths keeps the common prefix as a string. The directory prefix ends with an explicit slash when it contains a directory. The Markdown loop checks heading levels and line numbers separately. The solver gets 16 million resource units per query for this group ([#3834](https://github.com/bhouston/verifyscript/issues/3834)).
+- The layer prompt names the [filtered list](https://github.com/bhouston/verifyscript/issues/3119) before mapping it. The layer parser reads the description into a local variable before checking its type. The graph freshness check uses a [string-keyed dictionary](https://github.com/bhouston/verifyscript/issues/4147) for its local results.
 - Some constant lists are frozen, and some values that can be missing have a default.
 
 All 1,398 tests in the core package pass. The root test run has 1,428 passes, 15 skips, 7 failures and 3 test files that do not load. All 7 failures and all 3 load errors also occur before the edits.
