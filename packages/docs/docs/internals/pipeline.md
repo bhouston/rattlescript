@@ -482,6 +482,8 @@ A checked empty `new Map()` default supplies empty key and value columns. A dest
 
 A constructor call packs its trailing scalar arguments into a sequence. When the constructor stores a `readonly number[]` rest parameter in a field of the same type, `method-lowering.ts` allocates a fresh array and records the length of that sequence. The stored elements remain unknown. Storing the array more than once is unsupported.
 
+For a record and an array of the same element type, `readKeys` collects array fields whose lengths the function reads through a spread. In `[order, ...orders]`, `prefixedFields` uses the named array's columns to include those lengths for the first record. Only the declaration supplies the shape, so `listed` still evaluates the elements from left to right.
+
 For a rest parameter of records, `lower-calls.ts` forms the same columns as an array parameter, including an identity column. Only literal data fields can be regrouped this way. A single named spread copies all columns and carries the argument-count exception on the first one. A rest parameter of readonly arrays uses the same representation with one length and one identity per row. Its arguments can be empty or a single named spread.
 
 For a generic rest parameter, `instantiation` in `lower-calls.ts` infers the element sort from each remaining argument and named spread. It keeps the lowered scalar arguments for `joined` or the IR element list so each argument is lowered once. A rest parameter can itself supply that spread. `array-reads.ts` allows it in a direct call and lowering checks the callee.
