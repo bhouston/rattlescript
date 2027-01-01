@@ -240,6 +240,12 @@ For an unannotated empty local array in JavaScript or TypeScript, `pushedSort` i
 
 A function can change one field while leaving a nullable scalar array in another field untouched. `arrayFields` in `object-array-writes.ts` still checks the element type because the array, when present, can alias another array. `ObjectWrites.field` refuses a read or write of the nullable field itself.
 
+For a `pop` result on a scalar array field, `withAssignments` in `lower-updates.ts` first checks evaluation order. The method lowering reads the receiver once and saves the last element or `undefined` before changing its shared length. The guard on the read excludes the empty array.
+
+For a synchronous void writer with a direct store from `value: T` to `xs: T[]`, `genericArrayWriter` checks that both use the same unconstrained type parameter. The engine gives heap cells the same opaque generic terms as ordinary inputs. The call expansion path refuses to reuse that heap with a concrete type.
+
+For a numeric matrix beside an array write, `ObjectWrites` maps each outer index to a row identity after checking the outer length. Rows and vector parameters share the same indexed element heap, so a write through either name is visible through the other. Only in-bounds stores are supported, since an empty matrix can also be an empty vector. An array literal of vector names creates a fresh outer identity with those same row identities. A nullable vector result uses the null heap reference on the null path.
+
 For indexed writes and appends to a scalar array parameter, `indexedStore` routes the function and callers through the object heap. This keeps old values and aliasing visible when two indices coincide. In isolated functions a write inside a nested callback alone leaves the function with the read-only array parameter checker, which rejects the write at its source. A tuple result selects mixed mode for its fixed positions. A returned array reference retains its identity. `writeArray` checks the length limit for an append and checks that an index computed from the length before evaluating the right side still equals the length.
 
 For a chain such as `a.child.x = b.y = f()`, `store` in `object-writes.ts` saves each owner from left to right before the call. It writes the scalar result from right to left. Each assignment passes its saved value along the chain even if the call replaced `a.child`.
@@ -261,6 +267,10 @@ For `for...of` over an array literal, `literalList` in `lower-loops.ts` stores t
 A `let` local initialized with an array literal can take another literal, including a spread. `lower-locals.ts` checks the same element sort on every replacement. The engine evaluates the new array before updating the local in the path environment. Other bindings keep their old array, and a loop forgets the replaced value before checking the invariant.
 
 For an unannotated string local assigned in a loop, `lower-loops.ts` proposes membership in its inferred union of string literals. This goes through the usual candidate limit and the checks at entry and on each back edge.
+
+An array parameter of records with required scalar fields can hold a fresh record literal at a checked index or receive it through `push` or `splice`. These operations use the scalar array length checks, including the uint32 capacity bound. The element map stores identities. `recordLiteral` evaluates the fields in source order and writes them on a fresh identity. A synchronous function with no other object parameters or call expansion keeps this heap separate from differently typed arrays.
+
+For a loop that appends a field of each record to a scalar array, `projectedRecords` supplies the unchanged record columns to `forOf`. The arrays can coincide only when both are empty, in which case the loop does no writes. The loop checks the invariant that the destination length is its entry length plus the number of records visited. The caller must provide enough capacity.
 
 A record parameter can contain an untouched array of records. `object-array-writes.ts` tracks these arrays across the functions sharing a heap and rejects a scalar array in that heap because an empty array could have both types. `ObjectWrites.field` refuses reads and writes of the array itself.
 
