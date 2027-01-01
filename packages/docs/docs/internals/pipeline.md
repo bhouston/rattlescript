@@ -694,6 +694,8 @@ A function with `@trusted` keeps its signature and contract in the projection an
 
 For such a call, `contractImport` finds the declaration of the helper behind any export, and `MethodSources.want` asks the projection of its file for it. That projection exports it as `verifyscript$name`, also if it has no contract, and leaves out the rest of a file that no input names. `rewriteProgram` projects a file again if another one asks for more of its functions later, and `MethodSources.refuse` drops the imports of a file whose projection fails as a whole. If a file cannot give the function, only the callers are unverified.
 
+For an isolated contract directly inside an unchecked function declaration, `project` copies the local declaration alone. `checkLocalScope` rejects references to enclosing bindings in its body or contract and requires a unique name used only in direct calls. The enclosing function and its calls remain unchecked.
+
 The projection has only the functions, with the comments in front of them. `lostTypes` in `isolated.ts` adds each `@typedef` or `@callback` comment that these functions name and that stands in front of another statement or at the end of the file. It leaves out a type that needs an import, a class or an unknown name, which is always an error in a projection.
 
 A type error in a projection stops only the functions that it belongs to and their callers. `ownersOf` in `pipeline.ts` finds them. For an error in a `@typedef` or `@callback`, these are the functions that name the type, also through another such type. An error that belongs to no function stops the whole file.
