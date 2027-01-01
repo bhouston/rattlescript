@@ -2,6 +2,8 @@
 
 The [browser declarations](index.d.ts) are loaded when `lib` in `tsconfig.json` or `--lib` includes `dom`. Pass each platform object as a parameter. Keep the modeled fields stable for the duration of the call, including live collections, layout measurements and network state. Only use fields available in the target browser. Reading most fields of a `Window` or `Location` of another origin throws, so pass one of the same origin. Another tab can change `localStorage` at any time, so read `Storage.length` once and pass the number.
 
+Read [`Request.method` and `RequestInit.method`](https://fetch.spec.whatwg.org/#request-class) on parameters. The latter can be absent. Code and contracts can use `has` with one string literal on [Headers](https://fetch.spec.whatwg.org/#dom-headers-has), [FormData](https://xhr.spec.whatwg.org/#dom-formdata-has) and [URLSearchParams](https://url.spec.whatwg.org/#dom-urlsearchparams-has). Use a valid HTTP field name for headers. The answer stays the same while the object stays unchanged.
+
 ## Fields
 
 | File                            | Specification                                                                                                                                                                          | Coverage                                                                                                                                                                                                                                                                                                                                                                                                                                                     |

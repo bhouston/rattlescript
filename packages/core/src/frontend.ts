@@ -4031,13 +4031,29 @@ export function lower(
           }
           const keys = () => readKeys(param.name, checker);
           const part = library || dated || trusted ? undefined : schemaPart(type, checker, numericPolicy);
+          // RequestInit is a dictionary, so a missing method reads as undefined.
+          const requestOptions: Shape | undefined =
+            !external &&
+            !trusted &&
+            !isAsync(node) &&
+            !numericPolicy.changes &&
+            type &&
+            ts.isTypeReferenceNode(type) &&
+            ts.isIdentifier(type.typeName) &&
+            type.typeName.text === 'RequestInit' &&
+            checker.getSymbolAtLocation(type.typeName)?.declarations?.every((d) => builtIn(d)) &&
+            libs.has('Request') &&
+            packOf(libs.get('Request')!.file) === 'dom'
+              ? [{ name: 'method', sort: nullable('string', { null: false, undefined: true }), optional: true }]
+              : undefined;
           const ofSchema = typeof part?.sort === 'string' ? undefined : part?.sort;
           const shape =
             library || dated || isRegExp(given) || part?.array
               ? undefined
               : trusted
                 ? packageRecord(param, type, checker, numericPolicy)
-                : (ofSchema ??
+                : (requestOptions ??
+                  ofSchema ??
                   arrayLikeShape(type, checker, numericPolicy) ??
                   pairShape(type, checker, numericPolicy) ??
                   taggedShape(type, checker, numericPolicy, false, { ...reading(), opaqueArrays: true }, true) ??
