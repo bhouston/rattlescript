@@ -28,7 +28,7 @@ import {
 } from './contract-expression.js';
 import ts from 'typescript';
 import { lemmaTag, commentReturnType } from './syntax.js';
-import { typescriptFile } from './extensions.js';
+import { typescriptFile, methodFile } from './extensions.js';
 import { declaredNames, entryDeclaration, nativeCall, snapshotCall } from './entry-value.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { isolate } from './isolated.js';
@@ -419,8 +419,18 @@ function insertClauses(file: string, input: string, functions: readonly Contract
     }
     for (const tag of tags) {
       const kind = cls ? 'requires' : tag.tagName.text;
-      const raw = comment ? bodyClause(tag) : input.slice(tag.tagName.end, tag.end);
-      const value = comment ? raw.trim() : typeof tag.comment === 'string' ? tag.comment.trim() : '';
+      const after = input.slice(tag.tagName.end, tag.end);
+      // A declaration clause can continue on another line. Keep the start on the tag's line,
+      // and the width of each line break and decoration for the map back to the source.
+      const continued =
+        !method &&
+        !comment &&
+        (kind === 'requires' || kind === 'ensures') &&
+        typeof tag.comment === 'string' &&
+        /^[ \t]+\S/.test(after) &&
+        lineBreak.test(after.trim());
+      const raw = comment || continued ? bodyClause(tag) : after;
+      const value = comment || continued ? raw.trim() : typeof tag.comment === 'string' ? tag.comment.trim() : '';
       const assigned = kind === 'snapshot' ? (/^[A-Za-z_]\w*\s*=(?!=)\s*/.exec(value)?.[0] ?? '') : '';
       let clause = clauseSyntax(normalizeClause(value.slice(assigned.length)), tag);
       const leading = /^[ \t]+/.exec(raw)?.[0] ?? '';
@@ -584,6 +594,61 @@ export function methodContracts(source: ts.SourceFile) {
 // A colon after a clause name, as in @ensures positive: result > 0, belongs to the label.
 const tagColon = (source: ts.SourceFile, tag: ts.JSDocTag) =>
   /^[ \t]*:/.exec(source.text.slice(tag.tagName.end, tag.end));
+
+/** Attach a single-line clause between export and function without moving the function or its body. */
+export function exportClauses(source: ts.SourceFile) {
+  const { text } = source;
+  if (!/export[ \t]*\/\*\*/.test(text)) return;
+  let chars: string[] | undefined;
+  const width = 'export'.length;
+  const moved: { line: number; start: number; end: number }[] = [];
+  for (const fn of source.statements) {
+    if (
+      !ts.isFunctionDeclaration(fn) ||
+      !fn.body ||
+      fn.modifiers?.length !== 1 ||
+      fn.modifiers[0]!.kind !== ts.SyntaxKind.ExportKeyword
+    )
+      continue;
+    const start = fn.getStart();
+    const match =
+      /^export([ \t]*)(\/\*\*[ \t]*@(?:requires|ensures)\b[^@\r\n\u2028\u2029]*?\*\/)(?=\s+function\b)/i.exec(
+        text.slice(start, fn.end),
+      );
+    if (!match || match[2]!.slice(0, -2).includes('*/')) continue;
+    const end = start + match[0].length;
+    const position = source.getLineAndCharacterOfPosition(start);
+    moved.push({
+      line: position.line + 1,
+      start: position.character + 1,
+      end: position.character + 1 + match[0].length,
+    });
+    chars ??= text.split('');
+    // Keep the parameter and result types that TypeScript read from the preceding JSDoc.
+    const previous = ts.getLeadingCommentRanges(text, fn.pos)?.at(-1);
+    if (
+      previous &&
+      text.startsWith('/**', previous.pos) &&
+      /^\s*$/.test(text.slice(previous.end, start)) &&
+      ts.getJSDocTags(fn).some((t) => t.pos >= previous.pos)
+    ) {
+      chars.fill(' ', previous.end - 2, previous.end);
+      const comment = start + width + match[1]!.length;
+      chars.fill(' ', comment, comment + 3);
+    }
+    chars.copyWithin(start, start + width, end);
+    for (let i = 0; i < width; i++) chars[end - width + i] = 'export'[i]!;
+  }
+  if (!chars) return;
+  const back = <T extends Diagnostic>(d: T): T => {
+    if (d.file !== source.fileName && d.file !== methodFile(source.fileName)) return d;
+    const range = moved.find((r) => r.line === d.line && r.start <= d.column && d.column < r.end);
+    if (!range) return d;
+    const column = d.column < range.end - width ? d.column + width : range.start + d.column - (range.end - width);
+    return { ...d, column };
+  };
+  return { text: chars.join(''), back };
+}
 
 /** Report actual JSDoc tags once, even when TypeScript also attaches them to a child node. */
 export function tagWarnings(source: ts.SourceFile) {
@@ -854,7 +919,38 @@ export function annotate(
     ? ts.createSourceFile(file, givenInput, ts.ScriptTarget.ES2022, true)
     : undefined;
   const copies = source && copyObjectMethods(source);
-  if (!copies) return annotateText(file, givenInput, ...options);
+  if (!copies) {
+    const result = annotateText(file, givenInput, ...options);
+    const [, , , , projected, , methodSources] = options;
+    // Recover only at an attached function tag. Keep the implementation and its types in
+    // the program, but withhold its signature from proofs along with all its callers.
+    if (
+      !source ||
+      !result ||
+      !('message' in result) ||
+      result.others ||
+      result.file !== file ||
+      !methodSources ||
+      projected ||
+      !/^(?:Expected one expression |Unknown contract tag )/.test(result.message) ||
+      source.statements.length < 2 ||
+      !source.statements.every((s) => ts.isFunctionDeclaration(s) && s.body && s.name && !trustedBody(s))
+    )
+      return result;
+    const offset = source.getPositionOfLineAndCharacter(result.line - 1, result.column - 1);
+    for (const fn of source.statements) {
+      if (!ts.isFunctionDeclaration(fn) || !fn.name) continue;
+      const tag = ts.getJSDocTags(fn).find((t) => t.getStart() === offset);
+      if (!tag || !intended(tag.tagName.text, ['requires', 'ensures'])) continue;
+      // Keep the tag boundary so its text cannot extend a previous type or clause.
+      const masked =
+        givenInput.slice(0, offset + 1) + 'z'.repeat(tag.tagName.end - offset - 1) + givenInput.slice(tag.tagName.end);
+      const kept = annotateText(file, masked, ...options);
+      if (!kept || 'message' in kept) return result;
+      return { ...kept, invalidContract: { name: fn.name.text, problem: { ...result, file: methodFile(file) } } };
+    }
+    return result;
+  }
   const at = (offset: number) => {
     const { line, character } = source.getLineAndCharacterOfPosition(offset);
     return { line: line + 1, column: character + 1 };
@@ -868,9 +964,19 @@ export function annotate(
     ...d,
     ...at(copies.origin(copied.getPositionOfLineAndCharacter(d.line - 1, d.column - 1))),
   });
+  return remapAnnotation(result, back);
+}
+
+export function remapAnnotation(
+  result: Parsed | Rejection,
+  back: <T extends Diagnostic>(d: T) => T,
+): Parsed | Rejection {
   if ('message' in result) return { ...back(result), ...(result.others && { others: result.others.map(back) }) };
   return {
     ...result,
+    ...(result.invalidContract && {
+      invalidContract: { ...result.invalidContract, problem: back(result.invalidContract.problem) },
+    }),
     ...(result.problems && { problems: result.problems.map(back) }),
     ...(result.labeled && { labeled: (d: ProofDiagnostic) => back(result.labeled!(d)) }),
     original: (d) => back(result.original(d)),

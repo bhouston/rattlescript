@@ -78,7 +78,7 @@ export const d = 4;
   expect(await verify([callee, caller], { contractsOnly: true })).toMatchObject({
     verified: [],
     diagnostics: [
-      { file: callee, line: 3, message: expect.stringContaining('Expected one expression on one line after @ensures') },
+      { file: callee, line: 3, message: expect.stringContaining('Expected one expression after @ensures') },
       {
         file: caller,
         line: 4,

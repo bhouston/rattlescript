@@ -59,7 +59,7 @@ export function clamp(x, low, high) {
 }
 ```
 
-The real insertion is on one line, the original comment stays in place, and an import of the markers is appended to the file. The result carries an `original` function that maps a position in the rewritten text back to the user's file and restores the label `inRange`.
+For top-level preconditions and postconditions, `bodyClause` in `contract-expression.ts` blanks line breaks and leading comment stars without changing expression offsets. A break inside a literal still fails the expression check. The real insertion is on one line, the original comment stays in place, and an import of the markers is appended to the file. The result carries an `original` function that maps a position in the rewritten text back to the user's file and restores the label `inRange`.
 
 **Constant functions.** In JavaScript and TypeScript, `boundExpressions` rewrites a simple function expression as an arrow if it cannot observe the change of receiver, arguments or private name. For `const f: F = ((x) => x) as F`, it blanks out the repeated cast so TypeScript checks the arrow against the binding type. Both rewrites preserve the positions of the body and its contracts.
 
@@ -72,6 +72,10 @@ The real insertion is on one line, the original comment stays in place, and an i
 **A signature followed by clauses.** Before the type and proof passes, `typedClauses` in `jsdoc.ts` extends a JSDoc consisting of parameter and return tags over adjacent preconditions and postconditions. The following comments must each contain a single clause and no type tags. This keeps the declared types visible when an ordinary comment becomes JSDoc.
 
 **Overloads.** When an implementation has no result annotation, `insertClauses` uses `unknown` for the result parameter of the postcondition marker. `ReturnType` would select the last overload. Lowering uses the result sort inferred from the body of the implementation.
+
+**Clauses after export.** In `jsdoc.ts`, `exportClauses` moves the export keyword past a single-line JSDoc precondition or postcondition before `function`, retaining the previous JSDoc types. The host reads the rearranged text for both shadowing checks and proofs. `remapAnnotation` restores the diagnostic columns in the moved part of the line.
+
+**Malformed function clauses.** In files of named function declarations with bodies and no trusted functions, `annotate` can isolate a malformed or misspelled precondition or postcondition. It preserves the tag boundary, rechecks the remaining text and records the original failure in `invalidContract`. `checkTypes` keeps that declaration out of proofs with `untrusted` and leaves out its callers. Recovery stops when the tag has no unambiguous owner or another annotation error remains.
 
 **Methods of a constant object.** Before `annotate` reads a file, `copyObjectMethods` in [object-methods.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/object-methods.ts) adds a copy of each method with a contract to the end of the text, as a top-level function, and hides the contract tags of the original. When a typed constant gives an arrow field its parameter types, the copy uses the type of that field (for example, `typeof urls.main`). An object literal has no scope of its own, so the copy means the same if it does not use `this` or `super`. Every later step, also of an isolated check, sees only a function. For nested fields, the check for replacement covers each object on the path. A reserved letter separates path components in the generated identifier. A quoted key is encoded as hexadecimal UTF-16 so it cannot introduce code or be confused with a nested path. `shownName` prints `texts["row.closed"]` and `texts.row.closed` separately, and `origin` maps positions back.
 
