@@ -690,6 +690,8 @@ For a function with result type `any` that always returns an empty object litera
 
 For a function parameter or result that admits only `null`, `undefined` or both, `scalarSort` uses a nullable sort without a scalar part. In `Execution.arbitrary` exactly one missing-value flag must hold. A disallowed flag is always false. The checker keeps `void` separate because a callback typed as returning `void` can return a value.
 
+**Interface setter effects.** `isolatedSetter` in `frontend.ts` recognizes a function that passes a numeric argument to a setter and then returns a scalar expression. The return expression and contracts can observe only the number and the result. A setter can change arbitrary shared state, so `signatureOf` in `lowering.ts` refuses checked calls to this function and `pipeline.ts` excludes its signature from reuse.
+
 **Generic key reads.** For a function that directly returns `object[key]` with result type `T[keyof T]`, `indexedProjection` in `generic-fields.ts` checks that both arguments use the same type parameter constrained by `object`. The key can be a string, a number or a symbol. The read produces a fresh value of unknown type, just like a read through an unknown receiver. A contract cannot assume that a second read gives the same value. Checked callers cannot invoke the helper because a getter may also change other state.
 
 **Projections of type parameters.** For a finite `Pick<T, K>`, `utilityMembers` checks that each field has one declaration and uses its scalar constraint as an upper bound. When a function directly returns its parameter under `Omit<T, K>` or `Partial<T>`, `projectedIdentity` retains the sort of the parameter. The result still has the same identity. This rule does not apply to a copy or a cast.
