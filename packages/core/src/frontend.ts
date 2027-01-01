@@ -2206,6 +2206,18 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
     if (isDestructured(parameter)) continue;
     const name = parameterName(parameter, true).text;
     const input = fn.params.find((p) => p.name === name);
+    // The ES pack gives each field a range. A one-byte view has the same count in both fields.
+    const library = objects.get(name);
+    if (library && packOf(library.file) === 'es' && library.fields.get('BYTES_PER_ELEMENT')?.range?.max === 1) {
+      const loc = location(parameter);
+      fn.requires.push({
+        kind: 'binary',
+        op: '===',
+        loc,
+        left: { kind: 'var', name: name + '.length', loc },
+        right: { kind: 'var', name: name + '.byteLength', loc },
+      });
+    }
     const required = lowering.obligation(parameterType(parameter, checker), name, parameter, input?.sort);
     if (required) {
       fn.requires.push(required.expr);
