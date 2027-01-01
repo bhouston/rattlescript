@@ -61,9 +61,9 @@ export function clamp(x, low, high) {
 
 The real insertion is on one line, the original comment stays in place, and an import of the markers is appended to the file. The result carries an `original` function that maps a position in the rewritten text back to the user's file and restores the label `inRange`.
 
-**`@snapshot dx = x - y`** becomes `const dx = __verifyscript_js_snapshot(x - y)` before the clauses. A local of the body with that name puts the rest of the body in a block of its own. A call of a function does not run its body, so the lowering puts the value of a snapshot into each `@ensures` that reads it, as a `binding`.
-
 **Constant functions.** In JavaScript and TypeScript, `boundExpressions` rewrites a simple function expression as an arrow if it cannot observe the change of receiver, arguments or private name. For `const f: F = ((x) => x) as F`, it blanks out the repeated cast so TypeScript checks the arrow against the binding type. Both rewrites preserve the positions of the body and its contracts.
+
+**`@snapshot dx = x - y`** becomes `const dx = __verifyscript_js_snapshot(x - y)` before the clauses. A local of the body with that name puts the rest of the body in a block of its own. A call of a function does not run its body, so the lowering puts the value of a snapshot into each `@ensures` that reads it, as a `binding`.
 
 **`Math.sign || function (x) { ... }`** with a contract becomes an arrow function, like each function expression with a contract. `boundExpressions` keeps the built-in in a comment before it, and `insertClauses` writes `if (__verifyscript_js_native('Math.sign')) return Math.sign(x);` after the clauses. The frontend gives that call a boolean that nothing determines, so the contract is proved for both functions.
 
@@ -222,9 +222,9 @@ A function can use a top-level `let` that `numberVariable` in `var-scope.ts` acc
 
 For a local initialized by an array-returning call, `mutableLocal` in `lower-arrays.ts` checks the callee's `newArray` flag. The callee must prove that every return produces a new array. A function that can return an input has `sharesInput` instead, so the caller cannot change its result. `mutableCopy` evaluates the call once and applies the usual checks for aliases and bounds on mutable locals.
 
-For a destructuring assignment from a call that returns a fixed-length tuple, `assign` in `lower-locals.ts` evaluates the call once. It writes each scalar result field in order, using the same checks as for an individual assignment. A leading semicolon can form an empty statement, which `plainStatement` lowers to no instructions.
-
 For a `const` pattern on a literal, `literalPattern` in `lower-locals.ts` saves each scalar element before binding any names. A conditional between two literals saves the test once and uses it to select each element. Skipped positions still evaluate their expressions.
+
+For a destructuring assignment from a call that returns a fixed-length tuple, `assign` in `lower-locals.ts` evaluates the call once. It writes each scalar result field in order, using the same checks as for an individual assignment. A leading semicolon can form an empty statement, which `plainStatement` lowers to no instructions.
 
 For destructuring assignment into scalar locals declared without an initializer or into initialized `let` locals in an array pattern, `literalStores` matches the pattern against a literal for both type inference and lowering. `assign` saves every value in an IR constant before checking each target and preserves possible interruptions at array iterator steps. For a `const` pattern on an array result, `variables` evaluates the call once, then checks an indexed read for each binding. The contract must establish that these positions exist.
 
