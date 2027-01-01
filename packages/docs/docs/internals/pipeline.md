@@ -191,6 +191,8 @@ When an ordinary record parameter exceeds the field budget, `recordShape` can re
 
 **Writing a dictionary field.** For a string dictionary nested in a parameter, `ObjectWrites` asks `readKeys` for the literal keys and puts them in the usual heap for named fields. A simple assignment can fill a missing key. A read or compound assignment still needs a required field. A computed string key could change any field and remains unsupported.
 
+**Private class dictionaries.** `privateEntries` recognizes literal fields accessed by key in a single method. For a direct lookup, method lowering passes one opaque input for the value at that key. Even a numeric index signature permits an inherited member such as `toString` at run time. For updates it writes string-indexed heap fields and refuses to read a changed entry, since assignment to a special key such as `__proto__` need not leave that value there. A copy into an opaque entry does not replace the dictionary itself.
+
 **Private dictionary writes.** In `wrong-stores.ts`, `privateTable` follows a private arrow function's table parameter through direct calls, including recursive ones. A calculated write cannot overwrite a field on an existing object when every table starts at a local `Object.create(null)` and the caller only enumerates its keys or destructures its entries. Returning the table or accepting a caller-supplied dictionary keeps the field check.
 
 **Testing a nullable object.** In `lower-records.ts`, `asked` recognizes a call to the global `Boolean` as a truth test, including on a short-circuit expression. For a constant that chooses between a nullable record parameter and `undefined`, `recordLocal` saves the selected presence tag and keeps the original field names.
