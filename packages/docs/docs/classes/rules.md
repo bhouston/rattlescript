@@ -9,6 +9,8 @@ sidebar_label: 'Syntax and invariants'
 
 A class can use type annotations, which become JSDoc types, and `public`, `private`, `protected`, `readonly`, `override`, `abstract` and type arguments in expressions such as `new Map<string, number>()`, which are dropped. A class can [extend another class](inheritance.md#subclasses) of the project. A method can use a class that the file imports from another TypeScript or JavaScript file of the project, also through a re-export or with `import type`.
 
+A method that returns an object literal on every path can use a local or imported type alias such as `type Model = { name: string }` for its result. A local alias must declare the object directly, with required fields of type `string`, `boolean`, `number` or `bigint`. An imported alias can also describe these fields through a schema. For example, a method that returns `{ name }` can check `@ensures result.name === name`.
+
 Top-level functions in the same module keep the ordinary checker and its features. Plain `number` is `float64` unless you pass `--safe-integer`, and each solver query gets ten seconds.
 
 **Limits.**
