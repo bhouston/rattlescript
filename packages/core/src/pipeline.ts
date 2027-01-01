@@ -724,7 +724,7 @@ async function checkGroup(
       trustedElsewhere,
       (object, cls) =>
         elsewhere.has(object.getSourceFile())
-          ? (stores ??= outsideStores([...all, ...others], checker, new Map(), [...elsewhere])).holds(object, cls)
+          ? (stores ??= outsideStores([...all, ...others], program, new Map(), [...elsewhere])).holds(object, cls)
           : mayBe(object, cls),
       config.contractsOnly && !config.projected,
       program.getCompilerOptions(),
@@ -1698,7 +1698,7 @@ function classInputs(
           files,
           derives,
           stored: (key) =>
-            (staticStores ??= outsideStores(files, checker, generated, undefined, undefined, true)).staticStore(
+            (staticStores ??= outsideStores(files, program, generated, undefined, undefined, true)).staticStore(
               named,
               key,
             ),

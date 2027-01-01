@@ -129,8 +129,7 @@ test('stream provisional outcomes before retry and allow the consumer to reset',
   const passes: string[][] = [[]];
   await check(source, {
     isolated: true,
-    streamProgress: true,
-    onProgress: (event) => {
+    onAttemptProgress: (event) => {
       if (event.status !== 'checking') passes.at(-1)!.push(event.status);
     },
     onFrameRetry: () => passes.push([]),

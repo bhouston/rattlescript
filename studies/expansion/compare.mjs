@@ -58,8 +58,7 @@ mkdirSync('study-results', { recursive: true });
 function verify(label, params = args, executable = cli) {
   // These whole-project checks exhaust the default 4 GiB heap on Linux runners.
   const nodeArgs = ['hono', 'motion', 'react-three-fiber'].includes(name) ? ['--max-old-space-size=8192'] : [];
-  // The pinned comparison CLI predates --progress-log.
-  const report = runCheck(cwd, resolve('study-results', label), [...nodeArgs, executable], params, executable === cli);
+  const report = runCheck(cwd, resolve('study-results', label), [...nodeArgs, executable], params);
   console.log(label, report.verified.length, 'verified,', report.diagnostics.length, 'diagnostics');
   for (const d of report.diagnostics) console.log(d.file, d.line, d.message);
   return report;

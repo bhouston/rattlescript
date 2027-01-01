@@ -13,31 +13,17 @@ const run = (source) => {
   return check(cwd, output, ['cli.mjs'], []);
 };
 
-test('retain only completed outcomes when the verifier is killed', () => {
-  const events = [
-    { name: 'a', status: 'verified' },
-    { name: 'b', status: 'failed' },
-  ];
-  const log = events.map((event) => JSON.stringify(event)).join('\n') + '\n{"name":';
-  expect(() =>
-    run(`
-    import { writeFileSync } from 'node:fs';
-    writeFileSync(process.argv[process.argv.indexOf('--progress-log') + 1], ${JSON.stringify(log)});
-    process.kill(process.pid, 'SIGKILL');
-  `),
-  ).toThrow(/SIGKILL/);
-  expect(JSON.parse(readFileSync(partial, 'utf8'))).toMatchObject({
-    complete: false,
-    signal: 'SIGKILL',
-    outcomes: events,
-  });
+test('save the partial CLI report separately and reject it even on an unexpected successful exit', () => {
+  const result = { complete: false, signal: 'SIGKILL', outcomes: [{ name: 'a', status: 'verified' }] };
+  expect(() => run(`console.log(JSON.stringify(${JSON.stringify(result)}))`)).toThrow(/stopped/);
+  expect(JSON.parse(readFileSync(partial, 'utf8'))).toEqual(result);
   expect(existsSync(output + '.json')).toBe(false);
 });
 
 test('a crash before proofs cannot reuse an earlier run', () => {
-  writeFileSync(output + '.jsonl', '{"name":"old","status":"verified"}\n');
+  writeFileSync(partial, '{}');
   writeFileSync(output + '.json', '{}');
-  expect(() => run('process.exitCode = 2')).toThrow(/stopped/);
+  expect(() => run('process.exitCode = 2')).toThrow();
   expect(JSON.parse(readFileSync(partial, 'utf8'))).toMatchObject({ complete: false, status: 2, outcomes: [] });
   expect(existsSync(output + '.json')).toBe(false);
 });

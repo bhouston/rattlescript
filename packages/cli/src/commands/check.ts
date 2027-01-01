@@ -10,6 +10,7 @@ import {
   verificationOptions,
   printReport,
 } from '../cli-shared.js';
+import { monitor } from '../recovery.js';
 import { progress } from '../progress.js';
 import { watch } from '../watch.js';
 import {
@@ -80,13 +81,6 @@ export const command = defineCommand({
       'warn-number-types': {
         type: 'boolean',
         describe: 'Also list each number in code with a contract that has no numeric type, such as int or float64',
-      },
-      'progress-log': {
-        type: 'string',
-        requiresArg: true,
-        implies: 'json',
-        conflicts: ['watch', 'init-proof', 'proof'],
-        describe: 'Save provisional function outcomes as JSON lines in a new file, even if checking stops early',
       },
       'study-metrics': {
         type: 'boolean',
@@ -201,15 +195,6 @@ export const command = defineCommand({
     if (args.traceSolver)
       options.onQuery = (timing) => console.error(JSON.stringify({ argv: process.argv.slice(2), ...timing }));
     const { genTests, json } = args;
-    const log = args.progressLog;
-    if (log !== undefined) {
-      writeFileSync(log, '', { flag: 'wx' });
-      options.streamProgress = true;
-      options.onProgress = (event) => {
-        if (event.status !== 'checking') appendFileSync(log, JSON.stringify(event) + '\n');
-      };
-      options.onFrameRetry = () => writeFileSync(log, '');
-    }
     const load = () => projectOf(args, args.isolated ? '.js' : undefined);
     const github = args.format === 'github';
     let checked = 0;
@@ -244,6 +229,7 @@ export const command = defineCommand({
       ? progress(args.reporter === 'plain')
       : undefined;
     const project = load();
+    if (args.initProof === undefined) monitor(options, !!(json || args.assumptions || args.evidence));
     const { files, compilerOptions, skipped } = project;
     Object.assign(options, { compilerOptions, otherFiles: skipped });
     const rest = { requireCore: args.requireCore, summaries, ...leftOut(project), ...nullChecks(compilerOptions) };
