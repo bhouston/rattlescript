@@ -3161,3 +3161,92 @@ test.each([true, false])('method lookup precedes binding the new object, later c
   if (later) expect(result.diagnostics.map((d) => d.message).join()).toMatch(possible);
   else expect(result.verified, JSON.stringify(result.diagnostics)).toContain('C.read');
 });
+
+describe.each([false, true])('a function of the object that other code does not have, isolated: %s', (isolated) => {
+  const program = (body: string, members = '', before = '') =>
+    js(`${body} this.y = a;`, members, before).replace('/** @type {number} */ a', '$&, /** @type {any} */ o');
+  const handler = 'h() { this.z = this.y + 1; }';
+  const reg = 'const all = /** @type {any[]} */ ([]); function run() { for (const g of all) g(); }';
+  const verified = async (source: string) => (await check(source, { isolated })).verified.includes('C.read');
+
+  test.each<[name: string, safe: string, unsafe: string, members?: string, before?: string]>([
+    ['an arrow function in a field', 'this.g = () => this.y; o.go();', 'this.g = () => this.y; o.go(this.g);'],
+    [
+      'a bound method in a field',
+      'this.h = this.h.bind(this); o.go();',
+      'this.h = this.h.bind(this); o.h = this.h; o.go();',
+      handler,
+    ],
+    [
+      'a constructor that throws',
+      "this.g = () => this.y; if (a > 5) throw new Error('a');",
+      "this.g = () => this.y; all.push(this.g); if (a > 5) throw new Error('a');",
+      '',
+      reg,
+    ],
+    [
+      'a constructor that throws before a callback runs',
+      "this.g = () => this.y; if (a > 5) throw new Error('a');",
+      "Promise.resolve().then(() => this.y); if (a > 5) throw new Error('a');",
+    ],
+  ])('follows %s', async (_, safe, unsafe, members, before) => {
+    expect(await verified(program(safe, members, before))).toBe(true);
+    expect(await verified(program(unsafe, members, before))).toBe(false);
+  });
+
+  test.each<[name: string, body: string, members?: string]>([
+    ['a variable of the module', 'g = () => this.y; runG();'],
+    ['an element', 'all[0] = () => this.y; run();'],
+    ['Object.assign', 'Object.assign(all, [() => this.y]); run();'],
+    ['Reflect.apply', 'Reflect.apply(all.push, all, [() => this.y]); run();'],
+    ['a method that returns it', 'o(this.make());', 'make() { return () => this.y; }'],
+    ['a method that it calls', 'o(() => this.m()); o();', 'm() { all.push(() => this.y); }'],
+    ['a method of the base class', 'o(() => super.toString());', 'toString() { return String(this.y); }'],
+    ['an option', 'use({ f: () => this.y });'],
+    ['code that only keeps it', 'o.on(() => this.y); o.on = 1;'],
+    ['code after an undeclared console', 'all.push(() => this.y); console.warn(a);'],
+    ['a conversion', 'use({ f: 1, toString: () => String(this.y) });'],
+  ])('refuses a function that leaves through %s', async (_, body, members) => {
+    const before = `${reg} let g = /** @type {any} */ (null); function runG() { g(); }
+function use(/** @type {any} */ c) { if (c.f !== 1) c.f(); return String(c); }`;
+    expect(await verified(program(body, members, before))).toBe(false);
+  });
+});
+
+test.each<[name: string, member: string, use: string]>([
+  ['+o', 'valueOf()', 'sink = +o;'],
+  ['o < 1', 'valueOf()', 'sink = o < 1;'],
+  ['o == 1', 'valueOf()', 'sink = o == 1;'],
+  ['a template', 'toString()', 'sink = `${o}`;'],
+  ['a list in a text', 'toString()', "sink = [o] + '';"],
+  ['join', 'toString()', '[o].join();'],
+  ['sort', 'toString()', '[o, o].sort();'],
+  ['in', 'toString()', 'sink = o in {};'],
+  ['delete', 'toString()', 'const all = {}; delete all[o];'],
+  ['Reflect.has', 'toString()', 'Reflect.has({}, o);'],
+  ['includes of a text', 'toString()', "'a'.includes(o);"],
+  ['a start index', 'valueOf()', '[1].includes(1, o);'],
+  ['a typed array', 'valueOf()', 'new Uint8Array(1)[0] = o;'],
+  ['for of', '*[Symbol.iterator]()', 'for (const one of o) sink = one;'],
+  ['a spread', '*[Symbol.iterator]()', 'sink = [...o];'],
+  ['a pattern', '*[Symbol.iterator]()', 'const [one] = o; sink = one;'],
+  ['an assigned pattern', '*[Symbol.iterator]()', '[sink] = o;'],
+  ['a nested pattern', '*[Symbol.iterator]()', '[[sink]] = [o];'],
+  ['a pattern of a loop', '*[Symbol.iterator]()', 'for ([sink] of [o]) ;'],
+  ['a getter in an assigned pattern', 'get size()', '({ size: sink } = o);'],
+])('follows code that %s runs without a call', async (_, member, use) => {
+  const body = `{ this.y = this.g(); ${member.startsWith('*') ? 'yield 1;' : 'return 1;'} }`;
+  const run = async (first: string, last: string, inner = body) =>
+    (
+      await check(
+        js(
+          `this.g = () => this.x; ${first} use(this); ${last}`,
+          `${member} ${inner}`,
+          `let sink; function use(o) { ${use} }`,
+        ),
+        { isolated: true },
+      )
+    ).verified.includes('C.read');
+  expect(await run('', 'this.x = a; this.y = a;')).toBe(false);
+  expect(await run('this.x = a; this.y = a;', '')).toBe(true);
+});

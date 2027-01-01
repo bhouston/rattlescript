@@ -208,6 +208,7 @@ VerifyScript rejects a method if its code or its contract reads a field that som
 - With `--isolated`, VerifyScript looks at the classes with contracts and at those whose members they use, in the checked file and the files that it imports. There, a field that the class neither declares nor sets with `this.x = value` is an input, which you can [check in a test](isolated.md#check-field-assumptions-in-library-tests).
 - A function that comes from a parameter of the constructor, from an element of a list or a map, or from a package without a source cannot be found. So a call such as `emitter.on('change', this.update, this)` of a package has to come after the last field.
 - A timer, `then` of a promise and `addEventListener` run their function after the constructor. `this.update.bind(this)` runs nothing.
+- A function that uses the new object, such as `this.update = this.update.bind(this)`, can stay in a field of that object before the last field is set. Passing it to other code or storing it elsewhere has to come after the last field.
 
 **Not found.** A proof can rely on a field that is `undefined` in these cases:
 

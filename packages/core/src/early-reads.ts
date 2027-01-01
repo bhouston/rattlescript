@@ -69,6 +69,14 @@ const isFunctionValue = (node: ts.Node | undefined): node is ts.ArrowFunction | 
 const runsCallback =
   /Array|Map|Set|Iterator|Iterable|^String$|^PromiseConstructor$|^ObjectConstructor$|^Reflect$|^JSON$/;
 
+/** Built-in functions that run a callback and keep it nowhere. Those of an iterator run it later. */
+const onlyRuns =
+  /^(forEach|map|flatMap|filter|some|every|find(Last)?(Index)?|(toS|s)ort|reduce(Right)?|replace(All)?|Promise)$/;
+
+/** Built-in functions that run a callback only after the code that runs now. */
+const runsLater =
+  /^(setTimeout|setInterval|setImmediate|requestAnimationFrame|requestIdleCallback|queueMicrotask|then|catch|finally)$/;
+
 /** Built-in functions that read the fields of an argument. */
 const readsArgument =
   /^(Object\.(values|entries|assign|getOwnPropertyDescriptors?)|Reflect\.get|JSON\.stringify|Array\.from|structuredClone|Number|String)$/;
@@ -1065,6 +1073,11 @@ function walk(
   let leaked = false;
   /** The functions made so far that use the object. Other code can run them. */
   const capturing = new Set<ts.Node>();
+  /** Whether one of them is anywhere but in `keptIn`: the fields of the object, constants and parameters that hold one. */
+  let released = false;
+  /** Whether a built-in function runs one of them later, also if the constructor throws. */
+  let scheduled = false;
+  const keptIn = new Set<ts.Symbol | string>();
   /** The parameters of the code that runs which certainly have another object. */
   let strangers = new Set<ts.Symbol>();
   /** Variables that got the value of a field before it was set. */
@@ -1659,7 +1672,13 @@ function walk(
   ): void {
     if (!set || found) return;
     const args = bound ? [...bound, ...given] : given;
-    if (weak) return maybe(() => run({ code, self, guess: true, ...(also && { also }), ...(call && { call }) }, args));
+    if (weak)
+      return maybe(() =>
+        run(
+          { code, self, guess: true, ...(also && { also }), ...(call && { call }), ...(bound && { bound: [] }) },
+          args,
+        ),
+      );
     if (also) {
       const before = set;
       const states = [{ code, self, guess: true }, ...also].map((one): Fields => {
@@ -1672,7 +1691,7 @@ function walk(
     }
     // Other code does not have the object.
     if (!self && !escaped && !args.some(Boolean) && !within(code)) {
-      if (leaked) possible(code, [code]);
+      if (leaked || released) possible(code, [code]);
       return;
     }
     if (args.some(isObject) || self) sources.add(code.getSourceFile());
@@ -2162,6 +2181,7 @@ function walk(
 
   function call(node: ts.CallExpression | ts.NewExpression, self: boolean) {
     const sharedBeforeCall = escaped;
+    const releasedBeforeCall = released;
     const leakedBeforeCall = leaked;
     const callee = unwrap(node.expression);
     // `f(...[a, b])` is `f(a, b)`.
@@ -2203,7 +2223,7 @@ function walk(
     if (!set) return;
     if (ts.isCallExpression(node) && binds.has(node)) leaked = true;
     // An argument can expose the object during evaluation, as in callback(this.start()).
-    if (wide && !leakedBeforeCall && leaked) outside(node, self);
+    if (wide && ((!leakedBeforeCall && leaked) || (!releasedBeforeCall && released))) outside(node, self);
     const values = passed(args, self, typeof target === 'object' ? [target, ...(target.also ?? [])] : []);
     if (wide && isAccess(callee)) {
       if (callbacks.size) {
@@ -2443,8 +2463,15 @@ function walk(
     // A fluent method can return this without giving any other code access to it.
     if (discarded && ts.isReturnStatement(parent) && ts.findAncestor(parent, ts.isFunctionLike) === discarded)
       return true;
+    // An object passes each of these tests, so its value goes no further.
+    if (ts.isIfStatement(parent) || ts.isPrefixUnaryExpression(parent)) return tested(node);
+    if (ts.isConditionalExpression(parent)) return parent.condition === node;
     if (ts.isBinaryExpression(parent)) {
       const { kind } = parent.operatorToken;
+      if (kind === AmpersandAmpersandToken && parent.left === node) return true;
+      // `this == 1` converts the object.
+      const other = parent.left === node ? parent.right : parent.left;
+      if (kind === EqualsEqualsToken || kind === ExclamationEqualsToken) return isNil(unwrap(other));
       return equal.includes(kind) || unequal.includes(kind);
     }
     // A function that the walk follows with its arguments.
@@ -2453,6 +2480,7 @@ function walk(
     if (isAccess(parent.expression) && keyOf(parent.expression) === 'bind' && parent.arguments[0] === node) {
       const code = reached!().functions(parent.expression.expression);
       for (const one of code ?? []) capturing.add(one);
+      track(parent, true);
       return !!code && parent.arguments.length === 1;
     }
     // These give their first argument back.
@@ -2461,17 +2489,76 @@ function walk(
       parent.arguments[0] === node
     )
       return ts.isExpressionStatement(parent.parent);
-    const i = parent.arguments.indexOf(node as ts.Expression);
-    const target = certain(known(parent.expression, false), parent.expression, false);
-    if (i < 0 || typeof target !== 'object' || target.weak || target.also || target.bound) return false;
-    if (parent.arguments.some(ts.isSpreadElement)) return false;
+    return !unfollowed && !!parameterOf(node, parent);
+  }
+  /** The parameter that gets an argument, if the walk follows the function and each use of the parameter. */
+  function parameterOf(node: ts.Node, { expression, arguments: args }: ts.CallExpression): ts.Symbol | undefined {
+    const i = args.indexOf(node as ts.Expression);
+    const target = certain(known(expression, false), expression, false);
+    if (i < 0 || typeof target !== 'object' || target.weak || target.also || target.bound) return;
+    if (args.some(ts.isSpreadElement)) return;
     const p = target.code.parameters[i];
     const symbol = p && ts.isIdentifier(p.name) && !p.dotDotDotToken && checker.getSymbolAtLocation(p.name);
-    return !!symbol && isFixed(symbol, checker) && !/\barguments\b/.test(target.code.body.getText());
+    if (symbol && isFixed(symbol, checker) && !/\barguments\b/.test(target.code.body.getText())) return symbol;
   }
+  /** Note where a function that uses the object goes. Only code that the walk follows can run it while it is kept. */
+  function track(node: ts.Node, self: boolean): void {
+    const { parent } = node;
+    if (released) return;
+    if (wrapper(parent)) return track(parent, self);
+    if (ts.isFunctionDeclaration(node)) {
+      const symbol = node.name && !isShared(node) && checker.getSymbolAtLocation(node.name);
+      if (symbol) return void keptIn.add(symbol);
+    }
+    if (ts.isVariableDeclaration(parent) && ts.isIdentifier(parent.name) && !isShared(parent)) {
+      const symbol = checker.getSymbolAtLocation(parent.name);
+      if (symbol && isFixed(symbol, checker)) return void keptIn.add(symbol);
+    }
+    if (ts.isPropertyDeclaration(parent) && !isStaticMember(parent) && chain.includes(parent.parent)) {
+      const key = memberKey(parent.name);
+      if (key !== undefined) return void keptIn.add(key);
+    }
+    if (ts.isBinaryExpression(parent)) {
+      const { left, operatorToken } = parent;
+      const key =
+        ts.isPropertyAccessExpression(left) && isObjectName(left.expression, self) ? left.name.text : undefined;
+      const stored = operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isExpressionStatement(parent.parent);
+      if (key !== undefined && stored) return void keptIn.add(key);
+    }
+    if (ts.isExpressionStatement(parent) || ts.isTypeOfExpression(parent) || ts.isPrefixUnaryExpression(parent)) return;
+    if (ts.isIfStatement(parent)) return;
+    if (isAccess(parent) && parent.expression === node && ['call', 'apply', 'bind'].includes(keyOf(parent) ?? '')) {
+      // `f.bind(this)` gives another function that uses the object.
+      if (!isCalled(parent)) released = true;
+      else if (keyOf(parent) === 'bind') track(parent.parent, self);
+      return;
+    }
+    if (ts.isCallExpression(parent) || ts.isNewExpression(parent)) {
+      if (parent.expression === node) return;
+      const d = checker.getResolvedSignature(parent)?.declaration;
+      const place = d && ts.findAncestor(d, ts.isInterfaceDeclaration)?.name.text;
+      const callee = unwrap(parent.expression);
+      const name = isAccess(callee) ? keyOf(callee) : callee.getText();
+      const platform = !!d && platformFile(d.getSourceFile());
+      // This runs it only during the call, which the walk follows.
+      if (platform && parent.arguments?.[0] === node && onlyRuns.test(name ?? '') && !/Iter/.test(place ?? '')) return;
+      if (platform && runsLater.test(name ?? '')) return void (scheduled = true);
+      const symbol = ts.isCallExpression(parent) && parameterOf(node, parent);
+      if (symbol) return void keptIn.add(symbol);
+    }
+    released = true;
+  }
+  const isStore = (node: ts.Node) =>
+    ts.isBinaryExpression(node.parent) &&
+    node.parent.left === node &&
+    node.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken;
+  const isDeclarationName = ({ parent }: ts.Node) =>
+    ts.isVariableDeclaration(parent) || ts.isParameter(parent) || ts.isFunctionDeclaration(parent);
   const deferred = new Set<ts.ConditionalExpression>();
   const binds = new Set<ts.CallExpression>();
   const noted = new Set<ts.Node>();
+  /** Whether `noteUses` looks at code that the walk does not go through now. */
+  let unfollowed = false;
   /** Note the uses of the object in a statement or an initial value, and the functions there that use it. */
   function noteUses(node: ts.Node, self: boolean, code?: ts.Node) {
     if (leaked && code) return;
@@ -2494,8 +2581,12 @@ function walk(
       ts.forEachChild(node, note);
       return;
     }
-    if (isObjectName(node, self)) {
-      if (code) capturing.add(code);
+    // A function with `super.m()` uses the object too.
+    if (isObjectName(node, self) || (code && self && node.kind === ts.SyntaxKind.SuperKeyword)) {
+      if (code) {
+        track(code, self);
+        capturing.add(code);
+      }
       // In this.x = test ? this : f(), the store cannot expose this to f(). Keep the exposure for the
       // assignment itself (including setters) and all subsequent calls. Never defer a closure capture.
       const choice = node.parent;
@@ -2537,7 +2628,20 @@ function walk(
       }
       return;
     }
+    if (isAccess(node) && keptIn.size && isObjectName(node.expression, self)) {
+      const key = keyOf(node);
+      if (key === undefined || (keptIn.has(key) && !isStore(node))) track(node, self);
+    }
     if (ts.isPropertyAccessExpression(node)) return noteUses(node.expression, self, code);
+    if (ts.isObjectBindingPattern(node) && keptIn.size) released = true;
+    // A function that runs a parameter which holds such a function uses the object too.
+    if (code && ts.isIdentifier(node) && capturing.size && !capturing.has(code)) {
+      const held = names.get(symbolOf(node)!);
+      if (typeof held === 'object' && [held, ...(held.also ?? [])].some((one) => capturing.has(one.code))) {
+        capturing.add(code);
+        track(code, self);
+      }
+    }
     // A function that is declared further below.
     const d = ts.isIdentifier(node) && symbolOf(node)?.valueDeclaration;
     if (d && ts.isFunctionDeclaration(d) && !isShared(d) && !noted.has(d)) {
@@ -2545,6 +2649,8 @@ function walk(
       noteUses(d, self);
       noted.delete(d);
     }
+    if (ts.isIdentifier(node) && keptIn.size && keptIn.has(symbolOf(node)!) && !isDeclarationName(node))
+      track(node, self);
     const own = ts.isFunctionLike(node) && !ts.isArrowFunction(node);
     const inner = ts.isFunctionLike(node) || ts.isClassStaticBlockDeclaration(node) || ts.isPropertyDeclaration(node);
     ts.forEachChild(node, (child) =>
@@ -2578,6 +2684,11 @@ function walk(
     instances.set(given, can);
     return can;
   }
+  /** Whether an expression names a class of the project, so that no derived class can take its place. */
+  const isClassName = (node: ts.Expression) => {
+    const d = ts.isIdentifier(node) && resolveSymbol(node, checker)?.valueDeclaration;
+    return !!d && ts.isClassDeclaration(d) && !d.getSourceFile().isDeclarationFile;
+  };
   /** Look at the code that a node can run and that the walk does not follow, once other code can have the object. */
   function outside(node: ts.Node, self: boolean) {
     if (!reached || !set) return;
@@ -2604,8 +2715,24 @@ function walk(
       returnsClosure(callee.code)
     )
       return;
-    const { code, reads, unknown, given } = reached().step(node);
-    if (!caught && (ts.isThrowStatement(node) || reached().canThrow(code))) {
+    const step = reached().step(node);
+    const { reads, given, handed } = step;
+    // The walk goes through the code that gets these arguments, so it finds each call of one.
+    const follows = ts.isNewExpression(node) ? isClassName(node.expression) : exact;
+    const passedOn = follows ? [] : handed!.given.map((one) => known(one, self));
+    // Other code can run each function that it gets.
+    const code = follows
+      ? step.code
+      : [
+          ...step.code,
+          ...handed!.code,
+          ...passedOn.flatMap((one) =>
+            typeof one === 'object' ? [one, ...(one.also ?? [])].map(({ code }) => code) : [],
+          ),
+        ];
+    const unknown =
+      step.unknown || (!follows && (handed!.unknown || passedOn.some((one) => typeof one !== 'object' || one.weak)));
+    if (!caught && (leaked || released || scheduled) && (ts.isThrowStatement(node) || reached().canThrow(code))) {
       const { file, line } = location(node);
       for (const key of unset) {
         if (abandoned.has(key)) continue;
@@ -2647,9 +2774,23 @@ function walk(
   function possible(node: ts.Node, others: ts.Node[], any = false) {
     const unset = unseen();
     if (!reached || !unset.length || !(any || others.length)) return;
+    // Each function that uses the object is still where only the walk finds it.
+    if (!leaked && !released) return;
     const all = reached().reach(others);
     if (leaked && (any || all.unknown)) return expose(node, unset);
     if (!leaked && !any && !all.unknown && !all.code.some((one) => capturing.has(one))) return;
+    if (!leaked) {
+      // Such a function, or a method that it calls, can give the object to other code.
+      unfollowed = true;
+      const note = (child: ts.Node): void => {
+        if (ts.isStatement(child) || ts.isExpression(child)) noteUses(child, true);
+        if (!ts.isFunctionLike(child) && !ts.isExpression(child)) ts.forEachChild(child, note);
+      };
+      for (const one of reached().reach([...capturing]).code)
+        if (capturing.has(one) || chain.includes(one.parent as ts.ClassLikeDeclaration)) ts.forEachChild(one, note);
+      unfollowed = false;
+      if (leaked) return possible(node, others, any);
+    }
     for (const one of leaked ? all.reads : reached().reach([...capturing]).reads) {
       expose(node, readsMissing(one, unset));
     }
@@ -3008,6 +3149,8 @@ function walk(
         .overrides(heir)
         ?.filter((one) => chain.includes(one.parent as ts.ClassLikeDeclaration));
       for (const one of code ?? []) capturing.add(one);
+      // The base class can keep the object.
+      released ||= !!code?.length;
       if (code) possible(heir, code);
       else {
         leaked = true;
