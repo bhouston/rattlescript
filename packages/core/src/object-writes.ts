@@ -825,7 +825,7 @@ export class ObjectWrites {
       }
       const array = arrayType(parameterType(param, checker), checker);
       const cell = array && checker.isArrayType(type) && checker.getIndexTypeOfType(type, ts.IndexKind.Number);
-      if (array && cell && isObject(cell, checker)) {
+      if (array && !array.readonly && cell && isObject(cell, checker)) {
         if (
           async ||
           expanded ||
