@@ -252,7 +252,7 @@ import { conversion, mathCall, moduleVariable, numberConstant } from './lower-ma
 import { switchStatement } from './lower-switch.js';
 import { dateArgument, dateUse, dateUpdate, dateValue, isResult, madeDate, refuseShared } from './lower-dates.js';
 import { dynamicConstruction, constructedValue, asksTypeof, known, typeTest, unknownRead } from './lower-unknown.js';
-import { byteInput, viewOf } from './lower-views.js';
+import { byteInput, viewOf, viewResult } from './lower-views.js';
 import { elementSearch } from './record-search.js';
 import { search, searchLiteral } from './value-search.js';
 import { ranges } from './record-storage.js';
@@ -4004,7 +4004,11 @@ export function lower(
           ? checker.getTypeFromTypeNode(resultAnnotation(node, checker)!)
           : (givesPromise(node) && checker.getAwaitedType(declared)) || declared;
         // Only the heap has an identity for a typed array.
-        const view = viewOf(result) && !trusted && !uncallable && writes.signature(node, name, numericPolicy);
+        const view =
+          (viewOf(result) || viewResult(result, checker)) &&
+          !trusted &&
+          !uncallable &&
+          writes.signature(node, name, numericPolicy);
         if (view) {
           signatures.set(name, view);
           for (const part of readParts(node)) checkNames(part);
