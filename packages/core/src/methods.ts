@@ -1536,11 +1536,13 @@ export class Methods {
 
   /** Whether `new C()` does nothing but give its fields literals and the defaults of its parameters. */
   private storesOnly(type: ClassRef) {
-    const creator = this.creator(type, false) as ts.ConstructorDeclaration;
+    const cls = this.resolve(type, true);
+    if (hasBase(cls)) return false;
+    const creator = cls.members.some(ts.isConstructorDeclaration) ? this.creator(type, false) : undefined;
     const plain = (p: ts.ParameterDeclaration) =>
       scalarDefault(p) || (!!p.initializer && ts.isNumericLiteral(p.initializer));
-    if (hasContractTag(creator) || !creator.parameters.every(plain)) return false;
-    const params = new Set(creator.parameters.map(({ name }) => name.getText()));
+    if (creator && (hasContractTag(creator) || !creator.parameters.every(plain))) return false;
+    const params = new Set(creator?.parameters.map(({ name }) => name.getText()));
     // A parameter, or its value as a number in `Number(x)`.
     const given = (node: ts.Expression): boolean =>
       ts.isIdentifier(node)
@@ -1574,12 +1576,13 @@ export class Methods {
     };
     const idle = (member: ts.ClassElement) =>
       !ts.isPropertyDeclaration(member) || isStaticMember(member) || !member.initializer || simple(member.initializer);
-    return creator.body!.statements.every(stores) && creator.parent.members.every(idle);
+    return (!creator || creator.body!.statements.every(stores)) && cls.members.every(idle);
   }
 
   /** Whether `new C()` of a `freshDefault` gives the field a value. */
   givesField(type: ClassRef, key: string) {
-    const creator = this.creator(type, false) as ts.ConstructorDeclaration;
+    const cls = this.resolve(type, true);
+    const creator = cls.members.find(ts.isConstructorDeclaration);
     const given = (member: ts.ClassElement) =>
       ts.isPropertyDeclaration(member) &&
       !isStaticMember(member) &&
@@ -1587,7 +1590,7 @@ export class Methods {
       member.name.getText() === key;
     const stored = (statement: ts.Statement) =>
       ((statement as ts.ExpressionStatement).expression as ts.BinaryExpression).left.getText() === 'this.' + key;
-    return creator.parent.members.some(given) || creator.body!.statements.some(stored);
+    return cls.members.some(given) || !!creator?.body?.statements.some(stored);
   }
 
   // The classes an instance is built from, most derived first. The whole chain
