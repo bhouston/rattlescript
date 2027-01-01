@@ -561,6 +561,8 @@ describe('contract tags that a comment only shows', () => {
       'a code span in the text of a tag',
       '/**\n * @returns {void} nothing\n * @remarks Use `@ensures result > 0`.\n */',
     ],
+    ['a fenced ordinary block', '/*\n * @example\n * ~~~js\n * @ensures false\n * ~~~\n */'],
+    ['fenced line comments', '// @example\r\n  // ~~~\r\n  // @ensures false\r\n  // ~~~'],
     ['a fenced example', '/**\n * Use a lemma:\n * ```js\n * @lemma\n * @ensures result > 0\n * ```\n */'],
     ['a fence of tildes', '/**\n * @example\n * ~~~~\n * ~~~\n * @lemma name(a, b)\n * ~~~~\n */'],
     ['a misspelled tag', '/**\n * ```\n * @ensure result > 0\n * ```\n */'],
@@ -589,6 +591,14 @@ describe('contract tags that a comment only shows', () => {
     ['one backtick on a line before', '/**\n * Split at ` only.' + failing],
     ['one backtick on each side', '/**\n * Split at `' + failing.replace(' */', ' * and at `\n */')],
     ['an odd number of backticks', '/** Not ` but `@ensures` or `x`.' + failing],
+    [
+      'a line fence interrupted by code',
+      '// ~~~\nconst x1 = true;\n// @ensures false\n// ~~~\n/**' + failing.replace('return !x', 'return x'),
+    ],
+    [
+      'a line fence interrupted by a blank',
+      '// ~~~\n\n// @ensures false\n// ~~~\n/**' + failing.replace('return !x', 'return x'),
+    ],
     ['a fence that never closes', '/**\n * ```js\n * f(true)' + failing],
     [
       'a second fence that opens in the first',

@@ -189,9 +189,22 @@ test.each([
     ['.js', jsBody, true],
   ] as const) {
     const path = fixture(source + fn, ext);
-    expect((await verify([path], { isolated: project })).verified).toEqual(['f']);
+    const good = await verify([path], { isolated: project });
+    expect(good.diagnostics).toEqual([]);
+    expect(good.verified).toEqual(['f']);
     const bad = fixture(source.replace('result === x', 'result !== x') + fn, ext);
-    expect(await messages(bad, project)).toEqual([expect.stringContaining('Postcondition failed')]);
+    const report = await verify([bad], { isolated: project });
+    const before = source.slice(0, source.indexOf('result')).split('\n');
+    expect(report.verified).toEqual([]);
+    expect(report.diagnostics).toEqual([
+      expect.objectContaining({
+        file: bad,
+        line: before.length,
+        column: before.at(-1)!.length + 1,
+        message: 'Postcondition failed',
+        counterexample: expect.any(Object),
+      }),
+    ]);
   }
 });
 

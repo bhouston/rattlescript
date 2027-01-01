@@ -138,3 +138,37 @@ export function subject(value: string): string {
     [],
   );
 });
+
+test('a thrown error can set its name to a literal', async () => {
+  const source = `class BadInput extends Error {
+    override readonly name = 'BadInput';
+  }
+  /** @ensures target: result === text */
+  export function subject(text: string): string {
+    if (text === '') throw new BadInput('empty');
+    return text;
+  }`;
+  await expectProofPair({
+    source,
+    property: 'result === text',
+    replacement: 'result !== text',
+    witness: { text: expect.any(String) },
+  });
+  expect((await project(source.replace("'BadInput'", "'BadInput'.trim()"))).verified).toEqual([]);
+});
+
+test.each(['const counter = new Counter(); return counter.count;', 'return new Counter().count;'])(
+  'a scalar read on a local instance: %s',
+  async (body) => {
+    const source = `class Counter {
+    count: number;
+    constructor() { this.count = 0; }
+  }
+  /** @ensures target: result >= 0 */
+  export function subject(): number { ${body} }`;
+    await expectProofPair({ source, property: 'result >= 0', replacement: 'result > 0', witness: {} });
+    expect(
+      (await project(source.replace('this.count = 0;', 'this.count = 0; return {count:-1};'))).verified,
+    ).not.toContain('subject');
+  },
+);

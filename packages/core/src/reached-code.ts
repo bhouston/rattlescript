@@ -3,11 +3,38 @@ import { ambient } from './class-fields.js';
 import { tableOf, tableProblem, unwrap } from './constant-tables.js';
 import { platformFile } from './library.js';
 import { isStaticMember } from './methods.js';
-import { isAccess, memberKey } from './module-writes.js';
+import { isAccess, memberKey, namedWrites } from './module-writes.js';
+import { Unsupported } from './unsupported.js';
 import { resolveSymbol } from './module-scope.js';
 
 // Which code a node of a function can run, and which fields that code can read. This does not know the order or the
 // values. It finds a function by its name and the type of its object, and gives up where any function can run.
+
+/** Constructing a platform observer keeps its callback for later delivery. Isolated
+ * JavaScript may use the DOM constructor without its type declarations. */
+export function platformResizeObserver(node: ts.Node, checker: ts.TypeChecker, files: Iterable<ts.SourceFile>) {
+  if (
+    !ts.isNewExpression(node) ||
+    !ts.isIdentifier(node.expression) ||
+    node.expression.text !== 'ResizeObserver' ||
+    node.arguments?.length !== 1 ||
+    !ts.isArrowFunction(node.arguments[0]!)
+  )
+    return false;
+  const symbol = checker.getSymbolAtLocation(node.expression);
+  if (symbol && !symbol.declarations?.every((d) => platformFile(d.getSourceFile()))) return false;
+  for (const file of files) {
+    if (file.isDeclarationFile) continue;
+    try {
+      const writes = namedWrites(file);
+      if (writes.bindings.has('ResizeObserver') || writes.properties.has('ResizeObserver')) return false;
+    } catch (error) {
+      if (error instanceof Unsupported) return false;
+      throw error;
+    }
+  }
+  return true;
+}
 
 /** A function, or the initial value of a field. */
 export type Body = ts.Node;
