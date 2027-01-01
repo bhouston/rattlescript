@@ -219,7 +219,7 @@ export function clear(flags, mask) {
 - Bytes can be put together with shifts. For bytes `a` and `b`, `(a | (b << 8)) === a + b * 256` is known, because the operands of `|` have no bit in common. With `-(2 ** k)` as a literal mask, as in `size & -32768`, the result is the multiple of the power just below.
 - The sign matters in a comparison. `(1 << 31) === ((1 << 31) >>> 0)` is false, because the left side is −2147483648 and the right side is 2147483648. For the same reason, a function that returns `uint32` needs a final `>>> 0`.
 
-On a `bigint`, use `x & 0xffn` to keep the low eight bits. A literal mask of the form 2ᵏ − 1 gives a result from zero through the mask even for a negative input. Other masks, `|`, `^` and `~` are unsupported on a `bigint`, which has [shifts of its own](#bigint-shifts-and-conversions).
+On a `bigint`, use `x & 0xffn` to keep the low eight bits. A literal mask of the form 2ᵏ − 1 gives a result from zero through the mask even for a negative input. `|` and `^` use all the bits of both operands, including the sign. Other masks and `~` are unsupported on a `bigint`, which has [shifts of its own](#bigint-shifts-and-conversions).
 
 ## BigInt shifts and conversions
 
