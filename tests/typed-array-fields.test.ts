@@ -212,3 +212,24 @@ export class Mix {
   expect(verified).not.toContain('Mix.read');
   expect(messages).toEqual(['Array index out of bounds']);
 });
+
+test('a typed array field fill converts the value and reaches the last element', async () => {
+  const code = `export class Scanner {
+    private memo: Int32Array = new Int32Array(0);
+    /** @ensures implies(size <= 0, result) */
+    find(size: number): boolean {
+      this.memo.fill(-1);
+      return size <= 0;
+    }
+    /** @requires this.memo.length > 0
+     * @ensures last: this.memo[this.memo.length - 1] === -1 */
+    clear(): void {
+      this.memo.fill(4294967295);
+    }
+  }`;
+  expect(await check(code)).toEqual({ verified: ['Scanner.find', 'Scanner.clear'], messages: [] });
+  expect(await check(code.replace('=== -1', '=== 0'))).toEqual({ verified: ['Scanner.find'], messages: [failed] });
+  expect((await check(code.replace('fill(-1)', 'fill(-1, 2)'))).messages).toContain(
+    'Use fill(value) on a typed array field',
+  );
+});
