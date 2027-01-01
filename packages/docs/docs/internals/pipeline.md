@@ -1168,6 +1168,8 @@ When a field names a type alias for a union of string literals, `classesAsJavaSc
 
 **Methods.** `project` in `isolated.ts` gives each method to `lowerMethod` in [method-lowering.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/method-lowering.ts). That passes it to the same `lowerBody` as a function and lowers only the forms that use objects itself: `this`, fields, references and method calls. [heap.ts](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/heap.ts) holds the fields in the engine. For `this.items.fill(value)`, the method saves the receiver and argument in order, converts the value once and writes a range covering the full view. The elements of typed arrays are one field for each kind, with a key made of the hidden start of the array and the index, because two arrays can share a buffer. After a write to one kind, the engine forgets the elements of all other kinds. The elements of an array that a function changes are a field with the array and the index as its key. For a mutable array parameter of plain numbers, a method can read and write at an integer variable outside loops. The engine checks the index against the current length. The method cannot mix this representation with fields for fixed indices. `reverse` and `splice` become a `write` with `moved`: a later read of an element that moved is a read of its old index. If anything in the method is unsupported, the method gets a diagnostic and no proof.
 
+For a nullable scalar parameter with a `null` default, `lowerCallable` keeps the nullable sort. A call with an omitted argument supplies the scalar null value. Object parameters keep their own representation on the heap.
+
 For an `Array<Object>` input, `onlyReadsLength` checks the method body and contract together. If every use only reads the length, the method takes a sequence of unknown elements and the verifier checks that no alias can change its length.
 
 For a method result of type `Readonly<C>`, `annotated` in `method-lowering.ts` uses the reference to `C` if the global utility type and the class both resolve. The reference keeps its identity and aliases. The annotation gives no guarantee against writes through another reference.
@@ -1253,6 +1255,12 @@ For a nullable text field, `expandGetter` combines the heap tag with the stored 
 For `number | string` method inputs, `annotated` and `obligation` both use `numberOrString` to check that the input has one of those two kinds. A class instance or an array of that class uses an unrestricted value. A test with `Array.isArray` observes that value in the contract and in the body.
 
 **Classes in ordinary modules** take a second pass. The first pass skips them. Then `analyze` calls `checkClasses`, which runs the same stages with isolated checking on the files that contain contract classes. `classInputs` chooses those files, and `classesAsJavaScript` converts TypeScript classes to JavaScript with JSDoc types. `checkClasses` maps the results back to the TypeScript source.
+
+For method parameters and results, `annotation` in `ts-classes.ts` resolves a direct type alias for `number` or `string` at its use in the original TypeScript program. It writes the primitive into the projected JSDoc, including when an alias named `int` means any number.
+
+`optionalOverload` in `ts-classes.ts` drops contract-free overload signatures that repeat the implementation’s primitive parameter types and result and omit only optional arguments. The verifier checks the implementation for all its inputs. For a numeric field with no annotation, `checkStored` in `methods.ts` recognizes an immediate `if (p !== undefined)` guarding a store of a stable optional numeric parameter.
+
+A method’s type parameter constrained to `object` projects to an opaque object on inputs and results. `objectKey` gives the object an empty field map so a field access needs more evidence. On two of these references, `mathCall` checks `Object.is` by identity.
 
 The projection represents optional properties of an interface as fields whose type includes `undefined`. For a diagnostic on a constructor parameter, `valueAt` in `method-source.ts` recovers its literal default. `leavesOutUndefined` checks the supplied values and permits only omissions that admit `undefined`.
 
