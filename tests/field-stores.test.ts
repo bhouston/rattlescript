@@ -22,6 +22,37 @@ async function check(code: string, others: Record<string, string> = {}) {
   return { verified, messages: diagnostics.map((d) => d.message) };
 }
 
+test('clearing a dictionary observes none of the old entries', async () => {
+  const source = `class Geometry {
+   /** @returns {number[]} */
+   getCoordinates() { return undefined; }
+ }
+ class Base {}
+ export class Renderer extends Base {
+   constructor() {
+     super();
+     /** @type {Object<string,{coordinates:number[]}>} */
+     this.cache = {};
+     /** @type {number} */
+     this.count = 0;
+   }
+   /** @param {Geometry} shape */
+   add(shape) { this.cache['id'] = { coordinates: shape.getCoordinates() }; this.count++; }
+   /** @private
+    * @ensures this.count === 0 */
+   clear() { this.cache = {}; this.count = 0; }
+ }`;
+  const result = await check(source);
+  expect(result.verified, JSON.stringify(result.messages)).toContain('Renderer.clear');
+  expect((await check(source.replace('count === 0', 'count === 1'))).messages[0]).toContain('ostcondition');
+  for (const bad of [
+    source.replace('count === 0', 'count === 0 && old(this.cache) === this.cache'),
+    source.replace('clear() {', 'clear() { const item = this.cache;'),
+    source.replace('class Base {}', '/** @invariant this.count >= 0 */ class Base {}'),
+  ])
+    expect((await check(bad)).verified).not.toContain('Renderer.clear');
+});
+
 /** What a reader of the field `f` returns and guarantees, for each type of the field. */
 const readers = {
   boolean: ['false', 'this.f', 'result === true || result === false'],
@@ -534,6 +565,71 @@ export function split(p: Point, flag: boolean) {
     }
   },
 );
+
+test.each([
+  ['intersects(line.extent())', true, 'const', '==='],
+  ['intersects(line.extent())', true, 'const', '!=='],
+  ['intersects(line?.extent())', false],
+  ['intersects?.(line.extent())', false],
+  ['flag || intersects(line.extent())', false],
+  ['intersects(line.extent())', false, 'let'],
+] as const)('a line stored after %s (%s)', async (guard, safe, binding = 'const', op = '===') => {
+  const report = await check(`
+class Line { extent(){return 1} }
+function intersects(x){return x>0}
+export class Grid {
+ constructor(){
+   /** @type {Array<Line>} */
+   this.lines=[];
+ }
+ /** @returns {Line} */
+ make(){return undefined}
+ add(index,flag) {
+   ${binding} line=this.make();
+   if(${guard}) { ${binding === 'let' ? 'line=this.make();' : ''} this.lines[index++]=line; }
+ }
+ /** @returns {Array<Line>}
+ * @ensures result.length ${op} this.lines.length */
+ read(){return this.lines}
+}
+`);
+  if (op === '!==') expect(report.messages).toContain('Postcondition failed');
+  else if (safe) expect(report).toEqual({ verified: ['Grid.read'], messages: [] });
+  else expect(report.messages.join()).toContain('function can return a value of type undefined');
+});
+
+test.each([
+  ['Math.abs(viewState.x)', true],
+  ['Math.abs(viewState?.x)', false],
+  ['Math.abs?.(viewState.x)', false],
+  ['flag ? 1 : Math.abs(viewState.x)', false],
+] as const)('a nullable frame with a member read in %s', async (extent, safe) => {
+  const report = await check(`
+/** @typedef {{x:number}} State */
+/** @typedef {{extent:number,viewState:State}} Frame */
+class View {
+ /** @returns {State} */
+ getState(){return undefined}
+}
+export class Canvas {
+ constructor(){
+   /** @type {?Frame} */
+   this.frame=null;
+ }
+ render(flag) {
+   const view = new View();
+   let frame = null;
+   if(flag) { const viewState=view.getState(); frame={extent:${extent},viewState:viewState}; }
+   this.frame=frame;
+ }
+ /** @returns {boolean}
+ * @ensures result === (this.frame !== null) */
+ isRendered(){return !!this.frame}
+}
+`);
+  if (safe) expect(report).toEqual({ verified: ['Canvas.isRendered'], messages: [] });
+  else expect(report.messages.join()).toContain('function can return a value of type undefined');
+});
 
 const typed = `export class Point {
   x: number = 0;
@@ -2240,6 +2336,41 @@ export const tiling = ${call ?? 'new Tiling(rect)'};`,
     if (!safe) expect(messages.join()).toContain('Field width');
   },
 );
+
+test('Object.assign on a dictionary only invalidates a nested field when the dictionary can receive it (#2740)', async () => {
+  const checkRoot = (comparison: string, change = '') =>
+    fieldProject({
+      'main.ts': `export function merge(target: Record<string, unknown>, extra: Record<string, unknown>): void {
+  Object.assign(target, extra);
+}
+interface Input { root: string; store?: { id: string; folder?: string } }
+/** @ensures fallback: input.store !== undefined || result ${comparison} input.root */
+export function editRoot(input: Input): string {
+  if (!input.store) return input.root;
+  const { id, folder } = input.store;
+  return folder ?? id;
+}
+${change}`,
+    });
+  expect((await checkRoot('===')).verified).toContain('editRoot');
+  const wrong = await checkRoot('!==');
+  expect(wrong.diagnostics).toContainEqual(
+    expect.objectContaining({
+      line: 5,
+      clause: 'fallback',
+      message: 'Postcondition failed',
+      counterexample: expect.anything(),
+    }),
+  );
+  const aliased = await checkRoot(
+    '===',
+    'export function change(input: Input) { if (input.store) merge(input.store, { id: 1 }); }',
+  );
+  expect(aliased.verified).not.toContain('editRoot');
+  expect(aliased.diagnostics.some((d) => d.message.includes('Field store.id is given a value of another type'))).toBe(
+    true,
+  );
+});
 
 test.each([
   ['export function inspect(o: Record<string, string[]>, k: string) { const list = o[k]; return list.length; }', true],
