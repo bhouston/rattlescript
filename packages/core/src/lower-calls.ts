@@ -706,6 +706,8 @@ export function functionCall(
     refuseUnawaited(lowering, node);
     refuseKept(lowering, node, target);
   }
+  if (target.fn.params.some((p) => p.name.includes('.#symbol:')))
+    fail(node, 'A checked call cannot supply symbol-keyed fields');
   if (target.uncallable)
     fail(
       node,

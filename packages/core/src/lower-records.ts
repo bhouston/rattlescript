@@ -58,7 +58,7 @@ import { canBe, checked, onlyIf, present, tagValues } from './tagged-unions.js';
 import { builtIn } from './extensions.js';
 import { platformFile, platformGlobal } from './library.js';
 import { asDeclared } from './property-origin.js';
-import { valueSymbol } from './module-scope.js';
+import { valueSymbol, symbolField } from './module-scope.js';
 import { arrayKeys, literalKey, readKeys } from './read-keys.js';
 import { either, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
@@ -286,7 +286,17 @@ export function optionalPath(
     /^(0|[1-9]\d*)$/.test(node.argumentExpression.text)
       ? node.argumentExpression.text
       : literalIndex(node);
-  const key = lowering.isMap(parent) ? ['key', 'value'][Number(index)] : pair ? index : literalKey(node);
+  const symbolic =
+    typeof parent.sort !== 'string' &&
+    parent.sort[0]?.name.startsWith('#symbol:') &&
+    ts.isElementAccessExpression(node);
+  const key = symbolic
+    ? symbolField(node.argumentExpression, checker, lowering.constants)
+    : lowering.isMap(parent)
+      ? ['key', 'value'][Number(index)]
+      : pair
+        ? index
+        : literalKey(node);
   if (pair && key === undefined) return fail(node, pairUses);
   if (key === undefined && checker.isArrayType(checker.getTypeAtLocation(node.expression)))
     return fail(node, innerArray);
