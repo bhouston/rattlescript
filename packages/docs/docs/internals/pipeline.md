@@ -75,6 +75,8 @@ For top-level preconditions and postconditions, `bodyClause` in `contract-expres
 
 **A signature followed by clauses.** Before the type and proof passes, `typedClauses` in `jsdoc.ts` extends a JSDoc consisting of parameter and return tags over adjacent preconditions and postconditions. The following comments must each contain a single clause and no type tags. This keeps the declared types visible when an ordinary comment becomes JSDoc.
 
+**At signs in ordinary comments.** For a clause containing another `@`, `conditionComment` asks TypeScript to read the comment with a JSDoc opener. A string such as `'a@b'` remains part of the expression. An additional type or trust tag prevents the conversion.
+
 **Overloads.** When an implementation has no result annotation, `insertClauses` uses `unknown` for the result parameter of the postcondition marker. `ReturnType` would select the last overload. Lowering uses the result sort inferred from the body of the implementation.
 
 **Compact clauses.** For a leading `//@ensures` or `/*@requires` comment, `exportClauses` in `jsdoc.ts` makes space for the extra star in the JSDoc opener. Its reverse map removes these spaces from reported columns before mapping clauses that follow `export`.
