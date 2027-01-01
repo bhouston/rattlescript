@@ -125,6 +125,8 @@ When an ordinary record parameter exceeds the field budget, `recordShape` can re
 
 **Private dictionary writes.** In `wrong-stores.ts`, `privateTable` follows a private arrow function's table parameter through direct calls, including recursive ones. A calculated write cannot overwrite a field on an existing object when every table starts at a local `Object.create(null)` and the caller only enumerates its keys or destructures its entries. Returning the table or accepting a caller-supplied dictionary keeps the field check.
 
+**Testing a nullable object.** In `lower-records.ts`, `asked` recognizes a call to the global `Boolean` as a truth test, including on a short-circuit expression. For a constant that chooses between a nullable record parameter and `undefined`, `recordLocal` saves the selected presence tag and keeps the original field names.
+
 **A cast to extra fields.** For a constant alias such as `const r = reply as unknown as { url?: string }`, `extraFields` in `records.ts` adds an optional input of sort `unknown` for a field outside the parameter type. The usual check for accessors and the assumption of stable data properties apply to that field too. `recordLocal` in `lower-records.ts` binds the alias to the same inputs. A use that needs a string has to prove it, for instance with `typeof r.url === 'string'`.
 
 **Template strings in records.** For a readonly input field with several scalar kinds, `scalarUnion` treats a template string as any string. This includes every matching string and can yield counterexamples outside the template. The approximation does not apply to a result or a mutable field.
