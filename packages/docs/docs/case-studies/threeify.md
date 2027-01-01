@@ -107,13 +107,24 @@ The list parser filters tokens with `Boolean` and calls the scalar parser inside
 | Limitation                                          | Functions | Example                 | Issue                                                                                                                        |
 | --------------------------------------------------- | --------: | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
 | Filtering tokens and parsing them inside a callback |         2 | `parseSafeFloats`       | [#2243](https://github.com/bhouston/verifyscript/issues/2243), [#2413](https://github.com/bhouston/verifyscript/issues/2413) |
-| Bounding a rounded base-two logarithm               |         2 | `ceilPow2`, `floorPow2` | [#3406](https://github.com/bhouston/verifyscript/issues/3406)                                                                |
+| Rounding a logarithm can break the proposed bound   |         2 | `ceilPow2`, `floorPow2` | [#3406](https://github.com/bhouston/verifyscript/issues/3406)                                                                |
 | Invalid text breaks the fallback promise            |         1 | `parseSafeFloat`        | See the fallback example above                                                                                               |
 | Joining a numeric array as text                     |         1 | `toSafeString`          | [#3405](https://github.com/bhouston/verifyscript/issues/3405)                                                                |
-| Ruling out odd values in a 32-bit test              |         1 | `isPow2`                | [#3407](https://github.com/bhouston/verifyscript/issues/3407)                                                                |
+| The bit test truncates inputs to 32 bits            |         1 | `isPow2`                | [#3407](https://github.com/bhouston/verifyscript/issues/3407)                                                                |
 | Bounding a floating-point remainder                 |         1 | `positiveModulo`        | [#2552](https://github.com/bhouston/verifyscript/issues/2552)                                                                |
 
-Replay returns 4 for `ceilPow2(3)` and 2 for `floorPow2(2)`. Both results are correct, so the two solver warnings do not count as bugs.
+For an unsigned 32-bit integer, VerifyScript proves that `isPow2` rejects every odd value above one. That proof excludes `2 ** 32 + 1`, which the public function accepts as a `number`.
+
+### Rounding near powers of two
+
+Even between 1 and 2³¹, the proposed bounds `ceilPow2(x) >= x` and `floorPow2(x) <= x` can fail. In Node, `Math.log2` rounds to 4 just above 16 and to 3 just below 8. Applying the ceiling or floor leaves those exponents unchanged.
+
+```js
+import { ceilPow2, floorPow2 } from './packages/math/dist/index.js';
+
+ceilPow2(16.000000000000004); // 16
+floorPow2(7.999999999999999); // 8
+```
 
 ## Scope
 
