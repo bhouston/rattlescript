@@ -385,6 +385,19 @@ export function primitive(type: ts.Type, node: ts.Node, nil?: string): Sort {
         written(node),
         `A type with ${nothing.flags & ts.TypeFlags.Null ? 'null' : 'undefined'} is unsupported here. Only the parameters, results and locals of top-level functions can have one`,
       );
+    if (ts.isParameter(node) && type.types.some((t) => t.flags & ts.TypeFlags.String)) {
+      const mixedRows = type.types.some((t) => {
+        const element = t.getNumberIndexType();
+        return (
+          element?.isUnion() && element.types.some((row) => /^(?:Readonly)?Array$/.test(row.getSymbol()?.name ?? ''))
+        );
+      });
+      if (mixedRows)
+        fail(
+          written(node),
+          'Only length reads are supported for a string or a list with nested arrays. Normalize the input first and handle empty rows before reading their first element',
+        );
+    }
     const sorts = new Set(type.types.map((t) => primitive(t, node, nil)));
     if (sorts.size === 1) return [...sorts][0]!;
     fail(
