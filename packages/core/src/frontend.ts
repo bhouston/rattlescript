@@ -189,6 +189,7 @@ import {
   mapUses,
   claimAbout,
   recordValue,
+  relativePosition,
   refuseUnclaimed,
 } from './lower-records.js';
 import {
@@ -553,7 +554,7 @@ function testsMissingIndex(lowering: Lowering, node: ts.Expression, scope: Scope
 
 function optionalIndex(
   lowering: Lowering,
-  node: ts.ElementAccessExpression,
+  node: ts.ElementAccessExpression | ts.CallExpression,
   name: string,
   element: Sort,
   scope: Scope,
@@ -562,9 +563,11 @@ function optionalIndex(
   const loc = location(node);
   const { base, ...nil } = sortParts(element);
   const sort = nullable(base, { ...nil, undefined: true });
-  const argument = lowering.expression(node.argumentExpression, scope, mode);
+  const argument = ts.isCallExpression(node)
+    ? relativePosition(lowering, node, name, scope, mode)
+    : lowering.expression(node.argumentExpression, scope, mode);
   return once(lowering, argument, (value) => {
-    const index = convert(value, 'number', node.argumentExpression);
+    const index = convert(value, 'number', ts.isCallExpression(node) ? node : node.argumentExpression);
     const binary = (op: string, left: Expr, right: Expr): Expr => ({ kind: 'binary', op, left, right, loc });
     const lower = binary('<=', { kind: 'literal', value: 0, loc }, index);
     const upper = binary('<', index, { kind: 'length', name, loc });
@@ -1311,6 +1314,18 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     if (isArray(receiverSort)) {
       if (method === 'map' || method === 'flatMap' || method === 'filter' || method === 'slice')
         fail(node, 'Bind a ' + method + ' result directly to a const or return it');
+      if (
+        method === 'at' &&
+        lowering.nullable &&
+        builtIn(lowering.checker.getResolvedSignature(node)?.declaration) &&
+        lowering.checker.isArrayType(lowering.checker.getTypeAtLocation(receiver))
+      )
+        return narrowed(
+          lowering,
+          node,
+          optionalIndex(lowering, node, bound, elementSort(receiverSort), scope, mode),
+          mode,
+        );
       if (method === 'reduce') return reduce(lowering, node, scope, mode, bound, receiverSort);
       if (method === 'includes' || method === 'indexOf' || method === 'lastIndexOf')
         return search(lowering, node, scope, mode, bound, receiverSort, method);
