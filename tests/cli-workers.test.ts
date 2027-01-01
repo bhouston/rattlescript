@@ -94,4 +94,7 @@ test('reject invalid counts and never return a successful check after losing a s
   expect(result.status).toBe(2);
   expect(result.stderr).toContain('Proof worker stopped');
   expect(result.stdout).not.toContain('"diagnostics"');
+  const report = JSON.parse(result.stdout);
+  expect(report.complete).toBe(false);
+  expect(report.outcomes).toContainEqual(expect.objectContaining({ status: 'verified' }));
 });
