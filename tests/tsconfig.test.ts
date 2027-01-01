@@ -1792,3 +1792,18 @@ export class Holder {
   expect((await run('count > 6')).messages.join()).toContain('Postcondition failed');
   expect((await run('count > device.limits.max')).messages.join()).toContain('TS2717');
 });
+
+test('an ES2024 project can use the v flag outside the checked function', async () => {
+  const source =
+    String.raw`const mark = /^\p{Mark}$/v;
+export function isMark(text: string): boolean { return mark.test(text); }
+` + positive;
+  const run = (target: string, text = source) =>
+    check({ 'a.ts': text, 'tsconfig.json': config({ target }) }, {}, { contractsOnly: true });
+  expect((await run('es2022')).messages.join()).toMatch(/TS1501/);
+  expect(await run('es2024')).toEqual({ verified: ['f'], messages: [] });
+  expect(await run('es2024', source.replace('>= 0', '> 0'))).toEqual({
+    verified: [],
+    messages: ['Postcondition failed'],
+  });
+});
