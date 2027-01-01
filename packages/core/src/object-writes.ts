@@ -1519,8 +1519,7 @@ export class ObjectWrites {
       return !!entry && refers(lowering, entry, scope);
     };
 
-    // The null heap reference represents an absent parameter or a null result. Require a
-    // presence proof on every other use, including arguments passed to a required parameter.
+    // The null heap reference represents an absent parameter or a null result.
     const optionalReference = (lowering: Lowering, node: ts.Expression, scope: Scope, nil?: 'null' | 'undefined') => {
       const id = unwrap(node);
       if (!ts.isIdentifier(id)) return;
@@ -2496,7 +2495,9 @@ export class ObjectWrites {
         }
         if (ts.isIdentifier(node)) {
           const found = optionalReference(lowering, node, scope);
-          if (found) {
+          // A nullable array result retains its reference for comparisons with input arrays.
+          // A typed view or an optional parameter requires a presence proof before use.
+          if (found && (found.object.nil === 'undefined' || (found.object as Reference).view)) {
             const { value, compare, loc } = found;
             const expr = checked(
               lowering.freshCallbackBinding(),
