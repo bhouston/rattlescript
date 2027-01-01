@@ -74,10 +74,10 @@ export function count(path: string): number {
 A declaration of the project, as in `declare module 'node:fs'`, takes the place of this contract.
 
 A function such as [`net.createConnection`](https://nodejs.org/api/net.html#netcreateconnectionport-host-connectlistener)
-returns before anything has happened and reports the outcome through events. No contract
-can describe that. Put the socket, its listeners and the timer in an async function that
-returns the outcome, and mark it with `@trusted`. Its callers are checked for every outcome
-that its contract allows.
+reports the outcome through events. The verifier checks a [socket probe](../../../docs/docs/supported/async.md#socket-probes)
+with one timer and two one-shot listeners in an awaited promise. For more complex handlers,
+put the socket, its listeners and the timer in a function that returns the outcome, and
+mark it with `@trusted`. Its callers are checked for every outcome that its contract allows.
 
 ```ts
 /**

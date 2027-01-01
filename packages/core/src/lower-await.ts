@@ -29,6 +29,7 @@ import { implementation, overloaded, valueSymbol } from './module-scope.js';
 import { unreadInstance } from './read-keys.js';
 import type { Typed } from './scalar.js';
 import { parameterType, resultType, returnType } from './signature-types.js';
+import { socketResult } from './lower-socket.js';
 import { platformGlobal } from './library.js';
 import { fail, literalResult, location } from './unsupported.js';
 import { localDeclaration } from './var-scope.js';
@@ -785,6 +786,10 @@ export function awaited(
       node,
       'A promise can be read only in a statement of the async function itself, not in a contract, a loop test or a callback',
     );
+  if (operand && ts.isNewExpression(value)) {
+    const socket = socketResult(lowering, value, scope, mode);
+    if (socket) return socket;
+  }
   if (promise) {
     if (!operand && !lowering.started.has(node) && !returnsPromise(declaration, node))
       fail(node, `${name} is a promise. Read its value with await ${name}`);
