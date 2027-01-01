@@ -348,6 +348,8 @@ For `let item = first` with a record parameter, `createdLocal` in `record-result
 
 For a local `const out = Array(n)` followed by a filling `for` loop, `mutableLocal` checks the capacity and starts with an empty initialized prefix. Until the end of the loop only indexed uses are allowed. Indexed stores can extend that prefix by one, and reads must stay within it. `forLoop` checks that its final length equals the saved capacity.
 
+A synchronous instance method with scalar inputs and result can call itself directly on `this` with an `@decreases` measure. In `method-lowering.ts`, the call names a copy of the body linked to the method proof. The engine checks the preconditions and a nonnegative, strictly smaller integer measure before using the postconditions. A binary64 measure must convert to a safe integer. The engine forgets the fields the body can write, so the recursive call needs no override frame. Calls through an override or another method remain unsupported.
+
 A synchronous, nonrecursive function that changes an object can return a record parameter directly. `object-writes.ts` compares the result shape with the parameter, including optional fields, and returns its heap reference. A write through the returned reference is visible through the original argument.
 
 A direct read of `import.meta.url` yields an unknown string. The frontend checks the complete module for writes or other uses that can expose `import.meta`. An isolated JavaScript projection can test the build flag `if (__DEV__)`. This assumes the build supplies the flag and explores both branches. The projection checks that it did not omit a declaration of that name.
@@ -429,6 +431,8 @@ The frontend accepts a fixed set of syntax forms. Anything else calls `fail`, wh
 **Nullable rows.** For inputs such as `readonly (readonly number[] | null)[]`, `rowShape` exposes a presence tag and the length. A local binding retains the index so a presence test guards the read. The dense array model treats numeric keys outside the index range, including fractional keys and NaN, as absent. It assumes no extra properties at those keys. Cell reads through a nullable row remain unsupported.
 
 **Nullable callbacks.** A pure function parameter whose type admits null has both a callable signature in `Fn.functions` and an unknown input for its value. `parameterCall` checks that the value is a function on every path that calls it. A `typeof` comparison uses the input directly.
+
+**Callback effects.** `function-parameters.ts` lowers a statement calling a scalar-input `void` parameter without `@pure` to an external call named `#effectCallback`. Its arguments are evaluated once and the result is discarded. The call can throw. As for conversion of a function to text, `conversions.ts` checks that the surrounding function and its callees cannot observe changes to shared state. The engine refuses a call outside that set.
 
 **Pure predicate results.** `function-parameters.ts` accepts a predicate returning `boolean | undefined`. For a symbolic predicate, the engine uses two independent Boolean functions of the same arguments. One records whether the result is undefined and the other records its value when present. A checked function passed as the predicate still runs its own body.
 
@@ -638,6 +642,8 @@ For a function with result type `any` that always returns an empty object litera
 
 **Tagged fields of classes.** The TypeScript projection in `pipeline.ts` retains the tagged union at the original field name, as it does for a parameter. `method-lowering.ts` tracks a nullable heap reference, checks each variant-specific read against the tag and protects the fields against writes through aliases. The projection preserves explicit type arguments from a built-in `Map` initializer so that membership tests need only the key type.
 
+For a fixed numeric tuple in an optional field, `lowerCallable` gives each constant index a separate heap slot. Each read must establish that the field is present. Writes are excluded because another name can refer to the same tuple.
+
 **Typed array parameters.** `libraryOf` uses `viewOf` to resolve the platform declaration through a type alias before looking up the contract pack. A project interface with the same name keeps its own fields.
 
 **Heap facts in quantifiers.** A path can include a completed `every` check when the next one reads an array. The engine walks the solver terms with `termsOf` to distinguish variables bound inside the earlier formula from free symbols for the current index or accumulator. If it finds a free callback symbol or reaches the traversal limit, it refuses to carry the fact out of the quantifier.
@@ -828,6 +834,8 @@ For `Array.from(s.matchAll(/a+/g), m => m[0].length)`, `mappedMatchLengths` chec
 **Mixed union fields.** For a union parameter in a function without writes, `recordField` in `records.ts` can keep an outer field of type `any[] | null` or `unknown[] | null` as an unknown value. A field of type `any` on another member then shares that input. Testing for null needs no model of the elements.
 
 **Returned arrows.** For a direct return of an arrow with an expression body, `localFunction` in `local-functions.ts` uses an external value of sort `unknown` constrained only by the JavaScript rule that the literal creates a function. The body must pass `onlyComputes`. No proof covers a later invocation. `lower-calls.ts` refuses checked calls to these factories, since equal arguments can create distinct functions.
+
+**Pure callbacks without a result.** In `local-functions.ts`, `functionArgument` represents a passed expression for a pure `void` parameter by a binding that evaluates the expression and returns a dummy Boolean. The engine checks the binding over the full argument domain. An empty arrow needs only the Boolean. Forwarding requires matching pure declarations.
 
 **Optional callback arguments.** `functionType` in `function-parameters.ts` records only the required parameters of a pure callback. Every application must pass exactly those arguments. When a caller forwards a callback, `functionArgument` in `local-functions.ts` compares the types at these positions. No proof depends on a supplied optional value. A pure callback taking a named array may pass unchanged to a matching pure parameter. Supplying a local function there still requires scalar arguments.
 
@@ -1034,7 +1042,7 @@ When a field names a type alias for a union of string literals, `classesAsJavaSc
 
 **Accessors on plain objects.** In [wrong-stores.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/wrong-stores.ts), `accessorIn` checks the types of computed property keys and descriptor lists. TypeScript can retain a literal key or an accessor in a descriptor even across an import. The search checks assignments to a named descriptor map. It follows a named literal into an untyped variable, argument or result, through a prototype assignment and through the target of nested `Object.assign` calls. It also checks type predicates and casts of arrays or function results that can hide a getter. In isolated mode `constantKey` in `module-writes.ts` follows chains of local constants without the program's type checker.
 
-**Readonly parameter properties.** In `class-fields.ts`, `plainConstruction` checks the uses of a class with only an empty numeric constructor before a function can read a readonly parameter property. The constructor has no explicit field store to inspect. A direct construction must pass a numeric literal for each parameter. Other value uses and subclasses prevent this inference.
+**Arrow fields.** `ts-classes.ts` moves parameter and return annotations of a contracted instance arrow into the field’s JSDoc. `isolated.ts` projects the receiver-independent initializer as a separate constant arrow with a class-qualified name. Its pieces preserve the source positions of the clauses and body. The method checker does not use that projection for calls through the field.
 
 **Typed arrays in binding patterns.** In `method-lowering.ts`, `unpack` saves the receiver once. Each local bound to a typed array keeps the view type and field path of the corresponding read, even under a new name. Index checks still require a bound on the length.
 
@@ -1043,6 +1051,8 @@ When a field names a type alias for a union of string literals, `classesAsJavaSc
 **Methods.** `project` in `isolated.ts` gives each method to `lowerMethod` in [method-lowering.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/method-lowering.ts). That passes it to the same `lowerBody` as a function and lowers only the forms that use objects itself: `this`, fields, references and method calls. [heap.ts](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/heap.ts) holds the fields in the engine. For `this.items.fill(value)`, the method saves the receiver and argument in order, converts the value once and writes a range covering the full view. The elements of typed arrays are one field for each kind, with a key made of the hidden start of the array and the index, because two arrays can share a buffer. After a write to one kind, the engine forgets the elements of all other kinds. The elements of an array that a function changes are a field with the array and the index as its key. For a mutable array parameter of plain numbers, a method can read and write at an integer variable outside loops. The engine checks the index against the current length. The method cannot mix this representation with fields for fixed indices. `reverse` and `splice` become a `write` with `moved`: a later read of an element that moved is a read of its old index. If anything in the method is unsupported, the method gets a diagnostic and no proof.
 
 For a method result of type `Readonly<C>`, `annotated` in `method-lowering.ts` uses the reference to `C` if the global utility type and the class both resolve. The reference keeps its identity and aliases. The annotation gives no guarantee against writes through another reference.
+
+**Readonly parameter properties.** In `class-fields.ts`, `plainConstruction` checks the uses of a class with only an empty numeric constructor before a function can read a readonly parameter property. The constructor has no explicit field store to inspect. A direct construction must pass a numeric literal for each parameter. Other value uses and subclasses prevent this inference.
 
 At a call to a synchronous method with a rest parameter, `call` lowers the fixed arguments first and packs the remaining scalar arguments as `elements` or, for a spread, with `joined`. `lowerCallable` gives the method one array input for that sequence. Override checks reject rest parameters because a subclass could pack the arguments differently.
 
@@ -1067,6 +1077,10 @@ For a class field with a numeric inline record type, `checkRecordRange` in `meth
 **Methods returning fresh records.** For a TypeScript method returning object literals on every path, `freshResult` in `ts-classes.ts` resolves the alias before removing imports. It uses `jsdocFields` to recognize required scalar fields in a local type literal and writes their original types in the JSDoc result. For imported aliases it asks TypeScript for the required scalar fields. This includes a shape inferred from a schema and gives no facts about schema validation or parsing. A method that can return an existing object keeps its named result type so the verifier can track identity.
 
 `dataName` in `records.ts` accepts quoted property names in record types and literals, including hyphenated headers. It excludes `__proto__` and quoted names containing dots, which separate fields in a nested path.
+
+A synchronous method returning a tuple or an inline record or null uses `objectResult` and `resultFields` from `record-results.ts`. As for functions, a nullable result carries a presence tag and tuple fields use their numeric indices. For a method returning only fresh literals and null, `freshResult` in `ts-classes.ts` can project a nullable record alias using the checker’s instantiated scalar types.
+
+A method returning an inline object with array fields uses the same array freshness checks as a function. Its lengths need integer arithmetic even if the elements are floats. A nested record of scalars can be kept in a local constant when it is immediately returned, so no statement can change its nested fields before the return.
 
 When a class has numeric constructor properties, `untrusted.ts` can isolate checked getters and methods from conflicting declarations behind unrelated fields. It checks every contracted member's body and postconditions. A rectangle method can return a fresh record of numeric literals and direct property reads. The engine evaluates fields in declaration order, so `recordValues` permits numeric literals to move past reads while preserving the relative order of other initializers.
 
