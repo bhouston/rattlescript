@@ -173,6 +173,8 @@ A readonly, nullable link back to the same record type can be followed while `re
 
 When an ordinary record parameter exceeds the field budget, `recordShape` can retry with only the field paths in `readKeys`. The retry has the same budget. Mutable shapes and inputs that must describe every field cannot use this projection.
 
+**Writes to a record union.** In `object-writes.ts`, a synchronous function with a single union parameter and no call expansion can write required scalar fields shared by every member. `taggedShape` marks variant fields, tags and refinements. The heap omits all of them so a store cannot switch the tag.
+
 **Computed reads of mutable fields.** `elementAt` in `object-writes.ts` evaluates the receiver and key once. It checks the key against the field names before choosing one of the current scalar values. For a readonly array of `keyof` strings, `obligation` adds the element restriction to the function requirements.
 
 **Optional module records.** `moduleRecord` in `var-scope.ts` accepts an uninitialized module `let` whose type is a local interface of readonly string fields or `undefined`. Each assignment must store a parameter of that interface directly. For a local `const` copy, `moduleSnapshot` in `lower-locals.ts` gives each copy an independent presence flag and unknown fields. `recordShape` checks the declared fields. A copy may be tested against `undefined` and each field read once, because a caller could retain the object and change it.
