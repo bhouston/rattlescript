@@ -66,6 +66,11 @@ export const command = defineCommand({
         type: 'boolean',
         describe: 'Experimentally reject field proofs when the checker cannot account for writes to the field',
       },
+      'inverse-trig-implementation': {
+        type: 'string',
+        requiresArg: true,
+        describe: 'Trust the named runtime to approximate first-quadrant sin, cos and their inverses within 2^-40',
+      },
       'closed-regex-imports': {
         type: 'boolean',
         conflicts: 'isolated',
@@ -188,6 +193,7 @@ export const command = defineCommand({
     options.isolated = args.isolated;
     options.strictStores = args.strictStores;
     options.closedRegexImports = args.closedRegexImports;
+    options.inverseTrigImplementation = args.inverseTrigImplementation;
     // A strict policy about contracts is a policy about the functions without one.
     options.contractsOnly = !args.files.length && !args.all && !args.isolated && !args.requirePostconditions;
     options.warnNumberTypes = args.warnNumberTypes;
