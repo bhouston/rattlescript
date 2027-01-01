@@ -385,6 +385,18 @@ function comparesRecords(node: ts.Node, fn: Callable, checker: ts.TypeChecker) {
       node.operatorToken.kind !== ts.SyntaxKind.ExclamationEqualsEqualsToken)
   )
     return false;
+  // Object keys in a Map already have an identity in the collection model.
+  if (
+    fn.parameters.some((p) => {
+      const annotation = parameterType(p, checker);
+      return (
+        annotation &&
+        ts.isTypeReferenceNode(annotation) &&
+        ['Map', 'WeakMap', 'ReadonlyMap'].includes(annotation.typeName.getText())
+      );
+    })
+  )
+    return false;
   return [node.left, node.right].every((value) => {
     if (!ts.isIdentifier(value)) return false;
     const parameter = checker.getSymbolAtLocation(value)?.valueDeclaration;
@@ -1522,7 +1534,19 @@ export class ObjectWrites {
     if (
       type.symbol &&
       type.symbol.flags & ts.SymbolFlags.Class &&
-      !plainInstances(type.symbol.valueDeclaration, this.checker)
+      !plainInstances(
+        type.symbol.valueDeclaration,
+        this.checker,
+        ts.isParameter(at) &&
+          ts.isFunctionDeclaration(at.parent) &&
+          !!at.parent.body?.statements.some(
+            (s) =>
+              ts.isExpressionStatement(s) &&
+              ts.isCallExpression(s.expression) &&
+              generated(s.expression) &&
+              marker(this.checker, s.expression) === 'ensures',
+          ),
+      )
     )
       fail(
         at,

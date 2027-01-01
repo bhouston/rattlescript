@@ -2178,3 +2178,12 @@ ${use}`,
   });
   expect(result.verified.includes('claim'), result.messages.join('\n')).toBe(safe);
 });
+
+test('a writer with a postcondition cannot store a string in a public number field', async () => {
+  const { verified, messages } = await run({
+    'main.ts': `${typed}/** @ensures p.x === 1 */
+export function store(p: Point): void { p.x = 'a' as any; }`,
+  });
+  expect(verified).toEqual(['Point.second']);
+  expect(messages).toEqual(expect.arrayContaining(inLine('\\d+ of main\\.ts')));
+});

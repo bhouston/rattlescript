@@ -66,4 +66,4 @@ export function cleanNode(node: GridNode): void {
 }
 ```
 
-Such a class can have a constructor and public methods with their own contracts. It has no accessor, private or protected member, type parameter or `@invariant`, and takes no part in inheritance. An instance of any other class is changed only by its methods, because a write from outside could break what they rely on. A function cannot change a field with a narrower numeric type, such as `uint8`.
+Such a class can have a constructor. When the class also has public methods, use a function declaration with an explicit postcondition for the write. It has no accessor, private or protected member, type parameter or `@invariant`, and takes no part in inheritance. An instance of any other class is changed only by its methods, because a write from outside could break what they rely on. A function cannot change a field with a narrower numeric type, such as `uint8`.

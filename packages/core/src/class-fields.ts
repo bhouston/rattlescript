@@ -210,7 +210,7 @@ export function classProblem(cls: ts.ClassDeclaration, checker: ts.TypeChecker):
  * Whether the instances of a class are plain data that any code may change: public methods can specify their
  * own effects, but outside writes must never bypass a class invariant or a subclass restriction.
  */
-export function plainInstances(cls: ts.Declaration | undefined, checker: ts.TypeChecker): boolean {
+export function plainInstances(cls: ts.Declaration | undefined, checker: ts.TypeChecker, contracted: boolean): boolean {
   if (!cls || !ts.isClassDeclaration(cls) || ambient(cls) || cls.heritageClauses || cls.typeParameters) return false;
   if (classProblem(cls, checker) || /@invariant\b/.test(cls.getFullText()) || subclasses(cls, checker)?.length !== 0)
     return false;
@@ -221,7 +221,7 @@ export function plainInstances(cls: ts.Declaration | undefined, checker: ts.Type
     .every(
       ({ valueDeclaration: d }) =>
         !!d &&
-        (!ts.isFunctionLike(d) || ts.isMethodDeclaration(d)) &&
+        (!ts.isFunctionLike(d) || (contracted && ts.isMethodDeclaration(d))) &&
         !decorated(d) &&
         !(ts.getCombinedModifierFlags(d) & hidden),
     );

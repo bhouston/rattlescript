@@ -172,7 +172,7 @@ When a call in a projection refers to a missing name, `typeError` uses `isolated
 
 **Boolean operands.** In `scalar.ts`, unary plus on a boolean evaluates its operand once. A conditional gives 1 for true and 0 for false, with a conversion to binary64 in float64 mode.
 
-**Writes to instances.** In `class-fields.ts`, `plainInstances` allows public methods alongside public data fields. Contracts on methods describe individual calls. A class invariant still prevents outside writes. The heap shape omits methods and retains the usual field checks.
+**Writes to instances.** In `class-fields.ts`, `plainInstances` allows public methods alongside public data fields for a function declaration with an explicit postcondition. Contracts on methods describe individual calls. A class invariant still prevents outside writes. The heap shape omits methods and retains the usual field checks.
 
 **Generic setters.** In `object-writes.ts`, `writerConstraint` uses a named type parameter’s record constraint for a synchronous void function whose only operation assigns its scalar argument to a field of its object argument. The ordinary field checks still reject writes that can invalidate a narrower type in the caller.
 

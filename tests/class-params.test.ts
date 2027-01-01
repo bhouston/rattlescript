@@ -80,6 +80,7 @@ export function less(v: View): number { return v.level; }`);
   test('a public field write is allowed while a method call is refused', async () => {
     const { verified, messages } = await check(`export class View { width = 1; area(): number { return 1; } }
 ${read()}export function area(v: View): number { return v.area(); }
+/** @ensures v.width === 2 */
 export function set(v: View): number { v.width = 2; return 1; }`);
     expect(verified).toEqual(['width', 'set']);
     expect(messages).toEqual([
