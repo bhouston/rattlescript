@@ -3649,6 +3649,7 @@ function lowerWith(
         );
         const leads =
           through ||
+          (ts.isCallExpression(node.parent) && isLinked(node.parent)) ||
           ts.isVariableDeclaration(node.parent) ||
           (ts.isElementAccessExpression(node.parent) && node.parent.expression === node);
         const layouts = { view: views.views, integer: views.integers, flag: views.flags, owner: views.owners };
@@ -4793,6 +4794,30 @@ function lowerWith(
           return convert(load(object, slot, declared, location(arg)), sort as Sort, arg);
         }
         if (isArray(sort)) {
+          if (
+            !param.typed &&
+            !waits &&
+            given.length === 1 &&
+            arg &&
+            ts.isPropertyAccessExpression(arg) &&
+            arg.expression.kind === ts.SyntaxKind.ThisKeyword &&
+            !arg.questionDotToken
+          ) {
+            const target = lowering.expression(arg, scope, mode);
+            const from = target.object?.field;
+            const annotation = from?.owner && methods.fieldTypeNode(from.owner, from.key);
+            if (from?.owner && annotation && storedScalars(annotation, plainSort) === sort) {
+              methods.checkContainer(from.owner, from.key, 'Array');
+              readsCell = indexedCell = arg;
+              const element = elementSort(sort);
+              const cells = field(cellsOf(element), { sort: element }, arg);
+              field('length', lengthField, arg);
+              access(target, 'length', 'read', arg, mode);
+              onPage(target, cells, arg);
+              accesses.push({ root: target.object?.path, key: cells, kind: 'read', array: { field: from } });
+              return { kind: 'heapArray', object: target.expr, cells, sort, loc: location(arg) };
+            }
+          }
           if (param.typed && arg && ts.isPropertyAccessExpression(arg) && uses.includes(arg) && !waits) {
             const key = arg.name.text;
             const value = lowering.expression(arg, scope, mode);
@@ -6031,6 +6056,72 @@ function lowerWith(
 
     let materializedRest = false;
 
+    /** A plain object copy evaluates the source before replacing the field with a fresh reference. */
+    function assignCopy(
+      first: Place,
+      right: ts.CallExpression,
+      lower: (part: ts.Expression) => Typed,
+    ): Stmt[] | undefined {
+      if (!(
+        first.declared.type &&
+        ts.isMethodDeclaration(method) &&
+        ts.isPropertyAccessExpression(right.expression) &&
+        ts.isIdentifier(right.expression.expression) &&
+        right.expression.expression.text === 'Object' &&
+        isGlobal(right.expression.expression) &&
+        right.expression.name.text === 'assign' &&
+        !right.questionDotToken &&
+        !right.expression.questionDotToken &&
+        right.arguments.length === 3 &&
+        ts.isBinaryExpression(right.parent) &&
+        ts.isPropertyAccessExpression(right.parent.left) &&
+        right.parent.left.expression.kind === ts.SyntaxKind.ThisKeyword
+      ))
+        return;
+      const [target, source, changes] = right.arguments;
+      if (!(
+        target &&
+        ts.isObjectLiteralExpression(target) &&
+        target.properties.length === 0 &&
+        source &&
+        ts.isPropertyAccessExpression(source) &&
+        source.expression.kind === ts.SyntaxKind.ThisKeyword &&
+        source.name.text === first.key &&
+        changes &&
+        ts.isObjectLiteralExpression(changes) &&
+        !source.questionDotToken
+      ))
+        return;
+      const updates = changes.properties.filter(ts.isShorthandPropertyAssignment);
+      const members = methods.copiedRecord(first.declared.type, method, right);
+      if (!(
+        members &&
+        updates.length === changes.properties.length &&
+        updates.every((p) => !p.objectAssignmentInitializer && members.has(p.name.text)) &&
+        new Set(updates.map((p) => p.name.text)).size === updates.length
+      ))
+        return;
+      const loc = location(right);
+      const previous = lower(source);
+      const original = '#previous' + first.id;
+      const fresh: Expr = { kind: 'var', name: '#copy' + first.id, loc };
+      const statements: Stmt[] = [
+        { kind: 'const', name: original, expr: previous.expr, loc },
+        { kind: 'const', name: fresh.name, expr: { kind: 'new', loc }, loc },
+      ];
+      for (const [key, kind] of members) {
+        const sort = kind === 'number' ? plainSort : kind;
+        const slot = field(key, { sort }, source);
+        const input = updates.find((p) => p.name.text === key);
+        access(previous, key, 'read', source, {});
+        const value: Expr = input
+          ? convert(lower(input.name), sort, input.name)
+          : { kind: 'field', object: { kind: 'var', name: original, loc }, field: slot, loc };
+        statements.push({ kind: 'write', object: fresh, field: slot, value, loc });
+      }
+      return [...statements, { kind: 'write', object: first.object, field: first.key, value: fresh, loc }];
+    }
+
     /** Write a value to the places from right to left. */
     function assign(
       places: Place[],
@@ -6055,6 +6146,10 @@ function lowerWith(
         methods.dictionary(first.declared.type)
       ) {
         return [{ kind: 'write', object: first.object, field: first.key, value: { kind: 'new', loc }, loc }];
+      }
+      if (places.length === 1 && first?.declared.type && ts.isCallExpression(right)) {
+        const copy = assignCopy(first, right, lower);
+        if (copy) return copy;
       }
       const record = first?.declared.type?.name === '<record>' && first.declared.type.record;
       if (

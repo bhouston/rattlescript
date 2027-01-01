@@ -2874,6 +2874,59 @@ export class Methods {
       });
   }
 
+  /** Only plain data can be copied without executing an accessor. The initializer and this copy are the only stores. */
+  copiedRecord(record: ClassRef, method: ts.MethodDeclaration, copy: ts.CallExpression) {
+    const field = record.field;
+    if (!field || this.classDeclaration(record)) return;
+    const { owner, key } = field;
+    const stores = new Set(this.stored(owner, key));
+    if (stores.size !== 2) return;
+    const values = [...stores].filter((value) => value !== 'unseen');
+    const literal = values.find(ts.isObjectLiteralExpression);
+    const call = values.find(ts.isCallExpression);
+    if (
+      !literal ||
+      !ts.isPropertyDeclaration(literal.parent) ||
+      literal.parent.parent !== method.parent ||
+      !call ||
+      call.getText() !== copy.getText() ||
+      !ts.findAncestor(call, (n) => n === method)
+    )
+      return;
+    const fields = new Map<string, 'number' | 'boolean' | 'string'>();
+    for (const p of literal.properties) {
+      if (!ts.isPropertyAssignment(p) || !ts.isIdentifier(p.name) || p.name.text in Object.prototype) return;
+      const part = this.memberType(record, p.name.text);
+      if (!part || part.optional) return;
+      const kind =
+        part.type.kind === ts.SyntaxKind.NumberKeyword
+          ? 'number'
+          : part.type.kind === ts.SyntaxKind.StringKeyword
+            ? 'string'
+            : part.type.kind === ts.SyntaxKind.BooleanKeyword
+              ? 'boolean'
+              : undefined;
+      if (!kind || kind !== constantKind(p.initializer)) return;
+      fields.set(p.name.text, kind);
+    }
+    for (const file of this.program()) {
+      const writes = moduleWrites(file);
+      if (
+        writes.changesPrototype ||
+        writes.computed.length ||
+        writes.accessors.size ||
+        writes.redefined.size ||
+        writes.properties.has('__proto__') ||
+        writes.properties.has('assign') ||
+        writes.unnamed.some((target) => target !== call.arguments[0]) ||
+        [...fields.keys()].some((name) => writes.properties.has(name))
+      )
+        return;
+    }
+    for (const name of fields.keys()) this.checkRecordField(name);
+    return fields;
+  }
+
   // Every value that a class and its base classes give the field `key`, and
   // every value that their files or a checked file store under that name.
   private stored(type: ClassRef | undefined, key: string): Stored[] {

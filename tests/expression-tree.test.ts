@@ -57,6 +57,7 @@ const nested: { [K in Expr['kind']]: Required<Omit<Extract<Expr, { kind: K }>, '
     functions: { g: { params: [], body: call('d') } },
   },
   filled: { length: a, value: b, sort: 'number[]' },
+  heapArray: { object: a, cells: '#array cells', sort: 'number[]' },
   rowCopy: { length: a, identity: b, sort: 'number[]' },
   elements: { values: [a, b], sort: 'number[]' },
   join: { arrays: [a, b], sort: 'number[]', spreadArgs: true },
