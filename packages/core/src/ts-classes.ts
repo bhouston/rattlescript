@@ -591,6 +591,16 @@ export function classesAsJavaScript(
     const body = aliasBody(same);
     if (body && (body.kind === ts.SyntaxKind.NumberKeyword || body.kind === ts.SyntaxKind.StringKeyword))
       return type(body);
+    if (same && ts.isTypeReferenceNode(same)) {
+      const parameter = checker.getSymbolAtLocation(same.typeName)?.declarations?.[0];
+      if (
+        parameter &&
+        ts.isTypeParameterDeclaration(parameter) &&
+        ts.isMethodDeclaration(parameter.parent) &&
+        parameter.constraint?.kind === ts.SyntaxKind.ObjectKeyword
+      )
+        return 'object';
+    }
     const bound = stringBound(node, same);
     if (bound) return bound;
     const array = arrayType(same, checker);
