@@ -6594,14 +6594,27 @@ class Execution {
     return whole;
   }
 
-  /** What `parseInt(text, radix)` gives for a text of digits alone, if every number that they can write is safe. */
+  /** Bounds for `parseInt(text, radix)` while every integer of the given length is safe. */
   private radixDigits(result: fp.FloatTerm, text: Seq, radix = NaN) {
-    if (!Number.isInteger(radix) || radix < 2 || radix > 36 || radix === 10) return;
+    if (!Number.isInteger(radix) || radix < 2 || radix > 36) return;
     this.digits.used = true;
     if (!this.digits.allowed || this.quantifierDepth) return;
     const { ctx } = this;
     const limits: number[] = [];
     while (radix ** (limits.length + 1) - 1 <= Number.MAX_SAFE_INTEGER) limits.push(radix ** (limits.length + 1) - 1);
+    // The prefix read by parseInt has at most one digit per code unit. A sign or 0x
+    // consumes space, and without a digit the result is NaN. These radices require
+    // exact parsing at every length in limits.
+    if (radix === 10 || radix === 16) {
+      const bounds = limits.map((limit, k) =>
+        text
+          .length()
+          .gt(k + 1)
+          .or(result.z.abs().le(limit)),
+      );
+      this.queries.push({ assume: result.z.isNaN().or(ctx.And(...bounds)) });
+      if (radix === 10) return;
+    }
     const pattern = `/^[${digitSet(radix, 0, true)}]{1,${limits.length}}$/`;
     const when = ctx.InRe(text, regexTerm(ctx, parseRegex(pattern)));
     const z = ctx.Int.const('#parsed' + this.fresh++);
@@ -6769,7 +6782,6 @@ class Execution {
           assume: path.and(decimalBase).and(prefix).implies(fp.classify('isNaN', result).not()),
         });
         const decimal = fp.constant(radix.z) === 10;
-        this.digits.used ||= decimal;
         if (decimal && this.digits.allowed) {
           result.digits = digitsOf(text.z);
           this.hosted.push({
