@@ -422,14 +422,18 @@ const intersections = new WeakMap<Context, (a: Arith, b: Arith) => Arith>();
 function commonBits(ctx: Context, a: Arith, b: Arith): Arith {
   const known = intersections.get(ctx);
   if (known) return known(a, b);
-  const { Int, RecFunc, If } = ctx;
+  const { Int, RecFunc } = ctx;
   const both = RecFunc.declare('#commonBits', Int.sort(), Int.sort(), Int.sort());
   const apply = (a: Arith, b: Arith) => both.call(a, b) as Arith;
   const x = Int.const('#leftBits'),
     y = Int.const('#rightBits');
   const low = x.mod(2).mul(y.mod(2));
   const step = apply(x.div(2), y.div(2)).mul(2).add(low);
-  RecFunc.addDefinition(both, [x, y], If(x.eq(0).or(y.eq(0)), Int.val(0), If(x.eq(-1), y, If(y.eq(-1), x, step))));
+  RecFunc.addDefinition(
+    both,
+    [x, y],
+    ctx.If(x.eq(0).or(y.eq(0)), Int.val(0), ctx.If(x.eq(-1), y, ctx.If(y.eq(-1), x, step))),
+  );
   intersections.set(ctx, apply);
   return apply(a, b);
 }
