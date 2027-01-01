@@ -108,11 +108,12 @@ A single item priced at `11n` is enough to break `small`. During replay, VerifyS
 
 VerifyScript can shrink one dense array of up to eight scalars or flat records with required scalar fields. See [replay limits](../cli-guide.md#replay-a-counterexample). In fast-check, shrinking follows the generator used to construct a value. This also works for properties written entirely in JavaScript without a contract.
 
-## Command sequences and promise order
+## Command sequences
 
-fast-check has [model-based testing](https://fast-check.dev/docs/guides/model-based-testing/) and a [scheduler](https://fast-check.dev/docs/guides/race-conditions/) for race conditions. VerifyScript has a test helper for each, which runs trusted code in Node:
+fast-check has [model-based testing](https://fast-check.dev/docs/guides/model-based-testing/). In VerifyScript, [`findCommandCounterexample`](../api.md#test-command-sequences) runs command sequences on an implementation and a model in Node, and reports a sequence after which they differ.
 
-- [`findCommandCounterexample`](../api.md#test-command-sequences) runs command sequences on an implementation and a model, and reports a sequence after which they differ.
-- [`findPromiseCounterexample`](../supported/async.md#test-promise-order) tries the orders in which a batch of promises can complete.
+## Promise order
 
-These are tests, not proofs. See also [static checking of async code](../supported/async.md).
+fast-check has a [scheduler](https://fast-check.dev/docs/guides/race-conditions/) for race conditions. In VerifyScript, [`findPromiseCounterexample`](../supported/async.md#test-promise-order) tries the orders in which a batch of promises can complete.
+
+Both helpers run trusted code in Node. They are tests, not proofs. See also [static checking of async code](../supported/async.md).
