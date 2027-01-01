@@ -115,7 +115,14 @@ function keyOf(node: Access): string {
 }
 
 /** What is known of a reference: the fields that its type declares. */
-type Reference = ObjectType & { shape: Shape; matrix?: true; dense?: Sort; dictionary?: Sort; view?: ViewName };
+type Reference = ObjectType & {
+  shape: Shape;
+  records?: Shape;
+  matrix?: true;
+  dense?: Sort;
+  dictionary?: Sort;
+  view?: ViewName;
+};
 
 const dictionaryItem = '#dictionary element';
 const writtenKey = '#dictionary written';
@@ -481,7 +488,8 @@ function storesInto(
   return (
     checker.isArrayType(type) &&
     !!element &&
-    !!(element.flags & (ts.TypeFlags.Number | ts.TypeFlags.String | ts.TypeFlags.BigInt | ts.TypeFlags.Boolean))
+    (isObject(element, checker) ||
+      !!(element.flags & (ts.TypeFlags.Number | ts.TypeFlags.String | ts.TypeFlags.BigInt | ts.TypeFlags.Boolean)))
   );
 }
 const changers = new WeakMap<ts.TypeChecker, Map<string, Set<ts.Node>>>();
@@ -720,6 +728,41 @@ export class ObjectWrites {
         known.set(id, { shape: [], path: id, matrix: true } as Reference);
         params.push({ name: id, sort: 'object', arrayKind: 'ordinary' });
         sharedArrays = true;
+        continue;
+      }
+      const array = arrayType(parameterType(param, checker), checker);
+      const cell = array && checker.isArrayType(type) && checker.getIndexTypeOfType(type, ts.IndexKind.Number);
+      if (array && cell && isObject(cell, checker)) {
+        if (
+          async ||
+          expanded ||
+          node.parameters.some(
+            (other) =>
+              other !== param &&
+              !(
+                checker.getTypeAtLocation(other).flags &
+                (ts.TypeFlags.Number | ts.TypeFlags.String | ts.TypeFlags.BigInt | ts.TypeFlags.Boolean)
+              ),
+          )
+        )
+          fail(
+            param,
+            'Change a record array with only scalar parameters in a synchronous function without call expansion',
+          );
+        const records = this.shape(param, cell, array.element, policy);
+        for (const field of records) {
+          if (
+            field.name === '__proto__' ||
+            Object.keys(field).some((k) => k !== 'name' && k !== 'sort') ||
+            typeof field.sort !== 'string' ||
+            !['float64', 'bigint', 'boolean', 'string'].includes(field.sort)
+          )
+            fail(param, 'Use records with required scalar fields without refinements');
+          this.field(records, field.name, param);
+        }
+        declareArray(param, this.heap, 'object');
+        known.set(id, { shape: [], path: id, dense: 'object', records } as Reference);
+        params.push({ name: id, sort: 'object', arrayKind: 'ordinary' });
         continue;
       }
       const item = dictionary(param, checker);
@@ -1250,7 +1293,12 @@ export class ObjectWrites {
         if (row.sort === 'object') row.object = { shape: [], dense: 'float64' } as Reference;
         return row;
       }
-      if (dense) return readArray(lowering, node, scope, mode, value.expr, dense);
+      if (dense) {
+        const row = readArray(lowering, node, scope, mode, value.expr, dense);
+        const records = (value.object as Reference).records;
+        if (records && row.sort === 'object') row.object = { shape: records } as Reference;
+        return row;
+      }
       if (isPair(shape) && isCalculated(node)) {
         const index = lowering.expected(node.argumentExpression, scope, mode, 'number');
         return elementAt(lowering, node, value.expr, shape, index, mode.entry);
@@ -1767,7 +1815,7 @@ export class ObjectWrites {
           checker.getSymbolAtLocation(target.expression) === checker.getSymbolAtLocation(index.expression);
         if (append && [...known.values()].some((value) => (value as Reference).matrix))
           fail(target, 'With a numeric matrix, write only within the current array length');
-        return writeArray(lowering, scope, owner.expr, dense, from, index, append);
+        return writeArray(lowering, scope, owner.expr, dense, from, index, append, (owner.object as Reference).records);
       }
       const place = isPair(shape) && isCalculated(target) ? target.argumentExpression : undefined;
       const key = place ? '0' : keyOf(target);
@@ -2084,10 +2132,19 @@ export class ObjectWrites {
           const dense = (value.object as Reference).dense;
           const optional = effect.questionDotToken ?? effect.expression.questionDotToken;
           if (dense && !optional && arrayChange(effect) !== 'push')
-            return moveElements(lowering, scope, value.expr, dense, effect);
+            return moveElements(lowering, scope, value.expr, dense, effect, (value.object as Reference).records);
           if (!dense || optional || effect.arguments.length !== 1)
             fail(effect, 'Append one element at a time, as in xs.push(value)');
-          return writeArray(lowering, scope, value.expr, dense, effect.arguments[0]!);
+          return writeArray(
+            lowering,
+            scope,
+            value.expr,
+            dense,
+            effect.arguments[0]!,
+            undefined,
+            false,
+            (value.object as Reference).records,
+          );
         }
         if (
           ts.isBinaryExpression(effect) &&

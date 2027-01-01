@@ -33,7 +33,7 @@ const inside = (index: Expr, length: Expr) => op('&&', op('>=', index, number(0,
 
 /** Arrays can alias even across different parameter names and object paths. */
 export function declareArray(at: ts.Node, heap: HeapField[], sort: Sort, refined = false) {
-  if (refined || (!isGeneric(sort) && !['bigint', 'string', 'boolean', 'float64'].includes(sort)))
+  if (refined || (!isGeneric(sort) && !['bigint', 'string', 'boolean', 'float64', 'object'].includes(sort)))
     fail(
       at,
       'Use an array of bigint, string, boolean or number without a refinement in a function that changes an array',
@@ -112,6 +112,7 @@ export function moveElements(
   object: Expr,
   sort: Sort,
   call: ts.CallExpression,
+  records?: Shape,
 ): Stmt[] {
   const loc = location(call);
   const statements: Stmt[] = [];
@@ -136,7 +137,11 @@ export function moveElements(
   // JavaScript evaluates every argument before it reads the length.
   const given = save(lowering.expected(start, scope, {}, 'number'));
   const wanted = count && save(lowering.expected(count, scope, {}, 'number'));
-  const values = items.map((value) => save(lowering.expected(value, scope, {}, sort)));
+  const values = items.map((value) =>
+    records
+      ? recordLiteral(lowering, scope, records, value, statements)
+      : save(lowering.expected(value, scope, {}, sort)),
+  );
   const length = save(size(array));
   // A negative start counts from the end, and both numbers stop at the ends of the array.
   const fromEnd = op('+', length, given);
@@ -170,6 +175,32 @@ export function moveElements(
   return statements;
 }
 
+// Evaluate literal properties in source order and give each literal its own identity.
+function recordLiteral(lowering: Lowering, scope: Scope, shape: Shape, node: ts.Expression, statements: Stmt[]): Expr {
+  if (!ts.isObjectLiteralExpression(node)) fail(node, 'Store an object literal with one value per field');
+  const loc = location(node);
+  const name = lowering.freshCallbackBinding();
+  const record: Expr = { kind: 'var', name, loc };
+  statements.push({ kind: 'const', name, expr: { kind: 'new', loc }, loc });
+  const missing = new Map(shape.map((field) => [field.name, field.sort]));
+  for (const property of node.properties) {
+    if (
+      !(ts.isPropertyAssignment(property) || ts.isShorthandPropertyAssignment(property)) ||
+      !ts.isIdentifier(property.name)
+    )
+      fail(property, 'Write each field of the record by name');
+    const field = property.name.text;
+    const sort = missing.get(field);
+    if (typeof sort !== 'string') fail(property, 'Give each field of the record once');
+    missing.delete(field);
+    const from = ts.isPropertyAssignment(property) ? property.initializer : property.name;
+    const value = lowering.expected(from, scope, {}, sort);
+    statements.push({ kind: 'write', object: record, field, value, loc });
+  }
+  if (missing.size) fail(node, 'Give a value for every field of the record');
+  return record;
+}
+
 /** Evaluate the reference, index and right hand side in order. A call in
  * the arguments can affect the array before push reads its length. */
 export function writeArray(
@@ -180,6 +211,7 @@ export function writeArray(
   right: ts.Expression,
   at?: ts.Expression,
   append = false,
+  records?: Shape,
 ): Stmt[] {
   const loc = location(right);
   const before: Stmt[] = [];
@@ -190,7 +222,9 @@ export function writeArray(
   };
   const array = save(object);
   const key = at && save(lowering.expected(at, scope, {}, 'number'));
-  const value = save(lowering.expected(right, scope, {}, sort));
+  const value = records
+    ? recordLiteral(lowering, scope, records, right, before)
+    : save(lowering.expected(right, scope, {}, sort));
   const length = save(size(array));
   const next = op('+', length, number(1, length));
   // In xs[xs.length] = rhs the key is computed before rhs, unlike push.
