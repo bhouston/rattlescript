@@ -161,6 +161,7 @@ The branch makes these changes without altering runtime behavior.
 - [`sourceForNode`](https://github.com/bhouston/t3code/blob/verifyscript-contracts/packages/shared/src/codexMarkdownDirectives.ts) takes the two offsets of the node directly. It returns an empty string if either offset is missing.
 - The text clipping helper [returns early](https://github.com/bhouston/verifyscript/issues/4150) when it sees a high surrogate at the cut.
 - In the contracts package, one [spread](https://github.com/bhouston/verifyscript/issues/4149) uses `Object` to box its input, and a schema builds a [computed key](https://github.com/bhouston/verifyscript/issues/4147) with `Object.fromEntries`. VerifyScript otherwise treats these writes as changes to unrelated objects.
+- [`readMcpAppReference`](https://github.com/bhouston/t3code/blob/verifyscript-contracts/packages/shared/src/mcpApp.ts) [names the object as a record](https://github.com/bhouston/verifyscript/issues/4151) with unknown values before it checks the type of the resource address.
 - The check for a structural tag returns a boolean. Its caller states the type of the accepted tag.
 - Two constants are frozen, a private field of the trace recorder has another name, and two imports are relative.
 
