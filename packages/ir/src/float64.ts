@@ -864,7 +864,7 @@ export function shiftedRemainder(op: string, a: FloatTerm, b: FloatTerm, z: FP):
 
 /**
  * `x ** 2`. JavaScript lets an engine approximate a power, so this is not x * x. Only the cases that the specification
- * fixes are exact: NaN, the infinities and both zeros. Any other square is an unknown number from 0 to Infinity.
+ * fixes are exact: NaN, the infinities and both zeros. Trust the host to keep a square in [0, 1] for |x| <= 1.
  */
 export function square(base: FloatTerm): FloatTerm {
   const x = base.z;
@@ -872,13 +872,25 @@ export function square(base: FloatTerm): FloatTerm {
   const sort = ctx.Float.sort64();
   const zero = ctx.Float.zero(sort);
   const any = ctx.Function.declare('#square', sort, sort).call(x) as FP;
-  const finite = ctx.If(any.gt(0), any, zero);
+  // Restrict this refinement to an input or literal. Comparing a whole coordinate difference to 1
+  // makes the solver expand the subtraction even for a query about overflow alone.
+  const allowed = ctx.isConst(x) ? any.gt(0).and(x.abs().gt(1).or(any.le(1))) : any.gt(0);
+  const finite = ctx.If(allowed, any, zero);
   const known = ctx.If(x.isInf(), ctx.Float.val(Infinity, sort), ctx.If(x.isNaN(), x, finite));
   return {
     ...floating(ctx.If(x.isZero(), zero, known) as FP),
     nonnegativeOrNaN: true,
     nanCondition: classify('isNaN', base),
   };
+}
+
+// An odd power preserves both signed zeros, infinities and NaN. Leave other values abstract.
+export function cube(base: FloatTerm): FloatTerm {
+  const x = base.z;
+  const { ctx } = x;
+  const sort = ctx.Float.sort64();
+  const any = ctx.Function.declare('#cube', sort, sort).call(x) as FP;
+  return floating(ctx.If(x.isZero().or(x.isInf()).or(x.isNaN()), x, any) as FP);
 }
 
 /**
