@@ -79,7 +79,7 @@ To inspect permission inference on a single check, run `vsc check --json --study
 
 The ordinary workflow runs `--review` once per argument list. It saves the same report under the inventory and strength filenames before checking the inventory. A failure in that inventory still fails the job. Compare the declarations in the report with the study before publishing counts. A review can include helpers without contracts, and a failed proof has no strength rating.
 
-A full run also uploads a `reviews` artifact for VerifyScript and Three.js. The former uses the options from the self-check. The latter uses the declarations in the study fork's baseline, excluding the rejected entries. To collect those two locally, build the workspace packages, provide the pinned Three.js study checkout at `target` and run `pnpm exec tsx scripts/extra-reviews.ts`.
+A full run also uploads a `reviews` artifact for VerifyScript and Three.js. The former uses the options from the self-check. The latter uses the declarations in the study fork's baseline, excluding the rejected entries. The Three.js `comparison.json` lists each baseline file and declaration name, its original batch report and, for a missing proof, a separate check of its source file with the same imports. A `verified` entry has a proof in the batch, regardless of the strength review. A `separate-only` entry warrants checking which dependency the batch adds. An `unverified` entry failed to reproduce either way. Only the batch reports count toward the original review. To collect those two locally, build the workspace packages, provide the pinned Three.js study checkout at `target` and run `pnpm exec tsx scripts/extra-reviews.ts`.
 
 To compare the two proof levels and four review outcomes, download the artifacts of a Study coverage run that reports proof levels. Give each later run its own directory. The last report for a project takes precedence.
 
@@ -89,3 +89,14 @@ node studies/expansion/review-counts.mjs results
 ```
 
 The counter joins on file and function name because review order can differ from solver order. It omits helpers without a nontrivial postcondition and filters the fork reports to the inventory. It counts exact results separately according to whether the contract repeats the body. An unsupported or inconclusive review goes in `undecided`. A missing proof contributes to neither level and has no review outcome. Check both totals against the page before publishing them.
+
+### Type information in Three.js
+
+Run `pnpm exec tsx scripts/three-types.ts target` with the checkout used by the review. The script checks that every inventory key identifies one declaration. It counts semantic errors in the inventory files and in the declarations themselves, including their JSDoc. It also counts property accesses, calls and constructions in the bodies whose types differ from `any`. The second run uses the same numeric JSDoc names and import resolver as the verifier.
+
+| TypeScript 6.0.3 with strict checking | Errors in 206 files | Errors in 903 declarations | Declarations with errors | Expressions with a type other than `any` |
+| ------------------------------------- | ------------------: | -------------------------: | -----------------------: | ---------------------------------------: |
+| Source as written                     |               9,198 |                        857 |                      470 |                           1,771 of 3,862 |
+| With numeric names                    |               7,470 |                        197 |                      147 |                           3,582 of 3,862 |
+
+The most frequent remaining errors are missing properties (TS2339, 2,131) and unresolved names (TS2304, 2,121). The checker can supply many member types even in files that have errors elsewhere. The counts do not establish whether a method can be replaced at runtime or whether every store respects a declared type. Those questions still require the verifier's checks for [class methods](https://github.com/bhouston/verifyscript/issues/453).

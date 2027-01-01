@@ -159,6 +159,24 @@ test.each(['ts', 'js', 'isolated'])('reads attached contract spelling in %s', as
   expect((await check(source('Ensure:', 'result < 0'))).verified).toEqual([]);
 });
 
+test('only suggests spelling changes for VerifyScript tags in mixed JSDoc', async () => {
+  const path = fixture(`/**
+ * @param {boolean} n
+ * @projectLabel
+ * @Ensures: result === n
+ */
+export function keep(n) { return n; }
+
+/** @setSelection: Move the cursor. */
+function move() {}
+/** @option: Hide the cursor. */
+function hide() {}`);
+  const report = await verify([path], { isolated: true });
+  expect(report.verified).toEqual(['keep']);
+  expect(report.diagnostics).toEqual([]);
+  expect(report.warnings?.map((w) => w.tag)).toEqual(['Ensures']);
+});
+
 test('keeps label colons, colons in expressions and JSDoc in strings out of formatting warnings', async () => {
   const report = await verify([
     fixture(
@@ -189,9 +207,22 @@ test.each([
     ['.js', jsBody, true],
   ] as const) {
     const path = fixture(source + fn, ext);
-    expect((await verify([path], { isolated: project })).verified).toEqual(['f']);
+    const good = await verify([path], { isolated: project });
+    expect(good.diagnostics).toEqual([]);
+    expect(good.verified).toEqual(['f']);
     const bad = fixture(source.replace('result === x', 'result !== x') + fn, ext);
-    expect(await messages(bad, project)).toEqual([expect.stringContaining('Postcondition failed')]);
+    const report = await verify([bad], { isolated: project });
+    const before = source.slice(0, source.indexOf('result')).split('\n');
+    expect(report.verified).toEqual([]);
+    expect(report.diagnostics).toEqual([
+      expect.objectContaining({
+        file: bad,
+        line: before.length,
+        column: before.at(-1)!.length + 1,
+        message: 'Postcondition failed',
+        counterexample: expect.any(Object),
+      }),
+    ]);
   }
 });
 

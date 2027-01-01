@@ -786,3 +786,63 @@ test.each([
   expect(verified).toBe(0);
   expect(messages.join()).toContain('can be undefined');
 });
+
+test('reads the string payload on the non-null branch', async () => {
+  const source = `export class Node {
+  constructor() {
+    /** @type {?string} */
+    this.name = null;
+  }
+  /** @return {string}
+   * @ensures target: implies(this.name === null, result === 'node') */
+  getName() { return this.name === null ? 'node' : this.name; }
+}`;
+  expect(await check(source)).toMatchObject({ verified: ['Node.getName'], diagnostics: [] });
+  expect((await check(source.replace("result === 'node'", "result !== 'node'"))).diagnostics).toMatchObject([
+    {
+      clause: 'target',
+      line: 7,
+      message: 'Postcondition failed',
+      counterexample: expect.any(Object),
+    },
+  ]);
+});
+
+test('a stored boolean includes its value as well as its presence', async () => {
+  const source = `export class Message {
+  constructor() {
+    /** @type {boolean | undefined} */
+    this.stopped = undefined;
+  }
+  /** @ensures target: this.stopped === true */
+  stop() { this.stopped = true; }
+}`;
+  expect(await check(source)).toMatchObject({ verified: ['Message.stop'], diagnostics: [] });
+  expect((await check(source.replace('=== true', '=== false'))).diagnostics).toMatchObject([
+    {
+      clause: 'target',
+      line: 6,
+      message: 'Postcondition failed',
+      counterexample: expect.any(Object),
+    },
+  ]);
+});
+
+test('an optional property of a method parameter keeps each text alternative', async () => {
+  const source = `interface Slot { name: string; type?: 'a' | 'b'; optional?: boolean }
+export class Writer {
+  /** @ensures result.endsWith(slot.name) */
+  separator(slot: Slot): string { return (slot.optional ? '::' : ':') + slot.name; }
+  /** @ensures target: slot.type !== undefined || result === slot.name */
+  typed(slot: Slot): string { return slot.type === 'a' ? 'A' + slot.name : slot.name; }
+}`;
+  expect(await check(source, false)).toMatchObject({ verified: ['Writer.separator', 'Writer.typed'], diagnostics: [] });
+  expect((await check(source.replace('!== undefined', "!== 'a'"), false)).diagnostics).toMatchObject([
+    {
+      clause: 'target',
+      line: 5,
+      message: 'Postcondition failed',
+      counterexample: expect.any(Object),
+    },
+  ]);
+});

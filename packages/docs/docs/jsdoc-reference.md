@@ -132,7 +132,7 @@ A contract cannot call the functions of your program, except a [specification](j
 
 - Write one contract expression per tag. An expression can continue on later lines if it starts on the tag's line. A string, template or regular expression literal stays on one line.
 - TypeScript reads an `@` after a space as the start of a tag, also in a literal. Write that one as `\x40`, as in `' \x40home'`.
-- Write tags in lowercase and follow them with a space, as in `@ensures result > 0`. A capital letter or a colon directly after the tag produces a warning.
+- Write tags in lowercase and follow them with a space, as in `@ensures result > 0`. For the tags on this page, a capital letter or a colon directly after the tag produces a warning. VerifyScript leaves project-specific tags such as `@setSelection:` alone.
 - A named clause has a colon after its name, as in `@ensures positive: result > 0`. A failure then prints [`Postcondition failed [positive]`](diagnostics.md#name-individual-guarantees).
 - A likely misspelling at the start of a JSDoc line, such as `@ensure`, `@Requires` or `@invariants`, is an error. Unrelated custom tags remain available.
 - To mention a tag in the text of a comment, put it in a code span such as `` `@lemma name(a, b)` `` or in a fenced example. It then states nothing. A code span has to end on its line and every fence needs its closing one. Otherwise the tag counts as a real one, as it does anywhere in the text of a contract tag.

@@ -11,7 +11,7 @@ import { platformFile } from './library.js';
 import { classInvariants, isStaticMember } from './methods.js';
 import { instanceClass, isPattern, literalKey, memberKey, wrapper } from './module-writes.js';
 import { resolveSymbol } from './module-scope.js';
-import { reachedCode, type FieldRead } from './reached-code.js';
+import { reachedCode, platformResizeObserver, type FieldRead } from './reached-code.js';
 import { isGlobal, isVoidZero, namesOf } from './scopes.js';
 import { location } from './unsupported.js';
 import { commentReturnType, commentType } from './syntax.js';
@@ -269,8 +269,10 @@ function enters(node: ts.ForStatement, checker: ts.TypeChecker): boolean {
 function exhaustive(node: ts.SwitchStatement, checker: ts.TypeChecker): boolean {
   const { clauses } = node.caseBlock;
   if (clauses.some(ts.isDefaultClause)) return true;
-  if (!ts.isIdentifier(node.expression)) return false;
-  const d = checker.getSymbolAtLocation(node.expression)?.valueDeclaration;
+  const access = ts.isPropertyAccessExpression(node.expression) ? node.expression : undefined;
+  const parameter = access?.expression ?? node.expression;
+  if (!ts.isIdentifier(parameter)) return false;
+  const d = checker.getSymbolAtLocation(parameter)?.valueDeclaration;
   if (!d || !ts.isParameter(d) || !ts.isConstructorDeclaration(d.parent) || d.questionToken || d.initializer || !d.type)
     return false;
   const type = checker.getTypeFromTypeNode(d.type);
@@ -281,7 +283,24 @@ function exhaustive(node: ts.SwitchStatement, checker: ts.TypeChecker): boolean 
     if (ts.isStringLiteral(c.expression)) keys.add(c.expression.text);
     if (ts.isNumericLiteral(c.expression)) keys.add(Number(c.expression.text));
   }
-  return type.types.every((t) => (t.isStringLiteral() || t.isNumberLiteral()) && keys.has(t.value));
+  if (access && (access.questionDotToken || d.parent.body?.statements[0] !== node)) return false;
+  return type.types.every((part) => {
+    let t: ts.Type = part;
+    if (access) {
+      const prop = part.getProperty(access.name.text);
+      const declared = prop?.valueDeclaration;
+      if (
+        !prop ||
+        !declared ||
+        !ts.isPropertySignature(declared) ||
+        declared.questionToken ||
+        !(ts.getCombinedModifierFlags(declared) & ts.ModifierFlags.Readonly)
+      )
+        return false;
+      t = checker.getTypeOfSymbol(prop);
+    }
+    return (t.isStringLiteral() || t.isNumberLiteral()) && keys.has(t.value);
+  });
 }
 
 /** Whether the statements around an expression always calculate it, in code that `within` is the body of. */
@@ -1343,6 +1362,21 @@ function walk(
     return value === 'near' ? value : undefined;
   };
 
+  // Only the syntax is shared. Each call can return different objects through its parameters.
+  const returnedValues = new Map<Code, ts.Expression[]>();
+  function returnExpressions(code: Code) {
+    const cached = returnedValues.get(code);
+    if (cached) return cached;
+    const result: ts.Expression[] = [];
+    function collect(node: ts.Node): void {
+      if (ts.isReturnStatement(node) && node.expression) result.push(node.expression);
+      if (!ts.isFunctionLike(node) && !ts.isClassLike(node)) ts.forEachChild(node, collect);
+    }
+    if (ts.isBlock(code.body)) collect(code.body);
+    else result.push(code.body as ts.Expression);
+    returnedValues.set(code, result);
+    return result;
+  }
   const answering = new Set<ts.Node>();
   /** What the call of a function or a getter can give. */
   function resultOf({ code, self, also }: Run): Known | undefined {
@@ -1353,16 +1387,10 @@ function walk(
     const outer = values;
     values = new Map();
     const all: (Known | undefined)[] = [];
-    const add = (value: ts.Expression) => {
+    for (const value of returnExpressions(code)) {
       const what = known(value, self);
       all.push(what === 'object' && unwrap(value).kind !== ts.SyntaxKind.ThisKeyword ? 'near' : what);
-    };
-    const collect = (node: ts.Node): void => {
-      if (ts.isReturnStatement(node) && node.expression) add(node.expression);
-      if (!ts.isFunctionLike(node) && !ts.isClassLike(node)) ts.forEachChild(node, collect);
-    };
-    if (ts.isBlock(code.body)) collect(code.body);
-    else add(code.body as ts.Expression);
+    }
     answering.delete(code);
     values = outer;
     all.push(...(also ?? []).map(resultOf));
@@ -1957,14 +1985,47 @@ function walk(
       set?.delete(symbol);
       return;
     }
-    set?.add(symbol);
-    if (first) begin(symbol, what);
+    // A const arrow never holds a missing field. Keep it out of the cached field sets.
+    const local = first && typeof what === 'object' && calledHere(symbol);
+    if (!local) set?.add(symbol);
+    if (first) begin(symbol, what, local);
     else hold(symbol, what);
   }
 
+  /** A const function called only in its own block cannot change the behavior of a cached
+   * call elsewhere. The call of the local function still checks its body and captures. */
+  function calledHere(symbol: ts.Symbol) {
+    const d = symbol.valueDeclaration;
+    if (
+      !d ||
+      !ts.isVariableDeclaration(d) ||
+      !ts.isIdentifier(d.name) ||
+      !d.initializer ||
+      !ts.isArrowFunction(d.initializer) ||
+      !ts.isVariableDeclarationList(d.parent) ||
+      !(d.parent.flags & ts.NodeFlags.Const) ||
+      !ts.isVariableStatement(d.parent.parent)
+    )
+      return false;
+    const block = d.parent.parent.parent;
+    if (!ts.isBlock(block) || !ts.isFunctionLike(block.parent)) return false;
+    const name = d.name;
+    function escapes(node: ts.Node): boolean {
+      if (ts.isIdentifier(node) && node !== name && node.text === name.text) {
+        return (
+          !ts.isCallExpression(node.parent) ||
+          node.parent.expression !== node ||
+          ts.findAncestor(node, ts.isFunctionLike) !== block.parent
+        );
+      }
+      return !!ts.forEachChild(node, escapes);
+    }
+    return !escapes(block);
+  }
+
   /** Give a variable or a parameter its first value. A function that is made earlier can still use the value before. */
-  function begin(symbol: ts.Symbol, value: Known | undefined) {
-    remember(symbol, value);
+  function begin(symbol: ts.Symbol, value: Known | undefined, local = false) {
+    if (!local) remember(symbol, value);
     const before = names.get(symbol);
     const what = value ?? (before === 'object' ? 'maybe' : weaken(before));
     if (what) names.set(symbol, what);
@@ -2408,6 +2469,39 @@ function walk(
         }
   }
 
+  /** A private module literal used only as this source still has its own enumerable properties. */
+  function defaults(arg: ts.Expression) {
+    if (!ts.isIdentifier(arg)) return;
+    const file = arg.getSourceFile();
+    const d = symbolOf(arg)?.valueDeclaration;
+    if (
+      !d ||
+      !ts.isVariableDeclaration(d) ||
+      !ts.isIdentifier(d.name) ||
+      !d.initializer ||
+      !ts.isObjectLiteralExpression(d.initializer) ||
+      !ts.isVariableDeclarationList(d.parent) ||
+      !(d.parent.flags & ts.NodeFlags.Const) ||
+      !ts.isVariableStatement(d.parent.parent) ||
+      d.parent.parent.parent !== file ||
+      d.parent.parent.modifiers?.length ||
+      !ts.isExternalModule(file)
+    )
+      return;
+    const names = namesOf(file);
+    if (names.has('eval') || names.get(arg.text)?.some((use) => use !== d.name && use !== arg)) return;
+    if (
+      d.initializer.properties.every(
+        (p) =>
+          ts.isPropertyAssignment(p) &&
+          ts.isIdentifier(p.name) &&
+          p.name.text !== '__proto__' &&
+          ts.isNumericLiteral(p.initializer),
+      )
+    )
+      return d.initializer.properties;
+  }
+
   /** `Object.assign(this, { x })` and `Object.defineProperty(this, 'x', { value })`. */
   function defines(node: ts.CallExpression, name: string | undefined, args: ts.Expression[]): boolean {
     const object = (node.expression as ts.PropertyAccessExpression).expression;
@@ -2477,7 +2571,11 @@ function walk(
         const source = unwrap(arg);
         const d = ts.isIdentifier(source) && symbolOf(source)?.valueDeclaration;
         if (type.flags & ts.TypeFlags.Any || (d && ts.isParameter(d))) patched = true;
-        const literal = ts.isObjectLiteralExpression(arg) ? arg.properties : [];
+        const literal = ts.isObjectLiteralExpression(arg)
+          ? arg.properties
+          : name === 'assign' && object.text === 'Object' && isGlobal(object) && args.length === 2
+            ? (defaults(arg) ?? [])
+            : [];
         for (const p of checker.getPropertiesOfType(type)) {
           const setter = name === 'assign' && member(p.name, 0, ts.SyntaxKind.GetAccessor);
           if (setter && ts.isSetAccessorDeclaration(setter) && hasBody(setter)) {
@@ -2621,6 +2719,7 @@ function walk(
       // This runs it only during the call, which the walk follows.
       if (platform && parent.arguments?.[0] === node && onlyRuns.test(name ?? '') && !/Iter/.test(place ?? '')) return;
       if (platform && runsLater.test(name ?? '')) return void (scheduled = true);
+      if (platformResizeObserver(parent, checker, files)) return void (scheduled = true);
       const symbol = ts.isCallExpression(parent) && parameterOf(node, parent);
       if (symbol) return void keptIn.add(symbol);
     }
@@ -2814,7 +2913,7 @@ function walk(
   }
   /** Look at the code that a node can run and that the walk does not follow, once other code can have the object. */
   function outside(node: ts.Node, self: boolean) {
-    if (!reached || !set) return;
+    if (!reached || !set || platformResizeObserver(node, checker, files)) return;
     // The walk runs the base class.
     if (
       !(leaked || capturing.size) ||
