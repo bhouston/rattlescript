@@ -774,7 +774,9 @@ export function copiedValues(
       }
       if ((ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) && !isPattern(node.parent))
         put({
-          value: placeValue({ node, object: node.parent })!,
+          // A descriptor without a data value still has an initializer in the descriptor map.
+          value:
+            placeValue({ node, object: node.parent }) ?? (ts.isPropertyAssignment(node) ? node.initializer : node.name),
           from: [],
           object: node.parent,
           key: memberKey(node.name),

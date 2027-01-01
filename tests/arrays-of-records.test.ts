@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { compile, verify, type Options } from '../packages/core/src/verify.js';
+import { expectProofPair } from './proof-pair.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'verifyscript-arrays-of-records-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -1360,5 +1361,33 @@ test.each(['number', 'string', 'boolean', 'bigint'])('infer a sliced %s array re
   expect(good.verified).toContain('f');
   expect((await check(source('result.length === xs.length'))).diagnostics[0]?.message).toContain(
     'Postcondition failed',
+  );
+});
+
+// The array copied into a graph and the search index belong to unrelated classes (#3119).
+test('a private Map does not replace an array with the same name', async () => {
+  const property = "result.startsWith('start') && result.endsWith('end')";
+  await expectProofPair(
+    {
+      source: `interface NodeEntry { type: string; filePath?: string }
+interface Graph { nodes: NodeEntry[] }
+export class Builder {
+  private readonly nodes: NodeEntry[] = [];
+  build(): Graph { return { nodes: [...this.nodes] }; }
+}
+export class Search {
+  private nodes = new Map<string, NodeEntry>();
+  update(nodes: NodeEntry[]) { this.nodes = new Map(nodes.map(n => [n.type, n])); }
+}
+/** @ensures target: ${property} */
+export function subject(graph: Graph): string {
+  const paths = graph.nodes.filter(n => n.type === 'file' && n.filePath).map(n => n.filePath!);
+  return 'start' + paths.map(f => '  - ' + f).join('\\n') + 'end';
+}`,
+      property,
+      replacement: "result.startsWith('end')",
+      witness: {},
+    },
+    (files) => verify(files, { contractsOnly: true }),
   );
 });

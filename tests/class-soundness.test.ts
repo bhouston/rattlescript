@@ -4949,14 +4949,14 @@ const indirectAccessors: [string, string, string][] = [
   [
     'a descriptor added later',
     'const members: PropertyDescriptorMap = {}; members.a = { PROP };',
-    'Object.create(null, members)',
+    'Object.create(null, members) as B',
   ],
   [
     'a key parameter',
     'function build(key: keyof B) { return Object.defineProperty({ a: 1, c: 1 }, key, { PROP }); }',
     "build('a')",
   ],
-  ['an arrow result', 'const mk = () => ({ GET, c: 1 }); const w: any = mk();', 'w'],
+  ['an arrow result', 'const mk = () => ({ GET, c: 1 }); const w: any = mk();', 'w as B'],
   ['a cast through an array', 'const lit = { GET, d: 1 };', '([lit] as unknown as B[])[0]!'],
   [
     'a guard',
