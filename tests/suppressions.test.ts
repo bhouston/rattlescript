@@ -1439,3 +1439,38 @@ test.each(['fresh', 'return', 'external', 'export', 'reassign'])('private dictio
   expect(verified.includes('lengthOf'), JSON.stringify(problems)).toBe(kind === 'fresh');
   if (kind !== 'fresh') expect(problems.join()).toContain('Field filename');
 });
+
+// A guard can claim anything about the members, but a test of the member itself shows what the field gets.
+const copies = (code: string, guard = 'Record<string, unknown>') =>
+  `export interface Point { offset?: number }
+/** @ensures result >= 0 */
+export function start(p: Point): number { const o = p.offset ?? 0; return o > 0 ? o : 0; }
+const isPoint = (x: unknown): x is ${guard} => typeof x === 'object' && x !== null;
+const isNumber = (x: unknown): x is number => x !== 1;
+export function copy(p: unknown, q: unknown): Point | undefined {
+  if (!isPoint(p) || !isPoint(q)) return;
+  const made: Point = {};
+  ${code}
+  return made;
+}
+export const first = (p: unknown) => start(copy(p, p)!);
+`;
+test.each([
+  ["if (typeof p.offset === 'number') made.offset = p.offset;", true],
+  ["if (typeof p.offset === 'number') { made.offset = p.offset; }", true],
+  ['if (isNumber(p.offset)) made.offset = p.offset;', false],
+  ["if (typeof q.offset === 'number') made.offset = p.offset as number;", false],
+  ["if (typeof p.other === 'number') made.offset = p.offset as number;", false],
+  ["if (typeof p.offset === 'string') made.offset = p.offset as unknown as number;", false],
+  ["if (typeof p.offset !== 'number') made.offset = p.offset as number;", false],
+])('a member of a guarded object with a test of its own: %s', async (code, isShown) => {
+  expect((await check({ 'a.ts': copies(code) })).verified.includes('start')).toBe(isShown);
+});
+test.each([
+  "if (typeof q.offset === 'number') made.offset = p.offset;",
+  "if (typeof p.offset === 'number') { p = q; if (isPoint(p)) made.offset = p.offset; }",
+  "if (typeof p.offset !== 'number') made.offset = p.offset;",
+  'made.offset = p.offset;',
+])('a guard that claims the type of the member is no test of it: %s', async (code) => {
+  expect((await check({ 'a.ts': copies(code, '{ offset: number }') })).verified).not.toContain('start');
+});

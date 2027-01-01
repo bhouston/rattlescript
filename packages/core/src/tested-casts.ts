@@ -332,6 +332,37 @@ function primitiveTest(signature: ts.Signature, predicate: ts.TypePredicate) {
   );
 }
 
+/** Whether `a.x = b.x` is the first statement under `if (typeof b.x === 'number')`. That test needs no other guard of `b`. */
+function testedMember(value: ts.Expression, type: ts.Type) {
+  const store = value.parent;
+  if (
+    !ts.isPropertyAccessExpression(value) ||
+    !ts.isIdentifier(value.expression) ||
+    !ts.isBinaryExpression(store) ||
+    store.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+    store.right !== value ||
+    !ts.isPropertyAccessExpression(store.left) ||
+    !ts.isIdentifier(store.left.expression) ||
+    !ts.isExpressionStatement(store.parent)
+  )
+    return false;
+  const { parent } = store.parent;
+  const then = ts.isBlock(parent) && parent.statements[0] === store.parent ? parent : store.parent;
+  const test = ts.isIfStatement(then.parent) && then.parent.thenStatement === then && then.parent.expression;
+  if (!test || !ts.isBinaryExpression(test) || test.operatorToken.kind !== ts.SyntaxKind.EqualsEqualsEqualsToken)
+    return false;
+  const { left, right } = test;
+  return (
+    ts.isTypeOfExpression(left) &&
+    ts.isPropertyAccessExpression(left.expression) &&
+    left.expression.name.text === value.name.text &&
+    ts.isIdentifier(left.expression.expression) &&
+    bindingOf(left.expression.expression) === bindingOf(value.expression) &&
+    ts.isStringLiteral(right) &&
+    !!(type.flags & (kinds[right.text]?.plain ?? 0))
+  );
+}
+
 /** The type a store might receive if an unchecked guard lies about its result. */
 export function beforeGuard(value: ts.Expression, checker: ts.TypeChecker): ts.Type | undefined {
   const predicateOf = (signature: ts.Signature | undefined) => {
@@ -355,7 +386,7 @@ export function beforeGuard(value: ts.Expression, checker: ts.TypeChecker): ts.T
   if (!binding) return;
   const narrow = checker.getTypeAtLocation(object);
   const declared = checker.getTypeAtLocation(binding);
-  if (declared === narrow) return;
+  if (declared === narrow || testedMember(value, checker.getTypeAtLocation(value))) return;
   for (const use of namesOf(object.getSourceFile()).get(object.text) ?? []) {
     if (use.pos >= object.pos || bindingOf(use) !== binding) continue;
     const parent = use.parent;
