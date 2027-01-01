@@ -753,6 +753,7 @@ function lowerWith(
    * to one of them, through any object, could change such a value.
    */
   const stableKeys = new Set<string>();
+  const optionalReceivers = new Set<string>();
   // Direct resets update the heap and the scalar array parameter together.
   // A write through an alias, even one in a callee, cannot update the parameter.
   const scalarKeys = new Set<string>();
@@ -1363,7 +1364,25 @@ function lowerWith(
       if (typeof record === 'object') return { sort: 'object', type: record };
     }
     const domain = nullableDomain(annotation);
-    const said = fieldType(annotation, cls, key);
+    let said = fieldType(annotation, cls, key);
+    // Optional calls need only a nullable receiver reference. Leave the field unchanged
+    // so a write through another alias cannot invalidate the guard.
+    if (
+      !said &&
+      domain?.undefined &&
+      !domain.null &&
+      ts.isPropertyAccessExpression(node) &&
+      ts.isPropertyAccessExpression(node.parent) &&
+      node.parent.questionDotToken &&
+      ts.isCallExpression(node.parent.parent) &&
+      ts.isExpressionStatement(node.parent.parent.parent)
+    ) {
+      const candidate = declaredType(present(annotation!));
+      if (candidate?.type && candidate.known && !candidate.unsure && methods.classDeclaration(candidate.type)) {
+        said = { ...candidate, nullable: true };
+        optionalReceivers.add(key);
+      }
+    }
     if (domain && !said) fail(node, domain.numeric ? notNumber : unreadable(key, annotation!));
     const sequence = stated === 'sequence' && (!annotation || methods.arrayField(cls, key));
     const capacity = stated === 'capacity' && (!annotation || annotation.kind === ts.SyntaxKind.NumberKeyword);
@@ -5630,6 +5649,11 @@ function lowerWith(
   const change = used.find(({ root: path, kind }) => kind === 'write' && path !== fresh && !isMade(path));
   // No object that exists before the call is the one that a constructor makes.
   const made = ts.isConstructorDeclaration(root) ? ['this', fresh] : [fresh];
+  if (
+    optionalReceivers.size &&
+    (notified || used.some(({ key, kind }) => kind === 'write' && (key === 'any field' || optionalReceivers.has(key))))
+  )
+    fail(root, 'A method that calls an optional receiver must leave the receiver field unchanged');
   const shared = used.find((access) => {
     const { root: path, key, kind, element } = access;
     if (kind !== 'write' || made.includes(path ?? '')) return false;
