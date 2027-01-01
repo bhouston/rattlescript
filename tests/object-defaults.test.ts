@@ -171,3 +171,45 @@ export class Timer {
   const wrong = await check({ 'a.js': source.replace('step = 11', 'step = 9') });
   expect(wrong.messages).toEqual(['Postcondition failed']);
 });
+
+test('a curve initializes a fresh vector only for an omitted or undefined target', async () => {
+  const source = `export class Vector3 {
+    /** @param {number} x
+     * @param {number} y
+     * @param {number} z */
+    constructor(x = 0, y = 0, z = 0) { this.x = x; this.y = y; this.z = z; }
+  }
+  export class LineCurve3 {
+    /** @param {number} t
+     * @param {Vector3} [optionalTarget]
+     * @returns {Vector3}
+     * @ensures result === optionalTarget
+     * @ensures Object.is(result.x, t) && result.y === 1
+     */
+    getPoint(t, optionalTarget = new Vector3()) {
+      optionalTarget.x = t;
+      optionalTarget.y = 1;
+      return optionalTarget;
+    }
+    /** @param {Vector3} v
+     * @returns {boolean}
+     * @ensures result
+     */
+    sample(v) {
+      const a = this.getPoint(2);
+      const b = this.getPoint(3, undefined);
+      const c = this.getPoint(4, v);
+      return a !== b && a !== v && b !== v && a.z === 0 && b.z === 0 &&
+        a.x === 2 && b.x === 3 && v.x === 4 && c === v;
+    }
+  }`;
+  expect(await check({ 'a.js': source })).toEqual({
+    verified: ['LineCurve3.getPoint', 'LineCurve3.sample'],
+    messages: [],
+  });
+  for (const wrong of ['a === b', 'v.z === 0', 'c !== v'])
+    expect(await check({ 'a.js': source.replace('a !== b', wrong) })).toEqual({
+      verified: ['LineCurve3.getPoint'],
+      messages: ['Postcondition failed'],
+    });
+});
