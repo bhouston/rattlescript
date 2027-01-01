@@ -6,6 +6,7 @@ import {
   elementSort,
   arrayOf,
   collectionParts,
+  isArray,
   isCollection,
   isNullable,
   nullable,
@@ -132,6 +133,39 @@ export function mapEntry(
       value: read(value!.name, index, loc),
     }),
   );
+}
+
+/** A fresh iterator over an ordered Set starts at position zero. */
+export function firstSetValue(lowering: Lowering, node: ts.Expression, scope: Scope): Typed | undefined {
+  if (!ts.isPropertyAccessExpression(node) || node.name.text !== 'value' || ts.isOptionalChain(node)) return;
+  const receiver = (call: ts.Expression, method: string) =>
+    ts.isCallExpression(call) &&
+    !call.arguments.length &&
+    ts.isPropertyAccessExpression(call.expression) &&
+    call.expression.name.text === method
+      ? call.expression.expression
+      : undefined;
+  const next = receiver(node.expression, 'next');
+  const set = next && receiver(next, 'values');
+  if (!set || !ts.isIdentifier(set) || !lowering.isSet(set)) return;
+  const name = lowering.irName(set);
+  const array = scope.get(name);
+  if (!isArray(array)) return;
+  const loc = location(node);
+  const index: Expr = { kind: 'literal', value: 0, loc };
+  const first: Typed = { sort: elementSort(array), expr: { kind: 'index', name, index, loc } };
+  const { base, ...nil } = sortParts(first.sort);
+  const sort = nullable(base, { ...nil, undefined: true });
+  return {
+    sort,
+    expr: {
+      kind: 'conditional',
+      test: { kind: 'binary', op: '<', left: index, right: { kind: 'length', name, loc }, loc },
+      yes: convert(first, sort, node),
+      else: convert(nothing(undefined, loc), sort, node),
+      loc,
+    },
+  };
 }
 
 /** `m.size` or `m.has(k)` of a Map parameter. Any other use of its name has a message. */
