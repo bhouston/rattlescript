@@ -78,6 +78,8 @@ The pack trusts [Math.acos](https://tc39.es/ecma262/multipage/numbers-and-dates.
 
 For a positive normal `x`, the checker also bounds [Math.log2](https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-math.log2) by the exponent of `x`. For example, for `1024 <= x && x < 1536` it assumes a result strictly between 9 and 11.
 
+Contracts can repeat two-argument [Math.hypot](https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-math.hypot) and [Math.log10](https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-math.log10) calls on identical arguments. For inputs at least 10 the pack trusts a common logarithm above 0.5.
+
 A sign guarantee alone permits infinity, for example when `Math.exp` overflows or `Math.log` receives zero.
 
 #### Powers
