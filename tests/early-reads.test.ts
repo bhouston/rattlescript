@@ -3411,3 +3411,40 @@ test('a direct call to a local arrow still detects a read from the list', async 
   expect(wrong.verified).not.toContain('C.read');
   expect(wrong.diagnostics[0]?.message).toMatch(/read before/);
 });
+
+test('exhaustive switches on a readonly constructor discriminant assign a field', async () => {
+  const source = `type Strategy = { readonly kind: 'head'; readonly max: number } | { readonly kind: 'tail'; readonly max: number };
+
+export class Keeper {
+  private readonly head: number;
+
+  constructor(strategy: Strategy) {
+    switch (strategy.kind) {
+      case 'head':
+        this.head = strategy.max;
+        break;
+      case 'tail':
+        this.head = 0;
+        break;
+    }
+  }
+
+  /** @ensures implies(total <= 0 && this.head >= 0, result === 0) */
+  shown(total: number): number {
+    return Math.max(0, Math.min(total, this.head));
+  }
+}
+`;
+  const run = (s: string) => check(s, { ext: 'ts' });
+  const right = await run(source);
+  expect(right.diagnostics).toEqual([]);
+  expect(right.verified).toContain('Keeper.shown');
+  const bad = await run(source.replace('result === 0', 'result === 1'));
+  expect(bad.diagnostics[0]?.message).toMatch(/Postcondition failed/);
+  const missed = await run(source.replace("case 'tail':", "case 'tail': break;"));
+  expect(missed.verified).not.toContain('Keeper.shown');
+  const extra = await run(source.replace('type Strategy = ', "type Strategy = {readonly kind: 'other'} | "));
+  expect(extra.verified).not.toContain('Keeper.shown');
+  const cast = await run(source + "\nfunction make() {return new Keeper({kind:'other'} as any);}");
+  expect(cast.verified).not.toContain('Keeper.shown');
+});
