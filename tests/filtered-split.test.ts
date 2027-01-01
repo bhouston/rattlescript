@@ -43,7 +43,9 @@ test('filtering after two splits keeps the flatMap separator out of every segmen
   try {
     const file = join(dir, 'paths.ts');
     writeFileSync(file, samples);
-    const report = await verify([file]);
+    // The final string proof takes about 7.6 million steps and can need more
+    // than ten seconds on CI. Keep the default step limit under test.
+    const report = await verify([file], { queryTimeoutMs: 60_000 });
     expect(report.diagnostics).toEqual([]);
     expect(report.verified).toContain('segmentPath');
   } finally {

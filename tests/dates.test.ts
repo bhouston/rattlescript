@@ -17,8 +17,11 @@ function save(files: Record<string, string>) {
     return join(folder, name);
   });
 }
-async function check(text: string, name = 'a.ts') {
-  const { verified, diagnostics } = await verify(save({ [name]: text }));
+async function check(text: string, name = 'a.ts', queryTimeoutMs?: number) {
+  const { verified, diagnostics } = await verify(
+    save({ [name]: text }),
+    queryTimeoutMs === undefined ? {} : { queryTimeoutMs },
+  );
   return { verified, messages: diagnostics.map((d) => d.message) };
 }
 
@@ -434,7 +437,8 @@ test.each([
   const claim = (test: string) => `/** @requires ${requires}
  * @ensures ${test} */
 export function f(x: Date): number { const d = new Date(x); ${setters} return d.getTime(); }`;
-  expect((await check(claim(good))).messages).toEqual([]);
+  // Reconstructing the epoch from an invalid date can take over ten seconds on CI.
+  expect((await check(claim(good), 'a.ts', 60_000)).messages).toEqual([]);
   expect((await check(claim(bad))).messages).toEqual(['Postcondition failed']);
 });
 
