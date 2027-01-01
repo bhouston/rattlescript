@@ -28,7 +28,7 @@ import {
 } from './contract-expression.js';
 import ts from 'typescript';
 import { lemmaTag, commentReturnType } from './syntax.js';
-import { typescriptFile } from './extensions.js';
+import { typescriptFile, methodFile } from './extensions.js';
 import { declaredNames, entryDeclaration, nativeCall, snapshotCall } from './entry-value.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { isolate } from './isolated.js';
@@ -766,7 +766,38 @@ export function annotate(
     ? ts.createSourceFile(file, givenInput, ts.ScriptTarget.ES2022, true)
     : undefined;
   const copies = source && copyObjectMethods(source);
-  if (!copies) return annotateText(file, givenInput, ...options);
+  if (!copies) {
+    const result = annotateText(file, givenInput, ...options);
+    const [, , , , projected, , methodSources] = options;
+    // Recover only at an attached function tag. Keep the implementation and its types in
+    // the program, but withhold its signature from proofs along with all its callers.
+    if (
+      !source ||
+      !result ||
+      !('message' in result) ||
+      result.others ||
+      result.file !== file ||
+      !methodSources ||
+      projected ||
+      !/^(?:Expected one expression |Unknown contract tag )/.test(result.message) ||
+      source.statements.length < 2 ||
+      !source.statements.every((s) => ts.isFunctionDeclaration(s) && s.body && s.name && !trustedBody(s))
+    )
+      return result;
+    const offset = source.getPositionOfLineAndCharacter(result.line - 1, result.column - 1);
+    for (const fn of source.statements) {
+      if (!ts.isFunctionDeclaration(fn) || !fn.name) continue;
+      const tag = ts.getJSDocTags(fn).find((t) => t.getStart() === offset);
+      if (!tag || !intended(tag.tagName.text, ['requires', 'ensures'])) continue;
+      // Keep the tag boundary so its text cannot extend a previous type or clause.
+      const masked =
+        givenInput.slice(0, offset + 1) + 'z'.repeat(tag.tagName.end - offset - 1) + givenInput.slice(tag.tagName.end);
+      const kept = annotateText(file, masked, ...options);
+      if (!kept || 'message' in kept) return result;
+      return { ...kept, invalidContract: { name: fn.name.text, problem: { ...result, file: methodFile(file) } } };
+    }
+    return result;
+  }
   const at = (offset: number) => {
     const { line, character } = source.getLineAndCharacterOfPosition(offset);
     return { line: line + 1, column: character + 1 };
