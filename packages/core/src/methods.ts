@@ -272,7 +272,20 @@ export function uncheckedPart(cls: ts.ClassDeclaration) {
   if (ts.getDecorators(cls)) return 'has a decorator';
   for (const m of cls.members) {
     if (ts.isClassStaticBlockDeclaration(m)) return 'has a static block';
-    if (ts.isIndexSignatureDeclaration(m)) return 'has an index signature';
+    if (ts.isIndexSignatureDeclaration(m)) {
+      // A string index of unknown adds no runtime state or typed fields.
+      // Keep references to indexed receivers out of method bodies and contracts.
+      if (
+        m.type.kind !== ts.SyntaxKind.UnknownKeyword ||
+        m.parameters[0]?.type?.kind !== ts.SyntaxKind.StringKeyword ||
+        m.modifiers?.length ||
+        hasContractTag(m) ||
+        contains(cls, (node) => node.kind === ts.SyntaxKind.ThisKeyword) ||
+        [cls, ...cls.members].some((member) => ts.getJSDocTags(member).some((tag) => /\bthis\b/.test(tag.getText())))
+      )
+        return 'has an index signature';
+      continue;
+    }
     if (m.name && ts.isComputedPropertyName(m.name) && !registrySymbol(m.name))
       return 'has the computed member name ' + m.name.getText();
     if (ts.canHaveDecorators(m) && ts.getDecorators(m)) return 'has a decorator on ' + m.name?.getText();
