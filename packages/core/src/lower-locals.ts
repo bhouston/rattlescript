@@ -598,6 +598,10 @@ export function assign(
 ): Stmt[] | undefined {
   const { checker, declaration, mixed, float64, mutable } = lowering;
   const loc = location(node);
+  function localToFunction(id: ts.Identifier) {
+    const binding = localDeclaration(id, checker);
+    return binding && ts.isVariableDeclaration(binding) && ts.findAncestor(binding, ts.isFunctionLike) === declaration;
+  }
   const logical =
     ts.isBinaryExpression(update) &&
     ts.isIdentifier(update.left) &&
@@ -606,7 +610,8 @@ export function assign(
       ts.SyntaxKind.BarBarEqualsToken,
       ts.SyntaxKind.AmpersandAmpersandEqualsToken,
     ].includes(update.operatorToken.kind) &&
-    lowering.unset.has(lowering.nameOf(update.left));
+    (lowering.unset.has(lowering.nameOf(update.left)) ||
+      (ts.isExpressionStatement(node) && node.expression === update && localToFunction(update.left)));
   const assignment =
     ts.isBinaryExpression(update) &&
     (logical || update.operatorToken.kind === ts.SyntaxKind.EqualsToken || compoundOperator(update.operatorToken.kind))
