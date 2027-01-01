@@ -120,6 +120,8 @@ When a call in a projection refers to a missing name, `typeError` uses `isolated
 
 **Resolved record types.** In `records.ts`, `members` asks TypeScript for the selected declaration behind an indexed access, `Extract` or `NonNullable`. The instantiated fields keep their source declarations for the checks on numeric types and getters. `presentRecordShape` can also inspect a single object literal type beside null or undefined when the caller records absence separately.
 
+**Boolean operands.** In `scalar.ts`, unary plus on a boolean evaluates its operand once. A conditional gives 1 for true and 0 for false, with a conversion to binary64 in float64 mode.
+
 **Generic setters.** In `object-writes.ts`, `writerConstraint` uses a named type parameter’s record constraint for a synchronous void function whose only operation assigns its scalar argument to a field of its object argument. The ordinary field checks still reject writes that can invalidate a narrower type in the caller.
 
 A readonly, nullable link back to the same record type can be followed while `readKeys` still gives a field below the link. Each step consumes the ordinary field budget. The fields of different levels are separate inputs, so a parent need not have the same identifier as its child.
