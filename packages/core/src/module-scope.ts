@@ -315,7 +315,13 @@ function keyNames(key: ts.Expression, checker: ts.TypeChecker, seen: readonly ts
 }
 
 /** Why the contents of a lookup table are unknown, or undefined if they are known. */
-function unknownTable(d: ts.VariableDeclaration, table: Table | string, checker: ts.TypeChecker, constants: Constants) {
+function unknownTable(
+  d: ts.VariableDeclaration,
+  table: Table | string,
+  checker: ts.TypeChecker,
+  constants: Constants,
+  checkedConsumers = false,
+) {
   if (typeof table === 'object' && (iterationTable(d, table) || projectedPairs(d))) return;
   return typeof table === 'string'
     ? table
@@ -335,6 +341,7 @@ function unknownTable(d: ts.VariableDeclaration, table: Table | string, checker:
         (value) => inexactPower(value, checker, constants),
         (key) => keyNames(key, checker),
         table.kind === 'object' && table.entries.every(({ value }) => closed(value, checker, constants)),
+        checkedConsumers,
       );
 }
 
@@ -641,6 +648,41 @@ function regexProblem(
     contains(file, (node) => ts.isIdentifier(node) && means(node) && !reads(node))
     ? `${name.text} is a regular expression that other code could change. A module constant needs a file with an import or export, can only be used in ${direct}, ${inStrings}, and cannot be exported, unless it is a const with Object.freeze(...) around the value. ${needsText}`
     : undefined;
+}
+
+/** Only direct reads may expose a private collection's contents through a named export. */
+function collectionReaders(
+  d: ts.VariableDeclaration,
+  table: Table,
+  checker: ts.TypeChecker,
+  files: readonly ts.SourceFile[],
+) {
+  if (
+    (table.kind !== 'Set' && table.kind !== 'Map') ||
+    !d.type ||
+    !ts.isTypeReferenceNode(d.type) ||
+    d.type.typeName.getText() !== 'Readonly' + table.kind ||
+    !(ts.getCombinedModifierFlags(d) & ts.ModifierFlags.Export) ||
+    !files.includes(d.getSourceFile()) ||
+    !isModule(d.getSourceFile(), checker)
+  )
+    return false;
+  return !otherUse(
+    d,
+    checker,
+    files,
+    (node) => {
+      const field = node.parent;
+      if (!ts.isPropertyAccessExpression(field) || field.expression !== node) return false;
+      const call = field.parent;
+      return (
+        ts.isCallExpression(call) &&
+        call.expression === field &&
+        (field.name.text === 'has' || (table.kind === 'Map' && field.name.text === 'get'))
+      );
+    },
+    true,
+  );
 }
 
 /** A use of a constant in any of the files that may be more than a read, also under a name that a module gives it. */
@@ -1385,6 +1427,7 @@ export function constant(
   /** All files of the project that run with these. */
   running?: readonly ts.SourceFile[],
   closedImports = false,
+  closedCollections = false,
 ) {
   const kind = node.declarationList.flags & ts.NodeFlags.BlockScoped;
   const lost = javascriptFile.test(node.getSourceFile().fileName) && lostConstantType(node);
@@ -1447,7 +1490,9 @@ export function constant(
         unknown(d, 'The initialization loop may call a replacement for push or String');
         continue;
       }
-      const problem = unknownTable(d, table, checker, constants);
+      const checkedConsumers =
+        closedCollections && !!running && typeof table === 'object' && collectionReaders(d, table, checker, running);
+      const problem = unknownTable(d, table, checker, constants, checkedConsumers);
       if (problem) unknown(d, problem);
       else constants.add(d);
     } else if (
