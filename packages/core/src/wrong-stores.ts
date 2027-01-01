@@ -2024,6 +2024,60 @@ export function wrongStores(
     return found;
   };
   let incomplete: ReturnType<typeof spreads> | undefined;
+  /**
+   * The places that get a dictionary as an object of a type without a string index. TypeScript accepts it if the members
+   * that the type declares are optional, and does not compare them with the values of the dictionary.
+   */
+  const dictionaryUses = () => {
+    const found: { node: ts.Node; from: ts.Type; values: ts.Type; to: ts.Type }[] = [];
+    const seen = new Map<ts.Type, Set<ts.Type>>();
+    const isObject = ({ flags }: ts.Type) => !!(flags & (ts.TypeFlags.Object | ts.TypeFlags.Intersection));
+    const argumentsOf = (type: ts.Type) => {
+      const { target } = type as ts.TypeReference;
+      return { target, types: target ? checker.getTypeArguments(type as ts.TypeReference) : [] };
+    };
+    /** Compares two types and what an object, an array, a Map or the result of a function of these types can hold. */
+    const compare = (node: ts.Node, own: ts.Type, place: ts.Type, depth = 0) => {
+      // A type can contain itself with other type arguments, and so have no end.
+      if (own === place || depth > 10 || seen.get(own)?.has(place)) return;
+      seen.set(own, (seen.get(own) ?? new Set()).add(place));
+      const next = (a: ts.Type, b: ts.Type) => compare(node, a, b, depth + 1);
+      for (const from of partsOf(own).filter(isObject))
+        for (const to of partsOf(place).filter(isObject)) {
+          if (from === to) continue;
+          const values = from.getStringIndexType();
+          if (values && !to.getStringIndexType()) found.push({ node, from, values, to });
+          const [mine, theirs] = [argumentsOf(from), argumentsOf(to)];
+          if (mine.target && mine.target === theirs.target)
+            mine.types.forEach((type, i) => next(type, theirs.types[i]!));
+          else
+            for (const member of checker.getPropertiesOfType(to)) {
+              const same = member.declarations?.some(builtIn)
+                ? undefined
+                : checker.getPropertyOfType(from, member.name);
+              if (same) next(checker.getTypeOfSymbol(same), checker.getTypeOfSymbol(member));
+            }
+          for (const a of from.getCallSignatures())
+            for (const b of to.getCallSignatures()) next(a.getReturnType(), b.getReturnType());
+        }
+    };
+    for (const source of [...files, ...apart])
+      visitAll(source, (node) => {
+        if (!ts.isExpression(node)) return;
+        const own = checker.getTypeAtLocation(node);
+        if (!partsOf(own).some(isObject)) return;
+        // `const { min } = dictionary` only reads the members.
+        const { parent } = node;
+        if (ts.isVariableDeclaration(parent) && !parent.type && !ts.isIdentifier(parent.name)) return;
+        // The function of a parameter `o: T` with `T extends Options` sees the argument as its constraint.
+        const param = argumentOf(node, checker)?.param;
+        const declared = param && checker.getTypeAtLocation(param);
+        for (const place of [checker.getContextualType(node), declared && checker.getBaseConstraintOfType(declared)])
+          if (place) compare(node, own, place);
+      });
+    return found;
+  };
+  let dictionaryPlaces: ReturnType<typeof dictionaryUses> | undefined;
   /** Assignments to a descriptor map after its declaration do not change the type of the map. */
   const addedAccessor = (map: ts.Expression, key: string) => {
     if (!ts.isIdentifier(map)) return false;
@@ -2487,6 +2541,14 @@ export function wrongStores(
         return `Field ${key} is given a value of another type in line ${place.line} of ${basename(place.file)}: ${message}`;
       }
     }
+    if (literal && target && property && property.flags & ts.SymbolFlags.Optional && !generic)
+      for (const { node, from: dictionary, values, to } of (dictionaryPlaces ??= dictionaryUses())) {
+        if (checker.getPropertyOfType(dictionary, key) || !mayFitType(to, literal, true)) continue;
+        const problem = mismatchAt(values, target, from ?? []);
+        if (!problem) continue;
+        const given = checker.typeToString(dictionary);
+        return `Field ${key} can have a value of another type, because a ${given} becomes an object with this field ${whereOf(node)}: ${problem.message}. Check the value of ${key} and put it in a new object`;
+      }
     for (const type of target ? literals(target, seen) : [])
       for (const { name: member } of checker.getPropertiesOfType(type)) {
         if (path && member !== path[0]) continue;
