@@ -2313,6 +2313,9 @@ export function wrongStores(
       ),
       mayCall: (object: ts.Expression, owner: ts.ClassDeclaration) =>
         isAny(object) || mayHold(object, owner, extending!, checker),
+      // A project without the check for null can give a variable or a parameter null, and no proof covers that. The
+      // search without the check, which follows this one, finds the other wrong values on the way to the store.
+      direct: !!withoutNullChecks,
     };
     /** Whether the type of an object, or of the one under a cast, says more than that some members have the same names. */
     const isExact = (given: FieldChange['object']) => {
@@ -2448,6 +2451,7 @@ export function wrongStores(
                 misfitsIn(source).filter(
                   (one) => one.start !== store.node.getStart() && path.at(-1) === memberAt(source, one),
                 ),
+                { direct: asks.direct },
               )));
       if (!read && !copy) {
         const other = !path?.length && value && copiedElement(value);
