@@ -200,3 +200,20 @@ export function same(a: ${type}, b: ${type}): boolean { return Object.is(a, b); 
       expect((await check(same(type, wrong))).messages, type).toEqual(['Postcondition failed']);
   }
 });
+
+test('an index of 4294967295 is a property and cannot extend the array', async () => {
+  const source = `/** @param {number[]} array
+ * @param {number} value
+ * @returns {number[]}
+ * @requires array.length < 4294967295
+ * @ensures result === array
+ * @ensures array.length === old(array.length) + 1 */
+export function append(array, value) { array[array.length] = value; return array; }`;
+  expect(await check(source, 'js')).toEqual({ verified: ['append'], messages: [] });
+  const full = await check(source.replace('< 4294967295', '=== 4294967295'), 'js');
+  expect(full.verified).toEqual([]);
+  expect(full.messages.join()).toContain('prove that the array length is less than 4294967295');
+  const array = new Array<number>(4294967295);
+  array[array.length] = 1;
+  expect(array.length).toBe(4294967295);
+});
