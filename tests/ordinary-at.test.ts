@@ -40,7 +40,7 @@ test.each(['@trusted', '@param {string} x', '@requires false', '*/ throw 1; /*']
 );
 
 test('the same reader retains literal text in a block between export and function', async () => {
-  const code = "export /* @requires true\n * @ensures result === 'a@b' */ function address(){return 'a@b';}";
+  const code = "export /* @requires true\n * @ensures result === '@ensures' */ function address(){return '@ensures';}";
   expect(await check(code, 'ts')).toMatchObject({ verified: ['address'], diagnostics: [] });
   const bad = await check(code.replace('===', '!=='), 'ts');
   expect(bad.diagnostics[0]).toMatchObject({
