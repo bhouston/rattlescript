@@ -4154,6 +4154,7 @@ function lowerWith(
       };
     }
 
+    let packageRead = false;
     function expression(
       lowering: Lowering,
       node: ts.Expression,
@@ -4163,6 +4164,68 @@ function lowerWith(
     ): Typed | undefined {
       const { condition = false } = use;
       const loc = location(node);
+      // Unknown package code can change any reachable state, including
+      // the owner. Only the returned number can be observed here.
+      if (
+        isMethod &&
+        !receiverClass &&
+        !expanded &&
+        !part &&
+        !trusted &&
+        !integers &&
+        !isAsync(method) &&
+        ts.isMethodDeclaration(method) &&
+        !method.parameters.length &&
+        method.body?.statements.length === 1 &&
+        ts.isReturnStatement(node.parent) &&
+        !mode.inContract &&
+        result?.sort === 'float64'
+      ) {
+        const call = ts.isCallExpression(node);
+        const member = call ? node.expression : node;
+        if (
+          ts.isPropertyAccessExpression(member) &&
+          ts.isPropertyAccessExpression(member.expression) &&
+          member.expression.expression.kind === ts.SyntaxKind.ThisKeyword &&
+          ts.isPrivateIdentifier(member.expression.name) &&
+          !ts.isOptionalChain(node) &&
+          (!call || (!node.arguments.length && !node.typeArguments))
+        ) {
+          const key = member.expression.name.text;
+          const form = sources.generated?.get(resolve(file.fileName));
+          const spec = form?.packageField(type.name, key, member.name.text, call);
+          if (spec) {
+            needsValue(type, key, node);
+            packageRead = true;
+            fn.standaloneEffect = 'reads a package member through a field';
+            return {
+              sort: 'float64',
+              expr: {
+                kind: 'external',
+                receiver: '',
+                spec: {
+                  name: spec.name,
+                  declaration: {
+                    ...location(spec.declaration),
+                    package: spec.package,
+                    name: spec.name,
+                    declaration: spec.declaration.getText(),
+                  },
+                  throws: true,
+                  params: [],
+                  fields: new Set(),
+                  float64: true,
+                  sort: 'float64',
+                  requires: [],
+                  ensures: [],
+                },
+                args: [],
+                loc,
+              },
+            };
+          }
+        }
+      }
       // A membership query does not need a layout for the dictionary's values.
       if (
         ts.isCallExpression(node) &&
@@ -5416,6 +5479,8 @@ function lowerWith(
       locals,
     );
     if (again) throw new Again();
+    if (packageRead && (accesses.length || heap.length || globals.length))
+      fail(method, 'A method or getter from a package can change object state');
     if (fn.standaloneEffect && (expanded || part || trusted))
       fail(method, `A method that ${fn.standaloneEffect} must be checked on its own`);
     const ranged = (e: Expr): boolean => ('name' in e && kept.has(String(e.name))) || children(e).some(ranged);

@@ -67,6 +67,12 @@ import { wrongStores, type BrowserObject, type OtherMap, type SeenAs, type Wrong
 
 /** The JavaScript form of a TypeScript class module, with the original types of its tagged parameters. */
 export interface ClassProjection {
+  packageField: (
+    cls: string,
+    key: string,
+    member: string,
+    call: boolean,
+  ) => { declaration: ts.Declaration; name: string; package: string } | undefined;
   emitterBases: ReadonlyMap<string, ReadonlySet<string>>;
   text: string;
   origin: (offset: number) => number;
