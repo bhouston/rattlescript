@@ -1,3 +1,4 @@
+import { declares, resultAnnotation, MethodSymbols } from './method-symbols.js';
 import { tableOf } from './constant-tables.js';
 import { integerInRange } from './verified-es.js';
 import { integerDomain, type Shape } from '@verifyscript/ir';
@@ -71,7 +72,7 @@ import {
 } from './field-types.js';
 import { contains, varProblem } from './var-scope.js';
 import { mathConstant } from './numeric-limits.js';
-import { bindingOf, bindingsOf, isGlobal, isVoidZero, namesOf } from './scopes.js';
+import { bindingOf, isGlobal, isVoidZero, namesOf } from './scopes.js';
 import {
   extensionOf,
   importedScript,
@@ -90,7 +91,7 @@ import { isEnumValue } from './refused-features.js';
 import { basename, dirname, resolve } from 'node:path';
 import ts from 'typescript';
 import { clauseSyntax } from './clause-syntax.js';
-import { commentReturnType, commentType } from './syntax.js';
+import { commentType } from './syntax.js';
 
 // A Map subclass can declare unrelated members, but the built-in state and iterators
 // are not class fields. Computed names (including symbols) are excluded separately.
@@ -829,12 +830,6 @@ function importedName(file: ts.SourceFile, name: string, constants = false) {
   }
 }
 
-// Whether a statement at the top level of a module declares a name.
-const declares = (s: ts.Statement, name: string) =>
-  ts.isVariableStatement(s)
-    ? s.declarationList.declarations.some((d) => boundNames(d.name).some(({ text }) => text === name))
-    : (s as ts.DeclarationStatement).name?.text === name;
-
 // The declaration a name denotes only if the module never binds it again.
 export function stable<T extends ts.ClassDeclaration | ts.FunctionDeclaration | ts.VariableStatement>(node: T): T {
   const name = ts.isVariableStatement(node) ? boundArrow(node)?.name : node.name;
@@ -968,12 +963,14 @@ export type Overridable = ts.MethodDeclaration | ts.GetAccessorDeclaration;
 
 export class Methods {
   private files = new Map<string, ts.SourceFile>();
+  private readonly symbols: MethodSymbols;
   private readonly parsed: Map<string, ts.SourceFile>;
 
   constructor(
     private roots: ts.SourceFile[] = [],
     private checked?: MethodSources,
   ) {
+    this.symbols = checked?.symbols ?? new MethodSymbols();
     this.parsed = checked?.parsed ?? new Map();
   }
 
@@ -1057,8 +1054,8 @@ export class Methods {
     imports: readonly (ts.Statement | ts.JSDocImportTag)[] = file.statements,
     seen: readonly string[] = [],
   ): T | undefined {
-    const local = file.statements.filter(match).filter((c) => declares(c, name));
-    if (local.length === 1) return this.consulting === 'receiver' ? local[0]! : stable(local[0]!);
+    const local = this.symbols.local(file, name, match);
+    if (local) return this.consulting === 'receiver' ? local : stable(local);
     for (const node of imports) {
       if (!(ts.isImportDeclaration(node) || ts.isJSDocImportTag(node)) || !ts.isStringLiteral(node.moduleSpecifier))
         continue;
@@ -1462,13 +1459,9 @@ export class Methods {
   method(type: ClassRef, name: string, inherited = false, user?: ts.ClassDeclaration) {
     const own = this.resolve(type);
     const find = (cls: ts.ClassDeclaration) =>
-      cls.members.find(
-        (member) =>
-          member.name &&
-          (ts.isIdentifier(member.name) || ts.isPrivateIdentifier(member.name)) &&
-          member.name.text === name &&
-          !isStaticMember(member),
-      );
+      this.symbols
+        .members(cls, name)
+        .find((m) => m.name && (ts.isIdentifier(m.name) || ts.isPrivateIdentifier(m.name)));
     const [above, ...others] = user ? [...this.chain(user)].slice(1) : [];
     if (user && !above) throw new Error('Expected a base class of ' + user.name?.text);
     const from = above ? [above, ...others] : inherited ? [...this.chain(own)] : [];
@@ -2393,7 +2386,7 @@ export class Methods {
   /** A direct call through the module's class binding has no virtual dispatch. */
   staticMethod(type: ClassRef, key: string) {
     const cls = stable(this.resolve(type));
-    const member = cls.members.find((m) => isStaticMember(m) && m.name && memberKey(m.name) === key);
+    const [member] = this.symbols.members(cls, key, true);
     if (!member) return;
     const label = type.name + '.' + key;
     if (
@@ -2437,10 +2430,11 @@ export class Methods {
   /** Only a direct assignment on a known class can call a setter. */
   setter(type: ClassRef, key: string) {
     const cls = this.classDeclaration(type);
-    const setter = cls?.members.find(
-      (m): m is ts.SetAccessorDeclaration =>
-        ts.isSetAccessorDeclaration(m) && ts.isIdentifier(m.name) && m.name.text === key && !isStaticMember(m),
-    );
+    const setter =
+      cls &&
+      this.symbols
+        .members(cls, key)
+        .find((m): m is ts.SetAccessorDeclaration => ts.isSetAccessorDeclaration(m) && ts.isIdentifier(m.name));
     if (!cls || !setter?.body?.statements.length || setter.modifiers?.length) return;
     this.checkMember(cls, setter);
     if (reserved(setter)) throw new Error(`${reservedNames} in a setter`);
@@ -3574,7 +3568,7 @@ export class Methods {
   }
 
   private nameOrigins(node: ts.Identifier, seen: ReadonlySet<ts.Node>): Origin[] {
-    const names = bindingsOf(node);
+    const names = this.symbols.bindings(node);
     if (!names.length) return [isAbsent(node) ? { literal: node } : {}];
     const sources = names.flatMap((name) => this.declarationOrigins(name, node, seen));
     // A `var` that is declared again holds the value of either declaration.
@@ -3613,7 +3607,7 @@ export class Methods {
     else if (ts.isIdentifier(expression)) {
       const { text } = expression;
       if (renames(expression)) return {};
-      const binding = bindingOf(expression);
+      const binding = this.symbols.binding(expression);
       if (!binding) return builtin(text) ? { literal: node } : {};
       const file = node.getSourceFile();
       const { parent } = binding;
@@ -3634,7 +3628,7 @@ export class Methods {
     const callee = unwrapped(node.expression);
     let found: (ts.SignatureDeclaration | undefined)[] | undefined;
     if (ts.isIdentifier(callee)) {
-      const name = bindingOf(callee);
+      const name = this.symbols.binding(callee);
       const parent = name?.parent;
       if (parent && ts.isFunctionDeclaration(parent)) found = [parent];
       else if (
@@ -3656,15 +3650,7 @@ export class Methods {
   }
 
   private resultOrigin(fn: ts.SignatureDeclaration): Origin {
-    // The result is a promise or a generator.
-    if (
-      ts.getCombinedModifierFlags(fn as ts.Declaration) & ts.ModifierFlags.Async ||
-      (fn as ts.MethodDeclaration).asteriskToken
-    )
-      return {};
-    const type = commentReturnType(fn) ?? commentType(fn) ?? fn.type;
-    const lost = type ? undefined : lostSignature(fn);
-    if (lost) throw new Error(lost);
+    const type = resultAnnotation(fn);
     return type ? typed(type) : {};
   }
 
@@ -3673,14 +3659,8 @@ export class Methods {
     const owners = this.owners(object, seen);
     return owners?.flatMap((owner) => {
       for (const cls of this.lineage(owner)) {
-        const named = cls.members.filter((m) => m.name && !isStaticMember(m) && memberKey(m.name) === key);
-        if (!named.length) continue;
-        const found = named.filter((m) => ts.isMethodDeclaration(m) || ts.isGetAccessorDeclaration(m));
-        // A call can take any overload, so the result is known only if all declare the same one.
-        const overloads = found.length > 1 ? found.filter((m) => !m.body) : found;
-        return new Set(overloads.map((m) => (commentReturnType(m) ?? m.type)?.getText())).size > 1
-          ? [undefined]
-          : overloads.slice(0, 1);
+        const signatures = this.symbols.signatures(cls, key);
+        if (signatures) return signatures;
       }
       return [];
     });
@@ -3832,9 +3812,7 @@ export class Methods {
           'Declare one type',
       );
     if (own || inherited) return own ?? inherited;
-    const field = cls.members.find(
-      (member) => ts.isPropertyDeclaration(member) && !isStaticMember(member) && memberKey(member.name) === key,
-    );
+    const field = this.symbols.members(cls, key).find(ts.isPropertyDeclaration);
     if (
       field &&
       ts.isPropertyDeclaration(field) &&
@@ -3870,8 +3848,10 @@ export class Methods {
   }
 
   private ownTypeNode(cls: ts.ClassLikeDeclaration, key: string): ts.TypeNode | undefined {
+    // Keep source order when a constructor assignment also carries an annotation.
+    const fields = this.symbols.members(cls, key).filter(ts.isPropertyDeclaration);
     for (const m of cls.members) {
-      if (ts.isPropertyDeclaration(m) && !isStaticMember(m) && memberKey(m.name) === key) {
+      if (ts.isPropertyDeclaration(m) && fields.includes(m)) {
         const type = declaredType(m);
         if (type) return type;
       }

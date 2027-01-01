@@ -493,6 +493,7 @@ function rewriteProgram(
     classes?.replacedNames,
     config.useFrames ? config : undefined,
     projected && !classes && inputs.others.length ? [...inputs.files, ...inputs.others] : undefined,
+    () => (written ??= sourceProgram(inputs.files, options, sourceHost)),
   );
   // Functions that contracts call by name. Native clauses read only `implies` that way.
   const calls = new Set(native.size ? ['implies'] : []);

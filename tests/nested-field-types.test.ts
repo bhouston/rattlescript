@@ -599,6 +599,13 @@ test.each([
   ['literal', holder(literal), literal],
   ['data where the class has a getter', holder('{ v: 1, w: 3 }'), '{ v: 1, w: 3 }'],
   ['other class of the same shape', holder('new Other()'), 'new Other()'],
+  ['conditional classes of the same shape', holder('v ? new One() : new Other()'), 'v ? new One() : new Other()'],
+  ['a cast to any around a different class', holder('/** @type {any} */ (new Other())'), '(new Other())'],
+  [
+    'a local assigned another class',
+    holder('new One()', 'set() { let o = new One(); o = new Other(); this.one = o; }'),
+    'o',
+  ],
   ['built-in object', holder('new Map()'), 'new Map()'],
   ['string', holder("'a'"), "'a'"],
   ['cast to any', holder(`/** @type {any} */ (${literal})`), `(${literal})`],
