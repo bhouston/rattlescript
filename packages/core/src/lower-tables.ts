@@ -167,6 +167,10 @@ export function tableRead(
   }
   if (ts.isCallExpression(node)) {
     const callee = node.expression;
+    if (ts.isIdentifier(callee)) {
+      const pass = lowering.passes.get(checker.getSymbolAtLocation(callee)!);
+      if (pass) return inline(lowering, node, pass, scope, mode, {});
+    }
     if (!ts.isPropertyAccessExpression(callee) && !ts.isElementAccessExpression(callee)) return;
     const holder = tableIn(lowering, callee.expression, mode);
     if (holder?.kind === 'object' && holder.entries.some(({ value }) => arrowIn(value))) {
@@ -270,6 +274,11 @@ export function tableRead(
   }
   if (!table) return;
   const { kind, entries, at } = table;
+  if (table.scratchLength !== undefined) {
+    if (ts.isPropertyAccessExpression(node) && node.name.text === 'length')
+      return { sort: 'number', expr: literal(table.scratchLength) };
+    return fail(node, 'The elements of a module scratch array are unknown');
+  }
   if (node.questionDotToken || kind === 'Set' || kind === 'Map') misuse(at, table);
   const named = ts.isPropertyAccessExpression(node);
   const index = named ? node.name : node.argumentExpression;

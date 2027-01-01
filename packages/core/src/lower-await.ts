@@ -1,3 +1,4 @@
+import { jsdocFields } from './records.js';
 import ts from 'typescript';
 import { marker, trustedBody } from './contract-expression.js';
 import { scalarSort, type Policy } from './declared-sorts.js';
@@ -45,15 +46,14 @@ import { commentReturnType } from './syntax.js';
 export const isAsync = (node: ts.Node): boolean =>
   ts.isFunctionLike(node) && !!(ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Async);
 
-/** Whether a function is declared with `async function*`. */
-export const isGenerator = (node: ts.Node): boolean =>
-  isAsync(node) && ts.isFunctionDeclaration(node) && !!node.asteriskToken;
+/** Whether a function is declared with `function*` or `async function*`. */
+export const isGenerator = (node: ts.Node): boolean => ts.isFunctionDeclaration(node) && !!node.asteriskToken;
 
 /** `T` in the annotation `AsyncGenerator<T>`. */
 export const yielded = (node: ts.TypeNode) =>
   ts.isTypeReferenceNode(node) &&
   ts.isIdentifier(node.typeName) &&
-  ['AsyncGenerator', 'AsyncIterableIterator', 'AsyncIterable'].includes(node.typeName.text)
+  ['Generator', 'AsyncGenerator', 'AsyncIterableIterator', 'AsyncIterable'].includes(node.typeName.text)
     ? node.typeArguments?.[0]
     : undefined;
 
@@ -88,7 +88,7 @@ export const immutable = (type: ts.Type): boolean =>
 
 /**
  * The annotation of the value that a function returns. An async function declares `Promise<T>` and returns a `T`. For an
- * async generator, it is the one of the values that it yields.
+ * generator, it is the one of the values that it yields.
  */
 export function resultAnnotation(node: ts.SignatureDeclaration, checker: ts.TypeChecker): ts.TypeNode | undefined {
   const written = resultType(node, checker);
@@ -386,17 +386,24 @@ const scalarKeywords = [
 ];
 
 /**
- * Reject an async generator that takes or gives an object. Its consumer and other code run between two values, and a
- * scalar is all that it then still knows.
+ * The consumer can run between yields. Require scalar parameters and fresh records for object yields.
  */
+export function yieldedRecord(item: ts.TypeNode, checker: ts.TypeChecker) {
+  if (ts.isTypeLiteralNode(item)) return item;
+  const alias = checker.getTypeFromTypeNode(item).aliasSymbol?.declarations?.[0];
+  return alias && ts.isTypeAliasDeclaration(alias) ? alias.type : undefined;
+}
+
 function checkGenerator(node: ts.SignatureDeclaration, checker: ts.TypeChecker, trusted: boolean) {
-  if (trusted) fail(node, 'An async generator cannot be trusted. Take an AsyncIterable<T> parameter instead');
+  if (trusted) fail(node, 'A generator cannot be trusted. Take an AsyncIterable<T> parameter instead');
   const symbol = returnType(node, checker).getSymbol();
   const item = resultAnnotation(node, checker)!;
   if (!symbol?.declarations?.length || !symbol.declarations.every(builtIn))
     fail(node, 'Expected the AsyncGenerator of the standard library');
-  if (!scalarKeywords.includes(item.kind))
-    fail(item, 'An async generator must yield number, bigint, boolean or string');
+  if (isAsync(node) === (symbol.name === 'Generator'))
+    fail(item, 'Use Generator<T> for a synchronous generator and AsyncGenerator<T> for an async generator');
+  if (!scalarKeywords.includes(item.kind) && !jsdocFields(yieldedRecord(item, checker), 'float64'))
+    fail(item, 'A generator must yield number, bigint, boolean, string or a fresh record of these types');
   for (const param of node.parameters)
     if (!ts.isIdentifier(param.name) || !immutable(checker.getTypeAtLocation(param)))
       fail(param, 'A parameter of an async generator can only be a number, a bigint, a boolean or a string');

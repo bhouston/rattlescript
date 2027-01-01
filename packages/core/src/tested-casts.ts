@@ -2,7 +2,7 @@ import ts from 'typescript';
 import { isClause } from './contract-expression.js';
 import { isLabel } from './constant-tables.js';
 import { builtIn } from './extensions.js';
-import { modifies } from './field-types.js';
+import { changed, modifies } from './field-types.js';
 import { isConstant, unwrap, wrapper } from './module-writes.js';
 import { bindingOf, isGlobal, namesOf } from './scopes.js';
 
@@ -307,6 +307,89 @@ export function testedCast(value: ts.Expression, checker: ts.TypeChecker): boole
       call.arguments.every(isShown)
     );
   });
+}
+
+/** The least length of a list that a test such as `list.length > 1` shows, or 0. */
+function leastLength(test: ts.Expression, list: ts.Identifier): number {
+  if (ts.isParenthesizedExpression(test)) return leastLength(test.expression, list);
+  if (!ts.isBinaryExpression(test)) return 0;
+  const { left, right, operatorToken } = test;
+  if (operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken)
+    return Math.max(leastLength(left, list), leastLength(right, list));
+  if (
+    !ts.isPropertyAccessExpression(left) ||
+    left.name.text !== 'length' ||
+    !ts.isIdentifier(left.expression) ||
+    bindingOf(left.expression) !== list ||
+    !ts.isNumericLiteral(right)
+  )
+    return 0;
+  if (operatorToken.kind === ts.SyntaxKind.GreaterThanToken) return Math.floor(Number(right.text)) + 1;
+  return operatorToken.kind === ts.SyntaxKind.GreaterThanEqualsToken ? Math.ceil(Number(right.text)) : 0;
+}
+
+/**
+ * The types of `args[1]` after `if (args.length > 1)`, for a rest parameter with a union of tuples. TypeScript narrows
+ * such a union only by an exact length, so its type still has `undefined` from the shorter tuples.
+ */
+export function testedItem(value: ts.Expression, checker: ts.TypeChecker): ts.Type[] | undefined {
+  if (
+    !ts.isElementAccessExpression(value) ||
+    !ts.isIdentifier(value.expression) ||
+    !ts.isNumericLiteral(value.argumentExpression)
+  )
+    return;
+  const list = bindingOf(value.expression);
+  const rest = list?.parent;
+  if (!list || !rest || !ts.isParameter(rest) || !rest.dotDotDotToken) return;
+  let least = 0;
+  for (let node: ts.Node = value; !ts.isFunctionLike(node); node = node.parent)
+    if (ts.isIfStatement(node.parent) && node.parent.thenStatement === node)
+      least = Math.max(least, leastLength(node.parent.expression, list));
+  if (!least) return;
+  // Each call makes a new list, so its length stays if the function only reads it.
+  const isRead = ({ parent }: ts.Node) =>
+    ((ts.isElementAccessExpression(parent) && !ts.isCallExpression(parent.parent)) ||
+      (ts.isPropertyAccessExpression(parent) && parent.name.text === 'length')) &&
+    !changed(parent);
+  if (!usesOf(list).every(isRead)) return;
+  const index = Number(value.argumentExpression.text);
+  const found: ts.Type[] = [];
+  for (const type of partsOf(checker.getTypeAtLocation(list))) {
+    if (!checker.isTupleType(type)) return;
+    const { target } = type as ts.TupleTypeReference;
+    const open = target.combinedFlags & ts.ElementFlags.Variable;
+    if (!open && checker.getTypeArguments(type as ts.TupleTypeReference).length < least) continue;
+    const item = checker.getPropertyOfType(type, String(index));
+    if (open || !item) return;
+    found.push(checker.getTypeOfSymbol(item));
+  }
+  // TypeScript compares an overload with the parameters of the code only loosely.
+  const fn = rest.parent;
+  const at = fn.parameters.indexOf(rest) + index;
+  const fits = (overload: ts.SignatureDeclaration) => {
+    if (overload.parameters.some((p) => p.dotDotDotToken)) return false;
+    const given = overload.parameters[at];
+    return !given || found.some((type) => checker.isTypeAssignableTo(checker.getTypeAtLocation(given), type));
+  };
+  return found.length && overloadsOf(fn).every(fits) ? found : undefined;
+}
+
+/** The overloads that callers of a function see in place of its own parameters. */
+function overloadsOf(fn: ts.SignatureDeclaration) {
+  const { parent } = fn;
+  const others: readonly ts.Node[] = ts.isClassLike(parent)
+    ? parent.members
+    : ts.isSourceFile(parent) || ts.isModuleBlock(parent) || ts.isBlock(parent)
+      ? parent.statements
+      : [];
+  return others.filter(
+    (other): other is ts.SignatureDeclaration =>
+      ts.isFunctionLike(other) &&
+      other.kind === fn.kind &&
+      !('body' in other && other.body) &&
+      other.name?.getText() === fn.name?.getText(),
+  );
 }
 
 /** A predicate whose body tests exactly the primitive type it claims, on both outcomes. */

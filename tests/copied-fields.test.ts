@@ -573,6 +573,55 @@ export class P {
     expect((await check(code, 'ts', options)).verified).toEqual(proved);
   });
 
+  // TypeScript reports a missing `src` as the argument only with strictNullChecks. It reports a boolean in both cases.
+  test.each<[string, object, boolean]>([
+    ['src?: string | Src', {}, false],
+    ['src?: string | Src', { strictNullChecks: false }, true],
+    ['src?: string | Src | boolean', { strictNullChecks: false }, false],
+  ])('from a parameter that gets %s, with the options %o (#3108)', async (src, options, safe) => {
+    const code = `interface Src { src?: string; data?: any }
+interface Step { action: string; data: any[] }
+const toList = <T>(input: T | T[]): T[] => Array.isArray(input) ? input : [input];
+export class Loader {
+  add(item: { ${src} }): void {
+    const { src } = item;
+    let data: any;
+    const list = toList<string | Src>(src).map((one) => (typeof one === 'string' ? { src: one } as Src : one));
+    list.forEach((one) => { data = one.data ?? data; this.build({ ...one }, { data }); });
+  }
+  build(to: Src, more: { data?: any }): void { const { data } = more; to.data = { ...data, ...to.data }; }
+}
+export class Point {
+  x: number = 0;
+  move(step: Step): void { this.x = step.data[0]; }
+  /** @ensures result === true */
+  claim(): boolean { return typeof this.x === 'number'; }
+}`;
+    expect((await check(code, 'ts', options)).verified).toEqual(safe ? ['Point.claim'] : []);
+  });
+
+  // The same for a field without a value that a call passes on.
+  test.each<[string, object, boolean]>([
+    ['width: number;', {}, false],
+    ['width: number;', { strictNullChecks: false }, true],
+    ["width: number = 'a' as any;", { strictNullChecks: false }, false],
+    ["width: number = 1; put(): void { (this as any).width = 'a'; }", { strictNullChecks: false }, false],
+  ])('from a parameter that gets the field %s, with the options %o (#3108)', async (field, options, safe) => {
+    const code = `class Style {
+  ${field}
+  get size(): number { return this.width; }
+}
+export class Metrics {
+  n: number;
+  constructor(n: number) { this.n = n; }
+  static of(style: Style): Metrics { return Metrics.make(style.size); }
+  static make(size: number): Metrics { return new Metrics(size); }
+  /** @ensures result === true */
+  claim(): boolean { return typeof this.n === 'number'; }
+}`;
+    expect((await check(code, 'ts', options)).verified).toEqual(safe ? ['Metrics.claim'] : []);
+  });
+
   test('a copy of the elements of an array that a tested cast gives stays accepted (#2168)', async () => {
     const code = (cast: string) => `type P = { x: number; y: number };
 export class Polygon {

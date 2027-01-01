@@ -6,6 +6,7 @@ import { hidesNil } from './class-fields.js';
 import type { UnsetField } from './early-reads.js';
 import { copiedValues, givenTo, type Given } from './copied-values.js';
 import {
+  argumentsFor,
   calculates,
   castType,
   changed,
@@ -49,7 +50,7 @@ import { anyArguments, canName, changes, keyOf, outsideStores } from './outside-
 import { derivedClasses, mayDerive, unseenBase, webAttribute, webType } from './patches.js';
 import { bindingOf, isGlobal, namesOf } from './scopes.js';
 import { sharedArrays } from './shared-arrays.js';
-import { beforeGuard, finiteCast, testedCast } from './tested-casts.js';
+import { beforeGuard, finiteCast, testedCast, testedItem } from './tested-casts.js';
 import {
   element,
   heldArray,
@@ -288,40 +289,6 @@ function textOf(given: ts.Expression): string | undefined {
   if (!ts.isBinaryExpression(key) || key.operatorToken.kind !== ts.SyntaxKind.PlusToken) return literalKey(key);
   const [left, right] = [textOf(key.left), textOf(key.right)];
   return left === undefined || right === undefined ? undefined : left + right;
-}
-
-/** The arguments for a parameter, or undefined if other code can call its function, too. */
-function argumentsFor(name: ts.Identifier, checksUses = false): ts.Expression[] | undefined {
-  const parameter = name.parent;
-  if (
-    !ts.isParameter(parameter) ||
-    parameter.dotDotDotToken ||
-    parameter.initializer ||
-    (!checksUses && reassigned(name))
-  )
-    return;
-  const code = parameter.parent;
-  // A function expression can call itself by a name of its own.
-  if (ts.isFunctionExpression(code) && code.name) return;
-  let place: ts.Node = code;
-  while (wrapper(place.parent)) place = place.parent;
-  const owner = ts.isFunctionDeclaration(code) ? code : place.parent;
-  if (!ts.isFunctionDeclaration(owner) && !(ts.isVariableDeclaration(owner) && isConstant(owner))) return;
-  const source = owner.getSourceFile();
-  const isExported = ts.getCombinedModifierFlags(owner) & ts.ModifierFlags.Export;
-  if (!owner.name || !ts.isIdentifier(owner.name) || isExported || !ts.isExternalModule(source)) return;
-  const at = code.parameters.indexOf(parameter);
-  const found: ts.Expression[] = [];
-  for (const use of namesOf(source).get(owner.name.text) ?? []) {
-    const call = use.parent;
-    // The name of a member, as in `this.put()`, is no use of the function. That in `{ put }` is one.
-    const isMember = 'name' in call && call.name === use && !ts.isShorthandPropertyAssignment(call);
-    if (ts.isExportSpecifier(call)) return;
-    if (isMember || bindingOf(use) !== owner.name) continue;
-    if (!ts.isCallExpression(call) || call.expression !== use || call.arguments.some(ts.isSpreadElement)) return;
-    if (call.arguments[at]) found.push(call.arguments[at]);
-  }
-  return found;
 }
 
 /** A private dictionary builder cannot change an existing record. Check
@@ -1350,7 +1317,7 @@ export function wrongStores(
   /** The problem of a store in a base class or an interface that gives the field a wider type than the class of the reader. */
   const widerStore = (store: FieldChange, key: string, target: ts.Type, indexed = false) => {
     const value = placeValue(store);
-    const given = value ? [checker.getTypeAtLocation(value)] : storedTypes(store.node);
+    const given = value ? (testedItem(value, checker) ?? [checker.getTypeAtLocation(value)]) : storedTypes(store.node);
     if (!given || !ts.isExpression(store.node) || ts.isClassLike(store.object)) return;
     // The initializer in the derived class comes after the constructor of the base class.
     const code = store.object.kind === ts.SyntaxKind.ThisKeyword && ts.findAncestor(store.node, ts.isFunctionLike);
@@ -2313,6 +2280,9 @@ export function wrongStores(
       ),
       mayCall: (object: ts.Expression, owner: ts.ClassDeclaration) =>
         isAny(object) || mayHold(object, owner, extending!, checker),
+      // A project without the check for null can give a variable or a parameter null, and no proof covers that. The
+      // search without the check, which follows this one, finds the other wrong values on the way to the store.
+      direct: !!withoutNullChecks,
     };
     /** Whether the type of an object, or of the one under a cast, says more than that some members have the same names. */
     const isExact = (given: FieldChange['object']) => {
@@ -2448,6 +2418,7 @@ export function wrongStores(
                 misfitsIn(source).filter(
                   (one) => one.start !== store.node.getStart() && path.at(-1) === memberAt(source, one),
                 ),
+                { direct: asks.direct },
               )));
       if (!read && !copy) {
         const other = !path?.length && value && copiedElement(value);

@@ -5920,7 +5920,9 @@ class Execution {
       if (stmt.kind === 'yield') {
         // The function gives a value on a path of its own, here or later. So one path has one value, as for a return.
         const given = this.ctx.Bool.const('yield' + this.fresh++);
-        this.yielded.push({ path: path.and(given), result: value, env: new Map(env), loc: stmt.loc });
+        const fields = stmt.fields && this.inOrder(stmt.fields, (x) => this.anyExpr(x, env, path));
+        path = this.step.returned ?? path;
+        this.yielded.push({ path: path.and(given), result: value, fields, env: new Map(env), loc: stmt.loc });
         path = path.and(given.not());
         continue;
       }
@@ -6300,6 +6302,7 @@ class Execution {
     const previous = this.measures.get(group);
     if (args.length !== fn.params.length) throw new Unsupported(loc, 'Incorrect argument count');
     const env: Env = new Map();
+    for (const name of fn.presenceChoices ?? []) env.set(name, this.symbol('boolean', '#has' + this.fresh++));
     fn.params.forEach(({ name, sort }, i) => {
       const arg = args[i]!;
       if (isArray(sort)) return;

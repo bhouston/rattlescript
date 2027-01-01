@@ -1981,6 +1981,45 @@ test.each(['', 'Number.isFinite = () => true;', 'Object.assign(Number, { isFinit
   },
 );
 
+// `ThisType<Shape>` has no member, so the mixin does not make a Shape the object of every other type.
+test.each([
+  ['', "function put(s: { other: string }) { s.other = 'a'; }", true],
+  ['put(both as unknown as { other: string });', "function put(s: { other: string }) { s.other = 'a'; }", false],
+  ['put(both);', 'function put(s: { other: unknown }) { s.other = null; }', false],
+  ['put(both);', "function put(s: { label: string; other: unknown }) { s.other = 'a'; }", false],
+])('follows an object with a mixin that says its this, with the use %s of %s (#3108)', async (use, put, safe) => {
+  const { verified } = await run({
+    'main.ts': `${shape('size = 1;')}
+const mixin: { label: string } & ThisType<Shape> = { label: 'a' };
+export const both = Object.assign(new Shape(), mixin);
+export ${put}
+${use}`,
+  });
+  expect(verified.includes('Shape.read')).toBe(safe);
+});
+
+// A cast to a generic class does not make the object one of every interface.
+test.each([
+  ["interface Css { width: string; color: string } export function put(s: Css) { s.width = 'a'; }", true],
+  ["export function put(s: Tex<string>) { s.width = 'a'; }", false],
+  ["interface Css { width?: string } export function put(s: Css) { s.width = 'a'; }", false],
+  ["interface Css { source: number; width?: string } export function put(s: Css) { s.width = 'a'; }", false],
+])('follows an object through a cast to a generic class and then %s (#3108)', async (put, safe) => {
+  const { verified } = await run({
+    'main.ts': `export class Rect {
+  width: number = 0;
+  /** @ensures result === true */
+  read(): boolean { return typeof this.width === 'number'; }
+}
+class Tex<T> { source: number = 1; width?: T; }
+interface Style { width?: number }
+function use(s: Style | Tex<string>): void { const t = s as Tex<string>; t.source; }
+use(new Rect());
+${put}`,
+  });
+  expect(verified.includes('Rect.read')).toBe(safe);
+});
+
 const scheduleReader = `/** @ensures result === true */
 export function read(r: { everySeconds: number }) { return typeof r.everySeconds === "number"; }`;
 
@@ -2067,3 +2106,45 @@ test.each([
   expect(verified.includes('Lamp.read')).toBe(valid);
   expect(diagnostics.some((d) => d.message.includes('but the function can return a value of type'))).toBe(!valid);
 });
+
+// TypeScript keeps the undefined of a shorter tuple in the type of `args[1]` after a test of the length.
+test.each<[string, boolean, string?, string?, string?]>([
+  ['if (args.length > 1) o.width = args[1];', true],
+  ['if (args.length >= 2 && args[0]) { o.width = args[1]; }', true],
+  ['o.width = args[1];', false],
+  ['if (args.length > 0) o.width = args[1];', false],
+  ['if (args.length > 1) {} else o.width = args[1];', false],
+  ['if (args.length > 1 || args[0]) o.width = args[1];', false],
+  ['if (args.length > 1) o.width = args[1];', false, '[Name, number?]'],
+  ['if (args.length > 1) o.width = args[1];', false, '[Name, number]', 'width?: number'],
+  ['if (args.length > 1) o.width = args[1];', false, '[Name, number]', 'width: number | undefined'],
+  ['if (args.length > 1) { cut(args); o.width = args[1]; }', false],
+  ['if (args.length > 1) o.width = args[1];', false, '[Name, number | string]'],
+  ['if (args.length > 1) o.width = args[1];', false, undefined, undefined, "new (Tiling as any)(rect, 'a')"],
+])(
+  'reads the tuples that a test of the length leaves: %s %s %s %s %s (#3108)',
+  async (body, safe, tuple, param, call) => {
+    const { verified, messages } = await run({
+      'main.ts': `export class Rect {
+  width: number = 0;
+  /** @ensures result === true */
+  read(): boolean { return typeof this.width === 'number'; }
+}
+interface Options { width?: number | string }
+class Name { name: string = ''; }
+function cut(list: unknown[]): void { list.length = 1; }
+export class Tiling {
+  constructor(options?: Options);
+  constructor(name: Name, ${param ?? 'width: number'});
+  constructor(...args: [(Name | Options)?] | ${tuple ?? '[Name, number]'}) {
+    const o: Options = args[0] instanceof Name ? {} : args[0] || {};
+    ${body}
+  }
+}
+const rect = new Rect();
+export const tiling = ${call ?? 'new Tiling(rect)'};`,
+    });
+    expect(verified, messages.join()).toEqual(safe ? ['Rect.read'] : []);
+    if (!safe) expect(messages.join()).toContain('Field width');
+  },
+);

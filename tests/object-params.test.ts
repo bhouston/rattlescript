@@ -326,6 +326,37 @@ test.each([
   expect(messages(report).join('\n')).toContain(message);
 });
 
+test('the type of a parameter pattern can follow from scalar defaults', async () => {
+  const source = `/** @ensures lossy: result === allowLossy */
+  export function isAllowed(size:number, { allowLossy = false } = {}): boolean {
+    return allowLossy;
+  }`;
+  expect(await verify([save(source)])).toEqual({ verified: ['isAllowed'], diagnostics: [] });
+  const failure = await verify([save(source.replace('result === allowLossy', 'result === false'))]);
+  expect(failure.diagnostics).toMatchObject([
+    {
+      line: 1,
+      clause: 'lossy',
+      message: 'Postcondition failed',
+      counterexample: { allowLossy: 'true', $result: 'true' },
+    },
+  ]);
+});
+
+test('calls supply or override inferred defaults by field name', async () => {
+  const source = `/** @ensures result === label + suffix */
+  function text({prefix:label = 'A', suffix = 'B'} = {}): string { return label + suffix; }
+  /** @ensures result === 'ABACDB' */
+  export function read(): string { return text() + text({suffix:'C'}) + text({prefix:'D'}); }`;
+  expect(await verify([save(source)])).toEqual({ verified: ['text', 'read'], diagnostics: [] });
+});
+
+test('a default alone cannot supply an inferred object field', async () => {
+  const source = `/** @ensures true */
+  export function read({ config = {size: 0} } = {}): number { return config.size; }`;
+  expect(messages(await verify([save(source)]))[0]).toMatch(/only number, bigint, boolean and string fields/);
+});
+
 test('a value that nothing reads can be a name or a literal', async () => {
   const report = await verify([save(calls.replace('VALUE', 'g({ b: x }) + g({ b: 1n }) + g({ b: q.b })'))]);
   expect(report).toMatchObject({ verified: ['g', 'fails', 'f'], diagnostics: [] });
@@ -335,7 +366,9 @@ test.each([
   ['a rest element', '{ ...r }: S', 'Rest elements are unsupported'],
   ['a computed key', "{ ['a']: x }: S", 'Computed and quoted keys are unsupported'],
   ['a quoted key', "{ 'a': x }: S", 'Computed and quoted keys are unsupported'],
-  ['an array pattern', '[x]: bigint[]', 'Only object patterns'],
+  ['an array pattern', '[x]: bigint[]', 'fixed-length tuple parameter'],
+  ['a tuple pattern with a rest element', '[x,...xs]:[bigint,bigint]', 'without defaults or rest'],
+  ['a tuple pattern with a default', '[x = 1n]:[bigint]', 'without defaults or rest'],
   ['a nested array pattern', '{ xs: [x] }: S', 'Array patterns are unsupported'],
   ['an array', '{ length }: bigint[]', 'needs an inline object type'],
   ['a generic type', '{ size }: Map<"a", bigint>', 'needs an inline object type'],
@@ -933,9 +966,9 @@ test.each([
   for (const o of inputs) expect(new Function('o', 'result', `return ${post}`)(o, f(o))).toBe(true);
 });
 
-test('a contract cannot ask whether an object has a member', async () => {
+test('a contract cannot use hasOwnProperty on a record', async () => {
   const report = await verify([
-    save("/** @requires 'a' in o */\nexport function f(o: { a?: number }): number { return 0; }"),
+    save("/** @requires o.hasOwnProperty('a') */\nexport function f(o: { a?: number }): number { return 0; }"),
   ]);
   expect(messages(report).join('\n')).toContain('A test whether an object has a member is unsupported in a contract');
 });
@@ -968,6 +1001,39 @@ export function replyUrl(reply: Reply): string | undefined {
   );
 });
 
+test('an optional property may exist with the value undefined', async () => {
+  const source = `/** @ensures target: !result || 'name' in value */
+export function hasName(value: { name?: string | undefined }): boolean {
+  return 'name' in value;
+}`;
+  expect(await verify([save(source)])).toMatchObject({ verified: ['hasName'], diagnostics: [] });
+  for (const claim of ['!result || value.name !== undefined', "result || 'name' in value"]) {
+    const r = await verify([save(source.replace("!result || 'name' in value", claim))]);
+    expect(r.diagnostics).toMatchObject([
+      { line: 1, clause: 'target', message: 'Postcondition failed', counterexample: { 'value.name': 'undefined' } },
+    ]);
+  }
+});
+test('a requirement on presence does not imply a defined value', async () => {
+  const source = `/** @requires 'a' in o
+ * @ensures target: result */
+export function f(o:{a?:string | undefined}): boolean{return 'a' in o;}`;
+  expect(await verify([save(source)])).toMatchObject({ verified: ['f'], diagnostics: [] });
+  expect(
+    (await verify([save(source.replace("return 'a' in o", 'return o.a !== undefined'))])).diagnostics,
+  ).toMatchObject([{ line: 2, clause: 'target', message: 'Postcondition failed' }]);
+});
+
+test('two calls cannot assume the same presence for fields with equal values', async () => {
+  const source = `/** @ensures result === ('a' in o) */
+function has(o: {a?:string | undefined}):boolean { return 'a' in o; }
+/** @ensures target: result */
+export function compare():boolean { return has({}) === has({a:undefined}); }`;
+  expect((await verify([save(source)])).diagnostics).toMatchObject([
+    { line: 3, clause: 'target', message: 'Postcondition failed' },
+  ]);
+});
+
 test('a text key may be present or absent in an indexed record', async () => {
   const source = `/** @ensures target: result === true || result === false */
 export function hasIn(object: Readonly<Record<string, number>>, key: string): boolean {
@@ -980,4 +1046,29 @@ export function hasIn(object: Readonly<Record<string, number>>, key: string): bo
       { line: 1, clause: 'target', message: 'Postcondition failed', counterexample: { key: expect.any(String) } },
     ]);
   }
+});
+
+test('a tuple parameter gives names to the contract and the body', async () => {
+  const source = `/** @requires Number.isFinite(a) && Number.isFinite(b)
+    * @ensures notNegative: !(result < 0) */
+   export function gap([a, b]: readonly [number, number]): number {
+     return Math.abs(b - a);
+   }`;
+  expect(await verify([save(source)])).toEqual({ verified: ['gap'], diagnostics: [] });
+  expect((await verify([save(source.replace('!(result < 0)', 'result < 0'))])).diagnostics).toMatchObject([
+    {
+      line: 2,
+      clause: 'notNegative',
+      message: 'Postcondition failed',
+      counterexample: { a: expect.any(String), b: expect.any(String) },
+    },
+  ]);
+});
+
+test('a caller supplies the skipped tuple elements as well', async () => {
+  const source = `/** @ensures result === b */
+  export function last([,b]: readonly [bigint,bigint]):bigint {return b;}
+  /** @ensures result === x */
+  export function read(x:bigint):bigint { return last([42n,x]); }`;
+  expect(await verify([save(source)])).toEqual({ verified: ['last', 'read'], diagnostics: [] });
 });

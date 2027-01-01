@@ -1,5 +1,6 @@
 import { bucketStep } from './bucket-results.js';
 import ts from 'typescript';
+import { frozenValue, iterationTable, tableOf } from './constant-tables.js';
 import type { Expr, Scalar, Sort, Stmt } from '@verifyscript/ir';
 import {
   arrayName,
@@ -12,12 +13,12 @@ import {
   sourceNames,
   statements as allStatements,
 } from '@verifyscript/ir';
+import { isScalar } from './local-functions.js';
 import { literalValues } from './declared-sorts.js';
 import { assignments } from './patches.js';
 import { guess, inferLoop, unsignedStores, type Scope } from './loop-inference.js';
 import { afterWait } from './lower-await.js';
-import { frozenValue } from './constant-tables.js';
-import { namedConstant, constantTable } from './module-scope.js';
+import { namedConstant, constantTable, valueSymbol } from './module-scope.js';
 import { arrayValue, setUses } from './lower-arrays.js';
 import { assign, variables } from './lower-locals.js';
 import {
@@ -199,9 +200,29 @@ function loop(
 ): Stmt[] {
   const { checker, fn } = lowering;
   const statements = ts.isBlock(node.statement) ? node.statement.statements : [node.statement];
+  const inner = new Map(scope);
+  const before: Stmt[] = [];
+  const snapshots = new Set<ts.Declaration>();
   const invariants: Expr[] = [];
   let decreases: Expr | undefined;
   for (const annotation of statements) {
+    // A loop snapshot is a proof-only name for the value before the first test.
+    if (ts.isVariableStatement(annotation)) {
+      const d = annotation.declarationList.declarations[0];
+      const call = d?.initializer;
+      if (!d || !call || !ts.isCallExpression(call) || !generated(call) || marker(checker, call) !== 'snapshot') break;
+      const value = call.arguments[0];
+      if (!ts.isIdentifier(d.name) || !value || !ts.isIdentifier(value))
+        fail(call, 'A loop snapshot needs the name of a scalar local or parameter');
+      const { expr, sort } = lowering.expression(value, inner, contract);
+      if (!isScalar(sort) || expr.kind !== 'var') fail(value, 'A loop snapshot needs a scalar local or parameter');
+      const name = '#snapshot' + d.pos;
+      lowering.introduce(d.name, inner, true, name);
+      inner.set(name, sort);
+      snapshots.add(d);
+      before.push({ kind: 'const', name, expr, loc: location(value) });
+      continue;
+    }
     if (!ts.isExpressionStatement(annotation) || !ts.isCallExpression(annotation.expression)) break;
     const call = annotation.expression;
     const kind = marker(checker, call);
@@ -210,12 +231,12 @@ function loop(
     if (!generated(call)) lowering.hiddenCalls++;
     const arg = call.arguments[0]!;
     if (kind === 'decreases') {
-      decreases = measure(lowering, arg, scope);
+      decreases = measure(lowering, arg, inner);
       break;
     }
-    invariants.push(lowering.expected(arg, scope, contract, 'boolean'));
+    invariants.push(lowering.expected(arg, inner, contract, 'boolean'));
   }
-  const annotations = invariants.length + (decreases ? 1 : 0);
+  const annotations = snapshots.size + invariants.length + (decreases ? 1 : 0);
   const first = statements[annotations];
   if (
     decreases &&
@@ -225,9 +246,24 @@ function loop(
     marker(checker, first.expression) === 'invariant'
   )
     fail(first, 'Unsupported loop. Put invariants before decreases');
-  const inner = new Map(scope);
   lowering.loops++;
   const remaining = statements.slice(annotations);
+  if (snapshots.size) {
+    const visit = (part: ts.Node): void => {
+      const d = ts.isIdentifier(part) && valueSymbol(part, checker)?.valueDeclaration;
+      if (d && snapshots.has(d)) fail(part, 'Only the loop invariants and measure may read a loop snapshot');
+      ts.forEachChild(part, visit);
+    };
+    // Handwritten helper calls still run in JavaScript, where no snapshot is declared.
+    for (const statement of statements.slice(snapshots.size, annotations))
+      if (
+        ts.isExpressionStatement(statement) &&
+        ts.isCallExpression(statement.expression) &&
+        !generated(statement.expression)
+      )
+        visit(statement);
+    remaining.forEach(visit);
+  }
   const body = [
     ...head(inner),
     ...(lowering.bucket
@@ -242,7 +278,6 @@ function loop(
   const filled: Expr[] = [];
   // Unique, so that no loop inside this one changes it.
   const start = '#start' + node.pos;
-  const before: Stmt[] = [];
   const after = ts.isDoStatement(node);
   const update = ts.isWhileStatement(node) ? leadingUpdate(node.expression) : undefined;
   const up = update?.operator === ts.SyntaxKind.PlusPlusToken;
@@ -532,6 +567,61 @@ function forAwait(lowering: Lowering, node: ts.ForOfStatement, scope: Scope): St
   ];
 }
 
+// A short search of a fixed list can run in order, including the first iteration.
+function searchTable(lowering: Lowering, node: ts.ForOfStatement, binding: ts.BindingName, scope: Scope) {
+  const { checker, constants } = lowering;
+  if (lowering.projected || !ts.isIdentifier(node.expression)) return;
+  const d = checker.getSymbolAtLocation(node.expression)?.valueDeclaration;
+  if (!d || !ts.isVariableDeclaration(d) || !constants.has(d)) return;
+  const table = tableOf(d);
+  const entries = typeof table === 'object' && iterationTable(d, table);
+  if (!entries) return;
+  const body = ts.isBlock(node.statement) ? node.statement.statements : [node.statement];
+  const first = body[0];
+  if (
+    body.length !== 1 ||
+    !first ||
+    !ts.isIfStatement(first) ||
+    first.elseStatement ||
+    !ts.isReturnStatement(first.thenStatement)
+  )
+    fail(node, 'Search a list of functions or patterns with if (test) return value');
+  if (entries.functions) {
+    const symbol = checker.getSymbolAtLocation(binding)!;
+    return entries.functions.flatMap((fn) => {
+      lowering.passes.set(symbol, fn);
+      const made = lowering.statement(first, new Map(scope));
+      lowering.passes.delete(symbol);
+      return made;
+    });
+  }
+  const [label, pattern] = ts.isArrayBindingPattern(binding) ? binding.elements : [];
+  if (
+    !label ||
+    !pattern ||
+    !ts.isBindingElement(label) ||
+    !ts.isIdentifier(label.name) ||
+    !ts.isBindingElement(pattern)
+  )
+    fail(binding, 'Use [name, pattern] to search a table of patterns');
+  const name = lowering.freshCallbackBinding();
+  const loc = location(node);
+  const result: Stmt[] = [{ kind: 'const', name, expr: { kind: 'literal', value: 0, loc }, loc }];
+  for (const row of entries.rows) {
+    const inner = new Map(scope);
+    inner.set(name, 'number');
+    const key = lowering.freshCallbackBinding();
+    lowering.introduce(label.name, inner, true, key);
+    inner.set(key, 'string');
+    lowering.patterns.set(checker.getSymbolAtLocation(pattern.name)!, { name, literals: [row.pattern] });
+    result.push(
+      { kind: 'const', name: key, expr: { kind: 'literal', value: row.label.text, loc }, loc },
+      ...lowering.statement(first, inner),
+    );
+  }
+  return result;
+}
+
 // Materialize the elements once, before the hidden counter starts. A module array
 // must have passed the same checks for writes and aliases as a table read.
 function literalList(lowering: Lowering, source: ts.Expression, scope: Scope) {
@@ -555,6 +645,8 @@ function iterateOver(lowering: Lowering, node: ts.ForOfStatement, scope: Scope, 
     list.declarations.length !== 1
   )
     fail(node, 'Expected for (const x of xs) or for (const [i, x] of xs.entries())');
+  const search = searchTable(lowering, node, list.declarations[0]!.name, scope);
+  if (search) return search;
   const enumeration =
     isObjectKeys(node.expression, lowering.checker) &&
     ts.isCallExpression(node.expression) &&
