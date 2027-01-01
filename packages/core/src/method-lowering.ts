@@ -164,7 +164,7 @@ import {
   type ObjectType,
   type Typed,
 } from './scalar.js';
-import { booleanOrLiterals, checkStringField, listedValues, stringDefault } from './string-tokens.js';
+import { booleanOrLiterals, numberOrString, checkStringField, listedValues, stringDefault } from './string-tokens.js';
 import { fail, location, Unsupported } from './unsupported.js';
 import { localDeclaration } from './var-scope.js';
 import { commentReturnType, commentType } from './syntax.js';
@@ -958,6 +958,17 @@ function lowerWith(
       }
     }
     if (!node) return;
+    if (param && ts.isUnionTypeNode(node) && ts.isMethodDeclaration(method) && node.types.length === 2) {
+      const refinement = numberOrString(node);
+      const members = node.types.map(namedType);
+      const member = members.find((t) => t && !t.element && !t.generic);
+      const element = members.find((t) => t?.element)?.element;
+      const list = member && element && methods.classDeclaration(member) && methods.sameType(member, element);
+      if (refinement || list) {
+        const declared: Declared = { sort: 'unknown', ...(refinement && { refinement }) };
+        return { declared, supported: true, problem: undefined };
+      }
+    }
     if (param && node.kind === ts.SyntaxKind.UnknownKeyword && ts.isMethodDeclaration(method)) {
       const declared: Declared = { sort: 'unknown' };
       return { declared, supported: true, problem: undefined };

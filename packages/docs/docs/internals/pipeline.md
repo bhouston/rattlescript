@@ -1050,6 +1050,8 @@ Grouping files for a call can introduce nullable parameters in unrelated methods
 
 For a nullable text field, `expandGetter` combines the heap tag with the stored string using `scalarValue`. `nullableDomain` preserves the string literals in a union such as `'a' | 'b' | undefined` so the comparison in a method can see the value when the field is present.
 
+For `number | string` method inputs, `annotated` and `obligation` both use `numberOrString` to check that the input has one of those two kinds. A class instance or an array of that class uses an unrestricted value. A test with `Array.isArray` observes that value in the contract and in the body.
+
 **Classes in ordinary modules** take a second pass. The first pass skips them. Then `analyze` calls `checkClasses`, which runs the same stages with isolated checking on the files that contain contract classes. `classInputs` chooses those files, and `classesAsJavaScript` converts TypeScript classes to JavaScript with JSDoc types. `checkClasses` maps the results back to the TypeScript source.
 
 The projection represents optional properties of an interface as fields whose type includes `undefined`. For a diagnostic on a constructor parameter, `valueAt` in `method-source.ts` recovers its literal default. `leavesOutUndefined` checks the supplied values and permits only omissions that admit `undefined`.

@@ -65,7 +65,7 @@ import { implementation, resolveSymbol, valueSymbol, type CheckedFunction, type 
 import { canBe, checked, onlyIf, present, wherePresent } from './tagged-unions.js';
 import { isAccess, unwrap } from './module-writes.js';
 import { type filledRecord, bindings, parameterKey, presentType } from './records.js';
-import { booleanOrLiterals, listedValues } from './string-tokens.js';
+import { booleanOrLiterals, numberOrString, listedValues } from './string-tokens.js';
 import { convert as convertScalar, truth, type ObjectType, type Typed } from './scalar.js';
 import { parameterType } from './signature-types.js';
 import { refinement } from './syntax.js';
@@ -1306,6 +1306,7 @@ export class Lowering {
         ? ((sort === 'unknown' && type && isDate(this.checker.getTypeFromTypeNode(type)) ? 'Date' : undefined) ??
           listedValues(type) ??
           booleanOrLiterals(type) ??
+          (sort === 'unknown' && ts.isParameter(at) ? numberOrString(type) : undefined) ??
           (sort === 'string[]' &&
           array?.readonly &&
           ts.isTypeOperatorNode(array.element) &&
