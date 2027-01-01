@@ -807,7 +807,7 @@ export function exponentOfTwo(node: ts.Expression, checker: ts.TypeChecker, cons
 /** Say which power in an initializer has no known value. */
 export function inexactPower(node: ts.Node, checker: ts.TypeChecker, constants: Constants): string | undefined {
   if (powerOperands(node, checker) && constantPower(node as ts.Expression, checker, constants) === undefined)
-    return `${node.getText()} is unsupported. A power works only on integer constants of type number, with a result that is a safe integer, or in a function with the base 2 or the exponent 2. Write the value or a product instead`;
+    return `${node.getText()} is unsupported. A power works only on integer constants of type number, with a result that is a safe integer, or in a function with a finite literal base above 1 or the exponent 2. Write the value or a product instead`;
   return ts.forEachChild(node, (child) => inexactPower(child, checker, constants));
 }
 
