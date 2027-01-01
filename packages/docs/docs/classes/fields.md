@@ -310,6 +310,7 @@ Declare the array as `Item[]` or `readonly Item[]`, where `Item` is an interface
 - A callback cannot read a field of `this`. Copy the field to a `const` before it.
 - Elements are assumed to have plain data fields, as a [record parameter](../vts/records.md#pass-a-record). VerifyScript looks for a getter of such a name only in the classes at the top level of the same file.
 - Different positions can hold the same object.
+- In JavaScript, a parameter such as `@param {Point[]} points` can hold objects of a class of the same file. The `@invariant` of that class is not assumed for the elements.
 
 A standalone synchronous method can take a rest parameter such as `...items: readonly Item[]`. A method can pass `[item]` or `[item, other]` to a constructor that only stores the array in a field of the same type. Use named parameters as elements. The caller can then prove the length of the stored array.
 

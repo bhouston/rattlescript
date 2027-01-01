@@ -18,6 +18,20 @@ Start with `vsc check` to verify contracts. Select a command below for its optio
 
 [Install VerifyScript](tutorial.md#1-install) as a development dependency first. The docs show each command as you write it in a `package.json` script. To run one directly in a terminal, put `npx` in front, as in `npx vsc replay file.ts`.
 
+## Find the command you need
+
+| I want to…                                | Start with                                      | Then read                                                                            |
+| ----------------------------------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------ |
+| Check annotated functions in a mixed file | `vsc check --isolated file.js`                  | [What isolated mode skips](supported.md#default-and-isolated-mode)                   |
+| Check a TypeScript file                   | `vsc check file.ts`                             | [JSDoc on TypeScript](jsdoc.md#check-a-typescript-function)                          |
+| Check a project                           | `vsc check`                                     | [Which files are checked](tsconfig.md#which-files-are-checked)                       |
+| Understand a failure                      | A `Counterexample` lists inputs you can run     | [Diagnostics](diagnostics.md)                                                        |
+| Reproduce a failure in trusted code       | `vsc replay file.ts`                            | [Replay outcomes](#replay-a-counterexample)                                          |
+| Find a guarantee or loop invariant        | `vsc suggest --ensures --loops file.ts`         | [Review the suggestions](diagnostics.md#suggest-postconditions-and-loop-annotations) |
+| See which promises got a proof            | `vsc check --clause-coverage file.ts`           | [Clause coverage](diagnostics.md#find-clauses-that-did-not-get-a-proof)              |
+| Keep a failing example as a test          | `vsc check --gen-tests pages.test.mjs pages.js` | [Tutorial, step 4](tutorial.md#4-keep-it-as-a-regression-test)                       |
+| See if a contract allows wrong results    | `vsc check --review file.ts`                    | [Review a contract](ai-agents.md#review-the-contract)                                |
+
 ## Set project defaults
 
 Put shared options in [`verify.config.ts` or `verify.config.js`](config.md) and run `vsc`. Command-line options override those defaults. The CLI runs the config file and its imports as code. Use `--no-config` to skip it.
@@ -155,6 +169,43 @@ node --test regression.mjs
 ```
 
 The Three.js study has a complete fixture in [`box3-aliases.mjs`](https://github.com/bhouston/three.js/blob/proofscript-math/verification/scripts/box3-aliases.mjs). [Explore aliases at runtime](verification.md#explore-aliases-at-runtime) says what a fixture exports and which pairs are tried.
+
+## Use the GitHub Action
+
+The repository has an action that installs the CLI, runs the check and reports verified coverage.
+
+```yaml
+- uses: actions/setup-node@v6
+  with:
+    node-version: 22
+- uses: bhouston/verifyscript@8070c897436387b8fdd6a9b997508828d232bf3d
+  id: verify
+  with:
+    version: latest
+    files: src/pages.js src/prices.js
+    args: --isolated
+    minimum-coverage: 80
+```
+
+The action writes a job summary and these outputs, which you read as `${{ steps.verify.outputs.coverage }}`, for example.
+
+| Output                                  | Meaning                                                                                       |
+| --------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `checked`                               | Functions submitted for verification, including failures                                      |
+| `verified`                              | The subset that passed. A function can pass built-in checks without an explicit postcondition |
+| `trusted`                               | Functions whose contracts were assumed                                                        |
+| `core`, `conditional`                   | Verified functions at each [proof level](verification.md#proof-levels)                        |
+| `core-coverage`, `conditional-coverage` | Percentage at each level using the same denominator as total coverage                         |
+| `coverage`                              | 100 × verified / (checked + trusted + skipped), or zero for an empty scope                    |
+
+With `--review` in `args`, the summary also shows [how much the contracts rule out](ai-agents.md#review-the-contract), and the outputs `exact`, `loose`, `none`, `inconclusive` and `unsupported` count the verified functions with each status. `independent` counts the exact contracts that do not repeat the body, and `independent-share` gives that count as a percentage of all verified functions.
+
+- The action needs Node.js 22.12 or later from `actions/setup-node`. It installs the latest CLI unless you set `version`.
+- `files` accepts globs. Paths cannot contain spaces. Omit `files` and `args` to check the current TypeScript project.
+- `minimum-coverage` is a percentage from 0 (the default) to 100. A verification error always fails the step.
+- Skipped functions are the ones that the checker left unchecked and the ones without contracts.
+
+The [badge guide](https://github.com/bhouston/verifyscript/blob/main/badge/README.md) shows how to publish the coverage output in your README.
 
 ## Exit codes
 

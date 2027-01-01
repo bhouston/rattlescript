@@ -7,23 +7,23 @@ sidebar_label: Arrays and collections
 
 A function can read an array, use the common array methods and read a `Map`, a `Set` or a constant lookup table. Every read of `xs[i]` needs an index that is in bounds. The proofs assume dense arrays with the standard methods.
 
-| Feature                                                                            | Status      | Notes                                                                                                                                                                 |
-| ---------------------------------------------------------------------------------- | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Reading `xs[i]`                                                                    | Supported   | With an index in bounds, or a [test for a missing element](#element-reads).                                                                                           |
-| `map`, `filter`, `every`, `some`, `find`, `findIndex`, `findLast`, `findLastIndex` | Supported   | With [inline arrow callbacks](../vts/collections.md#check-array-callbacks), or the name of a [function inside the function](functions.md#functions-inside-functions). |
-| `includes`, `indexOf`, `lastIndexOf`, `slice`, `join`, array spread                | Supported   | Without a start position for a search. See [the rules](../vts/collections.md#search-copy-and-join-arrays).                                                            |
-| `flatMap`                                                                          | Partial     | [Equal-length array literals or a split on a nonempty literal separator](../vts/collections.md#flatten-an-array-of-parts).                                            |
-| `reduce`                                                                           | Partial     | Needs an initial value, and usually an [`invariant`](../vts/collections.md#fold-an-array-with-reduce).                                                                |
-| Filling a preallocated array                                                       | Partial     | Follow `const out = Array(n)` immediately with a `for` loop that writes each position in order and fills all `n` positions.                                           |
-| Building a local array with `push`                                                 | Partial     | Usually needs [loop invariants](../vts/collections.md#build-an-array-with-push).                                                                                      |
-| Changing an array parameter                                                        | Partial     | [Scalar elements](#change-an-array-parameter) in TypeScript and JSDoc functions.                                                                                      |
-| Arrays of objects                                                                  | Partial     | [Reads, searches and copies](#arrays-of-objects). Changes to an element are rejected.                                                                                 |
-| Arrays with a fixed length                                                         | Partial     | [Types such as `readonly [number, number]`](#arrays-with-a-fixed-length), with scalar elements.                                                                       |
-| `sort`, `toSorted`                                                                 | Partial     | On a new array, with [`(a, b) => a - b` or `(a, b) => b - a`](../vts/collections.md#sort-numbers).                                                                    |
-| `concat` and others                                                                | Unsupported | Use spread instead of `concat`. `at` works on [arrays of objects](../vts/collections.md#read-an-array-of-records) only.                                               |
-| Lookup tables in constants                                                         | Partial     | [`Set`, `Map`, objects and arrays of literals](#lookup-tables) in a top-level `const`.                                                                                |
-| `Map` and `Set`                                                                    | Partial     | [Reads, updates and loops](#map-and-set). `forEach` is rejected.                                                                                                      |
-| Typed arrays                                                                       | Partial     | [Elements of a field of a class](../classes/fields.md#use-a-typed-array-in-a-field) and some [buffer patterns](#typed-arrays).                                        |
+| Feature                                                                            | Status    | Notes                                                                                                                                                                 |
+| ---------------------------------------------------------------------------------- | --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Reading `xs[i]`                                                                    | Supported | With an index in bounds, or a [test for a missing element](#element-reads).                                                                                           |
+| `map`, `filter`, `every`, `some`, `find`, `findIndex`, `findLast`, `findLastIndex` | Supported | With [inline arrow callbacks](../vts/collections.md#check-array-callbacks), or the name of a [function inside the function](functions.md#functions-inside-functions). |
+| `includes`, `indexOf`, `lastIndexOf`, `slice`, `join`, array spread                | Supported | Only `indexOf` takes a start position. See [the rules](../vts/collections.md#search-copy-and-join-arrays).                                                            |
+| `flatMap`                                                                          | Partial   | [Equal-length array literals or a split on a nonempty literal separator](../vts/collections.md#flatten-an-array-of-parts).                                            |
+| `reduce`                                                                           | Partial   | Needs an initial value, and usually an [`invariant`](../vts/collections.md#fold-an-array-with-reduce).                                                                |
+| Filling a preallocated array                                                       | Partial   | Follow `const out = Array(n)` immediately with a `for` loop that writes each position in order and fills all `n` positions.                                           |
+| Building a local array with `push`                                                 | Partial   | Usually needs [loop invariants](../vts/collections.md#build-an-array-with-push).                                                                                      |
+| Changing an array parameter                                                        | Partial   | [Scalar elements](#change-an-array-parameter) in TypeScript and JSDoc functions.                                                                                      |
+| Arrays of objects                                                                  | Partial   | [Reads, searches and copies](#arrays-of-objects). Changes to an element are rejected.                                                                                 |
+| Arrays with a fixed length                                                         | Partial   | [Types such as `readonly [number, number]`](#arrays-with-a-fixed-length), with scalar elements.                                                                       |
+| `sort`, `toSorted`                                                                 | Partial   | On a new array, with [`(a, b) => a - b` or `(a, b) => b - a`](../vts/collections.md#sort-numbers).                                                                    |
+| `concat`, `at`                                                                     | Partial   | [`a.concat(b)` for two named scalar arrays, and `xs.at(i)`](../vts/collections.md#search-copy-and-join-arrays).                                                       |
+| Lookup tables in constants                                                         | Partial   | [`Set`, `Map`, objects and arrays of literals](#lookup-tables) in a top-level `const`.                                                                                |
+| `Map` and `Set`                                                                    | Partial   | [Reads, updates and loops](#map-and-set). `forEach` is rejected, except for [one form on a `Map` field](../classes/fields.md#keep-a-map-or-a-set-in-a-field).         |
+| Typed arrays                                                                       | Partial   | [Elements of a field of a class](../classes/fields.md#use-a-typed-array-in-a-field) and some [buffer patterns](#typed-arrays).                                        |
 
 ## Element reads
 
@@ -253,7 +253,7 @@ A function can use `has`, `size`, `get(k) ?? fallback` and [updates to a local](
 
 **Limits.**
 
-- `forEach` is rejected.
+- `forEach` is rejected on a parameter and on a local collection. Use `for...of`.
 - Checked code cannot call a function that returns such a `Map` of arrays, or read the arrays in it.
 
 ## Lookup tables

@@ -5,7 +5,7 @@ An agent writes the contract and the code, VerifyScript checks the code against 
 ## Follow the workflow
 
 1. **Write the contract first,** from the request and not from the code. A person can review it before there is an implementation.
-2. **Write the function** and run the check with JSON output.
+2. **Write the function** and run the check with [JSON output](#read-the-json-report).
 3. **Reproduce the failure.** For a file that you trust, [`vsc replay file.ts`](cli-guide.md#replay-a-counterexample) runs the call in Node. Where it does not apply, write a focused test from the inputs. Decide whether the code or the contract is wrong.
 4. **Keep a regression test** that fails on the original bug. Fix the cause and rerun the test and the check.
 5. **Review the contract** once it verifies, with [`--review`](#review-the-contract). Use [`--clause-coverage`](diagnostics.md#find-clauses-that-did-not-get-a-proof) to see which promises received proofs.
@@ -21,52 +21,6 @@ curl -fsSL -o .claude/skills/verifyscript/SKILL.md https://raw.githubusercontent
 ```
 
 For other agents, put its text in the instructions file they read, such as `AGENTS.md`. The project needs VerifyScript as a [development dependency](tutorial.md#1-install).
-
-## Read the JSON report
-
-```sh
-vsc check --isolated --json pages.js
-```
-
-`--isolated` checks only functions with contracts, which suits [existing files](supported.md#default-and-isolated-mode). A failure looks like this:
-
-```json
-{
-  "verified": [],
-  "diagnostics": [
-    {
-      "file": "/work/pages.js",
-      "line": 8,
-      "column": 28,
-      "message": "Postcondition failed",
-      "counterexample": {
-        "items": "4",
-        "perPage": "3",
-        "$result": "1"
-      },
-      "clause": "everyItemFits"
-    }
-  ],
-  "summaries": []
-}
-```
-
-Counterexample values are strings and can differ between runs. The [exit code](cli-guide.md#exit-codes) is 1 when a check fails.
-
-| In the report                            | What it means                                                                     | What to do                                                                       |
-| ---------------------------------------- | --------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| `counterexample`, without `abstract`     | These inputs break the contract                                                   | Run the function on them, then fix the code or correct the contract              |
-| `counterexample` with `"abstract": true` | A state the model allows, perhaps unreachable                                     | Strengthen a loop invariant or a helper's contract, or find a real input         |
-| `hint`                                   | Only NaN, an infinity or a negative zero fails, or a narrower type would help     | Decide whether the hint is true for all callers, then follow it                  |
-| `irrelevant`                             | Inputs whose values do not affect the failure                                     | Ignore their values in `counterexample`                                          |
-| `Precondition failed calling ...`        | A caller does not guarantee what the helper requires                              | Handle the case in the caller                                                    |
-| `Inconclusive solver result for ...`     | No answer. Neither a proof nor a bug                                              | Simplify the function or tighten realistic bounds. A rerun gives the same answer |
-| `Unsupported ...` or `Expected ...`      | The code is outside the [subset](supported.md)                                    | Move the logic into a small pure function, or say it was not checked             |
-| `unchecked`                              | Number of functions that were not checked                                         | Never describe these as verified                                                 |
-| `trusted`                                | Functions with `@trusted`, whose contracts were assumed and not checked           | Never describe these as verified. Name them, and test them                       |
-| `typesOnly`                              | Files with contracts that were not checked, because only their types are imported | Check these files too, or say that they were not checked                         |
-| `typeErrors`                             | Type errors that contracts depend on, with the number of these contracts          | Fix the first ones first. Correct the type, without a cast or `!`                |
-| `mayThrow`                               | Verified functions that can throw instead of returning                            | Say so when you report the contract, which covers only normal returns            |
 
 ## Do not weaken the contract to pass
 
@@ -158,6 +112,52 @@ For CI, `--require-postconditions` fails any checked function that returns a val
 - Whether the check verified the final version of the code
 
 "Verified" means the stated contract holds [within the model](verification.md#what-you-still-have-to-trust).
+
+## Read the JSON report
+
+```sh
+vsc check --isolated --json pages.js
+```
+
+`--isolated` checks only functions with contracts, which suits [existing files](supported.md#default-and-isolated-mode). A failure looks like this:
+
+```json
+{
+  "verified": [],
+  "diagnostics": [
+    {
+      "file": "/work/pages.js",
+      "line": 8,
+      "column": 28,
+      "message": "Postcondition failed",
+      "counterexample": {
+        "items": "4",
+        "perPage": "3",
+        "$result": "1"
+      },
+      "clause": "everyItemFits"
+    }
+  ],
+  "summaries": []
+}
+```
+
+Counterexample values are strings and can differ between runs. The [exit code](cli-guide.md#exit-codes) is 1 when a check fails.
+
+| In the report                            | What it means                                                                     | What to do                                                                       |
+| ---------------------------------------- | --------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| `counterexample`, without `abstract`     | These inputs break the contract                                                   | Run the function on them, then fix the code or correct the contract              |
+| `counterexample` with `"abstract": true` | A state the model allows, perhaps unreachable                                     | Strengthen a loop invariant or a helper's contract, or find a real input         |
+| `hint`                                   | Only NaN, an infinity or a negative zero fails, or a narrower type would help     | Decide whether the hint is true for all callers, then follow it                  |
+| `irrelevant`                             | Inputs whose values do not affect the failure                                     | Ignore their values in `counterexample`                                          |
+| `Precondition failed calling ...`        | A caller does not guarantee what the helper requires                              | Handle the case in the caller                                                    |
+| `Inconclusive solver result for ...`     | No answer. Neither a proof nor a bug                                              | Simplify the function or tighten realistic bounds. A rerun gives the same answer |
+| `Unsupported ...` or `Expected ...`      | The code is outside the [subset](supported.md)                                    | Move the logic into a small pure function, or say it was not checked             |
+| `unchecked`                              | Number of functions that were not checked                                         | Never describe these as verified                                                 |
+| `trusted`                                | Functions with `@trusted`, whose contracts were assumed and not checked           | Never describe these as verified. Name them, and test them                       |
+| `typesOnly`                              | Files with contracts that were not checked, because only their types are imported | Check these files too, or say that they were not checked                         |
+| `typeErrors`                             | Type errors that contracts depend on, with the number of these contracts          | Fix the first ones first. Correct the type, without a cast or `!`                |
+| `mayThrow`                               | Verified functions that can throw instead of returning                            | Say so when you report the contract, which covers only normal returns            |
 
 ## Contract patterns
 

@@ -136,6 +136,8 @@ class Span {
 
 Without `@requires target !== this`, a store can reach the protected input and the check fails. Nested paths with types, such as `target.center.x`, are supported.
 
+The check covers the method body. Construction elsewhere, unverified methods and aliases from outside the checked code remain the caller's responsibility.
+
 ## Limit field access and notification writes
 
 Add `@reads this.x, other.y` and `@writes this.z` to an isolated method to limit which numeric fields it may access. An omitted list is unrestricted, and `none` forbids that kind of access.

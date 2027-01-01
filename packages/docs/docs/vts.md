@@ -27,11 +27,6 @@ export function clamp(x: bigint, low: bigint, high: bigint): bigint
 
 Callers must prove that the interval is valid. The implementation must establish all four guarantees and the assertion inside the function. See [what is checked](verification.md#what-is-checked) for the full subset.
 
-**Limits.**
-
-- `ensures` reads parameters at entry, even when the body reassigns them. `old(x)` says the same for a scalar parameter.
-- Top-level `const` values and parameter defaults must be closed constant expressions, and `build` needs explicit types on exported ones. A default can also [read the parameters before it](supported/functions.md#parameter-defaults).
-
 ## Check and build it
 
 ```sh
@@ -78,6 +73,11 @@ node --input-type=module -e "import { clamp } from './build/clamp.js'; console.l
 This prints `10n`. A project that installs the result gets [checked calls](contracts.md#contracts-of-packages) with no further setup: `vsc check` there proves `low <= high` at each call of `clamp` and uses the four guarantees after it.
 
 Other callers are not checked, so `clamp(1n, 3n, 0n)` returns a value that the contract says nothing about. To make that call throw a `TypeError`, [validate callers](vts/publishing.md#validate-callers-of-a-native-module) with `vsc build --checked-exports clamp.vts`.
+
+## Limits
+
+- `ensures` reads parameters at entry, even when the body reassigns them. `old(x)` says the same for a scalar parameter.
+- Top-level `const` values and parameter defaults must be closed constant expressions, and `build` needs explicit types on exported ones. A default can also [read the parameters before it](supported/functions.md#parameter-defaults).
 
 ## Go further
 

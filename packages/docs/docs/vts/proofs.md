@@ -44,7 +44,7 @@ export function firstNonzero(items: readonly bigint[]): int
 - A `spec function` contains one return statement and is defined on all its inputs. It can call earlier specifications.
 - On an empty interval, `forall` is true and `exists` is false. The predicate of `exists` must also be defined at every index.
 - Executable conditions and results cannot refer to a `ghost const`.
-- A caller knows only the postconditions of a callee that has any. If they are too weak, strengthen the contract or [use the body in the proof](#use-a-helpers-implementation-in-a-proof).
+- A caller uses the body of a callee that has no postconditions. Of a callee with postconditions it knows only those. If they are too weak, strengthen the contract or [use the body in the proof](#use-a-helpers-implementation-in-a-proof).
 
 ## Reuse a proof in a native module
 

@@ -4,7 +4,7 @@ description: Catch a pagination bug with a JSDoc contract, turn a counterexample
 
 # Tutorial: catch a bug in five minutes
 
-Find a pagination bug, turn the failing input into a regression test and run the check in CI. You need Node.js 22.12 or later.
+You write a contract for a page count, get a counterexample, fix the bug and prove the fix. You need Node.js 22.12 or later.
 
 ## 1. Install
 
@@ -155,7 +155,7 @@ $ npm run verify -- --review pages.js
 
 Both promises hold for every permitted `items` and `perPage`, and `exact` says that no other result satisfies them. Whether they state the right rule is still for you to decide. See [how to read the review](ai-agents.md#review-the-contract).
 
-While you edit, `npm run verify -- --watch pages.js` checks again after each save, or [set up your editor](editor.md) to see failures as you type.
+To see failures as you type, [set up your editor](editor.md).
 
 **You can stop here.** The next two steps are for a project you already have: checking a file that holds other code, and running the check in CI.
 
@@ -191,7 +191,7 @@ $ npm run verify -- --isolated pages.js
 1 verified, 0 diagnostics
 ```
 
-An isolated function can use [classes and named helpers from relative modules](classes/isolated.md#check-a-function-with-a-class-argument), but not package helpers, and `--gen-tests` skips isolated functions. [Supported JavaScript](supported.md#default-and-isolated-mode) compares the two modes.
+[Default and isolated mode](supported.md#default-and-isolated-mode) compares the two.
 
 ## 8. Run it in CI
 
@@ -221,49 +221,11 @@ jobs:
 
 Keep the tests. They run the code you ship, and VerifyScript checks a [model of it](verification.md#what-you-still-have-to-trust).
 
-### Use the GitHub Action
-
-The repository also has an action that installs the CLI, runs the check and reports verified coverage.
-
-```yaml
-- uses: actions/setup-node@v6
-  with:
-    node-version: 22
-- uses: bhouston/verifyscript@8070c897436387b8fdd6a9b997508828d232bf3d
-  id: verify
-  with:
-    version: latest
-    files: src/pages.js src/prices.js
-    args: --isolated
-    minimum-coverage: 80
-```
-
-The action writes a job summary and these outputs, which you read as `${{ steps.verify.outputs.coverage }}`, for example.
-
-| Output                                  | Meaning                                                                                       |
-| --------------------------------------- | --------------------------------------------------------------------------------------------- |
-| `checked`                               | Functions submitted for verification, including failures                                      |
-| `verified`                              | The subset that passed. A function can pass built-in checks without an explicit postcondition |
-| `trusted`                               | Functions whose contracts were assumed                                                        |
-| `core`, `conditional`                   | Verified functions at each [proof level](verification.md#proof-levels)                        |
-| `core-coverage`, `conditional-coverage` | Percentage at each level using the same denominator as total coverage                         |
-| `coverage`                              | 100 × verified / (checked + trusted + skipped), or zero for an empty scope                    |
-
-With `--review` in `args`, the summary also shows [how much the contracts rule out](ai-agents.md#review-the-contract), and the outputs `exact`, `loose`, `none`, `inconclusive` and `unsupported` count the verified functions with each status. `independent` counts the exact contracts that do not repeat the body, and `independent-share` gives that count as a percentage of all verified functions.
-
-- The action needs Node.js 22.12 or later from `actions/setup-node`. It installs the latest CLI unless you set `version`.
-- `files` accepts globs. Paths cannot contain spaces. Omit `files` and `args` to check the current TypeScript project.
-- `minimum-coverage` is a percentage from 0 (the default) to 100. A verification error always fails the step.
-- Skipped functions are the ones that the checker left unchecked and the ones without contracts.
-
-The [badge guide](https://github.com/bhouston/verifyscript/blob/main/badge/README.md) shows how to publish the coverage output in your README. If you use a coding agent, [install the VerifyScript skill](ai-agents.md#install-the-skill), which also covers the action.
+The repository also has a [GitHub Action](cli-guide.md#use-the-github-action) that installs the CLI, runs the check and reports verified coverage.
 
 ## Next
 
-- [Check a TypeScript project](tsconfig.md#which-files-are-checked) with `vsc check`, and see which functions it covers
-- [See failures in your editor](editor.md)
-- [Common functions](common-functions.md) to copy, such as totals, paging and clamping
 - [Will it work on my code?](supported.md)
+- [Common functions](common-functions.md) to copy, such as totals, paging and clamping
 - [Write JSDoc contracts](jsdoc.md) for arrays, strings, loops and helpers
-- [Contract patterns](ai-agents.md#contract-patterns) to copy
 - [Read a harder failure](diagnostics.md)

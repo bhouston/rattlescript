@@ -43,7 +43,8 @@ export function timeOf(date: Date | null): number {
 
 - A `Date` from a parameter or a call might be one of a subclass with a time zone of its own, such as `TZDate` of date-fns. Its getters are supported only in executable code and give independent results, so keep the result in a local.
 - A proof [assumes](../verification.md#what-you-still-have-to-trust) that a subclass does not override `getTime` or `valueOf`.
-- Unsupported are `new Date()`, `Date.parse` outside a module constant, a `new Date(x)` as an argument, methods that give text, and `Date.now()` in contracts.
+- A module constant such as `const start = Date.parse('0001-01-01T00:00:00.000Z')` has its exact timestamp when the literal is in the UTC format that `toISOString()` produces.
+- Unsupported are `new Date()`, other uses of `Date.parse`, a `new Date(x)` as an argument, methods that give text, and `Date.now()` in contracts.
 - A `Date` is unsupported in an array or in a record without a [Zod schema](../contracts.md#zod-schemas), in a class method, for a type parameter without a `Date` constraint, and for a function of a package. Pass the time as a number there.
 - Getters such as `getMonth()` are unsupported in a quantifier, an array callback and a `spec` function, and `new Date(year, month)` in the last two. `getTime()` and `+new Date(x)` work there.
 

@@ -32,14 +32,11 @@ A `Solver model (may be abstract)` can describe a state your program never reach
 
 ## Does it change my bundle or runtime?
 
-No. JSDoc contracts are comments: they need no imports, add no runtime cost, and `vsc check` never rewrites your source. A development install takes about 70 MB, mostly for the solver and TypeScript. There are two exceptions:
-
-- Imported helpers such as `invariant(...)` are real function calls and make `@verifyscript/core` a runtime dependency. Where startup or size matters, [use comments](jsdoc.md#loop-invariants-and-assertions) instead.
-- `vsc build` can add [runtime checks](jsdoc.md#check-calls-at-run-time) for callers when you ask for them.
+No. JSDoc contracts are comments: they need no imports and add no runtime cost, and `vsc check` never rewrites your source. The exception is an imported helper such as `invariant(...)`, which is a real function call. [Use comments](jsdoc.md#loop-invariants-and-assertions) to avoid it.
 
 ## How slow is it?
 
-In a [latency study](https://github.com/bhouston/verifyscript/blob/main/studies/latency/README.md) on an Apple M3, median CLI times were 0.50 s for one function and 1.04 s for 17. Rechecking the same 17 functions in a running session took 52 ms. Floating-point arithmetic, products of several variables and complex string conditions can take much longer. Each query has a [limit on solver steps](api.md#limit-the-solver). Reaching it gives an inconclusive result regardless of machine speed.
+A small file takes about a second: in a [latency study](https://github.com/bhouston/verifyscript/blob/main/studies/latency/README.md) on an Apple M3, the median was 0.50 s for one function and 1.04 s for 17. Floating-point arithmetic, products of several variables and complex string conditions can take much longer. Each query has a [limit](api.md#limit-the-solver), and reaching it gives an inconclusive result.
 
 ## Does my code leave my machine?
 
@@ -53,21 +50,13 @@ Yes. Review the contract before asking [an agent](ai-agents.md) to fix a counter
 
 Sometimes. A contract that repeats the implementation tells you little. Look for a simpler rule, such as “the parts add up to the total” or “the index stays in range.” See [contract patterns](ai-agents.md#contract-patterns).
 
-## Why not property-based testing?
+## How does it compare with other tools?
 
-[fast-check](https://github.com/dubzzz/fast-check) runs your JavaScript on generated inputs, including calls to libraries and async code. It can miss a bug that needs one exact input. VerifyScript can prove that no failing input exists in its model. It supports less of JavaScript and can return an inconclusive result.
-
-## Why not Dafny?
-
-[Dafny](https://dafny.org/) has its own language for programs and proofs and can compile to JavaScript. VerifyScript checks the JavaScript or TypeScript you already have. See [how to prove a search finds the first match](comparisons/dafny.md) or [compare other verifiers](comparisons/index.md).
-
-## What am I trusting?
-
-VerifyScript's translation of your code into logic, the Z3 solver, any library contracts the proof uses, the JavaScript engine, and callers outside the checked code, who must respect the types and `@requires`. The full list is in [what you still have to trust](verification.md#what-you-still-have-to-trust).
+[fast-check](comparisons/fast-check.md) runs your JavaScript on generated inputs, so it covers libraries and async code, but it can miss a bug that needs one exact input. [Dafny](comparisons/dafny.md) has its own language for programs and proofs. VerifyScript checks the JavaScript or TypeScript you already have. It supports less of the language than a test runner and can return an inconclusive result. See [all comparisons](comparisons/index.md).
 
 ## Can it be wrong?
 
-Yes. A mistake in the translation of your code into formulas could let a false contract pass. The test suite compares results with Node and includes adversarial cases, but the checker as a whole is not verified. If you find a wrong "verified" result, please [report it](https://github.com/bhouston/verifyscript/blob/main/SECURITY.md).
+Yes. You trust VerifyScript's translation of your code into logic, the Z3 solver, any library contracts the proof uses, and callers outside the checked code, who must respect the types and `@requires`. The checker itself is not verified. Read [what you still have to trust](verification.md#what-you-still-have-to-trust), and if you find a wrong "verified" result, please [report it](https://github.com/bhouston/verifyscript/blob/main/SECURITY.md).
 
 ## Is it ready for production?
 

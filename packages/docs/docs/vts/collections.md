@@ -5,11 +5,11 @@ sidebar_label: Arrays, Map and Set
 
 # Arrays, Map and Set
 
-[`.vts` modules](../vts.md) and JSDoc contracts use the same rules for arrays, `Map` and `Set`.
+A function can read an array parameter, call the array methods with inline callbacks, build a new array and use a local `Map` or `Set`. [`.vts` modules](../vts.md) and JSDoc contracts use the same rules.
+
+Each section covers one task. Most end with a list of limits, which you need only when a check rejects your code.
 
 ## Check array callbacks
-
-On a string array, `words.filter(Boolean)` drops empty strings. It keeps whitespace and the text `"0"`. The checker treats the global `Boolean` here as `word => word !== ""`.
 
 `every`, `some`, `find`, `findIndex`, `findLast`, `findLastIndex`, `map` and `filter` take inline arrow callbacks, in code and in contracts. [arrays.vts](https://github.com/bhouston/verifyscript/blob/main/examples/native/arrays.vts) uses three of them.
 
@@ -25,6 +25,8 @@ export function curve(scores: readonly int[], bonus: int): readonly int[]
 ```
 
 Each method behaves as JavaScript defines it, so `every` is true on an empty array and `map` returns a new array of the same length. Remove the second precondition and the addition can overflow for some element. The checker reports `Unsafe integer arithmetic` inside the callback even though no contract mentions it.
+
+On a string array, `words.filter(Boolean)` drops empty strings. It keeps whitespace and the text `"0"`. The checker treats the global `Boolean` here as `word => word !== ""`.
 
 **Limits.**
 

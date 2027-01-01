@@ -5,67 +5,9 @@ sidebar_label: Records
 
 # Records in VerifyScript modules
 
-A record is a plain object with fixed fields. The same rules apply to [`.vts` modules](../vts.md) and to JavaScript and TypeScript files with JSDoc contracts.
+A record is a plain object with fixed fields. A function can take one as a parameter, read its fields in code and in contracts, and return a new one. The same rules apply to [`.vts` modules](../vts.md) and to JavaScript and TypeScript files with JSDoc contracts.
 
-## Copy a record in a return statement
-
-A reducer can return `{ ...state, count }`. The new count replaces the old one, and a later spread replaces earlier fields. Each spread must name a parameter with all the required scalar fields of the result. Optional fields, arrays and nested records are not copied this way.
-
-The proof assumes that every enumerable property of the copied object is an own data property, because copying can run a getter. Checked exports reject these spreads, because a guard cannot confirm that for extra fields.
-
-## Merge options with defaults
-
-A `const` can copy objects over defaults, and code can read the scalar fields of the result:
-
-```ts
-/** @ensures implies(options.min === undefined, result === 0) */
-export function minimum(options: { min?: number; max?: number }): number {
-  const merged = { min: 0, max: 10, ...options };
-  return merged.min ?? 0;
-}
-```
-
-A field that holds `undefined` replaces the default, because VerifyScript cannot tell it from a field that is not there. So `merged.min` can be `undefined` although TypeScript gives it the type `number`. Test the field, as here with `??`, before you calculate with it.
-
-**Limits.**
-
-- Spread an object parameter or a `const` with an object by its name. `options` can be `null` or `undefined`, which copies nothing.
-- An object can have more fields than its type declares. A field before a spread is known only if the type of the spread object declares it too.
-- Fields that hold objects or arrays cannot be read from the result, and class methods cannot make one.
-- The assumption about [copied fields](#copy-a-record-in-a-return-statement) applies, and checked exports reject the function.
-
-## Verify a record result
-
-A function can return a fresh object literal, and a caller can use each guarantee about its fields. This is [halves.vts](https://github.com/bhouston/verifyscript/blob/main/examples/native/halves.vts):
-
-```ts
-export function halves(n: bigint): { readonly low: bigint; readonly high: bigint }
-  requires n >= 0n;
-  ensures sum: result.low + result.high === n;
-  ensures ordered: result.low <= result.high;
-{
-  const low = n / 2n;
-  return { low, high: n - low };
-}
-
-export function largerHalf(n: bigint): bigint
-  requires n >= 0n;
-  ensures 2n * result >= n;
-{
-  const pair = halves(n);
-  return pair.high;
-}
-```
-
-`largerHalf` needs both guarantees of `halves` to prove its bound.
-
-**Limits.**
-
-- Declare the result in place, as here, or with the name of an interface or an alias. In JavaScript, write `@returns {{ low: bigint, high: bigint }}` or name the type with `@typedef`. A field is a `bigint`, `boolean`, `string` or `number`, or a [numeric type](../numbers.md) such as `int` or `uint8`.
-- A caller returns the call or binds it to a `const` and reads fields by name. It cannot give the record a second name, write to it or spread it.
-- A tagged result has the form `{ readonly ok: true; readonly value: bigint } | { readonly ok: false }`. Guard the read of the payload, as in `!result.ok || result.value >= 0n`.
-- A nested record is allowed only in a result that [can be `null`](../supported/values.md#arrays-and-objects-that-can-be-missing), that has [a named type](collections.md#read-an-array-of-records) or that [holds an array](#return-an-object-with-an-array).
-- The emitted declarations keep `readonly`, but JavaScript callers receive ordinary objects and can break the guarantees by changing them.
+Start with [pass a record](#pass-a-record). The later sections each cover one further use, and you can skip to the one you need.
 
 ## Pass a record
 
@@ -164,6 +106,66 @@ TypeScript decides which members there are and which types they have.
 - A field whose type is a type parameter of the function, as in `Options<T>`.
 - A numeric type such as `uint8` as the type argument that gives the field its type, because TypeScript only knows `number`. In `Box<uint8>`, declare the field with `uint8` instead of `T`.
 - An interface that shares its name with a class.
+
+## Verify a record result
+
+A function can return a fresh object literal, and a caller can use each guarantee about its fields. This is [halves.vts](https://github.com/bhouston/verifyscript/blob/main/examples/native/halves.vts):
+
+```ts
+export function halves(n: bigint): { readonly low: bigint; readonly high: bigint }
+  requires n >= 0n;
+  ensures sum: result.low + result.high === n;
+  ensures ordered: result.low <= result.high;
+{
+  const low = n / 2n;
+  return { low, high: n - low };
+}
+
+export function largerHalf(n: bigint): bigint
+  requires n >= 0n;
+  ensures 2n * result >= n;
+{
+  const pair = halves(n);
+  return pair.high;
+}
+```
+
+`largerHalf` needs both guarantees of `halves` to prove its bound.
+
+**Limits.**
+
+- Declare the result in place, as here, or with the name of an interface or an alias. In JavaScript, write `@returns {{ low: bigint, high: bigint }}` or name the type with `@typedef`. A field is a `bigint`, `boolean`, `string` or `number`, or a [numeric type](../numbers.md) such as `int` or `uint8`.
+- A caller returns the call or binds it to a `const` and reads fields by name. It cannot give the record a second name, write to it or spread it.
+- A tagged result has the form `{ readonly ok: true; readonly value: bigint } | { readonly ok: false }`. Guard the read of the payload, as in `!result.ok || result.value >= 0n`.
+- A nested record is allowed only in a result that [can be `null`](../supported/values.md#arrays-and-objects-that-can-be-missing), that has [a named type](collections.md#read-an-array-of-records) or that [holds an array](#return-an-object-with-an-array).
+- The emitted declarations keep `readonly`, but JavaScript callers receive ordinary objects and can break the guarantees by changing them.
+
+## Copy a record in a return statement
+
+A reducer can return `{ ...state, count }`. The new count replaces the old one, and a later spread replaces earlier fields. Each spread must name a parameter with all the required scalar fields of the result. Optional fields, arrays and nested records are not copied this way.
+
+The proof assumes that every enumerable property of the copied object is an own data property, because copying can run a getter. Checked exports reject these spreads, because a guard cannot confirm that for extra fields.
+
+## Merge options with defaults
+
+A `const` can copy objects over defaults, and code can read the scalar fields of the result:
+
+```ts
+/** @ensures implies(options.min === undefined, result === 0) */
+export function minimum(options: { min?: number; max?: number }): number {
+  const merged = { min: 0, max: 10, ...options };
+  return merged.min ?? 0;
+}
+```
+
+A field that holds `undefined` replaces the default, because VerifyScript cannot tell it from a field that is not there. So `merged.min` can be `undefined` although TypeScript gives it the type `number`. Test the field, as here with `??`, before you calculate with it.
+
+**Limits.**
+
+- Spread an object parameter or a `const` with an object by its name. `options` can be `null` or `undefined`, which copies nothing.
+- An object can have more fields than its type declares. A field before a spread is known only if the type of the spread object declares it too.
+- Fields that hold objects or arrays cannot be read from the result, and class methods cannot make one.
+- The assumption about [copied fields](#copy-a-record-in-a-return-statement) applies, and checked exports reject the function.
 
 ## Write a dictionary entry
 

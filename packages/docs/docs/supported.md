@@ -6,6 +6,30 @@ VerifyScript checks a subset of JavaScript and TypeScript. It works best on a sm
 - [Common rejections](supported/rejections.md) explains the usual error messages.
 - [Unsupported features](unsupported.md) lists what is left out on purpose, and what to write instead.
 
+## Default and isolated mode
+
+- **For an existing JavaScript file,** start with `vsc check --isolated file.js`. It checks only the functions and methods with contracts.
+- **For a new module, or TypeScript,** use `vsc check file.ts`. Every function in the file should be typed and supported.
+- **For a [TypeScript project](tsconfig.md),** run `vsc check` without files. It checks the functions with contracts and [what their proofs use](tsconfig.md#which-files-are-checked).
+
+A default check fails if any function in the file is unsupported, although it still [checks the others](supported/files.md#code-that-is-not-checked). A TypeScript error, such as `TS7006 Parameter 'url' implicitly has an 'any' type`, stops it from verifying anything in the file.
+
+|                                          | Default                                                                                                                                        | `--isolated`                                                                                                                                         |
+| ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Files                                    | `.js`, `.mjs`, `.cjs`, `.jsx`, `.ts`, `.mts`, `.cts`, `.tsx`, `.vts`                                                                           | `.js`, `.mjs`, `.cjs`, `.jsx`                                                                                                                        |
+| What is checked                          | Every function in the file, except [components](supported/files.md#jsx)                                                                        | Only functions and methods with contracts                                                                                                            |
+| Unsupported or untyped code elsewhere    | [Depends on the code](supported/files.md#code-that-is-not-checked)                                                                             | Ignored                                                                                                                                              |
+| Calling helpers in the same file         | Yes                                                                                                                                            | Yes for [class arguments and imported bodies](classes/isolated.md#check-a-function-with-a-class-argument). Other functions require helper contracts. |
+| Calling imported helpers                 | Yes, with [every form of import](supported/files.md#imports-and-exports)                                                                       | [Helpers from a relative JavaScript module](classes/isolated.md#call-an-imported-helper)                                                             |
+| Calling functions of a package           | Yes, if they have [contracts](contracts.md#contracts-of-packages)                                                                              | No                                                                                                                                                   |
+| Array parameters                         | Yes                                                                                                                                            | Only in functions, and not with `--float64`                                                                                                          |
+| Loop invariants                          | In comments, as calls of `invariant(...)`, or in [a separate file for TypeScript](loop-invariants.md#keep-loop-annotations-in-a-separate-file) | In [comments](jsdoc.md#loop-invariants-and-assertions)                                                                                               |
+| [Lemmas](jsdoc.md#state-and-use-a-lemma) | In comments of functions                                                                                                                       | In functions, for local lemmas and named imports from relative JavaScript modules                                                                    |
+| `--gen-tests`                            | Exported functions                                                                                                                             | Exported class methods                                                                                                                               |
+| Solver time per query                    | 3 seconds                                                                                                                                      | 10 seconds                                                                                                                                           |
+
+Both modes reject code that [names a built-in, a prototype or a method and changes it](verification.md#changes-to-built-ins-prototypes-and-methods), and assume that nothing else changes one.
+
 ## Feature index
 
 **Supported** features work as written. **Partial** means that some forms are rejected, and the linked page says which. **Unsupported** rows name what to write instead.
@@ -136,30 +160,6 @@ VerifyScript checks a subset of JavaScript and TypeScript. It works best on a sm
 | Private `#fields` and `#methods`           | Supported | [Like other members](classes/rules.md#private-fields-and-methods). `#x in obj` is rejected.                                                                                                                                            |
 | Static methods and static fields           | Partial   | A method can call a [static method](classes/accessors.md#call-a-setter-or-a-static-method) of its class and read a [static field](classes/accessors.md#read-a-static-field) that never changes. Static private fields are unsupported. |
 | `throw` and `try` in a method              | Supported | [Invariants hold where a method throws](classes/rules.md#throw-in-a-method), as they do where it returns.                                                                                                                              |
-
-## Default and isolated mode
-
-- **For an existing JavaScript file,** start with `vsc check --isolated file.js`. It checks only the functions and methods with contracts.
-- **For a new module, or TypeScript,** use `vsc check file.ts`. Every function in the file should be typed and supported.
-- **For a [TypeScript project](tsconfig.md),** run `vsc check` without files. It checks the functions with contracts and [what their proofs use](tsconfig.md#which-files-are-checked).
-
-A default check fails if any function in the file is unsupported, although it still [checks the others](supported/files.md#code-that-is-not-checked). A TypeScript error, such as `TS7006 Parameter 'url' implicitly has an 'any' type`, stops it from verifying anything in the file.
-
-|                                          | Default                                                                                                                                        | `--isolated`                                                                                                                                         |
-| ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Files                                    | `.js`, `.mjs`, `.cjs`, `.jsx`, `.ts`, `.mts`, `.cts`, `.tsx`, `.vts`                                                                           | `.js`, `.mjs`, `.cjs`, `.jsx`                                                                                                                        |
-| What is checked                          | Every function in the file, except [components](supported/files.md#jsx)                                                                        | Only functions and methods with contracts                                                                                                            |
-| Unsupported or untyped code elsewhere    | [Depends on the code](supported/files.md#code-that-is-not-checked)                                                                             | Ignored                                                                                                                                              |
-| Calling helpers in the same file         | Yes                                                                                                                                            | Yes for [class arguments and imported bodies](classes/isolated.md#check-a-function-with-a-class-argument). Other functions require helper contracts. |
-| Calling imported helpers                 | Yes, with [every form of import](supported/files.md#imports-and-exports)                                                                       | [Helpers from a relative JavaScript module](classes/isolated.md#call-an-imported-helper)                                                             |
-| Calling functions of a package           | Yes, if they have [contracts](contracts.md#contracts-of-packages)                                                                              | No                                                                                                                                                   |
-| Array parameters                         | Yes                                                                                                                                            | Only in functions, and not with `--float64`                                                                                                          |
-| Loop invariants                          | In comments, as calls of `invariant(...)`, or in [a separate file for TypeScript](loop-invariants.md#keep-loop-annotations-in-a-separate-file) | In [comments](jsdoc.md#loop-invariants-and-assertions)                                                                                               |
-| [Lemmas](jsdoc.md#state-and-use-a-lemma) | In comments of functions                                                                                                                       | In functions, for local lemmas and named imports from relative JavaScript modules                                                                    |
-| `--gen-tests`                            | Exported functions                                                                                                                             | Exported class methods                                                                                                                               |
-| Solver time per query                    | 3 seconds                                                                                                                                      | 10 seconds                                                                                                                                           |
-
-Both modes reject code that [names a built-in, a prototype or a method and changes it](verification.md#changes-to-built-ins-prototypes-and-methods), and assume that nothing else changes one.
 
 ## Something missing or wrong?
 
