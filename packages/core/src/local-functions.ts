@@ -1,6 +1,13 @@
 import ts from 'typescript';
 import { arrayWrites } from './array-reads.js';
-import { hasDate, parameterSort, refuseRestricted, scalarAnnotation, scalarSort } from './declared-sorts.js';
+import {
+  hasDate,
+  parameterSort,
+  readonlyCollection,
+  refuseRestricted,
+  scalarAnnotation,
+  scalarSort,
+} from './declared-sorts.js';
 import { unwrap } from './constant-tables.js';
 import { builtIn } from './extensions.js';
 import { changedParameter } from './field-types.js';
@@ -697,6 +704,7 @@ function expand(
     return convert(value, params[i]!.sort, arg);
   });
   // The names that the body reads, with the values that they have at the call.
+  const sets: { id: ts.Identifier; input: Param }[] = [];
   const reads: { id: ts.Identifier; from?: string; sort?: Sort }[] = [];
   for (const [symbol, at] of read) {
     const id = ts.getNameOfDeclaration(symbol.valueDeclaration);
@@ -722,6 +730,23 @@ function expand(
       lowering.recordParams.has(symbol) ||
       mode.callbackLocals?.has(symbol) ||
       mode.callbackDeclared?.has(symbol);
+    const param = symbol.valueDeclaration;
+    if (
+      !special &&
+      isArray(sort) &&
+      param &&
+      ts.isParameter(param) &&
+      !changedParameter(param) &&
+      readonlyCollection(parameterType(param, checker), checker)
+    ) {
+      const input = lowering.fn.params.find(
+        (p) => p.set && p.name === from && p.sort === sort && !p.when && !p.refinement,
+      );
+      if (input) {
+        sets.push({ id, input });
+        continue;
+      }
+    }
     if (special || !isScalar(sort)) fail(at, `${onlyScalars}, and ${at.text} is none of them`);
     reads.push({ id, from, sort: sort as Sort });
   }
@@ -769,6 +794,12 @@ function expand(
       known.set(local, kind);
       lowered.params.push({ name: local, sort: kind });
     }
+    // The array of the set's values needs the set marker for has and size.
+    for (const { id, input } of sets) {
+      const name = inner.introduce(id, known, true);
+      known.set(name, input.sort);
+      lowered.params.push({ ...input, name });
+    }
   };
   const running = active(lowering);
   running.add(fn);
@@ -786,6 +817,7 @@ function expand(
     running.delete(fn);
   }
   const known = reads.flatMap(({ from }): Expr[] => (from ? [{ kind: 'var', name: from, loc }] : []));
+  for (const { input } of sets) known.push({ kind: 'var', name: input.name, loc });
   if (lowered.params.length !== given.length + known.length) fail(node, 'Unsupported parameters');
   return { sort, expr: { kind: 'call', loc, name, args: [...given, ...known] } };
 }

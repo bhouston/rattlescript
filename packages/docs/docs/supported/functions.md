@@ -187,6 +187,7 @@ export function clamp(n: bigint): bigint {
 ```
 
 - The forms are an arrow function or a function expression in a `const`, a function declaration, which can stand below its calls, and an arrow function that is called where it is written.
+- A local function with statements can capture a required `ReadonlySet` parameter, for example to read `keys.size` and `keys.has(key)`.
 - Array methods take the name of a `const` with an arrow function where they take an [inline arrow callback](../vts/collections.md#check-array-callbacks), as in `xs.filter(isBig)`.
 - An arrow function in a method can read `this`, if its body is one expression.
 - A body that is one expression can read an array, a `Map` or a `Set` of the function around it by its name.

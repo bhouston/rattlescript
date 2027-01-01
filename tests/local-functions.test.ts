@@ -85,6 +85,13 @@ const cases: Case[] = [
     [],
   ],
   [
+    'a local function with statements captures a readonly set parameter',
+    'f(keys: ReadonlySet<string>, x: string): boolean { const included = (key: string): boolean => { const n = keys.size; return n > 0 && keys.has(key); }; return included(x); }',
+    'result === keys.has(x)',
+    'result === false',
+    [new Set(['key']), 'key'],
+  ],
+  [
     'a function declaration below its call',
     'f(n: bigint): bigint { return inc(n); function inc(k: bigint): bigint { return k + 1n; } }',
     'result === n + 1n',
@@ -1458,6 +1465,16 @@ test.each([
   expect(verified).not.toContain('f');
   expect(messages).not.toBe('');
   expect(messages).toContain(message);
+});
+
+test('a local function with statements rejects a mutable set capture', async () => {
+  const result = await check(`/** @ensures true */
+export function f(keys: Set<string>, x: string): boolean {
+  const included = (): boolean => { const ok = keys.has(x); return ok; };
+  return included();
+}`);
+  expect(result.verified).not.toContain('f');
+  expect(result.messages).toContain('reads only the numbers');
 });
 
 test('a function in a block cannot take the place of one with its name', async () => {
