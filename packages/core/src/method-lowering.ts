@@ -86,6 +86,7 @@ import {
   entryValue as mapGet,
   isMapSlot,
   mapEntry,
+  mapHas,
   mapRead,
   mapType,
   mapUpdate,
@@ -1849,6 +1850,13 @@ function lowerWith(
     const domain = arrayType(candidate, checker) ? nullableDomain(returned) : undefined;
     // A returned field is a heap reference. Keep its null check on the same
     // object as the field instead of asking the value model to copy its cells.
+    const fieldLookup = (value: ts.Expression) =>
+      ts.isCallExpression(value) &&
+      ts.isPropertyAccessExpression(value.expression) &&
+      value.expression.name.text === 'get' &&
+      ts.isPropertyAccessExpression(value.expression.expression) &&
+      value.expression.expression.expression.kind === ts.SyntaxKind.ThisKeyword &&
+      !ts.isOptionalChain(value) && { call: value, receiver: value.expression.expression };
     const returnsField =
       domain &&
       some(
@@ -1856,7 +1864,7 @@ function lowerWith(
         (node) =>
           ts.isReturnStatement(node) &&
           !!node.expression &&
-          isAccess(unwrap(node.expression)) &&
+          (isAccess(unwrap(node.expression)) || !!fieldLookup(unwrap(node.expression))) &&
           ts.findAncestor(node, ts.isFunctionLike) === method,
       );
     const optionalArray = domain && !returnsField ? arraySort(candidate, checker, policy, 'parameter') : undefined;
@@ -4877,6 +4885,36 @@ function lowerWith(
             return scalarValue(from, result!.sort);
           };
           return [{ kind: 'return', expr: given(value), loc }];
+        }
+        // As for an optional array field, expose only the tag. A missing key always
+        // gives undefined. A present key can have a value written through another alias.
+        const read = value && fieldLookup(unwrap(value));
+        if (read && missing.undefined && returned && arrayType(present(returned), checker)) {
+          const map = mapOf(lowering, read.receiver, scope, {});
+          if (map?.object?.map?.list) {
+            const use = mapUse(lowering, scope, read.call);
+            const has = mapHas(use, read.call, map, {});
+            const test: Expr = {
+              kind: 'binary',
+              op: '&&',
+              left: has.expr,
+              right: { kind: 'apply', name: '#mapList', sort: 'boolean', fresh: true, args: [], loc },
+              loc,
+            };
+            return [
+              {
+                kind: 'return',
+                expr: {
+                  kind: 'conditional',
+                  test,
+                  yes: { kind: 'literal', value: 2n, loc },
+                  else: { kind: 'literal', value: 1n, loc },
+                  loc,
+                },
+                loc,
+              },
+            ];
+          }
         }
         const from: Nullish | undefined = value
           ? nullish(lowering, value, scope, {})
