@@ -3430,7 +3430,9 @@ class Execution {
       const local = x.kind === 'var' ? env.get(x.name) : undefined;
       // An array that is missing has no elements, and a map gives elements that can be null or undefined another sort.
       const none =
-        x.kind === 'elements' || x.kind === 'iterate' || x.kind === 'join' ? this.arrayValue(x, env, path) : undefined;
+        x.kind === 'parts' || x.kind === 'elements' || x.kind === 'iterate' || x.kind === 'join'
+          ? this.arrayValue(x, env, path)
+          : undefined;
       const value =
         local?.sort === 'collection'
           ? this.contentOf(local, path)[/\[\](.*)/.exec(param.name)?.[1] ?? '.key']!
