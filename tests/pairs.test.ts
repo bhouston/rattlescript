@@ -200,7 +200,7 @@ test.each([
   ['r: R', 'number', '(r as unknown as number[]).push(1); return r.length;', 'may be aliased'],
   ['r: R', 'number', 'const q = r as unknown as number[]; q.push(1); return r.length;', 'Only an array literal'],
   ['x: number', 'number', 'const d: M = [x, x]; const e = same(d); d[0] = 5; return e[0];', 'A mutable local array'],
-  ['x: number', 'M', 'const d: M = [x, x]; d[0] = 5; return d;', 'A mutable local array'],
+  ['x: number', 'M', 'const d: M = [x, x]; try { return d; } finally { d[0] = 5; }', 'A mutable local array'],
   // The array as a whole.
   ['r: R, s: R', 'boolean', 'return r === s;', uses],
   ['r: R', 'string', 'return `${r}`;', uses],

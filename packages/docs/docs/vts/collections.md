@@ -257,6 +257,8 @@ Each output of the split is a substring of an input and excludes the separator. 
 
 ## Use Map and Set
 
+A local Set can start with an array literal, as in `const ends = new Set([from, to])` for two strings. List each element explicitly. Duplicates count once.
+
 Read a `ReadonlyMap<K, V>` or `ReadonlySet<K>` parameter with `size`, `has` and `get`, or create an empty local with `new Map<K, V>()` or `new Set<K>()` and change it with `set`, `add`, `delete` and `clear`. In [inventory.vts](https://github.com/bhouston/verifyscript/blob/main/examples/native/inventory.vts), `stock` requires the item to be present and `distinct` counts different values.
 
 ```text

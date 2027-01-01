@@ -151,3 +151,49 @@ export function save(p: { readonly x: number; readonly name: string }, on: boole
     expect(messages.join(), object).not.toContain('Postcondition failed');
   }
 });
+
+test('JSON literal arrays keep order, escaping and punctuation', async () => {
+  const good = { verified: ['f'], messages: [] };
+  expect(await text('string', 'result.length > 0', "[x, 'host']")).toEqual(good);
+  expect(await text('string', `result === '[["host"],[]]'`, "[['host'],[]]")).toEqual(good);
+  expect(await text('string', 'result.length > 4', '[x]')).toEqual({
+    verified: [],
+    messages: ['Postcondition failed'],
+  });
+  for (const arg of ['[,x]', '[...[x]]'])
+    expect((await text('string', 'true', arg)).messages.join()).toMatch(/Arrays with holes|explicit array elements/);
+});
+
+test('spacing leaves quoted text unchanged and an unknown input can give undefined', async () => {
+  const spaced = (n: number) =>
+    check(`/** @ensures result.length >= ${n} */
+ export function f(value:string, spaces:number):string { return JSON.stringify(value,null,spaces); }`);
+  expect(await spaced(2)).toEqual({ verified: ['f'], messages: [] });
+  expect(await spaced(3)).toEqual({ verified: [], messages: ['Postcondition failed'] });
+  const unknown = (claim: string) =>
+    check(`/** @ensures ${claim} */
+ export function f(value:unknown):string|undefined {return JSON.stringify(value)}`);
+  expect(await unknown("value !== null || result === 'null'")).toEqual({ verified: ['f'], messages: [] });
+  expect(await unknown('result !== undefined')).toEqual({ verified: [], messages: ['Postcondition failed'] });
+});
+
+test('JSON.parse gives an unknown result on normal return', async () => {
+  const parse = (claim: string, arg = 'x') =>
+    check(`/** @ensures ${claim} */
+ export function f(x:string):unknown {return x === '' ? null : JSON.parse(${arg})}`);
+  expect(await parse("implies(x === '',result === null)")).toEqual({ verified: ['f'], messages: [] });
+  expect(await parse('result === null')).toEqual({ verified: [], messages: ['Postcondition failed'] });
+  expect((await parse('true', 'x, () => 1')).messages.join()).toContain('JSON.parse');
+});
+
+test('an unknown value can change array length in toJSON', async () => {
+  const source = `/** @ensures x !== null || result === 'null' */
+function stringify(x:unknown): string|undefined{return JSON.stringify(x)}
+/** @ensures result */
+export function stale(xs:number[],x:unknown):boolean {
+ const n=xs.length; const text=stringify(x); return n===xs.length;
+ }`;
+  const result = await check(source);
+  expect(result.verified).not.toContain('stale');
+  expect(result.messages.join()).toContain('whose own code runs in stringify');
+});

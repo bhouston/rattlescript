@@ -513,6 +513,7 @@ export function iterate(
       node,
       'Call shift as a statement, or where the statement always evaluates it first, as in const first = parts.shift()',
     );
+  if (method === 'pop' && mutable.has(name)) fail(node, 'Call pop as a statement on a mutable local array');
   if (method === 'push')
     fail(node, mutable.has(name) ? 'Call push only as a statement; its result is unsupported' : aliasing('push'));
   if (!['every', 'some', 'find', 'findIndex', 'findLast', 'findLastIndex', 'map', 'flatMap', 'filter'].includes(method))
@@ -1789,6 +1790,19 @@ export function push(lowering: Lowering, call: ts.CallExpression, scope: Scope):
   if (callee.name.text !== 'push') {
     const change = shift(lowering, call, scope);
     if (change) return change.rest;
+    if (callee.name.text === 'pop' && mutable.has(name) && !ts.isOptionalChain(call) && !call.arguments.length) {
+      const loc = location(call);
+      const length: Expr = { kind: 'length', name, loc };
+      const zero: Expr = { kind: 'literal', value: 0, loc };
+      const next: Expr = {
+        kind: 'conditional',
+        loc,
+        test: { kind: 'binary', op: '>', left: length, right: zero, loc },
+        yes: { kind: 'binary', op: '-', left: length, right: { kind: 'literal', value: 1, loc }, loc },
+        else: zero,
+      };
+      return [{ kind: 'assign', name, expr: { kind: 'truncate', name, length: next, loc }, loc }];
+    }
     if (callee.name.text === 'sort' && mutable.has(name) && !ts.isOptionalChain(call)) {
       const expr = sortedNumbers(lowering, call as Parameters<typeof sortedNumbers>[1], name, scope);
       return [{ loc: location(call), kind: 'assign', name, expr }];
@@ -1796,7 +1810,7 @@ export function push(lowering: Lowering, call: ts.CallExpression, scope: Scope):
     if (isArray(scope.get(name)))
       fail(
         call,
-        `Unsupported array method ${callee.name.text}. Only push, sort with a comparator, or shift on the array of a split, can change a local array`,
+        `Unsupported array method ${callee.name.text}. Only push, pop, sort with a comparator, or shift on the array of a split, can change a local array`,
       );
     return;
   }

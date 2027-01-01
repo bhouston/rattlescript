@@ -1,9 +1,12 @@
 import { children, expressions, isMixed, statements, type Expr, type Fn, type Stmt } from './ir.js';
 
+// Reading an object's toJSON or any of its properties can run arbitrary code.
+const serializes = (e: Expr) => e.kind === 'external' && e.spec.name === 'JSON.stringify';
+
 /** Whether a statement converts a value that can be an object, whose own code then runs and can throw. */
 export const converts = (s: Stmt): boolean => expressions(s).some(converting);
 export const converting = (e: Expr): boolean =>
-  (e.kind === 'coerce' && !e.text && !e.primitive) || children(e).some(converting);
+  serializes(e) || (e.kind === 'coerce' && !e.text && !e.primitive) || children(e).some(converting);
 
 /** A function's own conversion can change state even if calls of the function are pure. */
 export const functionText = (e: Expr): boolean =>
@@ -26,7 +29,7 @@ const fixed = new Set<Expr['kind']>([
   'call',
 ]);
 const steady = (e: Expr): boolean =>
-  (fixed.has(e.kind) || functionText(e)) &&
+  (fixed.has(e.kind) || functionText(e) || serializes(e)) &&
   !(e.kind === 'test' && ['defined', 'instanceof'].includes(e.test)) &&
   children(e).every(steady);
 const calls = (e: Expr): string[] => [...(e.kind === 'call' ? [e.name] : []), ...children(e).flatMap(calls)];

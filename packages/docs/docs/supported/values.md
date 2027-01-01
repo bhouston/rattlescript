@@ -353,6 +353,10 @@ A call can pass a new object or array, as in `pick(options, { limit: 10 })`, and
 - Functions of a package cannot take one, because they could change it.
 - `Object` as a type, which also admits numbers and strings, is unsupported.
 
+## Format a number or timestamp
+
+In executable code, `new Intl.NumberFormat(locale).format(value)` and `new Intl.DateTimeFormat(locale).format(value)` take a string locale and a number. Each returns an unknown string if it succeeds. For example, an invalid locale can throw and reach a `catch` block. Options and stored formatters are unsupported.
+
 ## Properties of a global object
 
 A top-level function can read and assign the properties of `window` that the project declares, and those of a variable that it only declares, as in `declare const page: { tag?: () => void }`. The proof covers a run without the global, so test `typeof window` first. In a contract, a property reads as it is when the function returns, and `old(window.tag)` is its value when the function was called:
