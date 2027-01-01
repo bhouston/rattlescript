@@ -24,8 +24,7 @@ export class Unsupported extends Error {
   }
 }
 
-export const dateHint =
-  'Date is supported only in parameters and results of top-level functions. Use a timestamp number here, such as date.getTime()';
+export const dateHint = 'Date is unsupported here. Use a timestamp number, such as date.getTime()';
 
 export const literalResult =
   'Declare the new object with required readonly scalar fields in the return type, as in { readonly x: number }';

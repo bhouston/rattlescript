@@ -510,6 +510,8 @@ export class Lowering {
   /** The IR names of the local Maps and Sets in scope. */
   bucket?: ts.Identifier;
   readonly collections = new Set<string>();
+  /** Set the presence bit at the only allocation of an optional collection. */
+  readonly deferredCollections = new Map<ts.Expression, Stmt>();
   /** Local maps used only for membership and literal object stores. */
   readonly membershipStores = new Set<ts.Symbol>();
   /** Numeric requirements on each local Map or Set slot, from both declaration and constructor. */

@@ -853,8 +853,8 @@ test.each([
   ],
   [
     'p: { x: null; d: Date }',
-    'return +p.d > 0;',
-    'Date is supported only in parameters and results of top-level functions',
+    'return p.d.setTime(0) > 0;',
+    'Date.setTime is supported only for a Date that the function makes itself',
   ],
 ])('refuses f(%s) { %s } in these forms', async (params, body, message) => {
   const { verified, messages } = await check(`${nested}export function f(${params}): boolean { ${body} }`);

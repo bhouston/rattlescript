@@ -576,3 +576,24 @@ export function get(store, key) {
     }`;
   expect((await verify([save(unguarded)])).diagnostics[0]?.message).toContain('can be null');
 });
+test('an optional collection allocated once on a branch retains presence and contents', async () => {
+  const code = `/** @ensures missing: (text === '') === (result === undefined)
+ * @ensures text === '' || result?.size === 1 */
+export function starts(text: string): Set<number> | undefined {
+  let found: Set<number> | undefined;
+  if (text !== '') {
+    found = new Set<number>();
+    found.add(0);
+  }
+  return found;
+}`;
+  const run = (s: string) => verify([save(s)]);
+  expect(await run(code)).toMatchObject({ verified: ['starts'], diagnostics: [] });
+  expect((await run(code.replace('result === undefined', 'result !== undefined'))).diagnostics).toMatchObject([
+    { clause: 'missing', message: 'Postcondition failed', counterexample: expect.any(Object) },
+  ]);
+  for (const change of ['found = new Set<number>();', 'found!.add(1);']) {
+    const invalid = code.replace('  return found;', '  ' + change + '\n  return found;');
+    expect((await run(invalid)).diagnostics[0]?.message).toContain('found Set');
+  }
+});

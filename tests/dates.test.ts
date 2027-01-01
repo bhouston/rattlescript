@@ -286,7 +286,79 @@ const only =
   'new Date(x) is supported only as the value of a const, as a result, or where its time value is used at once';
 const change = 'is supported only for a Date that the function makes itself, as in const d = new Date(x)';
 const use = 'The Date e that this function makes can be used only through its methods';
-const hint = 'Date is supported only in parameters and results of top-level functions';
+test.each([
+  {
+    name: 'sum',
+    source: `/** @ensures target: implies(dates.length === 0, result === 0) */
+export function sum(dates: Date[]): number {
+  let total = 0;
+  for (const date of dates) total += date.getTime();
+  return total;
+}`,
+    property: 'implies(dates.length === 0, result === 0)',
+    replacement: 'implies(dates.length === 0, result !== 0)',
+  },
+  {
+    name: 'pair',
+    source: `/** @ensures target: result.length === 2 */
+export function pair(first: Date, second: Date): Date[] {
+  return [first, second];
+}`,
+    property: 'result.length === 2',
+    replacement: 'result.length === 1',
+  },
+  {
+    name: 'isPositive',
+    source: `interface Interval {
+  start: Date;
+  end: Date;
+}
+
+/** @ensures target: result === (interval.start.getTime() <= interval.end.getTime()) */
+export function isPositive(interval: Interval): boolean {
+  return interval.start.getTime() <= interval.end.getTime();
+}`,
+    property: 'result === (interval.start.getTime() <= interval.end.getTime())',
+    replacement: 'result !== (interval.start.getTime() <= interval.end.getTime())',
+  },
+  {
+    name: 'interval',
+    source: `/** @ensures target: result.start === start && result.end === end */
+export function interval(start: Date, end: Date): { start: Date; end: Date } {
+  return { start, end };
+}`,
+    property: 'result.start === start && result.end === end',
+    replacement: 'result.start === end',
+  },
+  {
+    name: 'isPositive',
+    source: `interface Interval {
+  start: Date | number | string;
+  end: Date | number | string;
+}
+
+/** @ensures target: implies(result, +new Date(interval.start) <= +new Date(interval.end)) */
+export function isPositive(interval: Interval): boolean {
+  return +new Date(interval.start) <= +new Date(interval.end);
+}`,
+    property: 'implies(result, +new Date(interval.start) <= +new Date(interval.end))',
+    replacement: '!(implies(result, +new Date(interval.start) <= +new Date(interval.end)))',
+  },
+])('keep Date identity and time in collections: $source', async (pair) => {
+  await expectProofPair({ ...pair, witness: {} });
+});
+
+test('a cast cannot supply Date identity to an array or field', async () => {
+  for (const [result, body] of [
+    ['Date[]', '[x as Date]'],
+    ['{ start: Date }', '{ start: x as Date }'],
+  ]) {
+    const report = await check(f('x: unknown', 'return ' + body + ';', 'true', result));
+    expect(report.verified).not.toContain('f');
+    expect(report.messages.join()).toContain('Date');
+  }
+});
+
 test.each([
   ['d?: Date', 'return +d!;', 'd can be null or undefined'],
   ['d: Date', 'return valid(d);', 'Precondition failed calling valid'],
@@ -315,8 +387,6 @@ test.each([
   ['', "return Date.parse('2020');", 'Unsupported library method DateConstructor.parse'],
   ['x: string', 'return Date.parse(x);', 'Unsupported library method DateConstructor.parse'],
   ['d: Date = new Date(0)', 'return +d;', 'Parameter defaults must be closed constant expressions'],
-  ['p: { readonly d: Date }', 'return +p.d;', hint],
-  ['ds: readonly Date[]', 'return ds.length;', hint],
   ['d: Date & { x: 1 }', 'return +d;', 'Expected bigint, number, boolean or string'],
 ])('refuses f(%s) { %s }', async (params, body, message) => {
   const { verified, messages } = await check(f(params, body, 'true'));
@@ -783,12 +853,20 @@ test('checked exports test each argument, and proofs agree with the host', async
 export function time(d: Date): number { return d.getTime(); }
 /** @requires typeof d === 'string' || +new Date(d) >= 0 */
 export function since(d: DateArg<Date>): number { return +new Date(d); }
-export function maybe(d?: Date | null): number { return d ? d.getUTCMonth() : -1; }`;
+export function maybe(d?: Date | null): number { return d ? d.getUTCMonth() : -1; }
+export function times(ds: readonly Date[], p: { start: Date }): number {
+  let n = +p.start;
+  for (const d of ds) n += +d;
+  return n;
+}`;
   const { outputs, diagnostics } = await compile(save({ 'a.ts': text }), { checkedExports: true });
   expect(diagnostics).toEqual([]);
-  const { time, since, maybe } = (await import(
+  const { time, since, maybe, times } = (await import(
     'data:text/javascript,' + encodeURIComponent(outputs[0]!.javascript)
   )) as Record<string, (...args: unknown[]) => unknown>;
+  expect(times!([new Date(2)], { start: new Date(3) })).toBe(5);
+  expect(() => times!([2], { start: new Date(3) })).toThrow('precondition failed');
+  expect(() => times!([new Date(2)], { start: 3 })).toThrow('precondition failed');
   class Day extends Date {}
   expect([time!(new Date(5)), time!(new Day(6)), since!(3.7), since!(new Date(4)), since!('1970')]).toEqual([
     5, 6, 3, 4, 0,

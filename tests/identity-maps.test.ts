@@ -78,6 +78,28 @@ test('the same key gives the same value', async () => {
   ).toContain('key may be missing');
 });
 
+test('a private WeakSet only remembers a required Map argument', async () => {
+  const code = `const seen=new WeakSet<ReadonlyMap<string, number>>();
+/** @ensures target: result === sizes.size */
+export function remember(sizes:ReadonlyMap<string, number>):number {
+  seen.add(sizes);
+  return sizes.size;
+}`;
+  expect(await check(code)).toMatchObject({ verified: ['remember'], diagnostics: [] });
+  expect((await check(code.replace('===', '!=='))).diagnostics).toMatchObject([
+    { clause: 'target', message: 'Postcondition failed', counterexample: expect.any(Object) },
+  ]);
+  const wrong = code.replace('seen.add(sizes)', 'seen.add(1 as any)');
+  expect((await check(wrong)).diagnostics[0]?.message).toContain('module constant');
+  for (const variant of [
+    'export ' + code,
+    code + '\nexport {seen};',
+    code + '\nconst read = (k: Map<string, number>) => seen.has(k);',
+    code.replace('seen.add(sizes);', 'seen.add(sizes); seen.delete(sizes);'),
+  ]) {
+    expect((await check(variant)).diagnostics[0]?.message).toContain('module constant');
+  }
+});
 test.each(['ReadonlyMap', 'Map', 'WeakMap'])('scalar values with object keys in %s', async (map) => {
   const source = `interface Value { readonly kind: string }
   /** @ensures missing: levels.has(value) || result === 0 */

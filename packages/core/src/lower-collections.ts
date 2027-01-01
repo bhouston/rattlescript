@@ -1,6 +1,7 @@
 import { builtIn } from './extensions.js';
 import ts from 'typescript';
 import {
+  nilOf,
   stringSetIdentity,
   symbolOrText,
   allKinds,
@@ -11,6 +12,7 @@ import {
 import type { ArraySort, CollectionSort, Expr, Scalar, Shape, Sort, Stmt } from '@verifyscript/ir';
 import {
   elementSort,
+  presenceOf,
   arrayOf,
   collectionParts,
   isArray,
@@ -40,8 +42,79 @@ import { numeric, type Typed } from './scalar.js';
 import { checked } from './tagged-unions.js';
 import { fail, location } from './unsupported.js';
 import { commentType } from './syntax.js';
+import { presentType } from './records.js';
 import { namesOf } from './scopes.js';
 import { valueSymbol } from './module-scope.js';
+
+/** Reserve an empty collection plus a presence bit when the only assignment
+ * starts an if block. All mutations must be in that block after the assignment. */
+export function optionalCollection(
+  lowering: Lowering,
+  d: ts.VariableDeclaration,
+  id: ts.Identifier,
+  scope: Scope,
+): Stmt[] | undefined {
+  const { checker, declaration } = lowering;
+  if (
+    !d.type ||
+    !(d.parent.flags & ts.NodeFlags.Let) ||
+    !lowering.fn.collectionResult ||
+    !lowering.fn.missing ||
+    d.parent.parent.parent !== declaration.body ||
+    !lowering.nullable
+  )
+    return;
+  const nil = nilOf(checker.getTypeFromTypeNode(d.type));
+  const type = presentType(d.type, checker);
+  if (!nil.undefined || nil.null || !type || !annotatedCollection(type, checker, lowering.policy, true)) return;
+  const symbol = checker.getSymbolAtLocation(id)!;
+  const [made, ...other] = lowering.assigned(symbol);
+  if (!made || other.length || !ts.isNewExpression(made)) return;
+  const store = made.parent;
+  if (
+    !ts.isBinaryExpression(store) ||
+    store.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+    !ts.isExpressionStatement(store.parent)
+  )
+    return;
+  const block = store.parent.parent;
+  if (
+    !ts.isBlock(block) ||
+    block.statements[0] !== store.parent ||
+    !ts.isIfStatement(block.parent) ||
+    block.parent.thenStatement !== block ||
+    block.parent.parent !== declaration.body
+  )
+    return;
+  for (const use of namesOf(d.getSourceFile()).get(id.text) ?? []) {
+    if (use === id || use === store.left || valueSymbol(use, checker) !== symbol) continue;
+    const access = use.parent;
+    if (ts.isReturnStatement(access) && access.parent === declaration.body) continue;
+    if (
+      !ts.isPropertyAccessExpression(access) ||
+      access.expression !== use ||
+      !['add', 'set', 'clear', 'delete'].includes(access.name.text) ||
+      !ts.isCallExpression(access.parent) ||
+      access.parent.expression !== access ||
+      !ts.isExpressionStatement(access.parent.parent) ||
+      access.parent.parent.parent !== block
+    )
+      return;
+  }
+  const name = lowering.introduce(id, scope, true);
+  const collection = newCollection(lowering, d, name, scope, made);
+  if (!collection) fail(made, 'Expected a new Map or Set');
+  const sort = 'boolean|undefined';
+  lowering.admit(name, sort, scope);
+  const loc = location(d);
+  lowering.deferredCollections.set(store, {
+    kind: 'assign',
+    name: presenceOf(name),
+    expr: convert({ sort: 'boolean', expr: { kind: 'literal', value: true, loc } }, sort, store),
+    loc: location(store),
+  });
+  return [...collection, { kind: 'let', name: presenceOf(name), expr: convert(nothing(undefined, loc), sort, d), loc }];
+}
 
 /** The value is never observed. Only erase a store when its discarded object
  * literal cannot evaluate a call, an access, a spread or a computed key. */
@@ -435,14 +508,19 @@ export function newCollection(
   d: ts.VariableDeclaration,
   name: string,
   scope: Scope,
+  init = d.initializer!,
 ): Stmt[] | undefined {
   const { checker, policy, collections } = lowering;
-  const init = d.initializer!;
   if (!ts.isNewExpression(init) || !ts.isIdentifier(init.expression)) return;
   const constructor = init.expression.text;
   const global = builtIn(checker.getSymbolAtLocation(init.expression)?.declarations?.[0]);
   if ((constructor !== 'Map' && constructor !== 'Set') || !global) return;
-  const declaredType = annotatedCollection(d.type ?? commentType(d), checker, policy, true);
+  const declaredType = annotatedCollection(
+    d.initializer ? (d.type ?? commentType(d)) : presentType(d.type, checker),
+    checker,
+    policy,
+    true,
+  );
   if (constructor === 'Map' && !declaredType) {
     const index = recordIndex(lowering, d, init);
     if (index) return index;

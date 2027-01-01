@@ -1372,6 +1372,7 @@ export function arraySort(
     if (!policy.method && (element === array.type || anything(checker.getTypeFromTypeNode(element))))
       return 'unknown[]';
     const item = checker.getTypeFromTypeNode(element);
+    if (!policy.method && !policy.changes && plain !== 'local' && isDate(item)) return 'unknown[]';
     if (
       !policy.method &&
       plain !== 'local' &&
@@ -1434,7 +1435,12 @@ export function collectionSort(
       name,
       `Annotate the ${map ? 'key and value types' : 'element type'}, for example ${map ? 'Map<string, number>' : 'Set<string>'}`,
     );
-  const [key, value] = args.map((a, i) => collectionPart(a, i, checker, policy, local));
+  const [key, value] = args.map((a, i) => {
+    const type = checker.getTypeFromTypeNode(a);
+    if (!i && local && !policy.method && type.flags & ts.TypeFlags.TypeParameter && !type.getConstraint())
+      return parameterizedSort(type, a, a, checker, policy)!;
+    return collectionPart(a, i, checker, policy, local);
+  });
   return {
     ranges: args.map((a) => numericAnnotationName(scalarAnnotation(a), checker)),
     sort: (map ? `Map<${key!},${value as string}>` : `Set<${key!}>`) as CollectionSort,
@@ -1637,6 +1643,11 @@ export function mapShape(
   const types = collectionTypes(type, checker, 'Map');
   if (types?.length !== 2) return;
   const ranges = checked && readonlyCollection(type, checker);
+  if (ranges && types.every((t) => isAny(checker.getTypeFromTypeNode(t))))
+    return [
+      { name: 'key', sort: '<#unknown>' },
+      { name: 'value', sort: '<#unknown>' },
+    ];
   return types.map((type, i) => {
     if (
       i &&
