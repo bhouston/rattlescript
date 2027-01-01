@@ -753,6 +753,7 @@ function lowerWith(
    * to one of them, through any object, could change such a value.
    */
   const stableKeys = new Set<string>();
+  let optionalTuple: ts.ElementAccessExpression | undefined;
   // Direct resets update the heap and the scalar array parameter together.
   // A write through an alias, even one in a callee, cannot update the parameter.
   const scalarKeys = new Set<string>();
@@ -4163,6 +4164,40 @@ function lowerWith(
     ): Typed | undefined {
       const { condition = false } = use;
       const loc = location(node);
+      if (
+        ts.isElementAccessExpression(node) &&
+        !node.questionDotToken &&
+        ts.isPropertyAccessExpression(node.expression) &&
+        !node.expression.questionDotToken &&
+        node.expression.expression.kind === ts.SyntaxKind.ThisKeyword &&
+        self.object?.type &&
+        ts.isNumericLiteral(node.argumentExpression)
+      ) {
+        const key = node.expression.name.text;
+        const declared = methods.fieldTypeNode(self.object.type, key);
+        const tuple = declared && canBeUndefined(declared) && present(declared);
+        if (tuple && ts.isTupleTypeNode(tuple) && tuple.elements.every((t) => t.kind === ts.SyntaxKind.NumberKeyword)) {
+          const index = Number(node.argumentExpression.text);
+          if (!Number.isInteger(index) || index >= tuple.elements.length) fail(node, 'Expected a valid tuple index');
+          const state = nullableField(self, key, node.expression, mode);
+          if (state?.domain?.undefined && !state.domain.null) {
+            optionalTuple = node;
+            const name = field('#tuple.' + key + '.' + index, number, node);
+            const value = load(self, name, number, loc, mode.entry);
+            const test: Expr = {
+              kind: 'binary',
+              op: '!==',
+              left: state.kind,
+              right: { kind: 'literal', value: 1n, loc },
+              loc,
+            };
+            return {
+              ...value,
+              expr: withCheck(lowering.freshCallbackBinding(), value.expr, test, key + ' can be undefined', loc),
+            };
+          }
+        }
+      }
       // A membership query does not need a layout for the dictionary's values.
       if (
         ts.isCallExpression(node) &&
@@ -5628,6 +5663,8 @@ function lowerWith(
       'An element at a constant index is read or written here, and the method changes the length of an array. State a limit of the length in @requires, such as >= 2 instead of === 2',
     );
   const change = used.find(({ root: path, kind }) => kind === 'write' && path !== fresh && !isMade(path));
+  if (optionalTuple && (change || notified))
+    fail(optionalTuple, 'An optional tuple field needs a method without writes');
   // No object that exists before the call is the one that a constructor makes.
   const made = ts.isConstructorDeclaration(root) ? ['this', fresh] : [fresh];
   const shared = used.find((access) => {
