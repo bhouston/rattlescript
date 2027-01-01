@@ -443,3 +443,19 @@ export class Cart {
   },
   200_000,
 );
+
+test('an imported record can have an optional array field with a primitive element', async () => {
+  writeFileSync(join(dir, 'slot.ts'), 'export interface Slot { name: string; words?: string[] }');
+  const code = `import type { Slot } from './slot.js';
+export class Printer {
+  /** @ensures result === slots.length */
+  count(slots: readonly Slot[]): number { return slots.length; }
+}`;
+  expect(await check(code)).toEqual({ verified: ['Printer.count'], messages: [] });
+  expect((await check(code.replace('===', '!=='))).messages).toEqual(['3: Postcondition failed']);
+  writeFileSync(join(dir, 'other.ts'), 'type Item = string; export interface Slot { name: string; words?: Item[] }');
+  const hidden = await check(
+    code.replace('./slot.js', './other.js').replace('export class', 'type Item = number; export class'),
+  );
+  expect(hidden.messages.join()).toContain('Arrays of Slot are unsupported');
+});
