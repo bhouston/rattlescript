@@ -444,6 +444,8 @@ A synchronous parameter used for its function metadata supplies stable data fiel
 
 ## 4. Execute symbolically
 
+The frontend recognizes `Array.from(text).reverse().join('')` as one string operation on a fresh array, `reverseCodePoints`. For a literal the engine reverses whole code points. For a symbolic input it preserves UTF-16 length and leaves strings of at most one code unit unchanged. Reversing twice need not restore unpaired surrogates.
+
 `solve` in [engine.ts](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/engine.ts) first calls `validate` in [validate.ts](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/validate.ts). It checks that names are declared once and before use, that sorts agree, that every jump has a target and that calls match a signature. It also reads code that no execution can reach, which the engine skips. A function that fails has no proof, and neither have its callers. Its diagnostic asks for a report, because only a bug in the lowering can cause it. When lowering already refused a callee, the validator can lack the sort of a result such as `f().slice(2)`. In that case it leaves the missing dependency to `solve`, which rejects the caller.
 
 For the ordinary CLI check, `checkGroup` forwards progress from `solve` through `Options.onProgress`. The engine reports a result only after the whole recursive group finishes. It delays the result of a method with additional override contracts until it knows whether all of them hold. The CLI prints proof summaries as results arrive and uses the final report for diagnostics, warnings, totals and the exit code.
@@ -811,6 +813,8 @@ For `vsc build`, `analyze` continues only if there are no diagnostics:
 ## Methods and classes
 
 **Arrays that a constructor keeps.** `keptIn` in `method-lowering.ts` finds an array parameter that a constructor only stores in a field. It becomes a boolean input that nothing reads, and the store changes no heap field. `keptArgument` refuses an array that another name could change. At the end, `lowerWith` refuses the check if any other code uses such a field.
+
+**Static registry values.** For a method returning a spread of a new Set of `Object.values` of its own static dictionary, `registryValues` checks the class binding, static declaration, element type and global names. The return creates a fresh array with an arbitrary unsigned length. The field initializer does not imply an empty registry on later calls.
 
 **Accessor contracts.** `lowerMethod` checks static getters and setters without a receiver and rejects `this` and `super` there. A checked instance getter can return early after a comparison of plain fields, constants and literals. Executable reads of that getter rely on its separately checked contract, including the proof of each return path.
 

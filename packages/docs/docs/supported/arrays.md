@@ -77,6 +77,8 @@ export function smallest(values: readonly number[]): number {
 
 ## Test an array iterator
 
+A rest parameter of type `Array<Iterator<T>>` counts the iterators passed to the function. A function can also return `values.values()` as an opaque `IteratorObject`. Neither operation consumes an iterator or establishes how many values it can produce.
+
 For an array parameter with the standard iterator, `typeof values[Symbol.iterator] === 'function'` holds. Use a local constant to check whether the iterator has reached the end.
 
 ```ts
