@@ -1526,11 +1526,15 @@ function lowerWith(
   }
 
   /** A checked getter may compute local constants before returning. Keep direct expansion for single expressions.
-   * The separate proof of the getter checks the field types and postcondition. Only allow plain field
+   * A getter without a contract runs its branches in the caller. Only allow plain field
    * reads and earlier locals here, so that no step can run another getter or change the receiver. */
   function localGetter(getter: ts.GetAccessorDeclaration, type: ClassRef): boolean {
     const lines = getter.body?.statements;
-    if (!lines || lines.length < 2 || !ts.getJSDocTags(getter).some((tag) => tag.tagName.text === 'ensures'))
+    if (!lines || lines.length < 2) return false;
+    if (
+      !ts.getJSDocTags(getter).some((tag) => tag.tagName.text === 'ensures') &&
+      (hasContractTag(getter) || !ts.isIfStatement(lines[0]!))
+    )
       return false;
     const locals = new Set<string>();
     const pure = (expr: ts.Expression): boolean => {
@@ -3334,7 +3338,7 @@ function lowerWith(
       }
     }
 
-    /** A getter read that relies only on the checked contract. */
+    /** Call a getter through its checked contract or run its pure body when it has no contract. */
     function readAny(
       lowering: Lowering,
       node: ts.PropertyAccessExpression | ts.PrefixUnaryExpression,
@@ -3353,10 +3357,11 @@ function lowerWith(
         );
       if (getter === root && !base) fail(node, `Getter ${label} reads itself`);
       const type = object.object!.type!;
-      const before = lowered.find((body) => body.method === getter && same(body.part, { overrides }));
+      const proof = overrides.length || hasContractTag(getter) ? { overrides } : undefined;
+      const before = lowered.find((body) => body.method === getter && same(body.part, proof));
       if (before && !methods.sameType(before.type, type))
         fail(node, `Reads of ${label} on objects of two classes are unsupported`);
-      const { fn, result } = lowerCallable(type, getter, true, undefined, undefined, undefined, { overrides });
+      const { fn, result } = lowerCallable(type, getter, true, undefined, undefined, undefined, proof);
       const { path } = object.object!;
       accesses.push(
         ...accessed.get(fn)!.map((access) => {
