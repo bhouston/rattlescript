@@ -9,7 +9,7 @@ import type { Diagnostic } from '@verifyscript/ir';
 import { lostStatementType } from './jsdoc-numeric.js';
 import { platformFile } from './library.js';
 import { classInvariants, isStaticMember } from './methods.js';
-import { instanceClass, isPattern, literalKey, memberKey, wrapper } from './module-writes.js';
+import { namedWrites, instanceClass, isPattern, literalKey, memberKey, wrapper } from './module-writes.js';
 import { resolveSymbol } from './module-scope.js';
 import { reachedCode, type FieldRead } from './reached-code.js';
 import { isGlobal, isVoidZero, namesOf } from './scopes.js';
@@ -1166,6 +1166,8 @@ function walk(
   let strangers = new Set<ts.Symbol>();
   /** Variables that got the value of a field before it was set. */
   const held = new Map<ts.Symbol, string>();
+  // A present fallback local need not have got its value from the missing field.
+  const fallbackLocals = new Set<ts.Symbol>();
   const running = new Set<ts.Node>();
   const argumentsOf = new Map<ts.Node, (Known | undefined)[]>();
   const recursive = new Map<Code, Set<string>>();
@@ -1749,6 +1751,100 @@ function walk(
       ? [value.code.pos, value.self, value.weak, ...(value.also ?? []).map(textOf)].join('/')
       : value;
 
+  // The very first call on a fresh receiver can distinguish an absent own
+  // property from one explicitly set to undefined. A bare field is already own.
+  function initialTest(code: Code, call: ts.CallExpression | undefined) {
+    if (
+      !call ||
+      call.arguments[0]?.kind !== ts.SyntaxKind.ThisKeyword ||
+      !ts.isFunctionDeclaration(code) ||
+      call.arguments.slice(1).some((a) => !ts.isIdentifier(a)) ||
+      !ts.isBlock(code.body) ||
+      checked ||
+      invariant ||
+      code.parameters.some((p) => p.initializer || p.dotDotDotToken || !ts.isIdentifier(p.name)) ||
+      !ts.isIdentifier(code.parameters[0]?.name ?? code) ||
+      (!ts.isIdentifier(call.expression) &&
+        !(ts.isPropertyAccessExpression(call.expression) && ts.isIdentifier(call.expression.expression)))
+    )
+      return;
+    const line = code.body.statements[0];
+    if (
+      !line ||
+      !ts.isIfStatement(line) ||
+      !ts.isPrefixUnaryExpression(line.expression) ||
+      line.expression.operator !== ExclamationToken ||
+      !ts.isCallExpression(line.expression.operand)
+    )
+      return;
+    const test = line.expression.operand;
+    const [object, key] = test.arguments;
+    const fn = test.expression;
+    if (
+      !object ||
+      !ts.isIdentifier(object) ||
+      !key ||
+      !ts.isStringLiteralLike(key) ||
+      test.arguments.length !== 2 ||
+      checker.getSymbolAtLocation(object)?.valueDeclaration !== code.parameters[0] ||
+      !ts.isPropertyAccessExpression(fn) ||
+      fn.name.text !== 'hasOwn' ||
+      !ts.isIdentifier(fn.expression) ||
+      fn.expression.text !== 'Object' ||
+      !isGlobal(fn.expression)
+    )
+      return;
+    const ctor = constructorOf(cls);
+    if (
+      !ctor?.body ||
+      ctor.parameters.some((p) => p.initializer || p.modifiers?.length || !ts.isIdentifier(p.name)) ||
+      chain.at(-1)?.heritageClauses?.some((c) => c.token === ts.SyntaxKind.ExtendsKeyword)
+    )
+      return;
+    const lines = ctor.body.statements;
+    const start = lines[0];
+    if (
+      chain.length > 1 &&
+      (!start ||
+        !ts.isExpressionStatement(start) ||
+        !ts.isCallExpression(start.expression) ||
+        start.expression.expression.kind !== ts.SyntaxKind.SuperKeyword ||
+        start.expression.arguments.length)
+    )
+      return;
+    const statement = lines[chain.length > 1 ? 1 : 0];
+    if (!statement || !ts.isExpressionStatement(statement)) return;
+    const expr = statement.expression;
+    if (
+      expr !== call &&
+      !(
+        ts.isBinaryExpression(expr) &&
+        expr.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+        (ts.isIdentifier(expr.left) || (ts.isPropertyAccessExpression(expr.left) && isThis(expr.left.expression))) &&
+        expr.right === call
+      )
+    )
+      return;
+    if (
+      chain.some(
+        (c) =>
+          ts.getDecorators(c)?.length ||
+          c.members.some(
+            (m) =>
+              (ts.isConstructorDeclaration(m) && m !== ctor) ||
+              (ts.isPropertyDeclaration(m) && !isStaticMember(m)) ||
+              (ts.canHaveDecorators(m) && ts.getDecorators(m)?.length),
+          ),
+      )
+    )
+      return;
+    for (const file of files) {
+      const writes = namedWrites(file);
+      if (writes.properties.has('hasOwn') || writes.bindings.has('Object')) return;
+    }
+    return line;
+  }
+  let firstOwn: ts.IfStatement | undefined;
   let omittedIn: Code | undefined;
   /** Run code with its arguments. */
   function run(
@@ -1788,7 +1884,9 @@ function walk(
       ts.isMethodDeclaration(code) &&
       !isGenerator(code) &&
       !(ts.getCombinedModifierFlags(code) & ts.ModifierFlags.Async);
+    const initial = !guess && !bound && !leaked && initialTest(code, call);
     const id = [
+      !!initial,
       ignoresResult,
       patched,
       leaked,
@@ -1842,7 +1940,19 @@ function walk(
     const previous = argumentsOf.get(code);
     argumentsOf.set(code, args);
     const start = copy(set);
-    const outer = [exits, breaks, body, checked, setterValue, emptyReturn, caught, omittedIn, discarded] as const;
+    const outer = [
+      exits,
+      breaks,
+      body,
+      checked,
+      setterValue,
+      emptyReturn,
+      caught,
+      omittedIn,
+      discarded,
+      firstOwn,
+    ] as const;
+    firstOwn = initial || undefined;
     caught ||= !!(ts.getCombinedModifierFlags(code) & ts.ModifierFlags.Async);
     emptyReturn = checked || invariant ? undefined : emptyReturnGuard(code);
     omittedIn = emptySuper ? code : undefined;
@@ -1873,7 +1983,7 @@ function walk(
     if (ts.getCombinedModifierFlags(code) & ts.ModifierFlags.Async || isGenerator(code)) set = both(start, set);
     // Another function, which does not throw, can run instead of this one.
     if (guess) set ??= start;
-    [exits, breaks, body, checked, setterValue, emptyReturn, caught, omittedIn, discarded] = outer;
+    [exits, breaks, body, checked, setterValue, emptyReturn, caught, omittedIn, discarded, firstOwn] = outer;
     strangers = known;
     if (previous) argumentsOf.set(code, previous);
     else argumentsOf.delete(code);
@@ -1899,7 +2009,7 @@ function walk(
     if (ts.isPrefixUnaryExpression(node) && node.operator === ExclamationToken) assume(node.operand, !holds, self);
     else if (ts.isIdentifier(node) && holds) {
       const symbol = symbolOf(node);
-      if (symbol && missing(symbol)) set?.add(held.get(symbol)!);
+      if (symbol && missing(symbol) && !fallbackLocals.has(symbol)) set?.add(held.get(symbol)!);
       if (symbol) set?.add(symbol);
     } else if (isAccess(node) && holds && known(node.expression, self) === 'object' && sure(node.expression, self))
       set?.add(missingField(node, self) ?? '');
@@ -2030,11 +2140,23 @@ function walk(
 
   /** Give a variable a value. A missing one is an error only where the code uses the variable. */
   function store(symbol: ts.Symbol, value: ts.Expression, self: boolean, first = false) {
-    const field = missingField(value, self);
     const what = valueOf(value, self);
+    const source = unwrap(value);
+    const fallback =
+      !what &&
+      first &&
+      ts.isBinaryExpression(source) &&
+      source.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken &&
+      ts.isPropertyAccessExpression(source.right) &&
+      !isGetter(source.right.name.text) &&
+      missingField(source.right, self) !== undefined;
+    if (fallback) look(source.left, self);
+    const field = missingField(fallback ? source.right : value, self);
     if (field === undefined) {
       look(value, self);
     } else {
+      const other = ts.isIdentifier(source) && symbolOf(source);
+      if (fallback || (other && fallbackLocals.has(other))) fallbackLocals.add(symbol);
       held.set(symbol, field);
       set?.delete(symbol);
       return;
@@ -2165,6 +2287,17 @@ function walk(
         const name = m.parameters.at(0)?.name;
         const argument = present && name && ts.isIdentifier(name) && symbolOf(name);
         run({ code: m, self: true }, [value], exact, argument && isFixed(argument, checker) ? argument : undefined);
+      } else if (
+        ts.isBinaryExpression(parent) &&
+        parent.left === target &&
+        ts.isIdentifier(parent.right) &&
+        parent.right.text === 'undefined' &&
+        isGlobal(parent.right) &&
+        checker.getTypeAtLocation(node.expression).flags & ts.TypeFlags.Any
+      ) {
+        set?.delete(key);
+        set?.delete(certainly(key));
+        replaced.add(key);
       } else if (!ts.isBinaryExpression(parent) || parent.left !== target || !hides(key, parent.right)) {
         set?.add(key);
         if (exact) set?.add(certainly(key));
@@ -2551,7 +2684,11 @@ function walk(
       }
       define(key, value);
       // It replaces the value that the field has.
-      if (!value) set?.delete(certainly(key));
+      if (!value) {
+        set?.delete(certainly(key));
+        if (as && ts.isObjectLiteralExpression(as) && !as.properties.some((p) => p.name && memberKey(p.name) === 'get'))
+          set?.delete(key);
+      }
     } else if (name === 'assign' || name === 'defineProperties') {
       for (const arg of args.slice(1)) {
         const type = checker.getTypeAtLocation(arg);
@@ -2570,8 +2707,26 @@ function walk(
             p.flags & ts.SymbolFlags.Property &&
             !(p.flags & ts.SymbolFlags.Optional) &&
             hasValue(checker.getTypeOfSymbol(p))
-          )
-            define(p.name, name === 'assign' && literal.some((own) => own.name && memberKey(own.name) === p.name));
+          ) {
+            const own = literal.find((m) => m.name && memberKey(m.name) === p.name);
+            if (
+              name === 'defineProperties' &&
+              own &&
+              ts.isPropertyAssignment(own) &&
+              ts.isObjectLiteralExpression(own.initializer) &&
+              !own.initializer.properties.some(
+                (m) =>
+                  (m.name && memberKey(m.name) === 'get') ||
+                  (ts.isPropertyAssignment(m) &&
+                    memberKey(m.name) === 'value' &&
+                    hasValue(checker.getTypeAtLocation(m.initializer))),
+              )
+            ) {
+              set?.delete(p.name);
+              set?.delete(certainly(p.name));
+              replaced.add(p.name);
+            } else define(p.name, name === 'assign' && !!own);
+          }
         }
       }
     } else if (name === 'deleteProperty') {
@@ -3149,6 +3304,7 @@ function walk(
         ? [node.expression, node.thenStatement, node.elseStatement]
         : [node.condition, node.whenTrue, node.whenFalse];
       next(test);
+      if (node === firstOwn && !checked) return next(yes);
       if (skippedBySuper(node, test)) return next(no);
       const before = copy(set);
       // At the top level of a constructor only one arm can run. Retain either leak after the join.

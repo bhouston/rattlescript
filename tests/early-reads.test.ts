@@ -2343,6 +2343,116 @@ test.each([false, true])(
   },
 );
 
+test('a numeric calculation requires its field to be present', async () => {
+  const source = `export class A {
+  y!: number;
+  /** @requires this.y !== undefined
+   * @ensures Object.is(result, this.y + 1) */
+  add(): number { return this.y + 1; }
+  }`;
+  const run = (text: string) => check(text, { ext: 'ts' });
+  expect(await run(source)).toMatchObject({ verified: ['A.add'], diagnostics: [] });
+  expect(
+    await run(source.replace('y!: number;', 'y: number | undefined;').replace('return this.y +', 'return this.y! +')),
+  ).toMatchObject({ verified: ['A.add'], diagnostics: [] });
+  expect((await run(source.replace('return this.y + 1', 'return this.y + 2'))).diagnostics[0]?.message).toContain(
+    'ostcondition',
+  );
+  for (const other of [
+    source.replace('@requires this.y !== undefined', ''),
+    source.replace('!==', '==='),
+    source.replace('!== undefined', '!== undefined || true'),
+    source.replace('return this.y', 'return ++this.y'),
+  ])
+    expect((await run(other)).verified).toEqual([]);
+});
+test('a derived field copy cannot pollute initialized data of the base', async () => {
+  const source = `export class Base {
+    count=1;
+    /** @ensures Object.is(result,this.count) */
+    read():number { return this.count; }
+ }
+ export class Child extends Base {
+    pending!: number;
+    copy!: number;
+    constructor() { super(); this.copy=this.pending; this.pending=1; }
+ }`;
+  const run = (text: string) => check(text, { ext: 'ts' });
+  const result = await run(source);
+  expect(result.verified, JSON.stringify(result.diagnostics)).toContain('Base.read');
+  expect((await run(source.replace('return this.count', 'return 3'))).diagnostics.map((d) => d.message)).toContain(
+    'Postcondition failed',
+  );
+  for (const bad of [
+    source.replace('this.copy=', 'this.count='),
+    source.replace('pending!: number;', 'pending!: number; override read(){return this.pending;}'),
+    source.replace('this.pending=1;', 'this.count=this.copy;'),
+  ]) {
+    const report = await run(bad);
+    expect(report.verified).not.toContain('Base.read');
+    expect(report.diagnostics.map((d) => d.message).join()).toMatch(early);
+  }
+});
+test('the first helper can initialize an absent own property', async () => {
+  const source = `/** @param {{x?: number}} o @returns {number} */
+ function pick(o) { if (!Object.hasOwn(o, 'x')) o.x = 1; return /** @type {number} */ (o.x); }
+ export class Base {
+   constructor() {
+     /** @type {number} */
+     this.y = pick(this);
+     /** @type {number} */
+     this.x = 1;
+   }
+   /** @returns {boolean} @ensures result === true */
+   good() { return typeof this.y === 'number'; }
+ }`;
+  const run = (text: string) => check(text, { isolated: true });
+  const result = await run(source);
+  expect(result.verified, JSON.stringify(result.diagnostics)).toContain('Base.good');
+  for (const before of [
+    'Object.assign(this,{x:undefined});',
+    "Object.defineProperty(this,'x',{writable:true});",
+    "Reflect.defineProperty(this,'x',{value:undefined});",
+    'Object.defineProperties(this,{x:{writable:true}});',
+    '/** @type {any} */ (this).x = undefined;',
+  ])
+    expect((await run(source.replace('constructor() {', 'constructor() {' + before))).verified, before).not.toContain(
+      'Base.good',
+    );
+  expect((await run(source.replace('constructor() {', 'x; constructor() {'))).verified).not.toContain('Base.good');
+});
+
+test('a default can fall back to a missing option without establishing the option', async () => {
+  const source = `function getDefaultOptions(cls) { return cls.defaultOptions; }
+ /** @param {{options?: object}} obj */
+ function setOptions(obj) {
+  if (!Object.hasOwn(obj, 'options')) {
+    const defaults = getDefaultOptions(obj.constructor) ?? obj.options;
+    obj.options = defaults ? Object.create(defaults) : {};
+  }
+  return obj.options;
+ }
+ export class Base {
+   constructor() {
+     setOptions(this);
+     /** @type {object} */
+     this.options = {};
+   }
+   /** @returns {number} @ensures result === 1 */
+   good() { return 1; }
+ }`;
+  const run = (text: string) => check(text, { isolated: true });
+  const result = await run(source);
+  expect(result.verified, JSON.stringify(result.diagnostics)).toContain('Base.good');
+  const child = source
+    .replace('export class Base {', 'class Root {} export class Base extends Root {')
+    .replace('constructor() {', 'constructor() { super();');
+  expect((await run(child)).verified).toContain('Base.good');
+  const bad = await run(source.replace('Object.create(defaults)', 'obj.options'));
+  expect(bad.verified).not.toContain('Base.good');
+  expect(bad.diagnostics.map((d) => d.message).join()).toMatch(early);
+});
+
 test('a TypeScript setter can return on equality with a required value', async () => {
   const source = `
 export class B {
@@ -3368,55 +3478,4 @@ export class C extends B {
   ])('stays with the constructor if %s', async (_, body, members, before, set) => {
     expect(await verified(body, members, before, set)).toBe(true);
   });
-});
-
-test('a numeric calculation requires its field to be present', async () => {
-  const source = `export class A {
-  y!: number;
-  /** @requires this.y !== undefined
-   * @ensures Object.is(result, this.y + 1) */
-  add(): number { return this.y + 1; }
-  }`;
-  const run = (text: string) => check(text, { ext: 'ts' });
-  expect(await run(source)).toMatchObject({ verified: ['A.add'], diagnostics: [] });
-  expect(
-    await run(source.replace('y!: number;', 'y: number | undefined;').replace('return this.y +', 'return this.y! +')),
-  ).toMatchObject({ verified: ['A.add'], diagnostics: [] });
-  expect((await run(source.replace('return this.y + 1', 'return this.y + 2'))).diagnostics[0]?.message).toContain(
-    'ostcondition',
-  );
-  for (const other of [
-    source.replace('@requires this.y !== undefined', ''),
-    source.replace('!==', '==='),
-    source.replace('!== undefined', '!== undefined || true'),
-    source.replace('return this.y', 'return ++this.y'),
-  ])
-    expect((await run(other)).verified).toEqual([]);
-});
-test('a derived field copy cannot pollute initialized data of the base', async () => {
-  const source = `export class Base {
-    count=1;
-    /** @ensures Object.is(result,this.count) */
-    read():number { return this.count; }
- }
- export class Child extends Base {
-    pending!: number;
-    copy!: number;
-    constructor() { super(); this.copy=this.pending; this.pending=1; }
- }`;
-  const run = (text: string) => check(text, { ext: 'ts' });
-  const result = await run(source);
-  expect(result.verified, JSON.stringify(result.diagnostics)).toContain('Base.read');
-  expect((await run(source.replace('return this.count', 'return 3'))).diagnostics.map((d) => d.message)).toContain(
-    'Postcondition failed',
-  );
-  for (const bad of [
-    source.replace('this.copy=', 'this.count='),
-    source.replace('pending!: number;', 'pending!: number; override read(){return this.pending;}'),
-    source.replace('this.pending=1;', 'this.count=this.copy;'),
-  ]) {
-    const report = await run(bad);
-    expect(report.verified).not.toContain('Base.read');
-    expect(report.diagnostics.map((d) => d.message).join()).toMatch(early);
-  }
 });
