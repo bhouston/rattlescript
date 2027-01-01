@@ -104,3 +104,21 @@ test('variable positions need both a length and bounds on each index', async () 
   expect(outside.verified).toEqual([]);
   expect(outside.messages).toContain('Array index out of bounds');
 });
+
+test('an instance scan preserves the receiver on the empty path and checks each index', async () => {
+  const source = `
+export class Box {
+  constructor() { this.max = 0; }
+  /** @param {Point} point
+   * @ensures this.max >= old(this.max) || Number.isNaN(point.x) || Number.isNaN(old(this.max)) */
+  expand(point) { this.max = Math.max(this.max, point.x); }
+  /** @param {Array<Point>} points
+   * @ensures implies(points.length === 0, Object.is(this.max, old(this.max))) */
+  setFromPoints(points) {
+    for (let i = 0, il = points.length; i < il; i++) this.expand(points[i]);
+  }
+}`;
+  expect(await check(source)).toEqual({ verified: ['Box.expand', 'Box.setFromPoints'], messages: [] });
+  expect((await check(source.replace('Object.is', '!Object.is'))).messages).toEqual(['Postcondition failed']);
+  expect((await check(source.replace('i < il', 'i <= il'))).messages).toEqual(['Array index out of bounds']);
+});

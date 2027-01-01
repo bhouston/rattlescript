@@ -129,3 +129,106 @@ export function counterCache(fn: ts.Node, checker: ts.TypeChecker) {
     if (use !== d.name && bindingsOf(use).includes(d.name) && !allowed.has(use.parent)) return;
   return { d, reads, test, step, ret };
 }
+
+// All fields are own data properties of a private literal. The function writes
+// each field exactly once, with no reads, calls, coercions or other effects.
+export function moduleReset(fn: ts.Node, checker: ts.TypeChecker) {
+  if (
+    !ts.isFunctionDeclaration(fn) ||
+    !fn.body ||
+    fn.asteriskToken ||
+    fn.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword) ||
+    !ts.isSourceFile(fn.parent) ||
+    !ts.isExternalModule(fn.parent) ||
+    isNative(fn.parent)
+  )
+    return;
+  const last = fn.body.statements.at(-1);
+  if (
+    !last ||
+    !ts.isExpressionStatement(last) ||
+    !ts.isBinaryExpression(last.expression) ||
+    !ts.isPropertyAccessExpression(last.expression.left)
+  )
+    return;
+  const writes = new Set<ts.Statement>();
+  const values = new Map<string, ts.Expression>();
+  const allowed = new Set<ts.Node>();
+  const guarantees: ts.Node[] = [];
+  let d: ts.VariableDeclaration | undefined;
+  const literal = (v: ts.Expression) =>
+    ts.isNumericLiteral(v) ||
+    ts.isStringLiteral(v) ||
+    v.kind === ts.SyntaxKind.TrueKeyword ||
+    v.kind === ts.SyntaxKind.FalseKeyword ||
+    (ts.isArrayLiteralExpression(v) && !v.elements.length);
+  for (const statement of fn.body.statements) {
+    if (!ts.isExpressionStatement(statement)) return;
+    const expr = statement.expression;
+    if (ts.isCallExpression(expr) && generated(expr)) {
+      const arg = expr.arguments[0];
+      if (marker(checker, expr) !== 'ensures' || !arg || !ts.isArrowFunction(arg)) return;
+      guarantees.push(arg.body);
+      continue;
+    }
+    if (
+      !ts.isBinaryExpression(expr) ||
+      expr.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+      !ts.isPropertyAccessExpression(expr.left) ||
+      !ts.isIdentifier(expr.left.expression) ||
+      !literal(expr.right) ||
+      values.has(expr.left.name.text)
+    )
+      return;
+    const id = expr.left.expression;
+    const target = checker.getSymbolAtLocation(id)?.valueDeclaration;
+    if (!target || !ts.isVariableDeclaration(target) || (d && target !== d)) return;
+    d = target;
+    values.set(expr.left.name.text, expr.right);
+    allowed.add(id);
+    writes.add(statement);
+  }
+  if (
+    !d ||
+    !ts.isIdentifier(d.name) ||
+    d.parent.parent.parent !== fn.parent ||
+    !(d.parent.flags & ts.NodeFlags.Const) ||
+    ts.getCombinedModifierFlags(d) & ts.ModifierFlags.Export ||
+    !d.initializer ||
+    !ts.isObjectLiteralExpression(d.initializer)
+  )
+    return;
+  const keys = new Set(values.keys());
+  for (const field of d.initializer.properties) {
+    if (
+      !ts.isPropertyAssignment(field) ||
+      !ts.isIdentifier(field.name) ||
+      field.name.text === '__proto__' ||
+      !literal(field.initializer) ||
+      !keys.delete(field.name.text)
+    )
+      return;
+  }
+  if (keys.size) return;
+  const reads = new Map<ts.PropertyAccessExpression, ts.Expression>();
+  const visit = (node: ts.Node) => {
+    if (
+      ts.isPropertyAccessExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      checker.getSymbolAtLocation(node.expression)?.valueDeclaration === d
+    ) {
+      const value = values.get(node.name.text);
+      if (value && !ts.isArrayLiteralExpression(value)) {
+        allowed.add(node.expression);
+        reads.set(node, value);
+      }
+    }
+    // In particular, do not replace a read in old(...).
+    if (!ts.isCallExpression(node) && !ts.isFunctionLike(node)) ts.forEachChild(node, visit);
+  };
+  guarantees.forEach(visit);
+  const names = namesOf(fn.parent);
+  const name = d.name;
+  if (names.has('eval') || names.get(name.text)?.some((use) => use !== name && !allowed.has(use))) return;
+  return { d, writes, reads };
+}

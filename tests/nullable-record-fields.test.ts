@@ -119,3 +119,22 @@ test('a field declared in a record may still be an accessor', async () => {
   expect(result.verified).toEqual([]);
   expect(result.diagnostics[0]?.message).toContain('accessor');
 });
+
+test('a required object stored in an optional field is present (#2974)', async () => {
+  const configure = (body: string) =>
+    check(
+      `type Config = { format: string };
+ export class Surface {
+   private config: Config | undefined;
+   /** @ensures configured: this.config !== undefined */
+   configure(config: Config): void { ${body} }
+ }`,
+      false,
+      'ts',
+    );
+  expect(await configure('this.config = config;')).toMatchObject({ verified: ['Surface.configure'], diagnostics: [] });
+  expect(await configure('this.config = config; this.config = undefined;')).toMatchObject({
+    verified: [],
+    diagnostics: [{ message: 'Postcondition failed', counterexample: expect.anything() }],
+  });
+});
