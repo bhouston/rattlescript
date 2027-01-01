@@ -2055,7 +2055,7 @@ test.each<[name: string, body: string, members?: string, before?: string]>([
   ['a bound argument', 'const g = take.bind(null, this); this.y = g();', '', takeX],
   ['apply', 'this.y = take.apply(null, [this]);', '', takeX],
   ['Reflect.apply', 'this.y = Reflect.apply(this.get, this, []);', getterX],
-  ['arguments', 'this.y = take(this);', '', 'const take = function(c: C): number { return arguments[0].x; };'],
+  ['arguments', 'this.y = take(this);', '', 'const take = function(c: C): number { return (arguments[0] as C).x; };'],
   ['thisArg', 'this.y = 1; [1].forEach(function (this: C) { this.y = this.x; }, this);'],
   ['the initial value of a reduction', 'this.y = 1; [1].reduce((c) => { c.y = c.x; return c; }, this);'],
   ['an added function', 'const o: any = {}; o.g = () => this.x; this.y = o.g();'],
