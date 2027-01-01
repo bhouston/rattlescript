@@ -2759,6 +2759,9 @@ function lowerWith(
     function ownStatic(owner: ClassRef, callee: ts.PropertyAccessExpression) {
       const key = callee.name.text;
       const inherited = callee.expression.kind === ts.SyntaxKind.ThisKeyword;
+      // A subclass can inherit the caller but it never inherits a private static brand.
+      if (inherited && ts.isPrivateIdentifier(callee.name))
+        fail(callee, 'Call the private static method through its declaring class');
       const change = staticChange(methods.statics(owner), key, inherited);
       if (change) fail(callee, `${callee.getText()} may run another method, because ${change}`);
       return methods.staticMethod(owner, key);
