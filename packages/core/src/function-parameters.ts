@@ -21,7 +21,13 @@ import { commentType } from './syntax.js';
 
 /** The declaration of the type of a parameter that is a function, as in `test: (x: number) => boolean`. */
 function functionDeclaration(param: ts.ParameterDeclaration, checker: ts.TypeChecker) {
-  const type = checker.getTypeAtLocation(param);
+  const given = checker.getTypeAtLocation(param);
+  const nullable =
+    given.isUnion() &&
+    given.types.length === 2 &&
+    given.types.some((t) => t.flags & ts.TypeFlags.Null) &&
+    pureParameters(param.parent).includes(param.name.getText());
+  const type = nullable ? checker.getNonNullableType(given) : given;
   // A type parameter keeps its meaning, and `.vts` has rules of its own for the callbacks of this package.
   if (
     type.flags & ts.TypeFlags.TypeParameter ||
@@ -56,7 +62,7 @@ function functionDeclaration(param: ts.ParameterDeclaration, checker: ts.TypeChe
     declaration && ts.findAncestor(declaration, (n) => !!(n as { typeParameters?: unknown }).typeParameters);
   if (!declaration || ts.isJSDocSignature(declaration) || (owner && owner !== param.parent))
     fail(param, 'Write the type of a function parameter itself, as in test: (x: number) => boolean');
-  return { signature: signature!, declaration };
+  return { signature: signature!, declaration, nullable };
 }
 
 /** Tells the types of Maps apart. */
@@ -127,6 +133,7 @@ export function functionType(
   const input = {
     params,
     ...(rest && { rest: true as const }),
+    ...(found.nullable && { nullable: true as const }),
     ...(Object.keys(alternatives).length && { alternatives }),
   };
   const result = checker.getReturnTypeOfSignature(signature);
@@ -223,8 +230,22 @@ export function parameterCall(
   // Each array that it gets makes it another function, because nothing changes a parameter.
   if (index === 1) arrays.push('item 1');
   const sort = index === 1 ? type.second! : type.sort;
+  const loc = location(node);
+  const expr: Expr = { kind: 'apply', loc, name: [name, ...arrays].join(', '), sort, args };
+  if (!type.nullable) return { sort, expr };
+  const value: Expr = { kind: 'var', name, loc };
   return {
     sort,
-    expr: { kind: 'apply', loc: location(node), name: [name, ...arrays].join(', '), sort, args },
+    expr: {
+      kind: 'binding',
+      name: lowering.freshCallbackBinding(),
+      value,
+      body: expr,
+      loc,
+      check: {
+        expr: { kind: 'test', test: 'typeof', of: 'function', operand: value, loc },
+        message: 'The callback may be null',
+      },
+    },
   };
 }

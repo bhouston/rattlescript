@@ -1048,6 +1048,7 @@ export function functionArgument(
   const { checker, declaration, fn: caller } = lowering;
   if (!arg) return fail(declaration, `Pass a function for ${parameter}`);
   if (type.rest) fail(arg, 'Passing a rest callback to another function is unsupported');
+  if (type.nullable) fail(arg, 'Passing a nullable callback is unsupported');
   if (type.second) fail(arg, 'Passing a function that returns a pair is unsupported');
   if (type.alternatives) fail(arg, 'Passing a callback that takes a union of type parameters is unsupported');
   const value = strip(arg);

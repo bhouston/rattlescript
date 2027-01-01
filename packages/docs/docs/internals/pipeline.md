@@ -238,6 +238,8 @@ The frontend accepts a fixed set of syntax forms. Anything else calls `fail`, wh
 
 **Nullable rows.** For inputs such as `readonly (readonly number[] | null)[]`, `rowShape` exposes a presence tag and the length. A local binding retains the index so a presence test guards the read. The dense array model treats numeric keys outside the index range, including fractional keys and NaN, as absent. It assumes no extra properties at those keys. Cell reads through a nullable row remain unsupported.
 
+**Nullable callbacks.** A pure function parameter whose type admits null has both a callable signature in `Fn.functions` and an unknown input for its value. `parameterCall` checks that the value is a function on every path that calls it. A `typeof` comparison uses the input directly.
+
 **Pure predicate results.** `function-parameters.ts` accepts a predicate returning `boolean | undefined`. For a symbolic predicate, the engine uses two independent Boolean functions of the same arguments. One records whether the result is undefined and the other records its value when present. A checked function passed as the predicate still runs its own body.
 
 **Tagged elements in array fields.** `arrayField` passes the element type to the same union reader used for nested record fields. Each entry has its own tag. Reading a field that only one member declares requires establishing the tag at that index.
