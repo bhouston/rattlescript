@@ -4,10 +4,11 @@ import { marker } from './lowering.js';
 import { setsField } from './class-fields.js';
 import type { UnsetField } from './early-reads.js';
 import { builtIn, typescriptFile } from './extensions.js';
-import { changed, changers } from './field-types.js';
+import { argumentsFor, changed, changers } from './field-types.js';
 import { platformFile } from './library.js';
 import { memberKey, reflected, storing, unwrap, wrapper } from './module-writes.js';
 import { constructorOf, derivedClasses, mayDerive } from './patches.js';
+import { bindingOf, namesOf } from './scopes.js';
 import { commentReturnType, commentType } from './syntax.js';
 import { anything, givesVoid, readSymbol, runsItself, takesAnything, tested, usesVoid } from './void-results.js';
 
@@ -169,6 +170,33 @@ const isAny = (type: ts.Type) => !!(type.flags & ts.TypeFlags.Any);
 const canBeUnset = (type: ts.Type, checker: ts.TypeChecker) =>
   !isAny(type) && checker.isTypeAssignableTo(checker.getUndefinedType(), type);
 
+/** The object literals that the calls give a parameter, if nothing else can give it an object or change one. */
+function writtenArguments(use: ts.Identifier, checker: ts.TypeChecker): ts.Expression[] | undefined {
+  const name = bindingOf(use);
+  const given = name && ts.isParameter(name.parent) ? argumentsFor(name) : undefined;
+  if (!name || !given?.length) return;
+  // A cast or the type any can hide an undefined in the literal.
+  const hides = (node: ts.Node): boolean =>
+    ts.isNonNullExpression(node) ||
+    ts.isAssertionExpression(node) ||
+    (ts.isParenthesizedExpression(node) && !!commentType(node)) ||
+    !!ts.forEachChild(node, hides);
+  const isWritten = (node: ts.Expression): boolean => {
+    if (ts.isParenthesizedExpression(node)) return isWritten(node.expression);
+    if (ts.isConditionalExpression(node)) return isWritten(node.whenTrue) && isWritten(node.whenFalse);
+    const members = ts.isObjectLiteralExpression(node) && checker.getTypeAtLocation(node).getProperties();
+    return !!members && !members.some((member) => isAny(checker.getTypeOfSymbol(member))) && !hides(node);
+  };
+  const isRead = (one: ts.Identifier) =>
+    one === name ||
+    bindingOf(one) !== name ||
+    ts.isSpreadAssignment(one.parent) ||
+    (ts.isPropertyAccessExpression(one.parent) &&
+      !changed(one.parent) &&
+      !(ts.isCallExpression(one.parent.parent) && one.parent.parent.expression === one.parent));
+  return given.every(isWritten) && namesOf(name.getSourceFile()).get(name.text)!.every(isRead) ? given : undefined;
+}
+
 /** The members of a value of which a copy can hold something else than their declared type in an object `own`. */
 export function undefinedMembers(
   value: ts.Expression,
@@ -180,6 +208,9 @@ export function undefinedMembers(
   while (wrapper(node) && !ts.isAssertionExpression(node) && !commentType(node)) node = node.expression;
   if (ts.isConditionalExpression(node))
     return [node.whenTrue, node.whenFalse].flatMap((one) => undefinedMembers(one, own, declared, checker));
+  // A function that only this file calls, each time with a new object, gets no other members than those written there.
+  const written = ts.isIdentifier(node) ? writtenArguments(node, checker) : undefined;
+  if (written) return written.flatMap((one) => undefinedMembers(one, own, declared, checker));
   const found: { name: string; what: string; node: ts.Expression; unset: boolean }[] = [];
   const lose = (name: string, what = 'undefined', unset = true) => {
     const to = declared(name);
