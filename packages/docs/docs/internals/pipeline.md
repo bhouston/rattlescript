@@ -972,6 +972,8 @@ For `s.startsWith(part)`, `startOf` recognizes a prefix when every branch of `pa
 
 For an implication whose guard fixes a string to a literal, `specializeText` substitutes that value into the consequent. For a short disjunction it does this separately under each alternative and keeps all the guards. The solver can then simplify a lookup and its fallback before reasoning about replacements, or decide regular expression membership on each concrete string. The engine looks for a comparison with a literal or a regular expression test directly on that string.
 
+When `exactReplacement` cannot determine the replacement text, the engine remembers the resulting string term. A failed postcondition on a function returning that term suggests comparing the model with the actual result using `vsc replay` on trusted code. This hint adds no solver constraints.
+
 The solver does not connect a suffix with the slice of the same length. For a string variable and a suffix that is not a literal, `endsWith` is therefore that slice compared with the suffix.
 
 ## 5. Ask Z3
