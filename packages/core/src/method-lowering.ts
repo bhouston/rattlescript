@@ -2052,8 +2052,10 @@ function lowerWith(
           continue;
         }
       }
+      const nullScalar = isNullByDefault(param) && nullableScalar(param);
       const optional =
-        !fallback && (optionalScalar(param) || nullableScalar(param) || !!nullableDomain(commentType(param))?.text);
+        nullScalar ||
+        (!fallback && (optionalScalar(param) || nullableScalar(param) || !!nullableDomain(commentType(param))?.text));
       const nil = declared?.nil;
       const omitted = !fallback && !optional && !nil && canBeOmitted(param);
       if ((!given?.supported && !optional && !numericArgument) || omitted || (declared?.nullable && !nil))
@@ -2093,7 +2095,7 @@ function lowerWith(
         !!created &&
         methods.sameType(created, declared.type!) &&
         !(integers && fallback && ts.isNewExpression(fallback) && fallback.arguments?.length);
-      const stands = nil && isNullByDefault(param);
+      const stands = nullScalar || (nil && isNullByDefault(param));
       const empty = declared?.array && fallback && isEmptyArray(fallback);
       if (fallback && !stands && !scalarDefault(param) && !readsField && !fresh && !empty)
         fail(param, 'Unsupported parameter default');
@@ -4276,7 +4278,7 @@ function lowerWith(
         const { parent } = node;
         const isValue = ts.isBinaryExpression(parent)
           ? ![parent.left, parent.right].some((side) => refers(lowering, side, scope, mode))
-          : ts.isPropertyAssignment(parent);
+          : ts.isPropertyAssignment(parent) || (ts.isParameter(parent) && nullableScalar(parent));
         if (lowering.nullable && isValue) return;
         return { sort: 'object', expr: { kind: 'null', loc } };
       }
