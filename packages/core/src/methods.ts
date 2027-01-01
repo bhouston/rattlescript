@@ -3169,6 +3169,13 @@ export class Methods {
         if (member && field?.key !== key) continue;
         const first = misfitOf(node, misfits, { key: member ? undefined : key, scalar, checking, mayCall });
         if (!first || this.mayHold(field?.object ?? object, cls) !== true) continue;
+        if (
+          !member &&
+          first.missing &&
+          clearedEntry(cls, checking, key, node) &&
+          ![...this.chain(cls)].some((base) => classInvariants(base).length)
+        )
+          continue;
         if (!member && first.passed) {
           const read = fieldRead(cls, checking, key);
           if (read === 'cleared') continue;
@@ -3919,6 +3926,61 @@ function normalizesNull(node: ts.Node, declared: ts.TypeNode | undefined): boole
     ts.isBinaryExpression(value) &&
     value.operatorToken.kind === ts.SyntaxKind.BarBarToken &&
     value.right.kind === ts.SyntaxKind.NullKeyword
+  );
+}
+
+/** A missing value inside a dictionary entry cannot affect a method that
+ * replaces the whole dictionary and resets counters to numeric literals. */
+function clearedEntry(cls: ts.ClassDeclaration, member: ts.ClassElement | undefined, key: string, node: ts.Node) {
+  if (
+    !member ||
+    !ts.isMethodDeclaration(member) ||
+    !member.body ||
+    isStaticMember(member) ||
+    member.parameters.length ||
+    !ts.isClassDeclaration(member.parent) ||
+    member.parent.name?.text !== cls.name?.text ||
+    !ts.isPropertyAccessExpression(node) ||
+    node.expression.kind !== ts.SyntaxKind.ThisKeyword ||
+    !ts.isElementAccessExpression(node.parent) ||
+    node.parent.expression !== node ||
+    !ts.isBinaryExpression(node.parent.parent) ||
+    node.parent.parent.left !== node.parent ||
+    node.parent.parent.operatorToken.kind !== ts.SyntaxKind.EqualsToken
+  )
+    return false;
+  let cleared = false;
+  const counters = new Set<string>();
+  for (const line of member.body.statements) {
+    if (!ts.isExpressionStatement(line) || !ts.isBinaryExpression(line.expression)) return false;
+    const { left, operatorToken, right } = line.expression;
+    if (
+      operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+      !ts.isPropertyAccessExpression(left) ||
+      left.expression.kind !== ts.SyntaxKind.ThisKeyword
+    )
+      return false;
+    if (left.name.text === key) {
+      if (!ts.isObjectLiteralExpression(right) || right.properties.length) return false;
+      cleared = true;
+    } else if (ts.isNumericLiteral(right)) counters.add(left.name.text);
+    else return false;
+  }
+  const tags = ts.getJSDocTags(member).filter((t) => !['private', 'protected', 'public'].includes(t.tagName.text));
+  const reads = (n: ts.Node): boolean =>
+    ts.isCallExpression(n) ||
+    ts.isElementAccessExpression(n) ||
+    (ts.isPropertyAccessExpression(n)
+      ? n.expression.kind !== ts.SyntaxKind.ThisKeyword || !counters.has(n.name.text)
+      : n.kind === ts.SyntaxKind.ThisKeyword || !!ts.forEachChild(n, reads));
+  return (
+    cleared &&
+    tags.length > 0 &&
+    tags.every((tag) => {
+      if (tag.tagName.text !== 'ensures' || typeof tag.comment !== 'string') return false;
+      const { source, diagnostics } = clauseSyntax(tag.comment, tag);
+      return !diagnostics.length && !reads(source);
+    })
   );
 }
 

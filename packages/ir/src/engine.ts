@@ -88,7 +88,7 @@ import {
 } from './collections.js';
 import { resultArrays } from './shapes.js';
 import { validate } from './validate.js';
-import { conversions, converts, functionText, type Conversions } from './conversions.js';
+import { conversions, converts, functionEffect, type Conversions } from './conversions.js';
 import type { ClauseGoal, EngineSettings } from './settings.js';
 import { decode } from './bytes.js';
 import type { ProofTape } from './certificates.js';
@@ -3953,7 +3953,7 @@ class Execution {
       if (this.quantifierDepth && !starting && !(proof && fn.lemma && !fn.trusted))
         throw new Unsupported(loc, 'Expected a specification function');
       const conversion = this.converting.get(fn.name);
-      if (conversion?.prints) this.checkFunctionText(loc);
+      if (conversion?.callback) this.checkFunctionEffect(loc);
       if (conversion)
         fn.params.forEach(({ name }, i) => {
           const arg = args[i]!;
@@ -6680,14 +6680,19 @@ class Execution {
     return term;
   }
 
-  private checkFunctionText(loc: Location) {
-    if (!this.executing || !this.converting.get(this.executing.name)?.prints)
-      throw new Unsupported(loc, 'Converting a function to text can change state that this proof relies on');
+  private checkFunctionEffect(loc: Location, callback = false) {
+    if (!this.executing || !this.converting.get(this.executing.name)?.callback)
+      throw new Unsupported(
+        loc,
+        callback
+          ? 'Calling a callback with effects can change state that this proof relies on'
+          : 'Converting a function to text can change state that this proof relies on',
+      );
   }
 
   private external(call: ExternalCall, caller: Env, path: Bool): AnyTerm | undefined {
     const { spec, receiver, loc } = call;
-    if (functionText(call)) this.checkFunctionText(loc);
+    if (functionEffect(call)) this.checkFunctionEffect(loc, spec.name === '#effectCallback');
     this.guard(call, caller, path);
     const env: Env = new Map();
     // Bind actuals once, in caller scope. Receiver fields and backing bytes
@@ -8381,7 +8386,7 @@ async function solveAlone(
               !observed.writes.every((path) => frame.writes.includes(path))
             )
               throw new Unsupported(fn.loc, 'Cannot confirm the field effects of ' + shown(name));
-          } else if (target.unlisted) throw new Unsupported(fn.loc, target.unlisted);
+          } else if (!fn.recursive && target.unlisted) throw new Unsupported(fn.loc, target.unlisted);
           if (throws.has(name))
             throw new Unsupported(
               fn.loc,

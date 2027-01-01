@@ -570,6 +570,33 @@ export function typeofSwitch(lowering: Lowering, node: ts.Expression, scope: Sco
   };
 }
 
+/** A local, empty class whose binding cannot escape to code that changes Symbol.hasInstance. */
+export function markerClass(node: ts.Expression, checker: ts.TypeChecker) {
+  const test = (n: ts.Node) =>
+    ts.isBinaryExpression(n.parent) &&
+    n.parent.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword &&
+    n.parent.right === n;
+  if (!ts.isIdentifier(node) || !test(node)) return;
+  const cls = checker.getSymbolAtLocation(node)?.valueDeclaration;
+  const file = node.getSourceFile();
+  if (
+    !cls ||
+    !ts.isClassDeclaration(cls) ||
+    cls.parent !== file ||
+    !ts.isExternalModule(file) ||
+    cls.members.length ||
+    cls.heritageClauses ||
+    cls.modifiers ||
+    cls.typeParameters
+  )
+    return;
+  // Count shorthand properties and export aliases too, even if they resolve to a different symbol.
+  const exposed = (part: ts.Node): boolean =>
+    (ts.isIdentifier(part) && part.text === node.text && part !== cls.name && !test(part)) ||
+    !!ts.forEachChild(part, exposed);
+  if (!exposed(file)) return 'local:' + file.fileName + ':' + cls.pos;
+}
+
 /** `typeof x === 'number'`, `x instanceof Date`, `Array.isArray(x)`, `x as number` and a cast in a comment. */
 export function typeTest(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
   if (
@@ -729,6 +756,8 @@ export function typeTest(lowering: Lowering, node: ts.Expression, scope: Scope, 
   if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword) {
     if (nodeImport(node.right, checker) === 'Stream')
       return test('instanceof', 'node:stream.Stream', tested(lowering, 'instanceof', node.left, scope, mode));
+    const local = markerClass(node.right, checker);
+    if (local) return test('instanceof', local, tested(lowering, 'instanceof', node.left, scope, mode));
     if (!platformGlobal(node.right, checker))
       fail(
         node.right,
