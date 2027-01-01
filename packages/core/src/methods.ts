@@ -46,7 +46,7 @@ import {
   type Stored,
   wrapper,
 } from './module-writes.js';
-import { moduleSpecifier, namedNamespaces } from './module-scope.js';
+import { boundArrow, moduleSpecifier, namedNamespaces } from './module-scope.js';
 import { clauseNames, hasContractTag, trustedBody } from './contract-expression.js';
 import { constructorFieldType, declaredType, stringFields } from './string-tokens.js';
 import {
@@ -711,9 +711,10 @@ const declares = (s: ts.Statement, name: string) =>
     : (s as ts.DeclarationStatement).name?.text === name;
 
 // The declaration a name denotes only if the module never binds it again.
-export function stable<T extends ts.ClassDeclaration | ts.FunctionDeclaration>(node: T): T {
-  if (node.name && foreignWrites(node.getSourceFile()).moduleBindings.has(node.name.text))
-    throw new Error(node.name.text + ' is assigned or declared again in this file, so its declaration may not run');
+export function stable<T extends ts.ClassDeclaration | ts.FunctionDeclaration | ts.VariableStatement>(node: T): T {
+  const name = ts.isVariableStatement(node) ? boundArrow(node)?.name : node.name;
+  if (name && foreignWrites(node.getSourceFile()).moduleBindings.has(name.text))
+    throw new Error(name.text + ' is assigned or declared again in this file, so its declaration may not run');
   return node;
 }
 
@@ -925,13 +926,13 @@ export class Methods {
     return this.files.values();
   }
 
-  private declaration<T extends ts.ClassDeclaration | ts.FunctionDeclaration>(
+  private declaration<T extends ts.ClassDeclaration | ts.FunctionDeclaration | ts.VariableStatement>(
     { file, name }: ClassRef,
     match: (s: ts.Statement) => s is T,
     imports: readonly (ts.Statement | ts.JSDocImportTag)[] = file.statements,
     seen: readonly string[] = [],
   ): T | undefined {
-    const local = file.statements.filter(match).filter((c) => c.name?.text === name);
+    const local = file.statements.filter(match).filter((c) => declares(c, name));
     if (local.length === 1) return this.consulting === 'receiver' ? local[0]! : stable(local[0]!);
     for (const node of imports) {
       if (!(ts.isImportDeclaration(node) || ts.isJSDocImportTag(node)) || !ts.isStringLiteral(node.moduleSpecifier))
@@ -961,7 +962,7 @@ export class Methods {
    * The declaration that a module exports under a name, also through other modules. It is null if the name can mean
    * something else, and undefined if the module does not export it. `seen` stops at modules that lead back to each other.
    */
-  private exported<T extends ts.ClassDeclaration | ts.FunctionDeclaration>(
+  private exported<T extends ts.ClassDeclaration | ts.FunctionDeclaration | ts.VariableStatement>(
     path: string,
     name: string,
     match: (s: ts.Statement) => s is T,
@@ -1147,6 +1148,8 @@ export class Methods {
       const { flags } = stmt.declarationList;
       if (!(flags & ts.NodeFlags.Const) && (flags & ts.NodeFlags.BlockScoped || varProblem(decl)))
         throw new Error('Mutable numeric import ' + name);
+      // A call imports its arrow from the other projection.
+      if (!this.consulting && boundArrow(stmt)) return;
       const value =
         decl.initializer && ts.isIdentifier(decl.initializer)
           ? this.moduleNumber(source, decl.initializer.text, modules, aliases)
@@ -1305,6 +1308,12 @@ export class Methods {
     const cls = requireBinding ? this.declaration(type, ts.isClassDeclaration) : this.classDeclaration(type);
     if (!cls) throw new Error('Cannot resolve isolated method receiver type ' + type.name);
     return cls;
+  }
+
+  /** An arrow that the function checker can import from another projection. */
+  arrowHelper(type: ClassRef) {
+    const statement = this.declaration(type, ts.isVariableStatement);
+    if (statement && statement.declarationList.flags & ts.NodeFlags.Const) return boundArrow(statement);
   }
 
   /** A top-level function that a method calls. Its body is checked in each call, like that of a method. */

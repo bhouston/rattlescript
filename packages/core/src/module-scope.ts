@@ -218,7 +218,8 @@ function unknownTable(d: ts.VariableDeclaration, table: Table | string, checker:
         (value) =>
           closed(value, checker, constants) ||
           (table.kind === 'object' &&
-            (ts.isRegularExpressionLiteral(value) ||
+            (value.kind === ts.SyntaxKind.NullKeyword ||
+              ts.isRegularExpressionLiteral(value) ||
               importedArray(value, checker) ||
               !!arrowIn(value) ||
               (!isNative(d.getSourceFile()) &&
@@ -1010,6 +1011,24 @@ export function symbolConstant(d: ts.VariableDeclaration, checker: ts.TypeChecke
   );
 }
 
+/** A standard function is truthy, so a fallback function is never evaluated. */
+export function builtinAlias(value: ts.Expression, checker: ts.TypeChecker) {
+  if (ts.isIdentifier(value) && ['Object', 'isNaN', 'isFinite'].includes(value.text) && globalObject(value, checker))
+    return value;
+  const member =
+    ts.isBinaryExpression(value) &&
+    value.operatorToken.kind === ts.SyntaxKind.BarBarToken &&
+    (ts.isFunctionExpression(value.right) || ts.isArrowFunction(value.right))
+      ? value.left
+      : value;
+  if (
+    ts.isPropertyAccessExpression(member) &&
+    ['Date.now', 'Object.keys'].includes(member.getText()) &&
+    globalObject(member.expression, checker)
+  )
+    return member;
+}
+
 /** Add the constants of a statement whose value is known, and give `unknown` the other declarations. */
 export function constant(
   node: ts.VariableStatement,
@@ -1035,9 +1054,10 @@ export function constant(
       (closed(d.initializer, checker, constants) ||
         constantText(d.initializer, checker, constants, d.pos) !== undefined ||
         (kind === ts.NodeFlags.Const &&
-          ts.isPropertyAccessExpression(d.initializer) &&
-          d.initializer.getText() === 'Array.isArray' &&
-          globalObject(d.initializer.expression, checker)));
+          (!!builtinAlias(d.initializer, checker) ||
+            (ts.isPropertyAccessExpression(d.initializer) &&
+              d.initializer.getText() === 'Array.isArray' &&
+              globalObject(d.initializer.expression, checker)))));
     const type = d.type ?? commentType(d);
     const table = !known && moduleTable(d, checker, constants, files);
     const regex = regexConstant(d, checker, constants);

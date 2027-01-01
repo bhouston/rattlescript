@@ -1373,6 +1373,7 @@ function linkedFunctions({ loaded, groups, names }: NonNullable<Checked['checked
       flat === false ||
       signature.nativeQueuePush ||
       signature.uncallable ||
+      signature.indexedRead ||
       [...needed.values()].some(({ objects }) => objects.size) ||
       !isScalar(fn.sort) ||
       fn.params.some(
