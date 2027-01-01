@@ -1065,6 +1065,7 @@ function valueUse(node: ts.Node) {
   return !(
     ts.isTypeNode(parent) ||
     ((ts.isTypeAliasDeclaration(parent) || ts.isInterfaceDeclaration(parent)) && parent.name === node) ||
+    (ts.isEnumMember(parent) && parent.name === node) ||
     ts.isQualifiedName(parent) ||
     ts.isTypeOfExpression(parent) ||
     ts.isLabeledStatement(parent) ||
