@@ -189,3 +189,37 @@ test('a derived constructor may add an unobserved field after super', async () =
   for (const bad of ['this.size = scale;', 'this.scale = run();', 'return {};', 'this.__proto__ = scale;'])
     expect((await check(source.replace('this.scale = scale;', bad), true)).verified).not.toContain('Item.clone');
 });
+
+test('a constructor can return a fresh instance of its own class', async () => {
+  const duration = `export class Duration {
+   /** @param {number} input
+    * @param {boolean} negate */
+   constructor(input, negate) {
+     /** @type {number} */
+     this.ms = input;
+     if (negate) { return new Duration(-input, false); }
+   }
+   /** @returns {number}
+    * @ensures Object.is(result, this.ms) */
+   valueOf() { return this.ms; }
+ }`;
+  const make = `/** @param {number} input
+  * @returns {Duration}
+  * @ensures Object.is(result.ms, input) */
+ export const make = input => new Duration(input, false);`;
+  const both = duration + '\n' + make;
+  expect(await check(both, false)).toEqual({ verified: ['Duration.valueOf', 'make'], messages: [] });
+  expect((await check(both.replace('Object.is(result.ms', '!Object.is(result.ms'), false)).messages).toEqual([
+    'Postcondition failed',
+  ]);
+  expect(
+    (await check(both.replace('Object.is(result, this.ms)', '!Object.is(result, this.ms)'), false)).messages,
+  ).toEqual(['Postcondition failed']);
+  const standalone = duration.slice(0, duration.indexOf('/** @returns')) + '}\n' + make;
+  expect(await check(standalone, false)).toEqual({ verified: ['make'], messages: [] });
+  for (const replacement of ['{}', 'new Duration(-input, true)', 'new Other(-input,false)'])
+    expect((await check(both.replace('new Duration(-input, false)', replacement), false)).verified).toEqual([]);
+  expect(
+    (await check(both.replace('new Duration(input, false)', 'new Duration(input, true)'), false)).verified,
+  ).not.toContain('make');
+});
