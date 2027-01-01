@@ -49,7 +49,7 @@ import { anyArguments, canName, changes, keyOf, outsideStores } from './outside-
 import { derivedClasses, mayDerive, unseenBase, webAttribute, webType } from './patches.js';
 import { bindingOf, isGlobal, namesOf } from './scopes.js';
 import { sharedArrays } from './shared-arrays.js';
-import { beforeGuard, finiteCast, testedCast } from './tested-casts.js';
+import { beforeGuard, finiteCast, testedCast, testedItem } from './tested-casts.js';
 import {
   element,
   heldArray,
@@ -1350,7 +1350,7 @@ export function wrongStores(
   /** The problem of a store in a base class or an interface that gives the field a wider type than the class of the reader. */
   const widerStore = (store: FieldChange, key: string, target: ts.Type, indexed = false) => {
     const value = placeValue(store);
-    const given = value ? [checker.getTypeAtLocation(value)] : storedTypes(store.node);
+    const given = value ? (testedItem(value, checker) ?? [checker.getTypeAtLocation(value)]) : storedTypes(store.node);
     if (!given || !ts.isExpression(store.node) || ts.isClassLike(store.object)) return;
     // The initializer in the derived class comes after the constructor of the base class.
     const code = store.object.kind === ts.SyntaxKind.ThisKeyword && ts.findAncestor(store.node, ts.isFunctionLike);
