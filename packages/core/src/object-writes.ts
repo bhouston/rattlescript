@@ -884,17 +884,17 @@ export class ObjectWrites {
     }
     // Expand only named keys, using the same heap field as a fixed
     // property of another parameter. A dynamic key could change any field.
-    const nestedDictionary =
-      ts.isParameter(at) &&
-      type
-        .getProperties()
-        .some((p) => this.checker.getTypeOfSymbol(p).getStringIndexType()?.flags === ts.TypeFlags.String);
+    const dictionaries = type
+      .getProperties()
+      .filter((p) => this.checker.getTypeOfSymbol(p).getStringIndexType()?.flags === ts.TypeFlags.String);
+    const keys = ts.isParameter(at) && dictionaries.length ? readKeys(at.name, this.checker) : undefined;
+    const nestedDictionary = keys && dictionaries.some((p) => keys.get(p.name)?.size);
     const shape = recordShape(
       annotation,
       this.checker,
       { ...policy, changes: true },
       {
-        ...(nestedDictionary ? { ...reading(() => readKeys(at.name, this.checker)), all: true } : reading()),
+        ...(nestedDictionary ? { ...reading(() => keys), all: true } : reading()),
         arrays: true,
         unions: (node) => {
           const field = this.checker.getTypeFromTypeNode(node);
