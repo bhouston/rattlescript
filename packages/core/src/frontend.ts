@@ -2,7 +2,14 @@ import { returnedRows, rowBody, rowReads } from './row-results.js';
 import { bucketBody, bucketShape, bucketReads } from './bucket-results.js';
 import { checkJsxResult, jsxFactory, returnedJsx } from './lower-jsx.js';
 import { isAssignment, withAssignments, withUpdates } from './lower-updates.js';
-import { checkArrayReads, lengthInput, methodTest, namesInput, returnsInput } from './array-reads.js';
+import {
+  checkArrayReads,
+  lengthInput,
+  methodTest,
+  namesInput,
+  returnsInput,
+  written as writtenUse,
+} from './array-reads.js';
 import type {
   Wider,
   CallbackContract,
@@ -295,6 +302,7 @@ import {
   constantText,
   namedConstant,
   symbolConstant,
+  symbolField,
   mathBinding,
   resolveSymbol,
   typeImport,
@@ -2696,6 +2704,51 @@ function infersLoops(fn: ts.SignatureDeclaration, checker: ts.TypeChecker) {
 
 const float64Policy: Policy = { mixed: false, floating: true, defaultSort: 'float64' };
 
+/** Scalar fields whose keys are module-local constant symbols. No string access can name one. */
+function symbolInputs(
+  param: ts.ParameterDeclaration,
+  type: ts.TypeNode | undefined,
+  checker: ts.TypeChecker,
+  constants: Constants,
+  numeric: Sort,
+): Shape | undefined {
+  if (!type || !ts.isTypeLiteralNode(type) || !type.members.length || !ts.isIdentifier(param.name)) return;
+  const shape: Shape = [];
+  for (const m of type.members) {
+    if (!ts.isPropertySignature(m) || !ts.isComputedPropertyName(m.name) || m.questionToken || !m.type) return;
+    const name = symbolField(m.name.expression, checker, constants);
+    if (!name || shape.some((f) => f.name === name)) return;
+    const sort =
+      m.type.kind === ts.SyntaxKind.NumberKeyword
+        ? numeric
+        : m.type.kind === ts.SyntaxKind.StringKeyword
+          ? 'string'
+          : m.type.kind === ts.SyntaxKind.BooleanKeyword
+            ? 'boolean'
+            : m.type.kind === ts.SyntaxKind.BigIntKeyword
+              ? 'bigint'
+              : undefined;
+    if (!sort) return;
+    shape.push({ name, sort });
+  }
+  const symbol = checker.getSymbolAtLocation(param.name);
+  for (const id of namesOf(param.getSourceFile()).get(param.name.text) ?? []) {
+    if (id === param.name || valueSymbol(id, checker) !== symbol) continue;
+    const access = id.parent;
+    if (
+      ts.isElementAccessExpression(access) &&
+      access.expression === id &&
+      !access.questionDotToken &&
+      !writtenUse(access)
+    ) {
+      const name = symbolField(access.argumentExpression, checker, constants);
+      if (shape.some((f) => f.name === name)) continue;
+    }
+    fail(id, 'Read a symbol field directly with its declared symbol constant');
+  }
+  return shape;
+}
+
 /** These inputs can be tested without assuming any library fields or methods.
  * Keep the whole value opaque, including any scalar alternatives. */
 function opaquePlatformInput(type: ts.Type): boolean {
@@ -3535,6 +3588,20 @@ export function lower(
             if (isAsync(node)) fail(param, 'A matrix needs a synchronous function');
             rowInputs.push(id);
             params.push({ name: id, sort: 'number[]' });
+            continue;
+          }
+          const keyed =
+            !trusted &&
+            !external &&
+            !isAsync(node) &&
+            !proofOnly(node) &&
+            !param.initializer &&
+            !checker.isOptionalParameter(param) &&
+            symbolInputs(param, type, checker, constants, numericPolicy.defaultSort);
+          if (keyed) {
+            firstOrder(param, 'Symbol fields');
+            records.push({ name: id, sort: keyed });
+            params.push(...inputsOf(id, keyed));
             continue;
           }
           const given = checker.getTypeAtLocation(param);

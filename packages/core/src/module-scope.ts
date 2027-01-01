@@ -1010,6 +1010,19 @@ export function symbolConstant(d: ts.VariableDeclaration, checker: ts.TypeChecke
   );
 }
 
+/** A stable record key, distinct from a string field of the same spelling. */
+export function symbolField(key: ts.Expression, checker: ts.TypeChecker, constants: Constants) {
+  if (!ts.isIdentifier(key)) return;
+  const declaration = namedConstant(key, checker, constants);
+  if (
+    declaration &&
+    declaration.end < key.pos &&
+    declaration.getSourceFile() === key.getSourceFile() &&
+    symbolConstant(declaration, checker)
+  )
+    return '#symbol:' + key.text;
+}
+
 /** Add the constants of a statement whose value is known, and give `unknown` the other declarations. */
 export function constant(
   node: ts.VariableStatement,
@@ -1048,7 +1061,15 @@ export function constant(
       unknown(d, 'Only top-level const declarations are supported');
     else if (!kind && varProblem(d, checker)) unknown(d, varProblem(d, checker)!);
     else if (lost) unknown(d, lost);
-    else if (kind === ts.NodeFlags.Const && !type && symbolConstant(d, checker)) constants.add(d);
+    else if (
+      kind === ts.NodeFlags.Const &&
+      (!type ||
+        (ts.isTypeOperatorNode(type) &&
+          type.operator === ts.SyntaxKind.UniqueKeyword &&
+          type.type.kind === ts.SyntaxKind.SymbolKeyword)) &&
+      symbolConstant(d, checker)
+    )
+      constants.add(d);
     else if (regex) {
       const problem = regexProblem(d, regex, checker, running, closedImports);
       if (problem) unknown(d, problem);
