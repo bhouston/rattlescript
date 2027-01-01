@@ -791,6 +791,8 @@ For `Array.from(s.matchAll(/a+/g), m => m[0].length)`, `mappedMatchLengths` chec
 
 **Returned arrows.** For a direct return of an arrow with an expression body, `localFunction` in `local-functions.ts` uses an external value of sort `unknown` constrained only by the JavaScript rule that the literal creates a function. The body must pass `onlyComputes`. No proof covers a later invocation. `lower-calls.ts` refuses checked calls to these factories, since equal arguments can create distinct functions.
 
+**Pure callbacks without a result.** In `local-functions.ts`, `functionArgument` represents a passed expression for a pure `void` parameter by a binding that evaluates the expression and returns a dummy Boolean. The engine checks the binding over the full argument domain. An empty arrow needs only the Boolean. Forwarding requires matching pure declarations.
+
 **Optional callback arguments.** `functionType` in `function-parameters.ts` records only the required parameters of a pure callback. Every application must pass exactly those arguments. When a caller forwards a callback, `functionArgument` in `local-functions.ts` compares the types at these positions. No proof depends on a supplied optional value. A pure callback taking a named array may pass unchanged to a matching pure parameter. Supplying a local function there still requires scalar arguments.
 
 **Rest arguments of a callback.** `FunctionType.rest` marks the final array parameter. `parameterCall` checks each trailing argument at the element sort, then distinguishes pure applications by their arity. The arguments remain separate in the IR.
