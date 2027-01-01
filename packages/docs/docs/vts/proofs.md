@@ -44,7 +44,7 @@ export function firstNonzero(items: readonly bigint[]): int
 - A `spec function` contains one return statement and is defined on all its inputs. It can call earlier specifications.
 - On an empty interval, `forall` is true and `exists` is false. The predicate of `exists` must also be defined at every index.
 - Executable conditions and results cannot refer to a `ghost const`.
-- If the postconditions of a callee are too weak for a caller, strengthen the contract. The verifier expands only functions without postconditions.
+- A caller knows only the postconditions of a callee that has any. If they are too weak, strengthen the contract or [use the body in the proof](#use-a-helpers-implementation-in-a-proof).
 
 ## Reuse a proof in a native module
 
@@ -97,11 +97,10 @@ export function advance(a: readonly bigint[], i: int): int
 }
 ```
 
-Pass the caller to `check` or `build`. VerifyScript follows relative `.vts` imports, checks each dependency once and emits only the requested modules and those whose [types they import](publishing.md#share-types-between-native-modules). A verification session rechecks dependent callers after a proof changes.
+Pass the caller to `check` or `build`. VerifyScript follows relative `.vts` imports and emits only the requested modules and those whose [types they import](publishing.md#share-types-between-native-modules).
 
 **Limits.**
 
-- Files can [repeat function names](../tsconfig.md), and an import can rename a function.
 - Cycles, default and namespace imports, re-exports and imports of executable functions are unsupported.
 
 ## Prove a lemma by induction
@@ -118,7 +117,7 @@ lemma function monotone(i: bigint, j: bigint): void
 }
 ```
 
-When `i === j`, the two products are equal. On the other path the verifier checks the recursive precondition and proves that the new measure is nonnegative and strictly smaller. Only then can it use the guarantee for `j - 1n`.
+When `i === j`, the two products are equal. On the other path the verifier checks the recursive precondition and that the new measure is nonnegative and strictly smaller. Then it uses the guarantee for `j - 1n`.
 
 ## Prove mutually recursive calls
 
@@ -126,10 +125,7 @@ Give every member of a group of mutually recursive functions or lemmas a nonnega
 
 Each call within the group must establish the preconditions of its target and a strictly smaller measure than the caller had at entry. In return, each member can use the postconditions of the smaller call.
 
-**Limits.**
-
-- The verifier publishes the group only after every proof succeeds. Editing one body invalidates the group and its transitive callers.
-- The proof does not bound JavaScript stack use.
+The proof does not bound JavaScript stack use.
 
 ## Give a scalar type an invariant
 
@@ -157,6 +153,6 @@ For a proof that depends on the body of a callee and not only on its postconditi
 
 **Limits.**
 
-- The option, inspired by [esverify](https://github.com/levjj/esverify#supported-features), expands one level of direct calls to verified functions with postconditions. Calls inside the expanded body use the usual rules.
-- Functions with a `decreases` clause keep their summaries. Preconditions still apply.
-- Expansion shares the caller's expression budget and can make verification slower.
+- The option expands one level of direct calls. Calls inside the expanded body use the usual rules.
+- Functions with a `decreases` clause are not expanded. Preconditions still apply.
+- Expansion can make verification slower.

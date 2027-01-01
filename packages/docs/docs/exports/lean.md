@@ -4,14 +4,14 @@ sidebar_label: Lean and certificates
 
 # Generate Lean proofs and replay certificates
 
-Suppose you maintain a checkout library. A reviewer wants to know whether a coupon can ever make a price negative, even for amounts too large to represent exactly as JavaScript numbers. A handful of passing examples cannot settle that question. A contract can state the rule once for all nonnegative bigint prices and coupons.
+Export a Lean 4 file so that a reviewer can check a contract without VerifyScript, or save a certificate so that CI can replay a proof.
 
 ## What can a reviewer check?
 
-- **Share a Lean proof with a reviewer.** The exported file puts the translated calculation next to the precise claim. The reviewer can inspect whether it covers the equality case, check the arithmetic with Lean alone and use the theorem in a larger Lean proof. They still need to compare the definition and assumptions with the JavaScript.
-- **Replay a certificate in CI.** Save the arithmetic steps from a successful check. On the next run VerifyScript reconstructs the goals from source and checks those steps without searching again for the same evidence. If a change alters a premise or goal, replay flags the stale proof. Review the change before replacing the recording.
+- **Share a Lean proof with a reviewer.** The exported file puts the translated calculation next to the claim. The reviewer can check the arithmetic with Lean alone and use the theorem in a larger Lean proof. They still need to compare the definition and assumptions with the JavaScript.
+- **Replay a certificate in CI.** Save the arithmetic steps from a successful check. On the next run VerifyScript builds the goals from the source again and checks the saved steps against them. If a change alters a premise or goal, replay fails. Review the change before you replace the recording.
 
-These are separate ways to check the same contract. The Lean exporter asks Lean to prove the translated theorem from scratch. It does not convert VerifyScript's certificate JSON into Lean.
+The two are separate. Lean proves the translated theorem from scratch and does not read the certificate.
 
 ## Generate a Lean file
 
@@ -26,7 +26,7 @@ Supply a JavaScript or TypeScript file containing one named `export function` wi
 
 For [FormalJS](formaljs.md), use `--package name@1.2.3` and `--source-path dist/file.js` to identify the release and original file. If you applied a patch, `--patch fix.patch` records its hash. These options supply metadata. The command reads the annotated local source and does not fetch, patch or execute a package.
 
-Lean proves the claim about the generated definition over mathematical integers. Review it against the published implementation and compare their outputs on boundary cases. Regenerate in the same directory layout and compare the files in CI to detect changes to the source, contract or patch. A successful export alone does not establish that Lean checked the proof.
+Lean proves the claim about the generated definition over mathematical integers. Review the definition against the published implementation. A successful export alone does not show that Lean checked the proof, so run Lean.
 
 ## Read the proof
 
@@ -57,6 +57,6 @@ const report = await replayLinearProof(files, saved);
 if (report.diagnostics.length) throw new Error(JSON.stringify(report.diagnostics));
 ```
 
-For later checks, run just the replay step with the same paths and options. Replay checks the recorded weights or derivations against freshly constructed inequalities. It rejects a missing step or a changed goal. Z3 still represents expressions and checks that the preconditions can hold. The JSON contains absolute paths and formulas, so review it before sharing.
+For later checks, run only the replay step with the same paths and options. Replay rejects a missing step or a changed goal. The JSON contains absolute paths and formulas, so review it before you share it.
 
 [Certificate replay](../internals/index.md#replay-a-proof) covers a different set of programs from Lean generation. A successful ordinary check can lack a certificate, and a replayable proof can use code the Lean exporter cannot translate.

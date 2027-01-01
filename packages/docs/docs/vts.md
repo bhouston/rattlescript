@@ -4,7 +4,7 @@
 VerifyScript modules (`.vts`) are experimental.
 :::
 
-Use TypeScript-style types in a `.vts` module. Write proof clauses just before the function body. Run `vsc build` to check the module and emit JavaScript.
+Use TypeScript-style types in a `.vts` module. Write proof clauses before the function body. Run `vsc build` to check the module and emit JavaScript.
 
 ## Write the module
 

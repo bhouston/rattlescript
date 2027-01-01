@@ -38,7 +38,7 @@ await fc.assert(
 );
 ```
 
-Using the same generated number twice tests the equality boundary on every run. The explicit example makes the failure deterministic. Infinity divided by itself produces NaN, which fails the comparison. Remove the example to let fast-check choose the inputs. A seed alone cannot guarantee that a generator will visit every boundary.
+The explicit example makes the failure deterministic: Infinity divided by itself produces NaN, which fails the comparison. Without the example, fast-check has to generate that input.
 
 ### VerifyScript
 
@@ -61,7 +61,7 @@ The quotient stays in the closed interval from zero to one, even after rounding.
 
 ## What carries over
 
-Use boundary examples from either tool as regression tests. For simple scalar arithmetic, ordinary `vsc check` tries edge values before solving and seeded inputs when the solver is inconclusive. It confirms a candidate against the contract. An unsuccessful search leaves the proof inconclusive. The checker does not execute the source file.
+Use boundary examples from either tool as regression tests. `vsc check` does not execute the source file.
 
 ## Dependent inputs
 
@@ -104,64 +104,15 @@ export function price(xs: Item[]): bigint {
 }
 ```
 
-A single item priced at `11n` is enough to break `small`. Dropping the last item would violate the precondition. Returning `10n` would satisfy the clause. VerifyScript tries to simplify supported array witnesses during replay and keeps a reduction only when the same clause fails. The solver may already have found a small witness.
+A single item priced at `11n` is enough to break `small`. During replay, VerifyScript tries to make an array in the counterexample smaller and keeps a reduction only when the same clause still fails.
 
 VerifyScript can shrink one dense array of up to eight scalars or flat records with required scalar fields. See [replay limits](../cli-guide.md#replay-a-counterexample). In fast-check, shrinking follows the generator used to construct a value. This also works for properties written entirely in JavaScript without a contract.
 
-## Command sequences
+## Command sequences and promise order
 
-A balance starts at zero. A deposit adds one unit and a withdrawal is legal only when the balance is positive. If the implementation forgets to debit a withdrawal, the sequence `deposit, withdraw` leaves the implementation at one and the model at zero. Removing the deposit would make the withdrawal illegal.
+fast-check has [model-based testing](https://fast-check.dev/docs/guides/model-based-testing/) and a [scheduler](https://fast-check.dev/docs/guides/race-conditions/) for race conditions. VerifyScript has a test helper for each, which runs trusted code in Node:
 
-In a trusted test, give each run fresh state. The withdrawal below changes only the model.
+- [`findCommandCounterexample`](../api.md#test-command-sequences) runs command sequences on an implementation and a model, and reports a sequence after which they differ.
+- [`findPromiseCounterexample`](../supported/async.md#test-promise-order) tries the orders in which a batch of promises can complete.
 
-```ts
-import { type CommandModel, findCommandCounterexample, replayCommands } from '@verifyscript/core';
-
-type Account = { balance: number };
-const account: CommandModel<Account, Account> = {
-  setup: () => ({ model: { balance: 0 }, real: { balance: 0 } }),
-  commands: {
-    deposit: {
-      run(model, real) {
-        model.balance++;
-        real.balance++;
-      },
-    },
-    withdraw: {
-      enabled: (model) => model.balance > 0,
-      run(model, real) {
-        model.balance--;
-      },
-    },
-  },
-  matches: (model, real) => model.balance === real.balance,
-};
-const failure = findCommandCounterexample(account);
-if (failure) console.log(failure.trace, replayCommands(account, failure.trace));
-```
-
-Try adding `real.balance--` to `withdraw` and replaying the same trace. See [command sequences](../api.md#test-command-sequences) and [fast-check model-based testing](https://fast-check.dev/docs/guides/model-based-testing/).
-
-## Promise order
-
-Two searches start in order. If the newer response arrives first, the older one can overwrite it. Test both completion orders and replay the failing order after changing the handler to ignore stale results.
-
-Save this trusted test as `order.mts` so Node.js treats it as an ES module. It schedules a single batch of labeled promises. Register the whole batch before the first `await`. The trace names the order in which the wrapped promises delivered their results.
-
-```ts
-import { findPromiseCounterexample, type PromiseProperty, replayPromises } from '@verifyscript/core';
-
-const test: PromiseProperty = async (schedule) => {
-  let displayed: string | undefined;
-  const load = (id: string) =>
-    schedule(id, Promise.resolve(id)).then((value) => {
-      displayed = value;
-    });
-  await Promise.all([load('old'), load('new')]);
-  return displayed === 'new';
-};
-const failure = await findPromiseCounterexample(test);
-if (failure.status === 'failed') console.log(failure.trace, await replayPromises(test, failure.trace));
-```
-
-See [testing promise order](../supported/async.md#test-promise-order) and the [fast-check scheduler](https://fast-check.dev/docs/guides/race-conditions/). Controlled tests cover wrapped operations. They cannot control arbitrary external work. See also [static checking of async code](../supported/async.md).
+These are tests, not proofs. See also [static checking of async code](../supported/async.md).
