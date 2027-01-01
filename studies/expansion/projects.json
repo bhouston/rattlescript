@@ -9870,7 +9870,7 @@
   "t3code": {
     "upstream": "pingdotgg/t3code",
     "base": "6e9e48ccb4560914e9bd1013ead8555a9d5b0437",
-    "ref": "9ae8212b9c9d26359a27ee97e4e62e4e2a8dce17",
+    "ref": "96c7d196e00351efce1be0141e97c15586d1c8c7",
     "manager": "pnpm@12.26.0",
     "args": [],
     "moreArgs": [

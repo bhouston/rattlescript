@@ -146,11 +146,13 @@ VerifyScript cannot verify `formatDuration` because it does not know the text of
 
 We studied `packages/shared/src`, the package with most of the calculation and parsing that the server and the apps share. The total counts the functions of this folder. We did not study the rest of the project, such as the apps, the providers, the terminal and the client runtime.
 
-The contracts cover paths, Markdown links and code fences, Git remotes and branch names, release versions, composer triggers, citations, the search in the command palette, keyboard shortcuts, pinned order keys, usage figures, heading slugs and relay configuration text. Many of the contracts for texts are weak. They name the results of a few typical inputs, or only say that a text without special characters stays the same.
+The contracts cover paths, Markdown links and code fences, Git remotes and branch names, release versions, composer triggers, citations, the search in the command palette, keyboard shortcuts, pinned order keys, usage figures, heading slugs and relay configuration text. Of the 259 contracts, 42 allow only one result and 12 of those repeat the body. Another 197 allow more than one result. The review is inconclusive for 8 and does not support the other 12. Many of the contracts for texts are weak. They name the results of a few typical inputs, or only say that a text without special characters stays the same.
 
-Most `@requires` clauses say that a position is a whole number inside the text. `countBelow` needs a sorted list. Calls from code without contracts can pass arguments that violate a `@requires` clause. VerifyScript does not check those calls. Three contracts assume that a function parameter changes nothing. The check runs without the compiler option `noUncheckedIndexedAccess`, because VerifyScript itself proves that each index is inside the list.
+Most `@requires` clauses say that a position is a whole number inside the text. `countBelow` needs a sorted list. Code without contracts calls a function with a `@requires` clause in 108 places. VerifyScript does not check those calls. Three contracts assume that a function parameter changes nothing. The check runs without the compiler option `noUncheckedIndexedAccess`, because VerifyScript itself proves that each index is inside the list.
 
-The branch makes these changes without altering runtime behavior.
+The branch assumes that the read-only fields of a thread stay stable while the command palette matches a query. The [search code](https://github.com/bhouston/t3code/blob/verifyscript-contracts/packages/shared/src/paletteSearch.ts) saves the project title and environment label in local variables before testing and using them. A getter that changes its result between reads could make a difference.
+
+The branch also makes these changes.
 
 - Parameters and locals that hold whole numbers have the type `int`, which is another name for `number`.
 - Reads of one character use `charAt`, and optional chaining on the result of a match becomes a comparison with `null`.
