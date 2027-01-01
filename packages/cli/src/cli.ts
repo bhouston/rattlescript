@@ -10,6 +10,8 @@ const heapOption = /(?:^|[\s"])--max[-_](?:heap|old[-_]space)[-_]size(?:[-_]perc
 const configured =
   process.execArgv.some((arg) => heapOption.test(arg)) || heapOption.test(process.env.NODE_OPTIONS ?? '');
 const child = fork(worker, process.argv.slice(2), {
+  // The supervisor owns piped stdin. Windows cannot attach two readers to the same pipe.
+  stdio: [process.platform === 'win32' && !process.stdin.isTTY ? 'ignore' : 'inherit', 'inherit', 'inherit', 'ipc'],
   execArgv: configured ? process.execArgv : [...process.execArgv, '--max-heap-size=1024'],
 });
 const outcomes: Outcome[] = [];
@@ -24,7 +26,12 @@ child.on('message', (update: Update) => {
     json = 'json' in update ? update.json : undefined;
   }
 });
-for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => child.kill(signal));
+// On Windows kill('SIGINT') terminates Node without letting watch return its last status.
+process.once('SIGINT', () => {
+  if (process.platform === 'win32' && child.connected) child.send('SIGINT');
+  else child.kill('SIGINT');
+});
+process.once('SIGTERM', () => child.kill('SIGTERM'));
 const [status, signal] = (await once(child, 'close')) as [number | null, NodeJS.Signals | null];
 process.exitCode = status ?? 2;
 if (json !== undefined) {
