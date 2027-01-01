@@ -842,18 +842,13 @@ export function size(n: Node): number { return n.size; }`;
   for (const report of [
     await run(type),
     await run("import type { Node } from './node.js';", type),
+    await run(properties),
+    await run("import { Node } from './node.js';", properties),
     await run(own),
     await run("import { Node } from './node.js';", own),
   ]) {
     expect(report.verified).toEqual(['size']);
     expect(report.diagnostics.map((d) => d.message)).toEqual(['Postcondition failed']);
-  }
-  for (const report of [await run(properties), await run("import { Node } from './node.js';", properties)]) {
-    expect(report.verified).toEqual([]);
-    // Both functions fail at the same field, which is reported once.
-    expect(report.diagnostics.map((d) => d.message)).toContainEqual(
-      expect.stringContaining('nodeType is a parameter property'),
-    );
   }
   const script = join(dir, 'own.js');
   writeFileSync(

@@ -445,3 +445,19 @@ test('a function can call the checked method of a local class parameter', async 
   const changed = read + '\nclass Other extends Counter { set(): void {this.count = 2;} }';
   expect((await check(changed)).verified).not.toContain('start');
 });
+
+test('readonly parameter properties initialize data on a class argument', async () => {
+  const source = `export class Box { constructor(readonly value: number) {} }
+    /** @ensures Object.is(result, box.value) */
+    export function read(box: Box): number { return box.value; }`;
+  expect(await check(source)).toMatchObject({ verified: ['read'], messages: [] });
+  const bad = source.replace('Object.is(result, box.value)', 'result === box.value');
+  expect((await check(bad)).messages).toEqual(['Postcondition failed']);
+  expect((await check(source + '\nfunction make() { return new Box(3); }')).verified).toContain('read');
+  const unsafe = source + '\nexport const broken = new Box("s" as any);';
+  const checkType = await check(unsafe.replace('Object.is(result, box.value)', 'typeof result === "number"'));
+  expect(checkType.verified).not.toContain('read');
+  expect(checkType.messages.join()).toContain('Cannot check the arguments');
+  const child = source + '\nclass Child extends Box {constructor() {super("bad" as any);} }';
+  expect((await check(child)).verified).not.toContain('read');
+});
