@@ -2,7 +2,7 @@ import { typescriptFile } from './extensions.js';
 import ts from 'typescript';
 import { numericConstructor, numericGetters } from './untrusted.js';
 import { commentText as type } from './contract-docs.js';
-import { intersectionFields } from './records.js';
+import { intersectionFields, jsdocFields } from './records.js';
 import { arrayType } from './declared-sorts.js';
 import { knownNumericType, numericAnnotationName } from './jsdoc-numeric.js';
 import { hasContractTag, trustedBody } from './contract-expression.js';
@@ -84,13 +84,16 @@ function freshResult(method: ts.MethodDeclaration, checker: ts.TypeChecker) {
   const node = method.type;
   if (!node || !ts.isTypeReferenceNode(node) || !method.body || !returnsOnly(method.body, ts.isObjectLiteralExpression))
     return;
-  const alias = resolveSymbol(node.typeName, checker)?.declarations;
-  if (
-    alias?.length !== 1 ||
-    !ts.isTypeAliasDeclaration(alias[0]!) ||
-    alias[0]!.getSourceFile() === method.getSourceFile()
-  )
+  const declarations = resolveSymbol(node.typeName, checker)?.declarations;
+  if (declarations?.length !== 1) return;
+  const alias = declarations[0]!;
+  if (!ts.isTypeAliasDeclaration(alias)) return;
+  // Preserve written field types for a direct scalar record. Parameters and methods
+  // that can return their input keep the named type for identity checks.
+  if (alias.getSourceFile() === method.getSourceFile()) {
+    if (!alias.typeParameters && jsdocFields(alias.type, 'float64')) return type(alias.type);
     return;
+  }
   const result = checker.getTypeFromTypeNode(node);
   if (
     !(result.flags & ts.TypeFlags.Object) ||
