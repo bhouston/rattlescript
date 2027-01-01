@@ -13,6 +13,7 @@ import {
   primitive,
   refuseAny,
   scalarAnnotation,
+  isList,
 } from './declared-sorts.js';
 import { builtIn } from './extensions.js';
 import { promiseAll, refuseStarted, startedMap } from './lower-await.js';
@@ -36,7 +37,7 @@ import { unsupportedMethod } from './array-reads.js';
 import { sortedNumbers } from './comparators.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import type { Scope } from './loop-inference.js';
-import { frozenValue } from './constant-tables.js';
+import { unwrap, frozenValue } from './constant-tables.js';
 import { namedConstant, resolveSymbol, valueSymbol } from './module-scope.js';
 import {
   convert,
@@ -66,7 +67,7 @@ import {
   unsupportedCall,
   visitedPath,
 } from './lower-records.js';
-import { mappedMatchLengths, splitArray } from './lower-strings.js';
+import { codePoints, mappedMatchLengths, splitArray, stringType } from './lower-strings.js';
 import { numeric, untested, type Typed } from './scalar.js';
 import { canBe, checked } from './tagged-unions.js';
 import { typedParameter, typedResult, typeOf } from './typed-callbacks.js';
@@ -557,7 +558,9 @@ export function iterate(
       };
     } else {
       const parts = splitArray(lowering, part, inside, innerMode);
-      if (parts?.expr.kind !== 'parts' || !parts.expr.separator || parts.expr.regex) return fail(part, message);
+      if (parts?.expr.kind !== 'parts' || parts.expr.regex || parts.expr.limit) return fail(part, message);
+      const { separator } = parts.expr;
+      if (separator.kind !== 'literal' || !separator.value) return fail(part, message);
       result = parts.sort;
       chunk = { ...parts.expr, operand: check({ sort: 'string', expr: parts.expr.operand }).expr };
     }
@@ -936,7 +939,7 @@ export function count(lowering: Lowering, node: ts.Expression, scope: Scope, mod
 export function join(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
   if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return;
   const { expression: object, name } = node.expression;
-  if (name.text !== 'join' || !lowering.checker.isArrayType(lowering.checker.getTypeAtLocation(object))) return;
+  if (name.text !== 'join' || !isList(lowering.checker.getTypeAtLocation(object), lowering.checker)) return;
   const [separator, extra] = node.arguments;
   if (ts.isOptionalChain(node) || node.typeArguments || extra || (separator && ts.isSpreadElement(separator)))
     fail(node, 'Expected join(separator) with at most one argument');
@@ -1057,6 +1060,17 @@ export function isArrayFrom(
   );
 }
 
+/** The string `s` in `[...s]` and `Array.from(s)`. */
+export function iteratedText({ checker }: Lowering, given: ts.Expression): ts.Expression | undefined {
+  const node = unwrap(given);
+  const [only, ...others] = ts.isArrayLiteralExpression(node)
+    ? node.elements.map((e) => (ts.isSpreadElement(e) ? e.expression : undefined))
+    : isArrayFrom(node, checker)
+      ? node.arguments
+      : [];
+  return only && !others.length && stringType(checker.getTypeAtLocation(only)) ? only : undefined;
+}
+
 // Array-valued expressions: a binding, a dense literal, a literal with spreads, map, filter, slice or a call to a
 // function with an array result. Returns undefined for anything else.
 export function arrayValue(
@@ -1085,6 +1099,7 @@ export function arrayValue(
   }
   const call = ts.isAwaitExpression(node) ? node.expression : node;
   const callee = ts.isCallExpression(call) ? lowering.signatureOf(call.expression) : undefined;
+  const text = iteratedText(lowering, node);
   if (callee) {
     const sort = callee.fn.arrayResult;
     if (!sort) return;
@@ -1094,6 +1109,7 @@ export function arrayValue(
   } else if (
     ts.isIdentifier(node) ||
     lowering.fieldArray(node) ||
+    (ts.isCallExpression(node) && lowering.optionalArrays.has(lowering.parts.get(node)?.name ?? '')) ||
     (ts.isPropertyAccessExpression(node) &&
       node.expression.kind === ts.SyntaxKind.ThisKeyword &&
       lowering.parts.has(node))
@@ -1105,6 +1121,8 @@ export function arrayValue(
     if (mutable.has(name) && !returning)
       fail(node, 'A mutable local array cannot be aliased. Return it or read it with .length and indexing');
     result = { sort, expr: { kind: 'array', loc, name } };
+  } else if (text) {
+    result = codePoints(lowering, text, scope, mode);
   } else if (ts.isArrayLiteralExpression(node) && node.elements.some(ts.isSpreadElement)) {
     result = joined(lowering, node, scope, mode, target);
   } else if (ts.isArrayLiteralExpression(node)) {
@@ -1322,7 +1340,9 @@ export function isNewArray(lowering: Lowering, expr: Expr): boolean {
     case 'external':
       return isArray(expr.spec.sort as Sort);
     default:
-      return ['elements', 'join', 'slice', 'matchLengths', 'parts', 'keys', 'pick', 'sorted'].includes(expr.kind);
+      return ['elements', 'join', 'slice', 'matchLengths', 'matches', 'parts', 'keys', 'pick', 'sorted'].includes(
+        expr.kind,
+      );
   }
 }
 

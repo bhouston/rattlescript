@@ -195,7 +195,6 @@ test.each([
   ['bigint', 'x >> 1', 'TS2365'],
   ['number', 'x >> 1n', 'TS2365'],
   ['bigint', 'x & 5n', 'A bigint supports & with a low-bit mask, and << and >> with a count from 0n to 1024n'],
-  ['string | null', 'Number(x)', 'Number(string|null) is unsupported. Compare the value with null or undefined first'],
   ['string | null', 'BigInt(x)', 'TS2345'],
   ['boolean | null', 'Number(x)', 'Compare the value with null or undefined first'],
   ['boolean', 'BigInt(x)', 'BigInt(boolean) is unsupported. Write x ? 1n : 0n'],

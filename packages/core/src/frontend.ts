@@ -164,7 +164,8 @@ import {
 } from './lower-objects.js';
 import { counterCache } from './module-cache.js';
 import { forgetPage } from './page-state.js';
-import { matchRead, matchReads, patternArgument } from './lower-matches.js';
+import { matchRead, matchReads, matchValue, patternArgument, someValue } from './lower-matches.js';
+import { callbackReplacement, replacementLoops, stepReturn } from './lower-replacements.js';
 import { matchTest, optionalRead, stringChain, text } from './lower-strings.js';
 import { dictionaryPresence, lengthsRead, readKeys, givesArrays, unreadParameter } from './read-keys.js';
 import { mathConstant } from './numeric-limits.js';
@@ -252,7 +253,15 @@ import { tableRead, wholeTable } from './lower-tables.js';
 import { conversion, indexedRounding, mathCall, moduleVariable, numberConstant } from './lower-math.js';
 import { switchStatement } from './lower-switch.js';
 import { dateArgument, dateUse, dateUpdate, dateValue, isResult, madeDate, refuseShared } from './lower-dates.js';
-import { dynamicConstruction, constructedValue, asksTypeof, known, typeTest, unknownRead } from './lower-unknown.js';
+import {
+  dynamicConstruction,
+  constructedValue,
+  asksTypeof,
+  known,
+  messageOf,
+  typeTest,
+  unknownRead,
+} from './lower-unknown.js';
 import { byteInput, viewOf } from './lower-views.js';
 import { elementSearch } from './record-search.js';
 import { search, searchLiteral } from './value-search.js';
@@ -323,6 +332,7 @@ import {
   arrayType,
   checkClaims,
   hasDate,
+  hasError,
   isDate,
   isRegExp,
   isAny,
@@ -910,7 +920,12 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       (own.expr.kind === 'field' || ts.isPropertyAccessExpression(node) || ts.isNonNullExpression(node))
       ? narrowed(lowering, node, own, mode)
       : own;
-  const matched = matchRead(lowering, node, scope, mode, use.condition) ?? patternArgument(lowering, node, scope, mode);
+  const matched =
+    callbackReplacement(lowering, node, scope, mode) ??
+    matchRead(lowering, node, scope, mode, use.condition) ??
+    patternArgument(lowering, node, scope, mode) ??
+    matchValue(lowering, node, scope, mode) ??
+    newError(lowering, node, scope, mode);
   if (matched) return matched;
   const loc = location(node);
   const math = mathBinding(node, checker, constants);
@@ -1690,6 +1705,27 @@ function errorLocal({ checker, declaration }: Lowering, node: ts.Expression) {
   return others.length || (message && ts.isSpreadElement(message)) ? undefined : { name: d.name, message };
 }
 
+/** `new RangeError(message)` as a value: an object of the class, of which only the message is known. */
+function newError(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+  const { fn } = lowering;
+  if (!ts.isNewExpression(node) || !standardError(node.expression, lowering.checker)) return;
+  if (mode.inContract || mode.inCallback || mode.quantified || mode.inAssertion || fn.spec || fn.lemma) return;
+  const given = node.arguments ?? [];
+  if (given.length > 1 || given.some(ts.isSpreadElement)) return fail(node, 'Create an error with at most a message');
+  const loc = location(node);
+  const result: Expr = { kind: 'var', name: 'result', loc };
+  const args = given.map((message) => lowering.expected(message, scope, mode, 'string'));
+  const message = messageOf(result, loc, lowering.freshCallbackBinding());
+  const ensures: Expr[] = [
+    predicate('Error', result, 'unknown')!,
+    { kind: 'test', test: 'instanceof', of: node.expression.getText(), operand: result, loc },
+    ...args.map((): Expr => {
+      return { kind: 'binary', op: '===', left: message, right: { kind: 'var', name: 'text', loc }, loc };
+    }),
+  ];
+  return { sort: 'unknown', expr: someValue('Error', 'unknown', loc, { args, ensures }) };
+}
+
 /** The write of a field, as in `e.code = 7`, that is a statement of its own. */
 function fieldWrite(node: ts.Node) {
   const write = ts.isExpressionStatement(node) && ts.isBinaryExpression(node.expression) ? node.expression : undefined;
@@ -1850,6 +1886,7 @@ function attempt(lowering: Lowering, node: ts.TryStatement, scope: Scope): Stmt 
 
 const statement = (lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[] => [
   ...matchReads(lowering, node, scope),
+  ...replacementLoops(lowering, node, scope),
   ...withUpdates(lowering, node, scope, () =>
     withAssignments(lowering, node, scope, () => plainStatement(lowering, node, scope)),
   ),
@@ -1887,6 +1924,8 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
   const given = lowering.fn.generator && yields(lowering, node, scope);
   if (given) return given;
   if (ts.isReturnStatement(node)) {
+    const step = stepReturn(lowering, node, scope);
+    if (step) return step;
     if (returnsVoid && !node.expression) return [complete(loc)];
     if (!node.expression && omits(lowering)) return [returnsNothing(lowering, loc)];
     if (returnsVoid && node.expression) return returnedNothing(lowering, node.expression, scope, loc);
@@ -1927,8 +1966,9 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
     return variables(lowering, node.declarationList, scope, ghost);
   }
   const update = ts.isExpressionStatement(node) ? node.expression : undefined;
-  // `matchReads` has lowered `it.next();`.
-  if (update && lowering.matches.has(unwrap(update))) return [];
+  // `matchReads` has lowered `it.next();`, and `replacementLoops` a call whose text nothing reads.
+  if (update && (lowering.matches.has(unwrap(update)) || (ts.isCallExpression(update) && lowering.updates.has(update))))
+    return [];
   // The value of `await e;` is dropped, like that of a call.
   const all = update && promiseAll(lowering, update);
   if (all) return startedTogether(lowering, all, scope);
@@ -4301,7 +4341,7 @@ export function lower(
         // With 'results', a claim about the array changes the mode.
         const refused = float64 && !numericPolicy.mixed && !uncallable && !trusted;
         const holds = () => objectResult(node, checker, { ...numericPolicy, mixed: true }, true)?.made;
-        if (refused && (givesArrays(node, checker) || (forceMixed !== 'results' && holds())))
+        if (refused && !whole && (givesArrays(node, checker) || (forceMixed !== 'results' && holds())))
           fail(node, 'Array results are unsupported in float64 mode');
         // Only inline type syntax declares record fields.
         const inline = commentReturnType(node) ? node.type : resultType(node, checker);
@@ -4321,7 +4361,7 @@ export function lower(
         const present = plain && !object && (nil.null || nil.undefined) ? presentType(written, checker) : undefined;
         const own = present && checker.getTypeFromTypeNode(present);
         // TypeScript also calls `any` an array.
-        const list = own && !isAny(own) && checker.isArrayLikeType(own) ? present : undefined;
+        const list = own && !whole && !isAny(own) && checker.isArrayLikeType(own) ? present : undefined;
         const collectionType = plain && !object && !givesPromise(node) ? (present ?? written) : undefined;
         const rows =
           plain && ts.isFunctionDeclaration(node) && node.body && !givesPromise(node)
@@ -4462,6 +4502,8 @@ export function lower(
                   : projection
                     ? scalarSort(checker.getTypeFromTypeNode(projection), node, projection, checker, numericPolicy)
                     : scalarSort(result, node, written, checker, numericPolicy, !external && !proofOnly(node));
+        if (trusted && hasError(result))
+          fail(node, 'A trusted function cannot return an Error, because nothing shows that it is one');
         const fresh = !external && freshTag(node);
         if (fresh && !hasDate(result)) fail(fresh, '@fresh is supported only for a function that returns a Date');
         const changing = !trusted && !uncallable && writes.signature(node, name, numericPolicy);
@@ -4731,6 +4773,31 @@ export function lower(
         : [],
     )
     .map(codeOf);
+  // The built-in objects with a method of the prototype of a string, or none if code of the project names one of them
+  // other than to call it or as an argument, or can find the prototype of a text.
+  const stringOwners = new Map<string, ts.Type[] | undefined>();
+  const ownersOf = (key: string, file: ts.SourceFile) => {
+    if (stringOwners.has(key)) return stringOwners.get(key);
+    const owners = checker
+      .getSymbolsInScope(file, ts.SymbolFlags.Interface)
+      .filter((one) => one.members?.has(ts.escapeLeadingUnderscores(key)) && one.declarations?.every(builtIn));
+    const called = ({ parent }: ts.Identifier) =>
+      ts.isTypeNode(parent) || ts.isCallExpression(parent) || ts.isNewExpression(parent);
+    const exposed = [...all].some((file) => {
+      if (file.isDeclarationFile) return false;
+      const ids = namesOf(file);
+      return (
+        ['getPrototypeOf', '__proto__', 'constructor'].some((name) => ids.has(name)) ||
+        owners.some(({ name }) => ids.get(name)?.some((id) => !called(id)))
+      );
+    });
+    const types = owners.map((one) => checker.getDeclaredTypeOfSymbol(one));
+    const generic = types.some((type) => (type as ts.InterfaceType).typeParameters?.length);
+    const isText = owners.some(({ name }) => name === 'String');
+    const found = isText && !generic && !exposed ? types : undefined;
+    stringOwners.set(key, found);
+    return found;
+  };
   // Whether a write to a member can replace that of a built-in. It cannot replace it on
   // the prototype of a function or a class of the project, unless code gives that one another prototype, nor on a
   // constant with an object literal. For any other object, neither its type nor `new` is a proof: TypeScript accepts a
@@ -4806,6 +4873,13 @@ export function lower(
       });
       if (!exposedRegex && writes && !(writes instanceof Unsupported) && !writes.bindings.has(given.text)) return false;
     }
+    // Nor on an object whose type does not admit a text, for a method that only texts have.
+    const owners = ownersOf(key, given.getSourceFile());
+    const types = [given, object].map((node) => {
+      const type = checker.getTypeAtLocation(node);
+      return type.flags & ts.TypeFlags.TypeParameter ? (type.getConstraint() ?? checker.getUnknownType()) : type;
+    });
+    if (owners && !owners.some((owner) => types.some((type) => checker.isTypeAssignableTo(owner, type)))) return false;
     return !(
       declared &&
       ts.isVariableDeclaration(declared) &&
