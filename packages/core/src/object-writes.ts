@@ -106,7 +106,7 @@ function keyOf(node: Access): string {
 }
 
 /** What is known of a reference: the fields that its type declares. */
-type Reference = ObjectType & { shape: Shape; dense?: Sort; dictionary?: Sort; view?: ViewName };
+type Reference = ObjectType & { shape: Shape; records?: Shape; dense?: Sort; dictionary?: Sort; view?: ViewName };
 
 const dictionaryItem = '#dictionary element';
 const writtenKey = '#dictionary written';
@@ -413,7 +413,8 @@ function storesInto(
   return (
     checker.isArrayType(type) &&
     !!element &&
-    !!(element.flags & (ts.TypeFlags.Number | ts.TypeFlags.String | ts.TypeFlags.BigInt | ts.TypeFlags.Boolean))
+    (isObject(element, checker) ||
+      !!(element.flags & (ts.TypeFlags.Number | ts.TypeFlags.String | ts.TypeFlags.BigInt | ts.TypeFlags.Boolean)))
   );
 }
 const changers = new WeakMap<ts.TypeChecker, Map<string, Set<ts.Node>>>();
@@ -642,6 +643,41 @@ export class ObjectWrites {
       // field facts to the heap, even when it aliases an object being updated.
       if (type.flags & ts.TypeFlags.Unknown) {
         params.push({ name: id, sort: 'unknown' });
+        continue;
+      }
+      const array = arrayType(parameterType(param, checker), checker);
+      const cell = array && checker.isArrayType(type) && checker.getIndexTypeOfType(type, ts.IndexKind.Number);
+      if (array && cell && isObject(cell, checker)) {
+        if (
+          async ||
+          expanded ||
+          node.parameters.some(
+            (other) =>
+              other !== param &&
+              !(
+                checker.getTypeAtLocation(other).flags &
+                (ts.TypeFlags.Number | ts.TypeFlags.String | ts.TypeFlags.BigInt | ts.TypeFlags.Boolean)
+              ),
+          )
+        )
+          fail(
+            param,
+            'Change a record array with only scalar parameters in a synchronous function without call expansion',
+          );
+        const records = this.shape(param, cell, array.element, policy);
+        for (const field of records) {
+          if (
+            field.name === '__proto__' ||
+            Object.keys(field).some((k) => k !== 'name' && k !== 'sort') ||
+            typeof field.sort !== 'string' ||
+            !['float64', 'bigint', 'boolean', 'string'].includes(field.sort)
+          )
+            fail(param, 'Use records with required scalar fields without refinements');
+          this.field(records, field.name, param);
+        }
+        declareArray(param, this.heap, 'object');
+        known.set(id, { shape: [], path: id, dense: 'object', records } as Reference);
+        params.push({ name: id, sort: 'object', arrayKind: 'ordinary' });
         continue;
       }
       const item = dictionary(param, checker);
@@ -1142,7 +1178,12 @@ export class ObjectWrites {
       const item = (value.object as Reference).dictionary;
       if (item) return dictionaryRead(lowering, node, scope, mode, value.expr, item);
       const { dense, view } = value.object as Reference;
-      if (dense) return readArray(lowering, node, scope, mode, value.expr, dense);
+      if (dense) {
+        const row = readArray(lowering, node, scope, mode, value.expr, dense);
+        const records = (value.object as Reference).records;
+        if (records && row.sort === 'object') row.object = { shape: records } as Reference;
+        return row;
+      }
       if (isPair(shape) && isCalculated(node)) {
         const index = lowering.expected(node.argumentExpression, scope, mode, 'number');
         return elementAt(lowering, node, value.expr, shape, index, mode.entry);
@@ -1656,7 +1697,7 @@ export class ObjectWrites {
           index.name.text === 'length' &&
           ts.isIdentifier(index.expression) &&
           checker.getSymbolAtLocation(target.expression) === checker.getSymbolAtLocation(index.expression);
-        return writeArray(lowering, scope, owner.expr, dense, from, index, append);
+        return writeArray(lowering, scope, owner.expr, dense, from, index, append, (owner.object as Reference).records);
       }
       const place = isPair(shape) && isCalculated(target) ? target.argumentExpression : undefined;
       const key = place ? '0' : keyOf(target);
