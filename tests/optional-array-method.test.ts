@@ -37,3 +37,16 @@ test('a nullable array getter preserves the presence of its field', async () => 
 }`,
   });
 });
+
+test('unknown parameters can be undefined even if the caller must supply them', async () => {
+  await expectProofPair({
+    name: 'Store.present',
+    source: `export class Store {
+      /** @ensures target: result === (value !== undefined) */
+      present(value: unknown): boolean { return value !== undefined; }
+    }`,
+    property: 'result === (value !== undefined)',
+    replacement: 'result',
+    witness: { value: 'undefined' },
+  });
+});
