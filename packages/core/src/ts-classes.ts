@@ -674,6 +674,18 @@ export function classesAsJavaScript(
     modifiers(cls);
     // `implements` has no effect at run time. The base class keeps its name, without type arguments.
     const twin = program.statements[source.statements.indexOf(cls)] as ts.ClassDeclaration;
+    // An explicit empty body lets the ordinary constructor lowering run the instance initializers.
+    const createsSelf = (node: ts.Node): boolean =>
+      (ts.isNewExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === cls.name?.text) ||
+      !!ts.forEachChild(node, createsSelf);
+    if (
+      !cls.heritageClauses?.some((c) => c.token === ts.SyntaxKind.ExtendsKeyword) &&
+      !cls.members.some(ts.isConstructorDeclaration) &&
+      cls.members.some((m) => ts.isMethodDeclaration(m) && isStaticMember(m) && createsSelf(m))
+    ) {
+      const start = cls.members.pos;
+      edits.push({ start, end: start, text: 'constructor() {}\n' });
+    }
     const scalar = scalarIn(checker.getTypeAtLocation(twin), checker);
     if (scalar) document(cls, ['@scalar ' + scalar]);
     for (const [i, clause] of (cls.heritageClauses ?? []).entries())

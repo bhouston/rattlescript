@@ -665,7 +665,9 @@ For a function with result type `any` that always returns an empty object litera
 
 **Optional array results of methods.** For a synchronous method without checked callers or overrides, `method-lowering.ts` uses the presence field and array result of a free function. The same return lowering and contract checks apply to both. If a method returns a field directly, the heap retains the reference so the contract can compare the presence of the result with the presence of the field.
 
-**Record arrays in class calls.** A standalone rest parameter uses the same columns as a single array argument. For a constructor that only stores its array, `method-lowering.ts` accepts an array literal of named parameters and passes its length. The constructor allocates a fresh heap array with that length and unknown elements.
+**Before `super`.** In a derived constructor, `superCall` in `subclasses.ts` permits parameter assignments, including conditional ones, before the single top-level `super(...)` statement. It checks the preceding statements and arguments for early uses of the receiver. The body runs in source order, so the base constructor sees the changed arguments and the subclass initializes its fields after that call.
+
+**Record arrays in class calls.** A standalone rest parameter uses the same columns as a single array argument. For a constructor that only stores its array, `method-lowering.ts` accepts an array literal of named parameters and passes its length. The constructor allocates a fresh heap array with that length and unknown elements. In float64 mode a constructor that assigns a dense literal of numbers to a numeric array field uses the same representation. The check excludes holes, spreads and expressions that can run code.
 
 **Map field lookups.** For `this.map.get(key) ?? null`, `mapValue` in `method-lowering.ts` uses the same membership and value cells as a plain lookup. The missing branch returns a scalar null in place of undefined. A present empty string stays an empty string.
 
@@ -1065,6 +1067,8 @@ For `vsc build`, `analyze` continues only if there are no diagnostics:
 
 **Arrays that a constructor keeps.** `keptIn` in `method-lowering.ts` finds an array parameter that a constructor only stores in a field. It becomes a boolean input that nothing reads, and the store changes no heap field. `keptArgument` refuses an array that another name could change. At the end, `lowerWith` refuses the check if any other code uses such a field.
 
+**Default output objects.** In `methods.ts`, `storesOnly` checks the instance field initializers even when the class has an implicit constructor. A standalone method can use such a default if initialization has no effects and `givesField` finds an initial value for each field it uses. A caller can still supply another object or an alias.
+
 **Static registry values.** For a method returning a spread of a new Set of `Object.values` of its own static dictionary, `registryValues` checks the class binding, static declaration, element type and global names. The return creates a fresh array with an arbitrary unsigned length. The field initializer does not imply an empty registry on later calls.
 
 **Accessor contracts.** `lowerMethod` checks static getters and setters without a receiver and rejects `this` and `super` there. A checked instance getter can return early after a comparison of plain fields, constants and literals. Executable reads of that getter rely on its separately checked contract, including the proof of each return path.
@@ -1096,6 +1100,12 @@ At a call to a synchronous method with a rest parameter, `call` lowers the fixed
 The program of the run does not exist yet at that point, so [method-source.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/method-source.ts) makes one for each file, with the contracts as calls in the bodies and without the imports of the file. Nobody reports its type errors, so a type from its checker may select a form but never prove anything. An error that says that a stored value does not fit its field rejects the methods that read the field.
 
 For a readonly array of a type parameter in a generic class, `annotated` in `method-lowering.ts` accepts length reads. It checks uses in the copy of the method that includes the contracts, so a clause cannot rely on an element that the method itself never reads.
+
+**Implicit base constructors.** For a call to `super()`, `withoutConstructor` in `subclasses.ts` allows an imported base class without a constructor if it has no base of its own and no field declarations. This keeps an initializer that refers to a module variable in its own file.
+
+**Static factories.** A static method that uses `new this(...)` calls the constructor of its receiver. In `method-lowering.ts`, `made` sends this call through the same dynamic constructor check as `new this.constructor(...)` in an instance method. The check rejects possible subclasses, including those in the original project that the JavaScript projection omits.
+
+When a static TypeScript method constructs its own class by name, `ts-classes.ts` writes out an empty constructor in the JavaScript projection if the class has neither a base class nor a constructor. The regular constructor check then runs the field initializers before any assignments in the static method.
 
 `ts-classes.ts` keeps named exports on class declarations. It adds a named export for a local class or a named default class so imports in other files can refer to it. Exporting the same name twice would give TypeScript a second declaration and hide the check for subclass accessors in `class-fields.ts`.
 

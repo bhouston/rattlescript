@@ -4120,6 +4120,9 @@ function lowerWith(
       // The checker of this file does not know the names in a default of another one.
       const given = (ts.isParameter(parent) && parent.initializer === node) || isObjectDefault(parent);
       if (given) return methods.freshDefault(node, ts.findAncestor(node, ts.isFunctionLike)!);
+      // Both dynamic forms go through creator's subclass check.
+      if (callee.kind === ts.SyntaxKind.ThisKeyword && ts.isMethodDeclaration(method) && isStaticMember(method))
+        return type;
       if (callee.getText() === 'this.constructor') return self.object!.type;
       const binding = ts.isIdentifier(callee) && checker.getSymbolAtLocation(callee)?.declarations?.[0];
       if (binding && (importsOne(binding) || (ts.isClassDeclaration(binding) && ts.isSourceFile(binding.parent))))
@@ -5275,6 +5278,32 @@ function lowerWith(
         ];
       }
       if (!none && places.some(({ declared }) => declared.array)) {
+        // Keep the length of a fresh array and leave the cells unknown.
+        const freshArray = (place: Place, length: Expr): Stmt[] => {
+          const array = '#array' + place.id;
+          const value: Expr = { kind: 'var', name: array, loc };
+          slot(right)('length', lengthField);
+          return [
+            { kind: 'const', name: array, expr: { kind: 'new', loc }, loc },
+            { kind: 'write', object: value, field: 'length', value: length, loc },
+            { kind: 'write', object: place.object, field: place.key, value, loc },
+          ];
+        };
+        // Numeric literals cannot run code. Reject spreads, holes and computed elements.
+        if (
+          constructs &&
+          first &&
+          places.length === 1 &&
+          ts.isArrayLiteralExpression(right) &&
+          right.elements.length &&
+          right.elements.every(ts.isNumericLiteral) &&
+          !first.declared.sequence &&
+          first.declared.field?.owner
+        ) {
+          const item = numberElement(methods.fieldTypeNode(first.declared.field.owner, first.key));
+          if (plainSort === 'float64' && (item === 'float64' || item === 'number'))
+            return freshArray(first, integer(right.elements.length, loc).expr);
+        }
         // A rest argument and a literal array of records are fresh. Keep the length and leave the cells unknown.
         if (constructs && ts.isIdentifier(right) && first && places.length === 1) {
           const param = checker.getSymbolAtLocation(right)?.valueDeclaration;
@@ -5290,22 +5319,12 @@ function lowerWith(
           ) {
             if (materializedRest || inLoop(right)) fail(right, 'Store a fresh constructor array only once');
             materializedRest = true;
-            const array = '#array' + first.id;
-            const value: Expr = { kind: 'var', name: array, loc };
-            slot(right)('length', lengthField);
-            return [
-              { kind: 'const', name: array, expr: { kind: 'new', loc }, loc },
-              {
-                kind: 'write',
-                object: value,
-                field: 'length',
-                value: size
-                  ? { kind: 'var', name: '#arrayLength.' + right.text, loc }
-                  : { kind: 'length', name: right.text, loc },
-                loc,
-              },
-              { kind: 'write', object: first.object, field: first.key, value, loc },
-            ];
+            return freshArray(
+              first,
+              size
+                ? { kind: 'var', name: '#arrayLength.' + right.text, loc }
+                : { kind: 'length', name: right.text, loc },
+            );
           }
         }
         const stored = ts.isIdentifier(right) && checker.getSymbolAtLocation(right)?.valueDeclaration;

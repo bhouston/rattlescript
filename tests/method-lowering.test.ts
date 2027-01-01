@@ -2155,10 +2155,10 @@ class Model {
     ['a field that is declared again', 'Expected a field with a name of its own', made, 'n = 1;\nn;\n' + cell],
     ['a field with a computed name', 'Expected a field with a name of its own', made, "['n'] = 1;\n" + cell],
     [
-      'an array field',
+      'an array field with a spread',
       'Expected [] as the new value of an array field',
       made,
-      '/** @type {Array<number>} */\nxs = [1];\n' + cell,
+      '/** @type {Array<number>} */\nxs = [...[1]];\n' + cell,
     ],
     ['too many arguments', 'Unexpected argument of Cell', 'const q = new Cell(1, 2);'],
     ['too few arguments', 'Expected every argument of Cell', 'const q = new Cell();'],
