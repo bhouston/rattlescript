@@ -32,7 +32,7 @@ import {
   type Signature,
   type Use,
 } from './lowering.js';
-import type { CheckedFunction } from './module-scope.js';
+import { valueSymbol, type CheckedFunction } from './module-scope.js';
 import type { Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 import {
@@ -48,8 +48,8 @@ import {
   strip,
   type Inner,
 } from './inner-functions.js';
+import { namesOf, isVoidZero } from './scopes.js';
 import { pairShape } from './records.js';
-import { isVoidZero } from './scopes.js';
 
 const elsewhere =
   'A function inside a function can be a const, be called at once, or be passed to an array method or to a checked function. It cannot be stored in another way or returned';
@@ -790,10 +790,46 @@ function expand(
   return { sort, expr: { kind: 'call', loc, name, args: [...given, ...known] } };
 }
 
+/** The scalar slot of a field on a private function declaration. */
+export function localFunctionField(lowering: Lowering, node: ts.Expression) {
+  if (!ts.isPropertyAccessExpression(node) || !ts.isIdentifier(node.expression) || !ts.isIdentifier(node.name)) return;
+  const key = node.name.text;
+  if (key in Function.prototype || key === 'prototype') return;
+  const fn = named(lowering, node.expression);
+  if (!fn || !ts.isFunctionDeclaration(fn) || !fn.name || fn.parent !== lowering.declaration.body) return;
+  // A direct call gives the function no access to its receiver. No alias can
+  // mutate the field, and a read in another function could outlive the store.
+  const symbol = lowering.checker.getSymbolAtLocation(fn.name);
+  for (const use of namesOf(fn.getSourceFile()).get(fn.name.text) ?? []) {
+    if (use === fn.name || valueSymbol(use, lowering.checker) !== symbol) continue;
+    const parent = use.parent;
+    if (ts.isCallExpression(parent) && parent.expression === use) continue;
+    if (
+      ts.isPropertyAccessExpression(parent) &&
+      parent.expression === use &&
+      ts.findAncestor(parent, ts.isFunctionLike) === lowering.declaration
+    )
+      continue;
+    fail(use, 'A local function with properties cannot escape or be captured');
+  }
+  return '#function' + fn.pos + '.' + key;
+}
+
 /** Whether a call is one of a function inside the checked one, or of a function that is written as the callee. */
 export function callsInner(lowering: Lowering, node: ts.CallExpression): boolean {
   const callee = strip(node.expression);
   return isFunctionValue(callee) || (ts.isIdentifier(callee) && !!named(lowering, callee));
+}
+
+/** A closure returned by a function can be observed as a value, without running its body. */
+export function returnsClosure(node: Lowering['declaration'], checker: ts.TypeChecker) {
+  if (!ts.isFunctionDeclaration(node) || !node.body || node.asteriskToken || givesPromise(node)) return false;
+  const type = resultAnnotation(node, checker);
+  return (
+    !!type &&
+    ts.isFunctionTypeNode(type) &&
+    node.body.statements.some((s) => ts.isReturnStatement(s) && s.expression && ts.isArrowFunction(s.expression))
+  );
 }
 
 /**
@@ -807,8 +843,46 @@ export function localFunction(
   mode: Mode,
   use: Use,
 ): Typed | undefined {
+  if (
+    ts.isArrowFunction(node) &&
+    ts.isReturnStatement(node.parent) &&
+    node.parent.parent === lowering.declaration.body &&
+    !ts.isBlock(node.body) &&
+    lowering.fn.ensures.some((post) => !post.refinement) &&
+    returnsClosure(lowering.declaration, lowering.checker)
+  ) {
+    checkHead(node);
+    onlyComputes(lowering, node.body, scope, new Set(node.parameters.map((p) => lowering.irName(parameterName(p)))));
+    // Evaluating the literal creates a callable. Give it an arbitrary identity and no call contract.
+    const loc = location(node);
+    const operand: Expr = { kind: 'var', name: 'result', loc };
+    return {
+      sort: 'unknown',
+      expr: {
+        kind: 'external',
+        receiver: '',
+        args: [],
+        loc,
+        spec: {
+          name: 'arrow function',
+          sort: 'unknown',
+          fields: new Set(),
+          params: [],
+          float64: true,
+          requires: [],
+          ensures: [{ kind: 'test', test: 'typeof', of: 'function', operand, loc }],
+        },
+      },
+    };
+  }
   if (isFunctionValue(node)) fail(node, elsewhere);
   if (ts.isIdentifier(node)) return named(lowering, node) && fail(node, elsewhere);
+  const field = localFunctionField(lowering, node);
+  if (field) {
+    const sort = scope.get(field);
+    if (!sort || isArray(sort) || isCollection(sort)) fail(node, 'Set this local function property before reading it');
+    return { sort, expr: { kind: 'var', name: field, loc: location(node) } };
+  }
   if (!ts.isCallExpression(node)) return;
   const callee = strip(node.expression);
   if (isFunctionValue(callee)) return inline(lowering, node, callee, scope, mode, use);

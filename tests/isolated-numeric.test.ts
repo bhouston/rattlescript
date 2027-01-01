@@ -834,3 +834,86 @@ export function f(name) { return ${value}; }`);
       await run(`${kind} text = 'a'; export function set() { text = 'b'; }`, "result === 'a'", 'text'),
     ).not.toMatch(/^(verified|Postcondition failed)$/);
 });
+
+const box = `export class Box {
+  constructor() {
+    this.min = 0;
+    this.max = 1;
+  }
+  /**
+   * @param {float64} normal
+   * @return {boolean}
+   * @ensures target: implies(normal > 0, result === normal * this.min <= normal * this.max)
+   */
+  intersects(normal) {
+    let min, max;
+    if (normal > 0) {
+      min = normal * this.min;
+      max = normal * this.max;
+    } else {
+      min = normal * this.max;
+      max = normal * this.min;
+    }
+    return min <= max;
+  }
+}`;
+
+const cache = `export class Cache {
+  constructor() { this.size = 0; }
+  /**
+   * @param {float64} size
+   * @return {float64}
+   * @ensures target: Object.is(result, size) && Object.is(this.size, size)
+   */
+  set(size) { return (this.size = size); }
+}`;
+
+const mode = `export class A {
+  /** @type {number} */
+  mode;
+  constructor() { this.mode = 0; }
+  /**
+   * @returns {boolean}
+   * @ensures target: result === (this.mode === 1)
+   */
+  isOne() { switch (this.mode) { case 1: return true; default: return false; } }
+}`;
+
+test.each([
+  ['Box.intersects', box, 'result ===', 'result !==', 9],
+  ['Cache.set', cache, 'Object.is(result', '!Object.is(result', 6],
+  ['A.isOne', mode, 'result ===', 'result !==', 7],
+] as const)('an isolated method checks %s', async (name, source, property, wrong, line) => {
+  expect(await check(source)).toMatchObject({ verified: [name], diagnostics: [] });
+  expect((await check(source.replace(property, wrong))).diagnostics).toMatchObject([
+    { line, clause: 'target', message: 'Postcondition failed', counterexample: expect.any(Object) },
+  ]);
+});
+
+test('a returned assignment saves the right side before changing the field', async () => {
+  const source = cache
+    .replace('this.size = size', 'this.size = this.size + size')
+    .replace('result, size', 'result, old(this.size) + size')
+    .replace('this.size, size', 'this.size, result');
+  expect(await check(source)).toMatchObject({ verified: ['Cache.set'], diagnostics: [] });
+  expect((await check(source.replace('old(this.size)', 'this.size'))).diagnostics).toMatchObject([
+    { line: 6, clause: 'target', message: 'Postcondition failed', counterexample: expect.any(Object) },
+  ]);
+});
+
+test.each([
+  box.replace('max = normal * this.max;', ''),
+  box.replace('max = normal * this.max;', 'min = normal * this.max;'),
+  box.replace('max = normal * this.max;', 'max = true;'),
+  box.replace('min = normal * this.min;', 'min = max;'),
+])('refuses incomplete or inconsistent local initialization in %s', async (source) => {
+  const report = await check(source);
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics[0]?.message).toMatch(/Assignment only supported|same type|Unknown or unsupported variable/);
+});
+
+test('a receiver switch requires constant case labels', async () => {
+  const report = await check(mode.replace('case 1:', 'case this.mode:'));
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics[0]?.message).toMatch(/A case needs a constant/);
+});

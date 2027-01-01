@@ -39,7 +39,7 @@ test.each([
   ],
   [
     fn('bigint', 'bigint', 'result >= 0n', 'return x & 5n;'),
-    'Bitwise operators require number operands. A bigint supports & with a low-bit mask, and << and >> with a literal count',
+    'Bitwise operators require number operands. A bigint supports & with a low-bit mask, and << and >> with a count from 0n to 1024n',
   ],
   [
     fn('number', 'boolean', 'result === (x < Number.EPSILON)', 'return x < Number.EPSILON;'),
@@ -154,7 +154,9 @@ test('reviews a reduce whose alternatives differ only in the abstract accumulato
 });
 
 test('a function in the result of a JSDoc function is not a record', async () => {
-  const callable = fixture(fn('number', '() => number', 'true', 'return () => 1;'));
+  const direct = fixture(fn('number', '() => number', "typeof result === 'function'", 'return () => 1;'));
+  expect(await messages(direct)).toEqual([]);
+  const callable = fixture(fn('number', '() => number', 'true', 'const f = () => 1; return f;'));
   expect((await messages(callable))[0]).toMatch(
     /^A function inside a function .* cannot be stored in another way or returned/,
   );

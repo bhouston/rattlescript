@@ -571,6 +571,24 @@ test('a build keeps the throw and declares the contract', async () => {
   }
 });
 
+test('discarded JSON.parse evaluates the text and can throw', async () => {
+  const source = `/** @ensures target: result === true || result === false */
+export function isJSON(value:string):boolean {
+ try { JSON.parse(value); return true; } catch { return false; }
+}`;
+  expect(await verify([fixture(source)])).toMatchObject({ verified: ['isJSON'], diagnostics: [] });
+  for (const claim of ['result', '!result']) {
+    expect(
+      (await verify([fixture(source.replace('result === true || result === false', claim))])).diagnostics,
+    ).toMatchObject([
+      { line: 2, clause: 'target', message: 'Postcondition failed', counterexample: { value: expect.any(String) } },
+    ]);
+  }
+  expect((await verify([fixture(source.replace('parse(value)', 'parse(value, () => 1)'))])).diagnostics).toMatchObject([
+    { message: expect.stringContaining('Unsupported statement') },
+  ]);
+});
+
 test('the CLI says which verified functions may throw', () => {
   const file = fixture(positive + `export function id(n: int): int { ensures((r: int) => r === n); return n; }`);
   const run = (...args: string[]) =>
@@ -584,6 +602,24 @@ test('the CLI says which verified functions may throw', () => {
     verified: ['positive', 'guard', 'id'],
     mayThrow: ['positive', 'guard'],
   });
+});
+
+test('a standalone throwing helper ends the path after evaluating its argument', async () => {
+  const source = `function fail(reason:string):never { throw new Error(reason); }
+  /** @ensures result === value */
+  export function textOf(value:unknown):string {
+    if (typeof value !== 'string') fail('not a text');
+    return value;
+  }`;
+  expect(await check(source)).toEqual({ verified: ['textOf'], mayThrow: ['textOf'], messages: [] });
+  expect((await check(source.replace('return value;', "return '';"))).messages).toContain('Postcondition failed');
+  expect(
+    (
+      await check(
+        source.replace('value:unknown', 'value:unknown, messages:string[]').replace("'not a text'", 'messages[0]'),
+      )
+    ).messages,
+  ).toContain('Array index out of bounds');
 });
 
 test('the text of an exhaustive throw can stringify the excluded string', async () => {

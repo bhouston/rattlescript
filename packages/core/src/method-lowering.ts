@@ -4366,11 +4366,15 @@ function lowerWith(
       return result;
     }
 
-    /** The first assignment can be in both arms of a branch. Each side must set the same open let. */
+    /** Each arm initializes the same open lets, in the same order. */
     function initializeEither(lowering: Lowering, node: ts.IfStatement, scope: Scope): Stmt[] | undefined {
-      const assigned = (s: ts.Statement | undefined) => {
-        const one = s && ts.isBlock(s) && s.statements.length === 1 ? s.statements[0] : s;
-        const expr = one && ts.isExpressionStatement(one) && one.expression;
+      if (!node.elseStatement) return;
+      const arm = (s: ts.Statement) => (ts.isBlock(s) ? s.statements : [s]);
+      const yes = arm(node.thenStatement);
+      const no = arm(node.elseStatement);
+      if (!yes.length || yes.length !== no.length) return;
+      const firstStore = (s: ts.Statement) => {
+        const expr = ts.isExpressionStatement(s) && s.expression;
         return expr &&
           ts.isBinaryExpression(expr) &&
           expr.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
@@ -4378,30 +4382,48 @@ function lowerWith(
           ? expr
           : undefined;
       };
-      const yes = assigned(node.thenStatement);
-      const no = assigned(node.elseStatement);
-      if (!yes || !no) return;
-      const local = checker.getSymbolAtLocation(yes.left)?.valueDeclaration;
-      if (
-        !local ||
-        !ts.isVariableDeclaration(local) ||
-        !isOpen(local) ||
-        local.type ||
-        local.parent.parent.parent !== node.parent ||
-        checker.getSymbolAtLocation(no.left)?.valueDeclaration !== local ||
-        !ts.isIdentifier(local.name)
-      )
-        return;
-      const name = lowering.irName(local.name);
-      if (scope.has(name) || local.end > node.pos) return;
-      const test = truth(lowering.expression(node.expression, scope, {}, { condition: true }), node.expression, fail);
-      const first = lowering.expression(yes.right, scope, {});
-      const other = lowering.expression(no.right, scope, {});
-      if (first.sort !== other.sort || first.sort === 'object' || first.sort === 'unknown')
-        fail(node, 'Assign scalar values of the same type in both branches');
+      const pairs = new Map<string, [ts.Expression, ts.Expression]>();
+      for (const [i, line] of yes.entries()) {
+        const a = firstStore(line);
+        const b = firstStore(no[i]!);
+        if (!a || !b) return;
+        const binding = checker.getSymbolAtLocation(a.left)?.valueDeclaration;
+        if (
+          !binding ||
+          !ts.isVariableDeclaration(binding) ||
+          !isOpen(binding) ||
+          binding.type ||
+          binding.parent.parent.parent !== node.parent ||
+          checker.getSymbolAtLocation(b.left)?.valueDeclaration !== binding ||
+          !ts.isIdentifier(binding.name)
+        )
+          return;
+        const targetName = lowering.irName(binding.name);
+        if (scope.has(targetName) || pairs.has(targetName) || binding.end > node.pos) return;
+        pairs.set(targetName, [a.right, b.right]);
+      }
       const loc = location(node);
-      scope.set(name, first.sort);
-      return [{ kind: 'let', name, expr: { kind: 'conditional', test, yes: first.expr, else: other.expr, loc }, loc }];
+      const statements: Stmt[] = [];
+      let test = truth(lowering.expression(node.expression, scope, {}, { condition: true }), node.expression, fail);
+      if (pairs.size > 1) {
+        const decision = '#branch' + temporaries++;
+        statements.push({ kind: 'const', name: decision, expr: test, loc });
+        test = { kind: 'var', name: decision, loc };
+      }
+      for (const [targetName, [a, b]] of pairs) {
+        const first = lowering.expression(a, scope, {});
+        const other = lowering.expression(b, scope, {});
+        if (first.sort !== other.sort || first.sort === 'object' || first.sort === 'unknown')
+          fail(node, 'Assign scalar values of the same type in both branches');
+        scope.set(targetName, first.sort);
+        statements.push({
+          kind: 'let',
+          name: targetName,
+          expr: { kind: 'conditional', test, yes: first.expr, else: other.expr, loc },
+          loc,
+        });
+      }
+      return statements;
     }
 
     function statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[] | undefined {
@@ -4515,6 +4537,36 @@ function lowerWith(
         const kind = held(from, missing, 'The result', value ?? node);
         return [{ kind: 'return', expr: scalarResult ? scalarValue(from, result!.sort) : kind, loc }];
       }
+      if (ts.isReturnStatement(node) && node.expression && result && result.sort !== 'object' && !returnsVoid) {
+        let assignment = node.expression;
+        while (ts.isParenthesizedExpression(assignment)) assignment = assignment.expression;
+        if (
+          ts.isBinaryExpression(assignment) &&
+          assignment.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+          ts.isPropertyAccessExpression(assignment.left) &&
+          assignment.left.expression.kind === ts.SyntaxKind.ThisKeyword &&
+          isMethod &&
+          !methods.setter(type, assignment.left.name.text)
+        ) {
+          // Finding `this` has no effects. Save the right operand before the write so that
+          // returning it cannot read a changed field or repeat a call.
+          const { right } = assignment;
+          if (ts.isBinaryExpression(right) && right.operatorToken.kind === ts.SyntaxKind.EqualsToken) return;
+          const operand = lowering.expression(right, scope, {});
+          if (operand.sort === 'object' || operand.sort === 'unknown') fail(right, 'Return a scalar field assignment');
+          const returnedName = '#returned' + temporaries++;
+          const saved: Typed = { sort: operand.sort, expr: { kind: 'var', name: returnedName, loc } };
+          lowering.updates.set(right, saved);
+          const write = store(lowering, assignment, scope);
+          lowering.updates.delete(right);
+          if (!write) return;
+          return [
+            { kind: 'const', name: returnedName, expr: operand.expr, loc },
+            ...write,
+            { kind: 'return', expr: assigned(saved, result, node), loc },
+          ];
+        }
+      }
       if (ts.isReturnStatement(node) && node.expression && result?.sort === 'object')
         return [{ kind: 'return', expr: assigned(lowering.expression(node.expression, scope, {}), result, node), loc }];
       const [local, other] = ts.isVariableStatement(node) ? node.declarationList.declarations : [];
@@ -4567,6 +4619,11 @@ function lowerWith(
       ) {
         const selector = node.expression;
         const source = selector.expression;
+        // A throwing component default is an obligation on the caller. Keep its dedicated check.
+        const throwing = node.caseBlock.clauses.some(
+          (clause) => ts.isDefaultClause(clause) && clause.statements.some(ts.isThrowStatement),
+        );
+        if (source.kind === ts.SyntaxKind.ThisKeyword && !throwing) return switchStatement(lowering, node, scope);
         const tagged = ts.isIdentifier(source) && lowering.recordParams.get(checker.getSymbolAtLocation(source)!);
         if (
           tagged &&
@@ -4777,6 +4834,7 @@ function lowerWith(
       refers,
       expression,
       statement,
+      step: store,
       update,
       returnedFields,
       declare,
