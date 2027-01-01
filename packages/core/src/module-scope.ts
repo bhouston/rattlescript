@@ -5,6 +5,7 @@ import { mapEntries } from './module-maps.js';
 import { proofImport } from './proof-imports.js';
 import {
   iterationTable,
+  recordSearch,
   projectedPairs,
   arrowIn,
   filledTable,
@@ -104,8 +105,8 @@ function moduleTable(
     const table = filledTable(d);
     if (table) return table;
   }
-  const view = moduleView(d);
-  if (view) return view;
+  const specialized = moduleView(d) ?? recordSearch(d);
+  if (specialized) return specialized;
   if (d.initializer && ts.isIdentifier(d.initializer)) {
     const source = namedConstant(d.initializer, checker, constants);
     if (!source || source.getSourceFile() !== d.getSourceFile() || source.end > d.pos) return;
