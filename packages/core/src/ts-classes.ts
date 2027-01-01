@@ -6,7 +6,7 @@ import { intersectionFields, jsdocFields } from './records.js';
 import { arrayType, scalarIn } from './declared-sorts.js';
 import { knownNumericType, numericAnnotationName } from './jsdoc-numeric.js';
 import { hasContractTag, trustedBody } from './contract-expression.js';
-import { contractClass, isStaticMember, otherClass, plainClass } from './methods.js';
+import { contractClass, constantFieldName, isStaticMember, otherClass, plainClass } from './methods.js';
 import { memberKey, moduleWrites, returnsOnly, storing } from './module-writes.js';
 import { boundArrow, resolveSymbol, importsOne } from './module-scope.js';
 import { mayDerive } from './patches.js';
@@ -654,6 +654,8 @@ export function classesAsJavaScript(
       const dropped = ts.isPropertyDeclaration(member) && isStaticMember(member) && member.initializer;
       if (!dropped) typeSyntax(member, twin.members[cls.members.indexOf(member)]!);
       if (ts.isPropertyDeclaration(member)) {
+        const key = constantFieldName(member);
+        if (key) edits.push({ start: member.name.getStart(), end: member.name.end, text: key });
         const last = source.text[member.end - 1] === ';' ? member.end - 1 : member.end;
         const start = dropped ? (member.type ?? member.exclamationToken ?? member.name).end : last;
         // Without it, a field named `get` or `set` would join the next member.

@@ -267,13 +267,38 @@ export const inert = (node: ts.Node) =>
 export const plainClass = (node: ts.Node): node is ts.ClassDeclaration =>
   ts.isClassDeclaration(node) && !uncheckedPart(node);
 
+/** A computed field can use the plain name of an earlier literal const in the same module. */
+export function constantFieldName(member: ts.ClassElement) {
+  if (
+    !ts.isPropertyDeclaration(member) ||
+    !ts.isComputedPropertyName(member.name) ||
+    !ts.isIdentifier(member.name.expression) ||
+    isStaticMember(member)
+  )
+    return;
+  const name = member.name.expression;
+  const source = bindingOf(name)?.parent;
+  const value = constantValue(name);
+  if (
+    !source ||
+    !ts.isVariableDeclaration(source) ||
+    source.parent.parent.parent !== member.getSourceFile() ||
+    source.end >= member.pos ||
+    !ts.isStringLiteralLike(value) ||
+    !/^[a-zA-Z_]\w*$/.test(value.text) ||
+    ['constructor', '__proto__', 'prototype'].includes(value.text)
+  )
+    return;
+  return value.text;
+}
+
 /** What the default check does not support in a class, in words that follow "because it". */
 export function uncheckedPart(cls: ts.ClassDeclaration) {
   if (ts.getDecorators(cls)) return 'has a decorator';
   for (const m of cls.members) {
     if (ts.isClassStaticBlockDeclaration(m)) return 'has a static block';
     if (ts.isIndexSignatureDeclaration(m)) return 'has an index signature';
-    if (m.name && ts.isComputedPropertyName(m.name) && !registrySymbol(m.name))
+    if (m.name && ts.isComputedPropertyName(m.name) && !registrySymbol(m.name) && !constantFieldName(m))
       return 'has the computed member name ' + m.name.getText();
     if (ts.canHaveDecorators(m) && ts.getDecorators(m)) return 'has a decorator on ' + m.name?.getText();
     if (!ts.isPropertyDeclaration(m) && !ts.isFunctionLike(m)) return 'has a semicolon after a member';
