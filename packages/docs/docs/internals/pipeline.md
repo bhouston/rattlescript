@@ -387,6 +387,8 @@ An array parameter of records with required scalar fields can hold a fresh recor
 
 For a loop that appends a field of each record to a scalar array, `projectedRecords` supplies the unchanged record columns to `forOf`. The arrays can coincide only when both are empty, in which case the loop does no writes. The loop checks the invariant that the destination length is its entry length plus the number of records visited. The caller must provide enough capacity.
 
+For a full traversal that resets a field to a scalar literal, `record-resets.ts` lowers a `for...of` loop or a unit-step index loop to a heap write with a quantified invariant over the visited prefix. The engine checks that invariant after each write. The array maps each position to an object identity and a separate map gives the field value at each identity. Two positions can therefore share a record. In contracts, `every` and `some` can compare a field with a scalar literal by strict equality or inequality.
+
 A record parameter can contain an untouched array of records. `object-array-writes.ts` tracks these arrays across the functions sharing a heap and rejects a scalar array in that heap because an empty array could have both types. `ObjectWrites.field` refuses reads and writes of the array itself.
 
 In a `while` test such as `backwards ? i-- : ++i < xs.length`, `chosenStep` lowers the updates to an `if` before the first test and on every back edge. The test chooses the corresponding condition using the same boolean variable. The two numeric updates cannot change it. The engine tries the bounds `backwards ? i < xs.length : 0 <= i` by induction.
@@ -470,6 +472,8 @@ The frontend accepts a fixed set of syntax forms. Anything else calls `fail`, wh
 **Numeric array-like inputs.** For a literal index returned from an `ArrayLike<number>` parameter, `arrayLikeResult` checks that the receiver is present. It models the element as a fresh number or `undefined`, regardless of length. A `??` fallback runs only on the missing branch. A custom iterator can change what `Array.from` yields, so this model does not apply to copies.
 
 **Length-only array inputs.** `lengthInput` in `array-reads.ts` checks every use of the parameter symbol, including its contract. For mixed scalar elements, records with unknown fields or a field union containing a symbol, and unions containing an array of records, a function that only reads `.length` receives an array with no element fields. When a string is also possible, as in `string | (string | string[])[]`, the parameter keeps the `string|Array` refinement. `unknownRead` uses the string length in UTF-16 units for text and applies the array length bound only under the runtime array tag. An indexed read, write or alias keeps the ordinary element checks. For a string or a list mixing strings with arrays, the diagnostic points out that an empty row has no first element.
+
+**Optional array fields.** In a record array callback, `Array.isArray(row.items)` reads the presence tag for the current row when the declared field type admits only arrays and missing values. A present empty array passes the test.
 
 **Guarded updates in a record field.** `recordUpdate` in `method-lowering.ts` checks a loop whose only effect is a guarded float64 addition to a plain record field. It records the write for alias and invariant checks. Repeated references can change the final offset, so the proof is limited to independent fields. No later statement, postcondition or inlined caller can read the original column as the updated value.
 

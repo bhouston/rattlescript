@@ -213,6 +213,7 @@ import {
   type Lookup,
 } from './lower-collections.js';
 import {
+  arrayFieldTest,
   bindRecord,
   changedRecord,
   checkDefaults,
@@ -1258,6 +1259,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   const tested = lowering.nullable
     ? (elementTest(lowering, node, mode) ??
       objectAnd(lowering, node, scope, mode) ??
+      arrayFieldTest(lowering, node, scope, mode) ??
       typeTest(lowering, node, scope, mode) ??
       dateValue(lowering, node, scope, mode))
     : asksTypeof(node)
