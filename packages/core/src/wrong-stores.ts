@@ -6,7 +6,6 @@ import { onlyStored, testedKind } from './checked-values.js';
 import { contractTag } from './contract-expression.js';
 import { hidesNil } from './class-fields.js';
 import type { UnsetField } from './early-reads.js';
-import { platformFile } from './library.js';
 import { copiedValues, givenTo, type Given } from './copied-values.js';
 import {
   argumentsFor,
