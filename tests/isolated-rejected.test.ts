@@ -456,3 +456,32 @@ test.each([
   expect(result.verified).not.toContain('isMilliseconds');
   expect(result.problems.join()).toMatch(/The method match may be replaced|This may replace RegExp/);
 });
+
+test.each([
+  ['$y', 'year'],
+  ['time', '$time'],
+])('reads this.%s in %s', async (key, method) => {
+  const text = `export class Day {
+  /** @param {number} value */
+  constructor(value) {
+    /** @type {number} */
+    this.${key} = value;
+  }
+  /** @returns {number}
+   * @ensures Object.is(result, this.${key}) */
+  ${method}() { return this.${key}; }
+}`;
+  for (const isolated of [false, true]) {
+    expect(await check(text, { isolated })).toEqual({ verified: ['Day.' + method], problems: [] });
+    const file = join(dir, 'case' + ++id + '.js');
+    writeFileSync(file, text.replace('Object.is', '!Object.is'));
+    const bad = await verify([file], { isolated });
+    expect(bad.verified).toEqual([]);
+    expect(bad.diagnostics[0]).toMatchObject({
+      message: 'Postcondition failed',
+      line: 8,
+      column: 15,
+      counterexample: expect.any(Object),
+    });
+  }
+});

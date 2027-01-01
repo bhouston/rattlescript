@@ -184,7 +184,9 @@ A method can read `size`, `has(k)` and `get(k)`, call `set`, `add`, `delete` and
 - A map stays in its field. It cannot be an argument, a local or a result, and it cannot come from elsewhere, as in `this.names = names` or `new Map(entries)`.
 - For a `Map` of class instances without invariants, `this.pools.forEach(pool => { pool.size = 0; })` can assign a numeric literal to one plain numeric field. The map keeps its entries. The checker forgets the previous values of that field on all objects because they could also be in the map.
 - A typed field initializer such as `new Map<string, Entry>()` provides the key type for `has` even if the value type is a tagged union. Before a `push` to a companion array, prove its length is less than 4294967295.
-- Unsupported: the result of `set` and `add`, chained calls, iteration, other uses of `forEach`, `keys`, `values` and `entries`.
+- A method can return `this.names.keys().next().value` for a Map with string keys. An empty Map gives `undefined`. A nonempty Map can have a key of a different type through an alias, so only the empty case is known.
+- For an optional array result from `this.map.get(key)`, a missing key gives `undefined`. The verifier does not track the elements of this result.
+- Unsupported: the result of `set` and `add`, iteration, other uses of `forEach` and `keys`, and calls to `values` and `entries`.
 
 ## Read a scalar array field
 
