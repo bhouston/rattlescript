@@ -31,6 +31,7 @@ import {
 import { knownNumericType, lostConstantType } from './jsdoc-numeric.js';
 import type { LoweredMethod } from './method-lowering.js';
 import type { LibraryImports } from './library-imports.js';
+import { viewOf } from './library.js';
 import { namedWrites, usesEval, wrapper } from './module-writes.js';
 import { bindingOf, bindingsOf, namesOf } from './scopes.js';
 import { assigned } from './untrusted.js';
@@ -958,6 +959,8 @@ export function closed(
       );
     }
     if (read === node) return scalar(type);
+    if (ts.isPropertyAccessExpression(node) && node.name.text === 'byteLength' && viewOf(type))
+      return !node.questionDotToken;
     if (ts.isPropertyAccessExpression(node) && !checker.isArrayType(checker.getNonNullableType(type))) {
       const property = type.getProperty(node.name.text);
       return (

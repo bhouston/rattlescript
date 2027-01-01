@@ -392,7 +392,7 @@ A call returned directly from a function can give a different specialization of 
 
 **Calls that supply fields.** `unnamed` in `record-results.ts` binds the single record in a read such as `read(text).color` once. `canRunFirst` checks that the binding cannot move ahead of another check. A returned literal whose fields are all such calls binds them in source order. For a single required record with only refinements and literal `true` guarantees, the engine uses the checked body under its usual inlining restrictions. A meaningful postcondition still supplies a modular summary.
 
-**Function defaults.** `closed` admits the non-coercing `Number` predicates when checking a parameter initializer. It also admits a known field of a constant object and a scalar data field of an earlier record parameter. For a frozen constant object, `objectLiteralDefault` uses the literal under `Object.freeze` to check both the default and omitted arguments. `defaultOf` substitutes the earlier arguments in the caller. `repeatableArgument` permits only deterministic numeric calls with repeatable operands and no spread or quotient rewrite. A user call still needs a local binding.
+**Function defaults.** `closed` admits the non-coercing `Number` predicates when checking a parameter initializer. It also admits a known field of a constant object and a scalar data field of an earlier record parameter. It also accepts a direct `byteLength` read from an earlier typed array parameter. For a frozen constant object, `objectLiteralDefault` uses the literal under `Object.freeze` to check both the default and omitted arguments. `defaultOf` substitutes the earlier arguments in the caller. `repeatableArgument` permits only deterministic numeric calls with repeatable operands and no spread or quotient rewrite. A user call still needs a local binding.
 
 For an empty array default, `functionCall` supplies an empty array of the parameter's element sort when the argument is missing or explicitly undefined. The function body still checks every possible array. For an unread function parameter, `isUnread` allows a default that only names a function declaration of the same module.
 
@@ -480,13 +480,13 @@ For a function with result type `any` that always returns an empty object litera
 
 **Defaults in object patterns.** `tableProblem` checks mutation and escape of the whole table before `defaultsPattern` selects fields from `options ?? DEFAULTS`. A nested literal or imported array can coexist with scalar fields. `tableIn` refuses to read its contents because an alias can mutate them independently.
 
+**Typed array inputs.** `viewInput` in `lower-views.ts` represents a numeric typed array parameter as an array of numbers when the function only reads the length and elements or iterates over them. An integer view other than `Uint8Array` that needs no iteration keeps the index contract of the ES pack. The array representation also allows passing bytes to another checked function. The input is `typed`, so its length can exceed that of an ordinary array. A concrete integer view refines the range of its elements. Both floating views allow every binary64 value, which includes every possible read from a binary32 view. Any other use, such as `Array.isArray(bytes)`, keeps the library object. For ES views with one byte per element, `lowerBody` constrains the library inputs `length` and `byteLength` to be equal.
+
 **BigInt OR and XOR.** `commonBits` in `engine.ts` computes the intersection recursively, removing the low bit of each operand until one becomes 0 or −1. Subtracting that intersection once or twice from the sum gives OR or XOR. The first proof attempt uses only the sign bits.
 
 **BigInt shifts and powers.** The frontend lowers `2n ** n` to `1n << n`. In `engine.ts`, `bitwiseValue` checks the count is between 0 and 1024. It multiplies or floor-divides by a power of two for a constant shift. For a variable shift it composes one conditional shift for each bit of the count.
 
 **BigInt widths.** In `lower-math.ts`, `mathCall` lowers [`BigInt.asUintN`](https://tc39.es/ecma262/#sec-bigint.asuintn) to a low-bit mask. For [`BigInt.asIntN`](https://tc39.es/ecma262/#sec-bigint.asintn) it adds half the modulus before masking and subtracts it afterwards. The operand appears once, even for a zero width.
-
-**Byte inputs.** `byteInput` in `lower-views.ts` replaces a `Uint8Array` parameter by an array of numbers, if the function only does what gives the same for both. The input is `typed`, so its length can be greater than that of an ordinary array, and its elements are from 0 to 255 without a union. Any other use, such as `Array.isArray(bytes)`, keeps the library object.
 
 **Typed array parameters.** `libraryOf` uses `viewOf` to resolve the platform declaration through a type alias before looking up the contract pack. A project interface with the same name keeps its own fields.
 
@@ -551,6 +551,8 @@ For a function with result type `any` that always returns an empty object litera
 **Exhaustive branches.** For a string passed to the built-in `String`, `Lowering.expression` uses the actual lowered value even when TypeScript narrows it to `never`. It still checks the branch and the call.
 
 **Type names in templates.** `typeTest` in `lower-unknown.ts` binds the operand of `typeof` once and selects the text with the same tag tests as a comparison. Objects and `null` both give `'object'`.
+
+**Buffer view tests.** `typeTest` recognizes the platform call `ArrayBuffer.isView(value)` and emits an `isView` test. For an unknown input, `classTest` gives each object identity a stable answer. It returns false for primitives and functions. A positive test gives no extra information about element types or lengths. Runtime guards and regression tests emit the platform call.
 
 **Generic type tests.** `tested` in `lower-unknown.ts` gives `typeof` and `Array.isArray` the unknown view of a generic value. The engine uses `anyValue` in `terms.ts` so repeated tests preserve the same tag and identity. A narrowed array length uses `lengthOf`. A relational comparison between generic operands in `scalar.ts` emits a checked conversion to string for each operand. Both obligations must hold where the comparison runs.
 
