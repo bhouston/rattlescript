@@ -9,7 +9,7 @@ import type { Diagnostic } from '@verifyscript/ir';
 import { lostStatementType } from './jsdoc-numeric.js';
 import { platformFile } from './library.js';
 import { classInvariants, isStaticMember } from './methods.js';
-import { instanceClass, isPattern, literalKey, memberKey, wrapper } from './module-writes.js';
+import { namedWrites, instanceClass, isPattern, literalKey, memberKey, wrapper } from './module-writes.js';
 import { resolveSymbol } from './module-scope.js';
 import { reachedCode, type FieldRead } from './reached-code.js';
 import { isGlobal, isVoidZero, namesOf } from './scopes.js';
@@ -2408,6 +2408,58 @@ function walk(
         }
   }
 
+  /** A private table whose only use is this copy still has its initial enumerable data properties. */
+  function defaultsOf(arg: ts.Expression, call: ts.CallExpression, object: ts.Identifier) {
+    if (
+      !ts.isIdentifier(arg) ||
+      call.arguments.length !== 2 ||
+      call.arguments[1] !== arg ||
+      object.text !== 'Object' ||
+      !isGlobal(object) ||
+      !ts.isPropertyAccessExpression(call.expression) ||
+      call.expression.name.text !== 'assign' ||
+      call.questionDotToken ||
+      call.expression.questionDotToken
+    )
+      return;
+    const decl = symbolOf(arg)?.valueDeclaration;
+    const file = arg.getSourceFile();
+    if (
+      !decl ||
+      !ts.isVariableDeclaration(decl) ||
+      decl.type ||
+      !ts.isIdentifier(decl.name) ||
+      !ts.isVariableDeclarationList(decl.parent) ||
+      !(decl.parent.flags & ts.NodeFlags.Const) ||
+      !ts.isVariableStatement(decl.parent.parent) ||
+      decl.parent.parent.parent !== file ||
+      !ts.isExternalModule(file) ||
+      decl.parent.parent.modifiers?.length ||
+      !decl.initializer ||
+      !ts.isObjectLiteralExpression(decl.initializer)
+    )
+      return;
+    const properties = decl.initializer.properties;
+    if (
+      !properties.every(
+        (p) =>
+          ts.isPropertyAssignment(p) &&
+          ts.isIdentifier(p.name) &&
+          p.name.text !== '__proto__' &&
+          (ts.isNumericLiteral(p.initializer) ||
+            ts.isStringLiteral(p.initializer) ||
+            p.initializer.kind === ts.SyntaxKind.TrueKeyword ||
+            p.initializer.kind === ts.SyntaxKind.FalseKeyword),
+      )
+    )
+      return;
+    const other = (node: ts.Node): boolean =>
+      (ts.isIdentifier(node) && node.text === arg.text && node !== arg && node !== decl.name) ||
+      !!ts.forEachChild(node, other);
+    if (other(file) || [...files].some((f) => !f.isDeclarationFile && namedWrites(f).properties.has('assign'))) return;
+    return properties;
+  }
+
   /** `Object.assign(this, { x })` and `Object.defineProperty(this, 'x', { value })`. */
   function defines(node: ts.CallExpression, name: string | undefined, args: ts.Expression[]): boolean {
     const object = (node.expression as ts.PropertyAccessExpression).expression;
@@ -2477,7 +2529,9 @@ function walk(
         const source = unwrap(arg);
         const d = ts.isIdentifier(source) && symbolOf(source)?.valueDeclaration;
         if (type.flags & ts.TypeFlags.Any || (d && ts.isParameter(d))) patched = true;
-        const literal = ts.isObjectLiteralExpression(arg) ? arg.properties : [];
+        const literal = ts.isObjectLiteralExpression(arg)
+          ? arg.properties
+          : (name === 'assign' && defaultsOf(arg, node, object)) || [];
         for (const p of checker.getPropertiesOfType(type)) {
           const setter = name === 'assign' && member(p.name, 0, ts.SyntaxKind.GetAccessor);
           if (setter && ts.isSetAccessorDeclaration(setter) && hasBody(setter)) {
