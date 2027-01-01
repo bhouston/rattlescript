@@ -1,4 +1,4 @@
-import type { Options } from '@verifyscript/core';
+import type { Options, ReviewOptions } from '@verifyscript/core';
 import { printSummary } from './cli-shared.js';
 
 /** Only the unfinished line is ever rewritten. Keep both redirected streams append-only. */
@@ -32,4 +32,24 @@ export function progress(plain: boolean) {
   };
   checking('Loading project…');
   return { update, clear, error, warning, live, [Symbol.dispose]: clear };
+}
+
+function logProgress(status: string, name: string, completed: number, phase: string) {
+  const label = completed === 1 ? phase : phase + 's';
+  console.error(`${status} ${name.replace(/\p{Cc}/gu, ' ')} (${completed} ${label} completed)`);
+}
+
+/** Emit append-only status lines separately from the final report, even on a terminal. */
+export function stderrProgress() {
+  let checks = 0;
+  let reviews = 0;
+  const check: NonNullable<Options['onProgress']> = ({ name, status }) => {
+    if (status !== 'checking') checks++;
+    logProgress(status, name, checks, 'check');
+  };
+  const review: NonNullable<ReviewOptions['onProgress']> = (name, status) => {
+    if (status === 'reviewed') reviews++;
+    logProgress(status, name, reviews, 'review');
+  };
+  return { check, review };
 }

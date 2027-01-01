@@ -8622,19 +8622,23 @@ async function solveAlone(
           return { ...error.loc, message: error.message };
         }
       };
-      if (covered && !raises.has(fn.name) && !report.diagnostics.length)
-        review.cases.push(...(await reviewFunction(fn, check)));
-      if (!reported.has(fn.name)) continue;
-      const { strength, cases } = await contractStrength(
-        fn,
-        review.summarize(fn),
-        covered,
-        check,
-        review.changes,
-        raises.has(fn.name),
-      );
-      review.strength.push(strength);
-      review.cases.push(...cases);
+      const replacements = covered && !raises.has(fn.name) && !report.diagnostics.length;
+      if (!replacements && !reported.has(fn.name)) continue;
+      review.onProgress?.(fn.name, 'reviewing');
+      if (replacements) review.cases.push(...(await reviewFunction(fn, check)));
+      if (reported.has(fn.name)) {
+        const { strength, cases } = await contractStrength(
+          fn,
+          review.summarize(fn),
+          covered,
+          check,
+          review.changes,
+          raises.has(fn.name),
+        );
+        review.strength.push(strength);
+        review.cases.push(...cases);
+      }
+      review.onProgress?.(fn.name, 'reviewed');
     }
   }
   return report;
