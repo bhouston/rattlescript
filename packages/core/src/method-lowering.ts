@@ -1811,8 +1811,9 @@ function lowerWith(
     found.numeric ||= layout || records.length > 0;
     const returned = constructs ? undefined : returnType(declaration);
     const returnsVoid = !constructs && isVoid(method);
-    const domain = !expanded && !part && !isAsync(method) ? nullableDomain(returned) : undefined;
-    const optionalArray = domain && arraySort(presentType(returned, checker), checker, policy, 'parameter');
+    const candidate = !expanded && !part && !isAsync(method) ? presentType(returned, checker) : undefined;
+    const domain = arrayType(candidate, checker) ? nullableDomain(returned) : undefined;
+    const optionalArray = domain && arraySort(candidate, checker, policy, 'parameter');
     const presence = optionalArray && (nullableSort('boolean', domain!) as Nullable);
     const arrayResult = optionalArray ?? arraySort(returned, checker, policy);
     const last = method.body!.statements.at(-1);
