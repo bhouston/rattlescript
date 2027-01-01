@@ -467,6 +467,8 @@ For a function with result type `any` that always returns an empty object litera
 
 **Host features.** `intlProbe` in `frontend.ts` gives a guarded availability check such as `typeof Intl !== "undefined" && !!Intl.RelativeTimeFormat` an unknown boolean result. It checks that both identifiers name the platform namespace. For `Date.UTC`, `Execution.external` supplies a whole time value or NaN and applies the bounds in the ES contract pack. As with the clock, different calls can give unrelated results.
 
+**Clock.** `timeValue` in `lower-dates.ts` lowers a zero-argument `new Date()` to the same external call as `Date.now()`. Each sample has the four-day margin assumed by the ES pack, leaving room for a local midnight even at extreme offsets. Dates made from explicit timestamps still use the full time range.
+
 **Time zone.** One unknown time zone holds for a whole run. `Execution.dateValue` gives the time of a text as an uninterpreted function of the text, so equal texts have equal times. Known UTC literals keep their exact time. `Execution.getter` gives a local getter as an uninterpreted function of the time value if `host` is set on the call. The lowering sets it only for `new Date(x)`, because a parameter or the result of a call can be a `Date` of a subclass with its own time zone. Each use of a local setter takes new offsets.
 
 **Opaque union parameters.** When a callback appears beside a tuple or a generic key, `opaqueUnion` in `declared-sorts.ts` checks the parameter as an arbitrary JavaScript value. The proof can compare it with `undefined` without gaining a callable signature or knowledge of the tuple elements.
