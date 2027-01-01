@@ -3827,6 +3827,7 @@ export function lower(
   // Constants first, so a default can name one declared later in the file.
   // Any other value is an error only where a function uses it. In a .vts file every declaration has to be supported.
   const constants: Constants = new Set();
+  const initialized = new Set<ts.Node>();
   const files = new Set(sources);
   const running = [...sources, ...loaded, ...elsewhere];
   let skipped = 0;
@@ -3854,6 +3855,7 @@ export function lower(
           files,
           running,
           closedRegexImports,
+          initialized,
         );
         // With a wrong type, an operator could throw when the module loads.
         const distrust = untrusted.get(node);
@@ -4316,7 +4318,10 @@ export function lower(
             owner = '';
             // Keep the file in unread so its effects still invalidate assumptions in checked code.
             if (
-              (ts.isEnumDeclaration(node) || ts.isIfStatement(node) || ts.isIterationStatement(node, false)) &&
+              (initialized.has(node) ||
+                ts.isEnumDeclaration(node) ||
+                ts.isIfStatement(node) ||
+                ts.isIterationStatement(node, false)) &&
               !contracted(node, checker)
             )
               return;

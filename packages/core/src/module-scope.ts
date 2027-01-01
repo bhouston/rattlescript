@@ -100,7 +100,11 @@ function moduleTable(
   constants: Constants,
   files?: ReadonlySet<ts.SourceFile>,
 ): Table | string | undefined {
-  if (d.initializer && ts.isArrayLiteralExpression(d.initializer) && !d.initializer.elements.length) {
+  if (
+    d.initializer &&
+    ((ts.isArrayLiteralExpression(d.initializer) && !d.initializer.elements.length) ||
+      (ts.isObjectLiteralExpression(d.initializer) && !d.initializer.properties.length))
+  ) {
     const table = filledTable(d);
     if (table) return table;
   }
@@ -1385,6 +1389,7 @@ export function constant(
   /** All files of the project that run with these. */
   running?: readonly ts.SourceFile[],
   closedImports = false,
+  initialized?: Set<ts.Node>,
 ) {
   const kind = node.declarationList.flags & ts.NodeFlags.BlockScoped;
   const lost = javascriptFile.test(node.getSourceFile().fileName) && lostConstantType(node);
@@ -1431,6 +1436,7 @@ export function constant(
     } else if (table && ts.isIdentifier(d.name)) {
       if (
         typeof table === 'object' &&
+        table.kind === 'array' &&
         table.fill &&
         (running ?? [d.getSourceFile()]).some((file) => {
           try {
@@ -1449,7 +1455,11 @@ export function constant(
       }
       const problem = unknownTable(d, table, checker, constants);
       if (problem) unknown(d, problem);
-      else constants.add(d);
+      else {
+        constants.add(d);
+        if (initialized && typeof table === 'object' && table.kind === 'object' && table.fill)
+          for (const id of table.fill) initialized.add(id.parent.parent.parent);
+      }
     } else if (
       !ts.isIdentifier(d.name) ||
       !known ||
