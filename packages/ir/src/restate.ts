@@ -719,6 +719,31 @@ export function ordered(ctx: Context, formulas: Bool[], abstract = false): Order
       const op = arithmetic.get(kindOf(t)!)!;
       const [x, y] = [visit(t.arg(1)) as Arith, visit(t.arg(op === 'sqrt' ? 1 : 2)) as Arith];
       result.push(...roundingFacts(op, z, x, y));
+      if (op === '+') {
+        // The returned width can be a field selected by a conditional. Only
+        // use a candidate span when its actual value and origin both match.
+        const width = t.arg(2);
+        const choices = kindOf(width) === Op.Z3_OP_ITE ? [width.arg(1), width.arg(2)] : [width];
+        for (const span of choices) {
+          if (kindOf(span) !== Op.Z3_OP_FPA_ADD || !nearest(span)) continue;
+          const delta = span.arg(1);
+          if (kindOf(delta) !== Op.Z3_OP_FPA_SUB || !nearest(delta)) continue;
+          const pad = fp.constant(span.arg(2) as FP);
+          if (pad === undefined || !(pad >= 1 && pad <= 2 ** 48)) continue;
+          const end = visit(delta.arg(1)) as Arith;
+          const start = visit(delta.arg(2)) as Arith;
+          const bounded = (a: Arith) => a.ge(placeOf(-(2 ** 48))).and(a.le(placeOf(2 ** 48)));
+          // Each exact intermediate has magnitude below 2^51, so each of the
+          // three roundings costs at most 1/8. A padding of at least 1 survives.
+          const guard = x
+            .eq(start)
+            .and(y.eq(visit(span) as Arith))
+            .and(bounded(start))
+            .and(bounded(end));
+          result.push(guard.implies(compare('>', z, end)));
+        }
+      }
+
       if (op === 'sqrt')
         for (const square of squaresIn(t.arg(1)))
           result.push(rootOfSquare(z, x, visit(square) as Arith, visit(square.arg(1)) as Arith));
