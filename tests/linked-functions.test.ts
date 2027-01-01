@@ -35,6 +35,9 @@ function sensor(): number { return Date.now(); }
 export function measure(): number { return sensor() + 1; }
 /** @ensures result === xs.length */
 export function size(xs: readonly number[]): number { return xs.length; }
+/** @requires xs.length > 0
+ * @ensures Object.is(result, xs[0]) */
+export function first(xs: readonly number[]): number { return xs[0]!; }
 /** @requires xs.every((x) => x >= 0)
  * @ensures result >= 0 */
 export function total(xs: readonly number[]): number { let s = 0; for (const x of xs) s += x; return s; }
@@ -64,7 +67,7 @@ export const least = (n: number): number => (n > 1 ? n : 1);
 `,
 );
 const names =
-  'clamp, { isDefined, has, positive as above, wrong, sets, check, second, later, count, measure, least, size, total, contains, fill, orZ, getX, less, shifted, strict, setX, hidden, type P }';
+  'clamp, { isDefined, has, positive as above, wrong, sets, check, second, later, count, measure, least, size, first, total, contains, fill, orZ, getX, less, shifted, strict, setX, hidden, type P }';
 let id = 0;
 function write(body: string) {
   const file = join(dir, `case${++id}.ts`);
@@ -104,6 +107,7 @@ test('a method uses the contract of an imported function, and no more than that'
 });
 
 test.each([
+  ['an array field (#2035)', 'result === this.items.length', 'result > 0', '', 'number', 'size(this.items)'],
   ['a type parameter', 'result === (v !== undefined)', 'result', 'v: string | undefined', 'boolean', 'has(v)'],
   ['an arrow function', 'result >= 1', 'result > 1', 'v: number', 'number', 'least(v)'],
   ['a function of the same file', 'result === 2', 'result === 3', '', 'number', 'two()'],
@@ -176,7 +180,7 @@ test.each([
   ['const p: P = { x: v }; setX(p); return p.x;', 'A method can call setX only if its result is a number'],
   ['const p: P = { x: v }; hidden(p); return p.x;', 'hidden'],
   ['return shifted({ x: v }, this.f(v));', 'Store the result in a const, and pass that to shifted'],
-  ['return size(this.items);', 'Expected the name of a float64[] array'],
+  ['fill(this.items); return 1;', 'A method can call fill only if its result is a number'],
 ])('refuses %s', async (body, message) => {
   const { ok, messages } = await run(`/** @ensures result === result */ f(v: number): number { ${body} }`);
   expect(ok).toBe(false);
@@ -199,4 +203,14 @@ test('a method cannot pass an array that a write to a field can change', async (
   f(xs: readonly number[]): void { this.items.push(1); this.n = size(xs); }`);
   expect(ok).toBe(false);
   expect(messages).toEqual(['A write to an array is unsupported in a method with a readonly array']);
+});
+
+test('a checked function reads current array field cells and length (#2035)', async () => {
+  const f = (claim: string, requires: string) =>
+    run(`/** ${requires}
+  * @ensures ${claim} */
+ f():number {return first(this.items);}`);
+  expect(await f('Object.is(result, this.items[0])', '@requires this.items.length > 0')).toEqual(proved);
+  expect(await f('result === 0', '@requires this.items.length > 0')).toEqual(refuted);
+  expect(await f('true', '')).toEqual({ ok: false, messages: ['Precondition failed calling first'] });
 });
