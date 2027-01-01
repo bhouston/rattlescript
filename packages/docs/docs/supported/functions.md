@@ -194,9 +194,9 @@ export function clamp(n: bigint): bigint {
 
 **Limits.**
 
-- A call needs every argument. Parameters are simple names without defaults, and take numbers, bigints, booleans and strings.
+- A call needs every argument. Parameters are simple names without defaults, and take numbers, bigints, booleans and strings. A local function can also take a required readonly array of these types. Pass the enclosing function’s unchanged readonly array parameter by name. Its type must match the local parameter, as in `readonly bigint[]`.
 - An inner function cannot write to a variable of the function around it. Return the new value and assign it at the call.
-- A body with statements reads only the scalars of the function around it, and returns a scalar or nothing. Declare the types of its parameters. Its calls stand in code that runs, not in a contract, an assertion, the test of a loop or a callback.
+- A body with statements can read scalars and required readonly scalar array parameters of the function around it. It returns a scalar or nothing. Declare the types of its parameters. Its calls stand in code that runs, not in a contract, an assertion, the test of a loop or a callback.
 - A function declaration with a postcondition can return an arrow or a function expression, directly or through a local `const`. Use an expression body or one `return`, as in `return s => { return s === skipped ? "" : s; }`. The proof covers creation of the function. It gives no guarantees for later calls. Checked code cannot call the factory or store a function in a `let`, array or field.
 - Unsupported: recursion, `async` functions and generators, type parameters, a contract on the function, a type on the name of the `const`, `this` and `arguments` in a function declaration or expression, a function with statements in a method, and most [isolated checks](../classes.md#check-class-methods-in-isolation).
 

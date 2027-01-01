@@ -1,10 +1,10 @@
 import ts from 'typescript';
 import { arrayWrites } from './array-reads.js';
-import { hasDate, parameterSort, refuseRestricted, scalarAnnotation, scalarSort } from './declared-sorts.js';
+import { arrayType, hasDate, parameterSort, refuseRestricted, scalarAnnotation, scalarSort } from './declared-sorts.js';
 import { unwrap } from './constant-tables.js';
 import { builtIn } from './extensions.js';
 import { changedParameter } from './field-types.js';
-import type { Expr, Fn, FunctionArgument, FunctionType, Param, Sort, Stmt } from '@verifyscript/ir';
+import type { ArraySort, Expr, Fn, FunctionArgument, FunctionType, Param, Sort, Stmt } from '@verifyscript/ir';
 import {
   integerDomain,
   byPlace,
@@ -539,7 +539,14 @@ export function inline(
   const calls = (at: ts.Node): boolean =>
     (ts.isCallExpression(at) && (callsInner(lowering, at) || !!lowering.signatureOf(at.expression))) ||
     !!ts.forEachChild(at, calls);
-  if (!single(fn) || (values && calls(fn.body!))) return expand(lowering, node, fn, scope, mode, use, values);
+  // A scalar binding cannot hold an array. Use the expanded function's array inputs
+  // for a direct call even if its body consists of a single expression.
+  if (
+    !single(fn) ||
+    (values && calls(fn.body!)) ||
+    (!values && fn.parameters.some((p) => readonlyInput(p, lowering.checker)))
+  )
+    return expand(lowering, node, fn, scope, mode, use, values);
   const value = bodyOf(fn, undefined, !!values);
   if (lowering.projected)
     onlyComputes(lowering, value, scope, new Set(fn.parameters.map((p) => lowering.irName(parameterName(p)))));
@@ -579,7 +586,7 @@ export function inline(
 }
 
 const onlyScalars =
-  'A function inside a function whose body has statements reads only the numbers, bigints, booleans and strings of the function around it';
+  'A function inside a function whose body has statements reads only the numbers, bigints, booleans and strings or readonly scalar array parameters of the function around it';
 
 /** The declarations of a function that give a name a value: variables, parameters and functions. */
 const binds = (d: ts.Declaration) =>
@@ -611,6 +618,23 @@ function captures(lowering: Lowering, fn: Inner, found = new Map<ts.Symbol, ts.I
   };
   visit(fn);
   return found;
+}
+
+/** Only the plain, unchanged array inputs have an array value that can cross
+ * the expanded call unchanged. Exclude views, optional inputs and refinements. */
+function readonlyInput(param: ts.Node | undefined, checker: ts.TypeChecker) {
+  if (!param || !ts.isParameter(param) || param.questionToken || param.initializer || param.dotDotDotToken)
+    return false;
+  const array = arrayType(parameterType(param, checker), checker);
+  return (
+    array?.readonly &&
+    [
+      ts.SyntaxKind.NumberKeyword,
+      ts.SyntaxKind.BigIntKeyword,
+      ts.SyntaxKind.BooleanKeyword,
+      ts.SyntaxKind.StringKeyword,
+    ].includes(array.element.kind)
+  );
 }
 
 /**
@@ -680,8 +704,9 @@ function expand(
     return names(owner);
   });
   // JavaScript evaluates every argument before the body, in the scope of the call.
-  const params = fn.parameters.map((p, i): Param & { sort: Sort } => {
+  const params = fn.parameters.map((p, i): Param & { sort: Sort | ArraySort } => {
     const sort = hasDate(checker.getTypeAtLocation(p)) ? undefined : parameterSort(p, checker, policy, true);
+    if (isArray(sort) && !values && readonlyInput(p, checker)) return { name: p.name.getText(), sort };
     if (!isScalar(sort))
       fail(
         node.arguments[i] ?? p,
@@ -691,13 +716,27 @@ function expand(
   });
   const given = (values ?? node.arguments).map((from, i) => {
     const arg = values ? fn.parameters[i]! : node.arguments[i]!;
+    const expected = params[i]!.sort;
+    if (isArray(expected)) {
+      if (!ts.isIdentifier(arg)) return fail(arg, 'Pass an unchanged readonly array parameter by name');
+      const name = lowering.irName(arg);
+      const declaration = checker.getSymbolAtLocation(arg)?.valueDeclaration;
+      if (
+        !readonlyInput(declaration, checker) ||
+        scope.get(name) !== expected ||
+        lowering.mutable.has(name) ||
+        !lowering.fn.params.some((p) => p.name === name && p.sort === expected && !p.typed && !p.when)
+      )
+        return fail(arg, 'Pass an unchanged readonly array parameter by name');
+      return { kind: 'var', name, loc: location(arg) } as Expr;
+    }
     const value = 'expr' in from ? from : lowering.expression(arg as ts.Expression, scope, mode);
     if (!isScalar(value.sort) || value.object)
       fail(arg, 'An argument of a function inside a function has to be a number, a bigint, a boolean or a string');
-    return convert(value, params[i]!.sort, arg);
+    return convert(value, expected, arg);
   });
   // The names that the body reads, with the values that they have at the call.
-  const reads: { id: ts.Identifier; from?: string; sort?: Sort }[] = [];
+  const reads: { id: ts.Identifier; from?: string; sort?: Sort | ArraySort }[] = [];
   for (const [symbol, at] of read) {
     const id = ts.getNameOfDeclaration(symbol.valueDeclaration);
     if (!id || !ts.isIdentifier(id)) return fail(at, `${onlyScalars}, and ${at.text} is none of them`);
@@ -722,6 +761,15 @@ function expand(
       lowering.recordParams.has(symbol) ||
       mode.callbackLocals?.has(symbol) ||
       mode.callbackDeclared?.has(symbol);
+    if (
+      !special &&
+      isArray(sort) &&
+      readonlyInput(symbol.valueDeclaration, checker) &&
+      lowering.fn.params.some((p) => p.name === from && p.sort === sort && !p.typed && !p.when)
+    ) {
+      reads.push({ id, from, sort });
+      continue;
+    }
     if (special || !isScalar(sort)) fail(at, `${onlyScalars}, and ${at.text} is none of them`);
     reads.push({ id, from, sort: sort as Sort });
   }
