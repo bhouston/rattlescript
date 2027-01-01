@@ -726,6 +726,33 @@ export class P extends B {
   expect((await check(source('1'), { ext: 'ts' })).verified).toEqual(['P.get']);
 });
 
+test.each([true, false])(
+  'a platform resize observer waits until after initialization (isolated %s)',
+  async (isolated) => {
+    const source =
+      (isolated ? '' : '/// <reference lib="dom" />\n') +
+      js('this.y = 0; this.watcher = new ResizeObserver(() => { this.y = this.x; }); this.x = a;');
+    const run = (text: string) => check(text, { isolated });
+    const result = await run(source);
+    expect(result.verified, JSON.stringify(result.diagnostics)).toContain('C.read');
+    const shadow = `class ResizeObserver { constructor(/** @type {()=>void} */ callback){ callback(); } }\n`;
+    const wrong = await run(shadow + source);
+    expect(wrong.verified).not.toContain('C.read');
+    expect(wrong.diagnostics.map((d) => d.message).join()).toMatch(/read before/);
+    const global = await run('globalThis.ResizeObserver = class { constructor(f){ f(); } };\n' + source);
+    expect(global.verified).not.toContain('C.read');
+    expect(
+      (
+        await run(
+          source
+            .replace('return this.y;', 'return 1;')
+            .replace('result !== result || result <= 0 || result > 0', 'result === 0'),
+        )
+      ).verified,
+    ).not.toContain('C.read');
+  },
+);
+
 test('a timer that is cleared can be missing', async () => {
   const run = async (body: string) => {
     const { verified, diagnostics } = await check(js(`this.y = 0; ${body} this.x = a;`), { isolated: true });
