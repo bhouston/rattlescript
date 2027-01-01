@@ -251,7 +251,7 @@ import { tableRead, wholeTable } from './lower-tables.js';
 import { conversion, mathCall, moduleVariable, numberConstant } from './lower-math.js';
 import { switchStatement } from './lower-switch.js';
 import { dateArgument, dateUse, dateUpdate, dateValue, isResult, madeDate, refuseShared } from './lower-dates.js';
-import { asksTypeof, known, typeTest, unknownRead } from './lower-unknown.js';
+import { dynamicConstruction, constructedValue, asksTypeof, known, typeTest, unknownRead } from './lower-unknown.js';
 import { byteInput, viewOf } from './lower-views.js';
 import { elementSearch } from './record-search.js';
 import { search, searchLiteral } from './value-search.js';
@@ -2597,6 +2597,10 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
     inPrologue = false;
     // The rest of the body is trusted, or only checks the types in the tags of a package.
     if (fn.trusted || methods?.instead) break;
+    if (signature.dynamicConstruction && node === signature.dynamicConstruction) {
+      fn.body.push(...constructedValue(lowering, signature.dynamicConstruction));
+      break;
+    }
     if (fn.rows) {
       fn.body.push(
         ...rowBody(lowering, locals, implementation.statements.slice(implementation.statements.indexOf(node)), fn.rows),
@@ -3673,6 +3677,11 @@ export function lower(
               functionType(param, checker, general));
           if (called) {
             firstOrder(param, 'Function parameters');
+            if (called.nullable) {
+              fixed(param, 'A nullable callback');
+              if (called.second) fail(param, 'A nullable callback cannot return a pair');
+              params.push({ name: id, sort: 'unknown' });
+            }
             functions[id] = called;
             continue;
           }
@@ -4180,8 +4189,17 @@ export function lower(
         const changing = !trusted && !uncallable && writes.signature(node, name, numericPolicy);
         if (changing && identity?.maps.size)
           fail(node, 'Object map parameters require a function that does not change its arguments');
+        const construction =
+          plain &&
+          !external &&
+          !givesPromise(node) &&
+          !isGenerator(node) &&
+          sort === 'unknown' &&
+          !!(result.flags & ts.TypeFlags.Unknown) &&
+          dynamicConstruction(node, checker);
         signatures.set(name, {
           declaration: node,
+          ...(construction && { dynamicConstruction: construction }),
           policy: numericPolicy,
           returnsVoid,
           ...(uncallable && { uncallable }),

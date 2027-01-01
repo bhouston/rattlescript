@@ -687,6 +687,53 @@ export function tagWarnings(source: ts.SourceFile) {
 }
 
 /**
+ * Join a run of preconditions and postconditions to the JSDoc that TypeScript already
+ * sees. Only the last comment may supply types. Leave ambiguity to ignoredTags and
+ * the unbound-tag check. A line comment gains its terminator just before the newline.
+ */
+function attachedClauses(source: ts.SourceFile): string | undefined {
+  const { text } = source;
+  let chars: string[] | undefined;
+  for (const statement of source.statements) {
+    if (!(ts.isFunctionDeclaration(statement) && statement.body) && !boundArrow(statement)) continue;
+    const ranges = ts.getLeadingCommentRanges(text, statement.pos);
+    if (!ranges) continue;
+    const run: ts.CommentRange[] = [];
+    for (const range of ranges.toReversed()) {
+      const line = range.kind === ts.SyntaxKind.SingleLineCommentTrivia;
+      const doc = text.startsWith('/**', range.pos);
+      const content = text.slice(range.pos + (doc ? 3 : 2), range.end - (line ? 0 : 2));
+      const gap = text.slice(range.end, run.at(-1)?.pos ?? statement.getStart());
+      // A blank line detaches a note such as a script bundler's @requires directive.
+      if (!/^\s*$/.test(gap) || gap.split(lineBreak).length > 2) break;
+      if (!run.length && doc) {
+        if (!/^[\s*]*@/.test(content)) break;
+      } else {
+        if (!/^[\s*]*@(?:requires|ensures)\b[^@]*$/i.test(content) || content.includes('*/')) break;
+        if (!doc && !/^\s/.test(content)) break;
+      }
+      run.push(range);
+    }
+    if (!run.length || (run.length === 1 && text.startsWith('/**', run[0]!.pos))) continue;
+    chars ??= text.split('');
+    for (const range of run) {
+      const { pos, end } = range;
+      const line = range.kind === ts.SyntaxKind.SingleLineCommentTrivia;
+      if (range !== run.at(-1)) chars.fill(' ', pos, pos + (text.startsWith('/**', pos) ? 3 : 2));
+      else if (lineBreak.test(text[pos + 2]!)) chars[pos + 1] = '**';
+      else {
+        chars[pos + 1] = '*';
+        chars[pos + 2] = '*';
+      }
+      if (range !== run[0]) {
+        if (!line) chars.fill(' ', end - 2, end);
+      } else if (line) chars[end - 1] += '*/';
+    }
+  }
+  return chars?.join('');
+}
+
+/**
  * A trailing contract comment can hide the types in the preceding JSDoc. Attach its
  * clauses to that comment before normalizing the spelling. Never join two signatures.
  */
@@ -731,7 +778,10 @@ function typedClauses(source: ts.SourceFile): string | undefined {
 export function contractSpelling(input: ts.SourceFile): string | undefined {
   if (!/@(?:requires|ensures)\b/i.test(input.text)) return;
   const typed = typedClauses(input);
-  const source = typed ? ts.createSourceFile(input.fileName, typed, ts.ScriptTarget.ES2022, true) : input;
+  const parse = (text: string) => ts.createSourceFile(input.fileName, text, ts.ScriptTarget.ES2022, true);
+  const signed = typed ? parse(typed) : input;
+  const attached = attachedClauses(signed);
+  const source = attached ? parse(attached) : signed;
   let chars: string[] | undefined;
   for (const statement of source.statements) {
     if (!(ts.isFunctionDeclaration(statement) && statement.body) && !boundArrow(statement)) continue;
@@ -746,7 +796,7 @@ export function contractSpelling(input: ts.SourceFile): string | undefined {
       if (colon) chars[word.end + colon[0].length - 1] = ' ';
     }
   }
-  return chars?.join('') ?? typed;
+  return chars?.join('') ?? attached ?? typed;
 }
 
 // The members of these objects do not use `this`.

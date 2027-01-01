@@ -46,6 +46,8 @@ clamp.js:7:22  Postcondition failed [inRange]
 
 ## 1. Rewrite contracts as calls
 
+Before the type and proof passes, `contractSpelling` joins adjacent comments containing a single `@requires` or `@ensures` each to the final JSDoc of a top-level function or bound arrow. Only that final JSDoc can supply type tags. A standalone line or block comment with one such clause also works. The rewrite preserves line and column positions and leaves ambiguous markers for diagnostics.
+
 `annotate` in [jsdoc.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/jsdoc.ts) finds the contract tags and inserts equivalent marker calls at the start of the function body. Reformatted for reading, TypeScript gets this text:
 
 ```js
@@ -101,6 +103,7 @@ When a call in a projection refers to a missing name, `typeError` uses `isolated
 
 - **Groups.** `checkGroup` checks files together if relative imports, re-exports or path aliases to source connect them. Imported JSON files stay out of these groups. Before checking a module that loads JSON, `checkTypes` parses the data with `JSON.parse` because TypeScript also accepts text that a JSON loader rejects. For a relative JSON import, `describesAsset` requires TypeScript to resolve the exact data file. Bare imports of declared assets such as stylesheets use the same checks as named imports. In both cases `assetFile` rules out competing scripts and package maps.
 - **Built-in aliases.** `builtinAlias` in `module-scope.ts` checks the global declaration before following a constant that names `Object`, `Object.keys`, `isNaN`, `isFinite` or `Date.now`. Calls use the same checks as direct calls. A standard function is truthy, so a fallback function after `||` is unreachable.
+- **Dynamic construction.** `dynamicConstruction` in `lower-unknown.ts` recognizes a terminal return through the constructor of an `any` parameter. The signature prevents checked callers from treating it as pure. No contract can observe the parameter, so the effects of the getter and constructor stay outside the proof. A fresh unknown value represents every possible result, with a normal path for objects including functions and a throw path for failures.
 - **Package imports.** For a local name such as `#helper`, `aliasProblem` accepts a literal `imports` entry in the nearest package manifest when it names the exact source file TypeScript resolves with and without aliases. The group checks that file. Conditions or extension substitutions can change which code runs, so they remain unsupported.
 - **Packages.** The host gives every function in a package's `.d.ts` file a body made of its contract tags ([library-imports.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/library-imports.ts)), so the next step reads it like a function of the project. A function of `@types/node` gets the contract that the Node pack declares for it in a module such as `verifyscript:fs`, and keeps its type. A package interface can supply fields in several declarations in the same scope of one declaration file. The import check uses their shared origin and TypeScript supplies the merged fields. A variable of the same name contributes no fields in a type position. For a workspace import that resolves through a declaration file to a single interface or type alias in checked source, the verifier follows the source declaration. Value imports still need their own checks.
 - **Platform interfaces.** When selecting a contract pack, `foreign` in `frontend.ts` allows an empty ambient interface to repeat a platform base such as `HTMLElement extends Element`. It compares the symbols of the bases. A module that introduces its own `Element` or adds members to `HTMLElement` still prevents that choice.
@@ -283,6 +286,8 @@ The frontend accepts a fixed set of syntax forms. Anything else calls `fail`, wh
 
 **Nullable rows.** For inputs such as `readonly (readonly number[] | null)[]`, `rowShape` exposes a presence tag and the length. A local binding retains the index so a presence test guards the read. The dense array model treats numeric keys outside the index range, including fractional keys and NaN, as absent. It assumes no extra properties at those keys. Cell reads through a nullable row remain unsupported.
 
+**Nullable callbacks.** A pure function parameter whose type admits null has both a callable signature in `Fn.functions` and an unknown input for its value. `parameterCall` checks that the value is a function on every path that calls it. A `typeof` comparison uses the input directly.
+
 **Pure predicate results.** `function-parameters.ts` accepts a predicate returning `boolean | undefined`. For a symbolic predicate, the engine uses two independent Boolean functions of the same arguments. One records whether the result is undefined and the other records its value when present. A checked function passed as the predicate still runs its own body.
 
 **Tagged elements in array fields.** `arrayField` passes the element type to the same union reader used for nested record fields. Each entry has its own tag. Reading a field that only one member declares requires establishing the tag at that index.
@@ -328,6 +333,8 @@ For a required field whose type is an unconstrained type parameter, `recordField
 If every return casts a fresh literal to the result type parameter, `objectResult` in `record-results.ts` can check the required scalar fields of its constraint. `returnedObject` checks the literal before the cast. A caller cannot read additional fields from a particular instantiation.
 
 A call returned directly from a function can give a different specialization of a generic tagged union. `fixedVariant` in `record-results.ts` checks whether the helper always returns a fresh literal with the same boolean tag. The caller keeps the call and its obligations, the identity and every field in that variant. The helper omits a generic payload excluded by the tag because there is no padding value of an arbitrary type parameter. The caller pads only fields excluded by the tag in its own specialization.
+
+**Presence of an optional field.** For a literal `in` test on an optional scalar field of a record parameter, `memberTest` records the name in `Fn.presenceChoices` when a contract needs it. The validator puts these booleans in scope. The engine creates a fresh choice for each invocation and shares it between the body and contract. A defined field is present. A field whose value is `undefined` may be present or absent. Checked exports reject this assumption.
 
 **Membership of a fresh result.** For a union of object types, `literalKeys` in `record-results.ts` collects the literal keys in tests such as `'error' in result`. Each return arm must create an object literal with named data fields. `Fn.object.keys` lists the tested keys. The result fields are booleans that record which keys occur in each literal. `memberTest` in `lower-records.ts` can read those booleans in a contract. Field values remain unavailable, and the body still evaluates the initializers. Inherited keys and possible changes of the prototype prevent the proof.
 
@@ -526,7 +533,9 @@ For `Array.from(s.matchAll(/a+/g), m => m[0].length)`, `mappedMatchLengths` chec
 
 **Mixed union fields.** For a union parameter in a function without writes, `recordField` in `records.ts` can keep an outer field of type `any[] | null` or `unknown[] | null` as an unknown value. A field of type `any` on another member then shares that input. Testing for null needs no model of the elements.
 
-**Optional callback arguments.** `functionType` in `function-parameters.ts` records only the required parameters of a pure callback. Every application must pass exactly those arguments. When a caller forwards a callback, `functionArgument` in `local-functions.ts` compares the types at these positions. No proof depends on a supplied optional value.
+**Optional callback arguments.** `functionType` in `function-parameters.ts` records only the required parameters of a pure callback. Every application must pass exactly those arguments. When a caller forwards a callback, `functionArgument` in `local-functions.ts` compares the types at these positions. No proof depends on a supplied optional value. A pure callback taking a named array may pass unchanged to a matching pure parameter. Supplying a local function there still requires scalar arguments.
+
+**Rest arguments of a callback.** `FunctionType.rest` marks the final array parameter. `parameterCall` checks each trailing argument at the element sort, then distinguishes pure applications by their arity. The arguments remain separate in the IR.
 
 **Local arrows in isolated checks.** `isolatedArrow` in `local-functions.ts` accepts a `const` arrow with an expression body directly in a projected top-level function declaration. Its calls go through `onlyComputes`, then `inline` evaluates the arguments before lowering the body. Methods and statement bodies remain outside this path.
 
