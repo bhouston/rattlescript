@@ -700,6 +700,17 @@ export function callsInner(lowering: Lowering, node: ts.CallExpression): boolean
   return isFunctionValue(callee) || (ts.isIdentifier(callee) && !!named(lowering, callee));
 }
 
+/** A closure returned by a function can be observed as a value, without running its body. */
+export function returnsClosure(node: Lowering['declaration'], checker: ts.TypeChecker) {
+  if (!ts.isFunctionDeclaration(node) || !node.body || node.asteriskToken || givesPromise(node)) return false;
+  const type = resultAnnotation(node, checker);
+  return (
+    !!type &&
+    ts.isFunctionTypeNode(type) &&
+    node.body.statements.some((s) => ts.isReturnStatement(s) && s.expression && ts.isArrowFunction(s.expression))
+  );
+}
+
 /**
  * A use of a function inside the checked one: a call of it, or a use that has no meaning here. Undefined for any other
  * expression.
@@ -711,6 +722,38 @@ export function localFunction(
   mode: Mode,
   use: Use,
 ): Typed | undefined {
+  if (
+    ts.isArrowFunction(node) &&
+    ts.isReturnStatement(node.parent) &&
+    node.parent.parent === lowering.declaration.body &&
+    !ts.isBlock(node.body) &&
+    lowering.fn.ensures.some((post) => !post.refinement) &&
+    returnsClosure(lowering.declaration, lowering.checker)
+  ) {
+    checkHead(node);
+    onlyComputes(lowering, node.body, scope, new Set(node.parameters.map((p) => lowering.irName(parameterName(p)))));
+    // Evaluating the literal creates a callable. Give it an arbitrary identity and no call contract.
+    const loc = location(node);
+    const operand: Expr = { kind: 'var', name: 'result', loc };
+    return {
+      sort: 'unknown',
+      expr: {
+        kind: 'external',
+        receiver: '',
+        args: [],
+        loc,
+        spec: {
+          name: 'arrow function',
+          sort: 'unknown',
+          fields: new Set(),
+          params: [],
+          float64: true,
+          requires: [],
+          ensures: [{ kind: 'test', test: 'typeof', of: 'function', operand, loc }],
+        },
+      },
+    };
+  }
   if (isFunctionValue(node)) fail(node, elsewhere);
   if (ts.isIdentifier(node)) return named(lowering, node) && fail(node, elsewhere);
   if (!ts.isCallExpression(node)) return;
