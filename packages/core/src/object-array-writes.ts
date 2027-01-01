@@ -9,6 +9,7 @@ import type { Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 
 const item = '#dense element';
+export { item as denseElement };
 // An array of records has no readable cells here, but an empty one could also
 // be passed as an array of scalars. Keep that restriction across callees.
 const recordArrays = new WeakSet<HeapField[]>();

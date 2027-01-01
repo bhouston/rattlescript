@@ -311,16 +311,22 @@ export class Heap {
     const seen: { object: Place; value: FieldValue }[] = [];
     // A quantifier needs the elements as a function of the address. Other reads get constants, which are simpler.
     let elements: ((address: Arith) => Term) | undefined;
-    const address = (place: Place) => this.start(place).add(place.index!);
+    // For a dense array, pair an arbitrary integer index with the 32-bit
+    // owner. Even out-of-bounds keys in a masked read have distinct addresses.
+    const dense = field.name === '#dense element';
+    const address = (place: Place) =>
+      dense
+        ? (place.key!.z as Arith).mul(2 ** 32).add(host.ctx.BV2Int(place.z as BitVec<32>, false))
+        : this.start(place).add(place.index!);
     const link = ({ object, value }: (typeof seen)[number]) =>
       host.assume(host.same(value, elements!(address(object))));
     const read = (object: Place): FieldValue => {
       const known = seen.find((other) => this.same(other.object, object));
       if (known) return known.value;
-      if (object.index && isViewCells(field.name) && host.bound()) {
+      if ((dense ? object.key : object.index && isViewCells(field.name)) && host.bound()) {
         if (!elements) {
           elements = host.elements(field);
-          seen.forEach(link);
+          for (const entry of seen) if (!dense || entry.object.key) link(entry);
         }
         return elements(address(object));
       }
@@ -348,7 +354,7 @@ export class Heap {
         if (!this.apart(other.object, object, this.always))
           host.assume(this.equal(other.object, object).implies(host.same(other.value, value)));
       seen.push({ object, value });
-      if (elements) link({ object, value });
+      if (elements && (!dense || object.key)) link({ object, value });
       if (value.sort === 'object') {
         if (!field.nullable) host.assume(this.isNull(value).not());
         if (!shown && this.foreign && !this.there.has(this.id(object)))
