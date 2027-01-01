@@ -1,6 +1,7 @@
 import { basename, resolve } from 'node:path';
 import ts from 'typescript';
 import { builtIn, javascriptFile } from './extensions.js';
+import { platformFile } from './library.js';
 import { onlyStored, testedKind } from './checked-values.js';
 import { contractTag } from './contract-expression.js';
 import { hidesNil } from './class-fields.js';
@@ -2203,6 +2204,136 @@ export function wrongStores(
     return found;
   };
   let incomplete: ReturnType<typeof spreads> | undefined;
+  /**
+   * The places that get a dictionary as an object of a type without a string index. TypeScript accepts it if the members
+   * that the type declares are optional, and does not compare them with the values of the dictionary. An empty type such
+   * as `{}` or `object` declares no member, so it counts only if the code passes a value of it on to another type.
+   */
+  const dictionaryUses = () => {
+    type Use = { node: ts.Node; from: ts.Type; values: ts.Type; to: ts.Type };
+    const found: Use[] = [];
+    const emptyUses: { node: ts.Node; from: ts.Type; to: ts.Type }[] = [];
+    /** The dictionaries that a value of an empty type can be. */
+    const held = new Map<ts.Symbol | undefined, Set<Use>>();
+    const seen = new Map<ts.Type, Set<ts.Type>>();
+    const objects = ts.TypeFlags.Object | ts.TypeFlags.Intersection | ts.TypeFlags.NonPrimitive;
+    const isObject = ({ flags }: ts.Type) => !!(flags & objects);
+    const isEmpty = (type: ts.Type) =>
+      !!(type.flags & ts.TypeFlags.NonPrimitive) ||
+      (!!(type.flags & ts.TypeFlags.Object) &&
+        !type.getProperties().length &&
+        !type.getCallSignatures().length &&
+        !type.getConstructSignatures().length &&
+        !checker.getIndexInfosOfType(type).length);
+    // The type of a literal `{}` is that of one expression. All other empty types count as one.
+    const emptyKey = (type: ts.Type) =>
+      type.symbol?.declarations?.some(ts.isObjectLiteralExpression) ? type.symbol : undefined;
+    const hold = (type: ts.Type, use: Use) => {
+      const key = emptyKey(type);
+      const uses = held.get(key) ?? new Set();
+      held.set(key, uses);
+      return uses.size < uses.add(use).size;
+    };
+    const constraintOf = (type: ts.Type) =>
+      type.flags & ts.TypeFlags.TypeParameter ? (checker.getBaseConstraintOfType(type) ?? type) : type;
+    const argumentsOf = (type: ts.Type) => {
+      const { target } = type as ts.TypeReference;
+      return { target, types: target ? checker.getTypeArguments(type as ts.TypeReference) : [] };
+    };
+    /** Compares two types and what an object, an array, a Map or the result of a function of these types can hold. */
+    const compare = (node: ts.Node, given: ts.Type, place: ts.Type, depth = 0) => {
+      const own = constraintOf(given);
+      // A type can contain itself with other type arguments, and so have no end.
+      if (own === place || depth > 10 || seen.get(own)?.has(place)) return;
+      seen.set(own, (seen.get(own) ?? new Set()).add(place));
+      const next = (a: ts.Type, b: ts.Type) => compare(node, a, b, depth + 1);
+      for (const from of partsOf(own).filter(isObject))
+        for (const to of partsOf(place).filter(isObject)) {
+          if (from === to) continue;
+          const values = from.getStringIndexType();
+          if (!to.getStringIndexType()) {
+            if (values && isEmpty(to)) hold(to, { node, from, values, to });
+            else if (values) found.push({ node, from, values, to });
+            else if (isEmpty(from)) emptyUses.push({ node, from, to });
+          }
+          const [mine, theirs] = [argumentsOf(from), argumentsOf(to)];
+          if (mine.target && mine.target === theirs.target)
+            mine.types.forEach((type, i) => next(type, theirs.types[i]!));
+          else
+            for (const member of checker.getPropertiesOfType(to)) {
+              const same = member.declarations?.some(builtIn)
+                ? undefined
+                : checker.getPropertyOfType(from, member.name);
+              if (same) next(checker.getTypeOfSymbol(same), checker.getTypeOfSymbol(member));
+            }
+          for (const a of from.getCallSignatures())
+            for (const b of to.getCallSignatures()) next(a.getReturnType(), b.getReturnType());
+        }
+    };
+    const hasTypeParameter = (node: ts.Node): boolean =>
+      (ts.isTypeReferenceNode(node) && !!(checker.getTypeAtLocation(node).flags & ts.TypeFlags.TypeParameter)) ||
+      !!ts.forEachChild(node, hasTypeParameter);
+    /** The expression around a value that has the same value, as `a ?? b` around `b`. */
+    const aroundOf = (node: ts.Node) => {
+      const { parent } = node;
+      const isPart =
+        wrapper(parent) ||
+        (ts.isConditionalExpression(parent) && parent.condition !== node) ||
+        (ts.isBinaryExpression(parent) && ['??', '||', '&&', ','].includes(parent.operatorToken.getText()));
+      return isPart ? (parent as ts.Expression) : undefined;
+    };
+    /** Whether a function of the platform only reads a value, as `Object.keys` does. One with a type parameter can keep it. */
+    const onlyRead = (node: ts.Expression) => {
+      let value = node;
+      for (let around = aroundOf(value); around; around = aroundOf(value)) value = around;
+      const call = value.parent;
+      if (!(ts.isCallExpression(call) || ts.isNewExpression(call)) || !call.arguments?.includes(value)) return false;
+      const declared = checker.getResolvedSignature(call)?.declaration;
+      if (!declared || !platformFile(declared.getSourceFile())) return false;
+      const param = declared.parameters[Math.min(call.arguments.indexOf(value), declared.parameters.length - 1)];
+      return !!param && !hasTypeParameter(param);
+    };
+    /** The type without an annotation that TypeScript gives several values together. It can leave out the dictionary. */
+    const joinedType = (node: ts.Expression) => {
+      const around = aroundOf(node);
+      if (around) return checker.getTypeAtLocation(around);
+      const { parent } = node;
+      if (ts.isArrayLiteralExpression(parent)) return checker.getTypeAtLocation(parent).getNumberIndexType();
+      const fn = ts.isReturnStatement(parent)
+        ? ts.findAncestor(parent, ts.isFunctionLike)
+        : ts.isArrowFunction(parent) && parent.body === node
+          ? parent
+          : undefined;
+      const result = fn && checker.getSignatureFromDeclaration(fn as ts.SignatureDeclaration)?.getReturnType();
+      return result && (checker.getAwaitedType(result) ?? result);
+    };
+    for (const source of [...files, ...apart])
+      visitAll(source, (node) => {
+        if (!ts.isExpression(node)) return;
+        const own = checker.getTypeAtLocation(node);
+        if (!partsOf(constraintOf(own)).some(isObject)) return;
+        // `const { min } = dictionary` only reads the members.
+        const { parent } = node;
+        if (ts.isVariableDeclaration(parent) && !parent.type && !ts.isIdentifier(parent.name)) return;
+        if (onlyRead(node)) return;
+        // The function of a parameter `o: T` with `T extends Options` sees the argument as its constraint.
+        const param = argumentOf(node, checker)?.param;
+        const declared =
+          param && !platformFile(param.getSourceFile()) ? constraintOf(checker.getTypeAtLocation(param)) : undefined;
+        for (const place of [checker.getContextualType(node), declared, joinedType(node)])
+          if (place) compare(node, own, place);
+      });
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const { from, to } of emptyUses)
+        if (isEmpty(to)) for (const use of held.get(emptyKey(from)) ?? []) changed = hold(to, use) || changed;
+    }
+    for (const { node, from, to } of emptyUses)
+      if (!isEmpty(to)) for (const use of held.get(emptyKey(from)) ?? []) found.push({ ...use, node, to });
+    return found;
+  };
+  let dictionaryPlaces: ReturnType<typeof dictionaryUses> | undefined;
   /** Assignments to a descriptor map after its declaration do not change the type of the map. */
   const addedAccessor = (map: ts.Expression, key: string) => {
     if (!ts.isIdentifier(map)) return false;
@@ -2699,6 +2830,14 @@ export function wrongStores(
         return `Field ${key} is given a value of another type in line ${place.line} of ${basename(place.file)}: ${message}`;
       }
     }
+    if (literal && target && property && property.flags & ts.SymbolFlags.Optional && !generic)
+      for (const { node, from: dictionary, values, to } of (dictionaryPlaces ??= dictionaryUses())) {
+        if (checker.getPropertyOfType(dictionary, key) || !mayFitType(to, literal, true)) continue;
+        const problem = mismatchAt(values, target, from ?? []);
+        if (!problem) continue;
+        const given = checker.typeToString(dictionary);
+        return `Field ${key} can have a value of another type, because a ${given} becomes an object with this field ${whereOf(node)}: ${problem.message}. Check the value of ${key} and put it in a new object`;
+      }
     for (const type of target ? literals(target, seen) : [])
       for (const { name: member } of checker.getPropertiesOfType(type)) {
         if (path && member !== path[0]) continue;
