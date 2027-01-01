@@ -112,6 +112,22 @@ export function encodedComponent(ctx: Context, source: Seq, assume: Assume): Seq
 }
 
 /**
+ * The result of encodeURIComponent or decodeURIComponent in the body of a quantifier, where nothing can be assumed. What
+ * is known of the result is written into the term, so it holds for every value of the abstract function.
+ */
+export function componentTerm(ctx: Context, source: Seq, method: 'encodeURIComponent' | 'decodeURIComponent'): Seq {
+  const result = declare(ctx, method)(source);
+  if (method === 'decodeURIComponent')
+    return ctx.If(
+      source.contains('%'),
+      ctx.If(result.length().le(source.length()), result, ctx.String.val('')),
+      source,
+    );
+  const known = ctx.If(matches(result, "/^[A-Za-z0-9_.!~*'()%-]*$/"), result, ctx.String.val('%'));
+  return ctx.If(matches(source, "/^[A-Za-z0-9_.!~*'()-]*$/"), source, known);
+}
+
+/**
  * ECMA-262 §25.5.2.3 QuoteJSONString. It escapes the quote, the backslash, the control characters and each surrogate
  * without its pair. Any other code unit stays, and no escape has more than six units.
  */
@@ -272,6 +288,26 @@ export function padding(ctx: Context, filler: Seq, count: Arith, assume: Assume)
   const result = ctx.Function.declare('#string.padding', string, int, string).call(filler, count) as Seq;
   assume(ctx.InRe(result, ctx.Star(ctx.Re.toRe(filler) as Re)));
   assume(result.length().eq(ctx.If(count.gt(0), count, ctx.Int.val(0)).mul(filler.length())));
+  return result;
+}
+
+/** §22.1.3.17: copies of a text up to a length of `count`, which can cut off the last one. */
+export function filled(ctx: Context, filler: Seq, known: string | undefined, count: Arith, assume: Assume): Seq {
+  if (known?.length === 1) return padding(ctx, filler, count, assume);
+  // oxlint-disable-next-line unicorn/no-array-sort
+  const [string, int] = [ctx.String.sort(), ctx.Int.sort()];
+  const result = ctx.Function.declare('#string.filled', string, int, string).call(filler, count) as Seq;
+  const size = filler.length();
+  assume(result.length().eq(ctx.If(count.gt(0).and(size.gt(0)), count, ctx.Int.val(0))));
+  assume(ctx.If(count.le(size), result.prefixOf(filler), filler.prefixOf(result)) as Bool);
+  if (known) {
+    // Only one string has this form and length.
+    const starts = Array.from(
+      { length: known.length },
+      (_, k) => ctx.Re.toRe(stringLiteral(ctx, known.slice(0, k))) as Re,
+    );
+    assume(ctx.InRe(result, ctx.ReConcat(ctx.Star(ctx.Re.toRe(filler) as Re), ctx.Union(...starts))));
+  }
   return result;
 }
 

@@ -204,6 +204,7 @@ test.each([
   // The array as a whole.
   ['r: R, s: R', 'boolean', 'return r === s;', uses],
   ['r: R', 'string', 'return `${r}`;', uses],
+  ['r: readonly [string, string]', 'string', "return r.join('-');", uses],
   ['r: R', 'boolean', 'return Array.isArray(r);', uses],
   ['r: R, i: 0 | 1', 'number', 'return r[i];', uses],
   ['r: R', 'number', 'const { length } = r; return length;', uses],

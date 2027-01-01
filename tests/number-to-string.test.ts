@@ -130,10 +130,6 @@ test('String accepts all binary64 numbers and stays exact for safe integers', as
     (await check(`export function fraction(): string { ensures((r: string) => r === '0'); return String(0.5); }`))
       .messages,
   ).toEqual(['Postcondition failed']);
-  for (const body of ['`${x}`', "'a' + x", "x + 'a'"])
-    expect((await check(`export function f(x: number): string { return ${body}; }`)).messages).toEqual([
-      'Number to string conversion requires a safe integer',
-    ]);
   const guarded = await check(`export function f(x: number): string {
     requires(Number.isSafeInteger(x) && x >= 0 && x < 10);
     ensures((r: string) => r.length === 1);
@@ -145,14 +141,13 @@ test('String accepts all binary64 numbers and stays exact for safe integers', as
      export function g(x: number): string { return \`\${x}\`; }`,
     'float64',
   );
-  expect(float64.verified).toEqual(['f']);
-  expect(float64.messages).toEqual(['Number to string conversion requires a safe integer']);
+  expect(float64.verified).toEqual(['f', 'g']);
 });
 
 const optional = 'Optional chaining on toString() is unsupported. Compare the value with null or undefined first';
 test.each([
   ['String()', 'Expected String(x) with the global String and one argument'],
-  ['s.length.toString(s.length)', 'Expected a number and a literal radix from 2 to 36 for toString'],
+  ['s.length.toString(s.length)', 'Expected a number or bigint and a literal radix from 2 to 36 for toString'],
   ['s.length?.toString()', optional],
   ['s?.length.toString()', optional],
 ])('rejects %s', async (expr, message) => {
@@ -191,7 +186,6 @@ test.each([
   ['a nullable value', 'x: int | null', 'x!.toString()', 'x can be null'],
   ['an optional call', 'x: number | undefined', "x?.toString() ?? ''", 'Optional chaining on toString()'],
   ['a type parameter', 'x: T', 'x.toString()', 'Conversion to string is unsupported'],
-  ['a fraction', 'x: number', 'x.toString()', 'requires a safe integer'],
 ])('rejects toString() of %s', async (_, param, body, message) => {
   const generic = param === 'x: T' ? '<T extends {}>' : '';
   const result = await check(`export function f${generic}(${param}): string { return ${body}; }`);

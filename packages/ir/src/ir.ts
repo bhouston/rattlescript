@@ -50,6 +50,7 @@ export type StringMethod =
   | 'index'
   | 'charAt'
   | 'charCodeAt'
+  | 'codePointAt'
   | 'indexOf'
   | 'includes'
   | 'startsWith'
@@ -97,6 +98,7 @@ export type StringMethod =
   | 'String'
   | 'radixText'
   | 'fromCharCode'
+  | 'fromCodePoint'
   | 'decodeURIComponent'
   | 'encodeURIComponent'
   /** The text of `JSON.stringify` for a string. */
@@ -171,7 +173,14 @@ export interface Diagnostic extends Location {
   hint?: string;
 }
 /** What the solver could not establish, for code that treats some failures differently. Never read it from the message. */
-export type FailureKind = 'postcondition' | 'assertion' | 'needed-integer' | 'overflow' | 'too-long' | 'other';
+export type FailureKind =
+  | 'postcondition'
+  | 'code-unit'
+  | 'assertion'
+  | 'needed-integer'
+  | 'overflow'
+  | 'too-long'
+  | 'other';
 /** The wording of the kinds that an isolated projection can turn into another. */
 export const failed = { postcondition: 'Postcondition failed', assertion: 'Assertion failed' };
 /** A diagnostic inside the verifier. `analyze` removes the kind from its report. */
@@ -336,7 +345,8 @@ export type Expr = { loc: Location } & (
   // A string operation. args[0] is the receiver; numeric arguments are safe integers.
   // `regex` is the literal of a RegExp test, whose only argument is the subject. For `replace`, `split` and `search` it
   // stands for args[1], which has its text.
-  | { kind: 'string'; method: StringMethod; args: Expr[]; regex?: string }
+  // fromCharCode can have a `spread` array in place of the arguments.
+  | { kind: 'string'; method: StringMethod; args: Expr[]; regex?: string; spread?: Expr }
   | {
       kind: 'call';
       name: string;
@@ -422,7 +432,7 @@ export type Expr = { loc: Location } & (
   // Array.from(segmenter.segment(text)) gives opaque records. Only the array length bounds are known.
   | { kind: 'segments'; operand: Expr }
   // The parts of a string between the matches of a separator, which is the literal of a RegExp if `regex` is given.
-  // At most `limit` parts are kept, modulo 2^32.
+  // At most `limit` parts are kept, modulo 2^32. It is a number or a float64.
   | { kind: 'parts'; operand: Expr; separator: Expr; regex?: string; limit?: Expr }
   // `Object.keys(o)`: a new array of strings, about which nothing else is known. `checks` prove that there is an object.
   // With valuesOf, a parallel array of unknown values of the same length as the named keys.
@@ -477,8 +487,8 @@ export function mapChildren(e: Expr, f: (child: Expr) => Expr): Expr {
     case 'external':
       return { ...e, args: e.args.map((x) => f(x)), ...(e.date && { date: f(e.date) }) };
     case 'math':
-      return { ...e, args: e.args.map((x) => f(x)), ...(e.spread && { spread: f(e.spread) }) };
     case 'string':
+      return { ...e, args: e.args.map((x) => f(x)), ...(e.spread && { spread: f(e.spread) }) };
     case 'sequence':
     case 'apply':
       return { ...e, args: e.args.map((x) => f(x)) };

@@ -181,6 +181,45 @@ export function ${name}(xs: readonly string[]): string { return ${body}; }\n`;
   }
 });
 
+const constants = `type Format = 'rgba8unorm' | 'rgba16float';
+const FORMATS: readonly Format[] = ['rgba8unorm', 'rgba16float'];
+const LAST = 'c';
+const NAMES = ['a', 'b', LAST] as const;
+const FROZEN = Object.freeze(['p', 'q']);
+const PARTS = 'a,b'.split(',');
+const NUMBERS = [1, 2];
+let changing = ['a'];
+`;
+test('the elements of a constant array are known', async () => {
+  const cases: [claim: string, body: string][] = [
+    ["result === 'rgba8unorm, rgba16float'", "FORMATS.join(', ')"],
+    ["result === 'a,b,c'", 'NAMES.join()'],
+    ["result === 'p-q'", "FROZEN.join('-')"],
+    ["result === 'a+b'", "PARTS.join('+')"],
+    ["result === 'a' + s + 'b' + s + 'c'", 'NAMES.join(s)'],
+  ];
+  const source =
+    constants +
+    cases
+      .map(([claim, body], k) => `/** @ensures ${claim} */\nexport function f${k}(s: string) { return ${body}; }\n`)
+      .join('');
+  const code = await run(source);
+  for (const [k, [claim]] of cases.entries())
+    expect(new Function('s', 'result', `return ${claim}`)('; ', code['f' + k]('; ')), claim).toBe(true);
+  const report = await verify([write(source)]);
+  expect(report).toMatchObject({ verified: cases.map((_, k) => 'f' + k), diagnostics: [] });
+}, 60_000);
+
+test.each([
+  ["result === 'a,b'", 'NAMES.join()', 'Postcondition failed'],
+  ['true', 'NUMBERS.join()', 'join needs an array of strings'],
+  ['true', 'changing.join()', 'changing is a module variable that can change'],
+])('rejects %s for %s of a constant', async (claim, body, message) => {
+  const report = await verify([write(`${constants}/** @ensures ${claim} */\nexport function f() { return ${body}; }`)]);
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics[0]!.message).toContain(message);
+});
+
 test('the text of an array in a method and code that writes to join or toString', async () => {
   const source = (name: string) => `export const install = (p: any) => { p.${name} = () => 'x'; };
 export class C {

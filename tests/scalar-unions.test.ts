@@ -269,7 +269,6 @@ export function f(x: string | ${type}): string { return \`<\${x}>\`; }`;
   expect((await check(source('String(x)'))).verified).toEqual([]);
 });
 
-const number = 'Number to string conversion requires a safe integer';
 test.each([
   // The result has to have one of the types.
   ['u: unknown', 'string | number', 'return u as string | number;', 'Return type invariant failed: number|string'],
@@ -284,17 +283,7 @@ test.each([
   ['u: any', 'string | number', 'return start(u);', 'Precondition failed calling start'],
   ['u: any', 'number', 'return gapOf({ gap: u as string | number, size: 1 });', 'Precondition failed calling gapOf'],
   ['x: string | number', 'number', 'return positive(x);', 'Precondition failed calling positive'],
-  ['x: string | number', 'string', 'return `${x}`;', number],
-  ['x: string | number', 'string', "return x + 'px';", number],
   ['x: string | number | undefined', 'string | number', 'return x!;', 'x can be null or undefined'],
-  // Text of a declared type needs a test first, and a wrong type of the text is refuted.
-  [
-    'x: string | null',
-    'string',
-    'return `${x}`;',
-    'Conversion of string|null to string is unsupported. Compare it with null or undefined first',
-  ],
-  ['x: string | number | null', 'string', "if (typeof x === 'string') return x; return `${x}`;", number],
   [
     'm: ReadonlyMap<string, bigint>, u: any',
     'bigint',

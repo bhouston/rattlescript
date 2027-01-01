@@ -4,6 +4,7 @@ import { builtIn } from './extensions.js';
 import ts from 'typescript';
 import {
   isArray,
+  isNullable,
   nullable,
   normalForms,
   numberFormats,
@@ -44,7 +45,7 @@ import { tableRead } from './lower-tables.js';
 import { constantTable, constantText, namedConstant, regexOf, valueSymbol } from './module-scope.js';
 import { isAccess } from './module-writes.js';
 import { namesOf } from './scopes.js';
-import { numeric, toText, untested, type Typed } from './scalar.js';
+import { compareFirst, numeric, toText, untested, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 
 // Supported String.prototype methods and the sorts of their arguments. The
@@ -88,7 +89,7 @@ export const constantRegExp = (lowering: Lowering, node: ts.Expression) =>
 // the array needs all parts, of which less is known.
 const maxPart = 8;
 const separatorForm =
-  'split needs a string or a regular expression as the separator, and at most an integer as the limit. A regular expression is a literal in the call or a constant';
+  'split needs a string or a regular expression as the separator, and at most a number as the limit. A regular expression is a literal in the call or a constant';
 const splitForm = `The array of a split without a name supports [index], .length, .at(index), .pop(), .shift(), join and the searches of an array. The index of .at(index) is a literal from 0 to ${maxPart}, or -1. For another use, give it a name, as in const parts = s.split(',')`;
 const splitInCallback =
   'Inside a callback or a quantifier, only a part at a literal index can be read from a split, with a string as the separator and without a limit';
@@ -379,7 +380,9 @@ function partsOf(lowering: Lowering, split: ts.CallExpression, operand: Expr, sc
     text === undefined
       ? lowering.expected(given!, scope, mode, 'string')
       : { kind: 'literal', loc: location(given!), value: text };
-  let limit = most && lowering.expected(most, scope, mode, 'number');
+  const bound = most && lowering.expression(most, scope, mode);
+  // The engine converts a float64 to an integer, as JavaScript does, so any number is a limit.
+  let limit = bound && (bound.sort === 'float64' ? bound.expr : convert(bound, 'number', most));
   // The solver need not calculate the remainder of a literal such as -1.
   if (limit?.kind === 'unary' && limit.op === '-' && limit.operand.kind === 'literal')
     limit = { ...limit.operand, value: 0 - Number(limit.operand.value) };
@@ -704,20 +707,28 @@ export const keepsMatch = (lowering: Lowering, call: ts.CallExpression, scope: S
 
 const optional = nullable('string', { null: false, undefined: true });
 
-/** A read that gives undefined where a string or the array of a split has nothing: `s.at(i)` and `s.split(',')[k]`. */
+/** A read that gives undefined where a string or the array of a split has nothing, as `s.at(i)` and `s.split(',')[k]`. */
 export function optionalRead(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
   const read = splitRead(lowering, node, scope, mode);
   if (read || !ts.isCallExpression(node)) return read;
   const { expression: callee, arguments: args } = node;
-  if (!ts.isPropertyAccessExpression(callee) || callee.name.text !== 'at') return;
+  if (!ts.isPropertyAccessExpression(callee)) return;
+  const method = callee.name.text;
+  if (method !== 'at' && method !== 'codePointAt') return;
   if (!stringType(receiverType(lowering, callee)) || skips(lowering, callee)) return;
   if (node.questionDotToken) fail(node, 'Optional chaining on a method is unsupported');
-  if (args.length !== 1) fail(node, 'Invalid argument count for String method at');
+  if (args.length !== 1) fail(node, `Invalid argument count for String method ${method}`);
   const operands = [
     lowering.expected(callee.expression, scope, mode, 'string'),
     lowering.expected(args[0]!, scope, mode, 'number'),
   ];
-  return { sort: optional, expr: { kind: 'string', loc: location(node), method: 'at', args: operands } };
+  const expr: Expr = { kind: 'string', loc: location(node), method, args: operands };
+  if (method === 'at') return { sort: optional, expr };
+  const missing = { null: false, undefined: true };
+  const sort = nullable('number', missing);
+  if (!lowering.float64 || lowering.mixed) return { sort, expr };
+  const floating = nullable('float64', missing);
+  return { sort: floating, expr: convert({ sort, expr }, floating, node) };
 }
 
 /** Whether `?.` can skip a read of a string. `stringChain` has decided that where the string has a value in `updates`. */
@@ -1141,8 +1152,8 @@ export function text(
     )
       fail(node, `Expected ${node.expression.text}(x) with the global ${node.expression.text} and one argument`);
     if (node.expression.text === 'encodeURIComponent' || node.expression.text === 'decodeURIComponent') {
-      if (mode.inContract || mode.inCallback || mode.quantified || mode.inAssertion)
-        fail(node, `${node.expression.text} can throw a URIError. Use it in executable code outside a callback`);
+      if (mode.inContract || mode.inAssertion || (mode.quantified && !mode.inCallback))
+        fail(node, `${node.expression.text} can throw a URIError. Use it in executable code`);
       const input = lowering.expected(arg!, scope, mode, 'string');
       return { sort: 'string', expr: { kind: 'string', loc, method: node.expression.text, args: [input] } };
     }
@@ -1179,25 +1190,6 @@ export function text(
         : undefined;
   if (!access) return;
   const call = access === node ? undefined : (node as ts.CallExpression);
-  if (
-    call &&
-    ts.isPropertyAccessExpression(access) &&
-    access.name.text === 'fromCharCode' &&
-    ts.isIdentifier(access.expression) &&
-    access.expression.text === 'String' &&
-    builtIn(checker.getSymbolAtLocation(access.expression)?.valueDeclaration) &&
-    checker.getSymbolAtLocation(access.name)?.declarations?.every(builtIn)
-  ) {
-    if (
-      ts.isOptionalChain(call) ||
-      call.typeArguments ||
-      call.arguments.length !== 1 ||
-      call.arguments.some(ts.isSpreadElement)
-    )
-      fail(node, 'Expected String.fromCharCode with one integer argument');
-    const input = lowering.expected(call.arguments[0]!, scope, mode, 'number');
-    return { sort: 'string', expr: { kind: 'string', loc, method: 'fromCharCode', args: [input] } };
-  }
   const made = unwrap(access.expression);
   if (
     ts.isNewExpression(made) &&
@@ -1327,10 +1319,11 @@ export function text(
       fail(node, unsupported);
     }
     if (value.sort === 'unknown') fail(node, untested('toString()'));
+    if (isNullable(value.sort)) fail(node, `toString() throws for null and undefined. ${compareFirst}`);
     if (call.arguments.length) {
       const radix = call.arguments.length === 1 && literalIndex(unwrap(call.arguments[0]!), 36);
-      if (!numeric(value.sort) || !radix || radix < 2)
-        fail(node, 'Expected a number and a literal radix from 2 to 36 for toString');
+      if (!(numeric(value.sort) || value.sort === 'bigint') || !radix || radix < 2)
+        fail(node, 'Expected a number or bigint and a literal radix from 2 to 36 for toString');
       const args: Expr[] = [value.expr, { kind: 'literal', value: radix, loc }];
       return { sort: 'string', expr: { loc, kind: 'string', method: 'radixText', args } };
     }
@@ -1488,8 +1481,6 @@ export function text(
       return { sort: 'string', expr: { kind: 'string', loc, method, args: operands, ...(regex && { regex }) } };
     }
   }
-  if (name.startsWith('pad') && call.arguments[1] && written(lowering, call.arguments[1])?.length !== 1)
-    fail(call.arguments[1], `String method ${name} needs a string literal of one code unit to pad with`);
   if (name === 'normalize' && call.arguments[0] && !normalForms.includes(written(lowering, call.arguments[0]) ?? ''))
     fail(
       call.arguments[0],

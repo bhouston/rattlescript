@@ -189,10 +189,8 @@ test('evaluates both operands and keeps numeric refinements', async () => {
   expect(messages).toEqual(['Division by zero', 'Return type invariant failed: uint8']);
 });
 
-const first = 'Compare it with null or undefined first';
 test.each([
   ['x: unknown[][] | undefined', 'number', 'return 0;', 'string beside undefined, found an array'],
-  ['x: number | null', 'string', 'return `${x}`;', first],
   ['x: number | null', 'number', 'requires((x ?? f(x)) > 0); return 0;', 'Calls inside contracts are unsupported'],
   ['x: number | null', 'number', 'return x as number;', 'as is supported only on a value of type unknown or any'],
   ['x: number | null', 'number', 'let y = null; return 0;', 'Declare the type of a local that starts without a value'],
