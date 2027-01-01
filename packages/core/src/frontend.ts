@@ -150,6 +150,7 @@ import {
   objectRead,
   external,
   cancelTimer,
+  defineProperty,
   globalRead,
   measuredField,
   selectorMatch,
@@ -2004,6 +2005,8 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
         },
       ];
     }
+    const defined = defineProperty(lowering, call, scope);
+    if (defined) return defined;
     const cancelled = cancelTimer(lowering, call, scope);
     if (cancelled) return cancelled;
     if (
