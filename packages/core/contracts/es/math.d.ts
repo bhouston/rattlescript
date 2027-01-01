@@ -57,6 +57,7 @@ interface Math {
   /**
    * @ensures -1 <= result && result <= 1
    * @ensures x !== 0 || result === 0
+   * @ensures x < 0 || x > 1.5707963267948966 || result >= 0
    */
   sin(x: FiniteNumber): float64;
 
@@ -72,6 +73,7 @@ interface Math {
    * @ensures -1 <= result && result <= 1
    * @ensures x !== 0 || result === 1
    * @ensures x < -1.5707963267948966 || x > 1.5707963267948966 || result >= 0
+   * @ensures x < -1.51 || x > 1.51 || result >= 0.06
    */
   cos(x: FiniteNumber): float64;
 

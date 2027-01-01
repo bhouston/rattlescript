@@ -981,6 +981,13 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     return { sort: 'float64', expr: { kind: 'binary', op: '**', left, right, loc } };
   }
   if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.AsteriskAsteriskToken) {
+    if (ts.isBigIntLiteral(node.left) && BigInt(node.left.text.slice(0, -1)) === 2n) {
+      const right = lowering.expected(node.right, scope, mode, 'bigint');
+      return {
+        sort: 'bigint',
+        expr: { kind: 'binary', op: '<<', left: { kind: 'literal', value: 1n, loc }, right, loc },
+      };
+    }
     const base = float64 && lowering.expression(node.left, scope, mode);
     if (base && ts.isNumericLiteral(node.left)) {
       const value = Number(node.left.text);

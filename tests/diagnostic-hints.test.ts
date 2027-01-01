@@ -39,7 +39,7 @@ test.each([
   ],
   [
     fn('bigint', 'bigint', 'result >= 0n', 'return x & 5n;'),
-    'Bitwise operators require number operands. A bigint supports & with a low-bit mask, and << and >> with a literal count',
+    'Bitwise operators require number operands. A bigint supports & with a low-bit mask, and << and >> with a count from 0n to 1024n',
   ],
   [
     fn('number', 'boolean', 'result === (x < Number.EPSILON)', 'return x < Number.EPSILON;'),
