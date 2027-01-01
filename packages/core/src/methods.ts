@@ -91,6 +91,24 @@ import ts from 'typescript';
 import { clauseSyntax } from './clause-syntax.js';
 import { commentReturnType, commentType } from './syntax.js';
 
+// A Map subclass can declare unrelated members, but the built-in state and iterators
+// are not class fields. Computed names (including symbols) are excluded separately.
+const mapMembers = new Set([
+  'constructor',
+  'size',
+  'clear',
+  'delete',
+  'entries',
+  'forEach',
+  'get',
+  'has',
+  'keys',
+  'set',
+  'values',
+  'getOrInsert',
+  'getOrInsertComputed',
+]);
+
 // Dispatch in isolated mode is static. A class is identified by its declaration,
 // not by its spelling in the importing module. Never execute imported modules.
 // `generic` marks a type with arguments, such as `Readonly<Box>`. `field` is
@@ -1646,6 +1664,7 @@ export class Methods {
       inherited &&
       (this.derived(cls, () => true) ||
         cls.members.some((m) => m.name && couldBe(m.name, key)) ||
+        this.projectSubclass(cls) ||
         [...this.writers(this.chain(cls))].some(({ properties }) => properties.has(key)))
     )
       throw new Error('Cannot tell which class ' + type.name + '.' + key + ' is');
@@ -1689,11 +1708,13 @@ export class Methods {
 
   /** Whether `new C()` does nothing but give its fields literals and the defaults of its parameters. */
   private storesOnly(type: ClassRef) {
-    const creator = this.creator(type, false) as ts.ConstructorDeclaration;
+    const cls = this.resolve(type, true);
+    if (hasBase(cls)) return false;
+    const creator = cls.members.some(ts.isConstructorDeclaration) ? this.creator(type, false) : undefined;
     const plain = (p: ts.ParameterDeclaration) =>
       scalarDefault(p) || (!!p.initializer && ts.isNumericLiteral(p.initializer));
-    if (hasContractTag(creator) || !creator.parameters.every(plain)) return false;
-    const params = new Set(creator.parameters.map(({ name }) => name.getText()));
+    if (creator && (hasContractTag(creator) || !creator.parameters.every(plain))) return false;
+    const params = new Set(creator?.parameters.map(({ name }) => name.getText()));
     // A parameter, or its value as a number in `Number(x)`.
     const given = (node: ts.Expression): boolean =>
       ts.isIdentifier(node)
@@ -1727,12 +1748,13 @@ export class Methods {
     };
     const idle = (member: ts.ClassElement) =>
       !ts.isPropertyDeclaration(member) || isStaticMember(member) || !member.initializer || simple(member.initializer);
-    return creator.body!.statements.every(stores) && creator.parent.members.every(idle);
+    return (!creator || creator.body!.statements.every(stores)) && cls.members.every(idle);
   }
 
   /** Whether `new C()` of a `freshDefault` gives the field a value. */
   givesField(type: ClassRef, key: string) {
-    const creator = this.creator(type, false) as ts.ConstructorDeclaration;
+    const cls = this.resolve(type, true);
+    const creator = cls.members.find(ts.isConstructorDeclaration);
     const given = (member: ts.ClassElement) =>
       ts.isPropertyDeclaration(member) &&
       !isStaticMember(member) &&
@@ -1740,7 +1762,7 @@ export class Methods {
       member.name.getText() === key;
     const stored = (statement: ts.Statement) =>
       ((statement as ts.ExpressionStatement).expression as ts.BinaryExpression).left.getText() === 'this.' + key;
-    return creator.parent.members.some(given) || creator.body!.statements.some(stored);
+    return cls.members.some(given) || !!creator?.body?.statements.some(stored);
   }
 
   // The classes an instance is built from, most derived first. The whole chain
@@ -1779,12 +1801,13 @@ export class Methods {
         !parent &&
         ts.isIdentifier(base) &&
         (emitter ||
-          ((base.text === 'Error' || base.text === 'EventTarget') &&
+          ((base.text === 'Error' || base.text === 'EventTarget' || base.text === 'Map') &&
             globalName({ file: cls.getSourceFile(), name: base.text }) &&
             !hides(base, base.text)))
       ) {
         const reserved =
           emitter ||
+          (base.text === 'Map' && mapMembers) ||
           new Set(
             base.text === 'Error'
               ? ['name', 'message', 'stack', 'cause', 'fileName', 'lineNumber', 'columnNumber', 'toString']
@@ -2453,6 +2476,14 @@ export class Methods {
     return member;
   }
 
+  /** In project mode the JavaScript projection can omit subclasses from other files. */
+  private projectSubclass(cls: ts.ClassDeclaration) {
+    const scope = this.checked?.statics?.(cls);
+    return scope?.files.some((file) =>
+      derivedClasses(file).some((other) => other !== scope.cls && (scope.derives?.(other) ?? true)),
+    );
+  }
+
   /** What can change the static members of a class. */
   statics(type: ClassRef): StaticScope {
     const cls = stable(this.resolve(type));
@@ -2470,6 +2501,15 @@ export class Methods {
     this.checkMember(cls, setter);
     if (reserved(setter)) throw new Error(`${reservedNames} in a setter`);
     return setter;
+  }
+
+  /** Super starts at the parent of the declaring class, even on a more derived receiver. */
+  baseGetter(user: ts.ClassDeclaration, key: string) {
+    const [, base] = this.chain(user);
+    if (!base?.name) return;
+    const getter = this.accessor({ file: base.getSourceFile(), name: base.name.text }, key, true);
+    if (getter) this.checkMember(getter.parent as ts.ClassDeclaration, getter, base, true);
+    return getter;
   }
 
   // What reading or writing `key` on an instance of `type` does. Plain data
@@ -3026,7 +3066,22 @@ export class Methods {
               .match(/[\w$]+/g)
               ?.includes(base!.getText()) &&
             named.test(n.getText());
-          if (base && (named.test(base.getText()) || contains(node.getSourceFile(), gives))) return node;
+          if (base && (named.test(base.getText()) || contains(node.getSourceFile(), gives))) {
+            // A direct leaf with the default constructor keeps all the Map operations.
+            // Check the chain too, to rule out a hidden base and computed member names.
+            if (
+              name === 'Map' &&
+              ts.isIdentifier(base) &&
+              base.text === name &&
+              ts.isClassDeclaration(node) &&
+              ts.isSourceFile(node.parent) &&
+              node.name &&
+              !node.members.some(ts.isConstructorDeclaration) &&
+              this.known(() => [...this.chain(node)].length === 1 && !this.derived(node, () => true))
+            )
+              continue;
+            return node;
+          }
         }
       return ts.forEachChild(node, extendsIt);
     };

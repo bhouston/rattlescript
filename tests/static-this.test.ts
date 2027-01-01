@@ -4,6 +4,8 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { verify, type Options } from '../packages/core/src/verify.js';
 
+import { expectProofPair } from './proof-pair.js';
+
 const root = mkdtempSync(join(tmpdir(), 'verifyscript-static-this-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 let id = 0;
@@ -17,6 +19,31 @@ async function check(name: string, code: string, options: Options = {}, others: 
   const { verified, diagnostics } = await verify(files, options);
   return { verified: verified.toSorted(), messages: diagnostics.map((d) => d.message) };
 }
+
+test.each(['return Sequence.next++;', 'const id = Sequence.next; Sequence.next = id + 1; return id;'])(
+  'a private static counter returns the previous number via %s',
+  async (body) => {
+    const source = `export class Sequence {
+    private static next = 0;
+    /** @ensures typeof result === 'number' */
+    static nextId(): number { ${body} }
+  }`;
+    expect(await check('a.ts', source)).toEqual({ verified: ['Sequence.nextId'], messages: [] });
+    expect((await check('a.ts', source.replace("typeof result === 'number'", 'result === 0'))).messages[0]).toContain(
+      'ostcondition',
+    );
+    expect((await check('a.ts', source + ";(Sequence as any).next='s';")).verified).toEqual([]);
+    expect((await check('a.ts', source.replace('private static', 'static'))).verified).toEqual([]);
+    const caller = source.replace(
+      '= 0;',
+      `= 0;
+    /** @ensures typeof result === 'number' */
+    static twice(): number { return Sequence.nextId(); }
+    `,
+    );
+    expect((await check('a.ts', caller)).verified).not.toContain('Sequence.twice');
+  },
+);
 
 const grid = (members: string, size = '/** @readonly */\n  static size = 10;') => `export class Grid {
   ${size}
@@ -386,4 +413,47 @@ test('a TypeScript caller reads a field of an imported static factory result', a
   const changed = await run(entry + '\nIndex.empty = () => new Index(1);');
   expect(changed.verified).not.toContain('start');
   expect((await run(entry, helper.replace('new Index(0)', 'new Index(1)'))).verified).not.toContain('start');
+});
+
+test('a static factory runs the implicit constructor before writing a field', async () => {
+  const source = `export class View {
+    private text: string = '';
+    /** @ensures target: result.text === text */
+    static of(text: string): View {
+      const view = new View();
+      view.text = text;
+      return view;
+    }
+  }`;
+  await expectProofPair({
+    source,
+    name: 'View.of',
+    property: 'result.text === text',
+    replacement: 'result.text !== text',
+    witness: {},
+  });
+});
+
+test.each([false, true])('a static method constructs its receiver, isolated %s', async (isolated) => {
+  const source = `export class Type {
+    /** @param {string} type */
+    constructor(type) { this.type = type; }
+    /** @param {string} type
+     * @returns {Type}
+     * @ensures result.type === type
+     */
+    static get(type) { return new this(type); }
+  }`;
+  const factory = (code: string) => check('type.js', code, { isolated });
+  expect(await factory(source)).toEqual({ verified: ['Type.get'], messages: [] });
+  expect((await factory(source.replace('===', '!=='))).messages).toEqual(['Postcondition failed']);
+  const child = "class Child extends Type { constructor() { super('other'); } }";
+  expect((await factory(source + child)).messages).toContainEqual(expect.stringContaining('Cannot tell which class'));
+  const other = await check(
+    'type.js',
+    source,
+    { isolated },
+    { 'child.js': "import { Type } from './type.js';\n" + child },
+  );
+  expect(other.verified).not.toContain('Type.get');
 });

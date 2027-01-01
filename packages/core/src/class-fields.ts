@@ -17,7 +17,7 @@ import {
   changesInstanceof,
   instanceofChanged,
 } from './patches.js';
-import { baseClasses } from './untrusted.js';
+import { baseClasses, numericConstructor } from './untrusted.js';
 
 // A function that takes an instance of a class reads its fields, like those of an object of an interface. A field has
 // to be plain data in every object of the class: no other class puts an accessor there, and every new object has it.
@@ -150,8 +150,18 @@ export const canBeUnset = (key: string, cls: ts.ClassLikeDeclaration, where = 'i
 
 /** Why a declaration does not show that every new object has the field as plain data. */
 function unset(field: ClassField, cls: ts.ClassLikeDeclaration, key: string, type: ts.Type): string | undefined {
-  if (ts.isParameter(field))
+  if (ts.isParameter(field)) {
+    if (
+      !cls.heritageClauses &&
+      !decorated(cls) &&
+      cls.members.length === 1 &&
+      ts.isConstructorDeclaration(field.parent) &&
+      numericConstructor(field.parent) &&
+      has(field, ts.SyntaxKind.ReadonlyKeyword)
+    )
+      return;
     return `${key} is a parameter property, which is unsupported in checked code. Declare the field ${key}, and assign it in the constructor`;
+  }
   if (ts.isPropertyDeclaration(field)) {
     if (has(field, ts.SyntaxKind.AccessorKeyword)) return `${key} is an accessor, so reading it runs code`;
     if (decorated(field)) return `${key} has a decorator, which can turn it into an accessor`;
@@ -211,18 +221,23 @@ export function classProblem(cls: ts.ClassDeclaration, checker: ts.TypeChecker):
 }
 
 /**
- * Whether the instances of a class are plain data that any code may change: it has only public fields and maybe a
- * constructor, no contract, and no other class in the program derives from it.
+ * Whether the instances of a class are plain data that any code may change: public methods can specify their
+ * own effects, but outside writes must never bypass a class invariant or a subclass restriction.
  */
-export function plainInstances(cls: ts.Declaration | undefined, checker: ts.TypeChecker): boolean {
+export function plainInstances(cls: ts.Declaration | undefined, checker: ts.TypeChecker, contracted: boolean): boolean {
   if (!cls || !ts.isClassDeclaration(cls) || ambient(cls) || cls.heritageClauses || cls.typeParameters) return false;
-  if (classProblem(cls, checker) || hasContractTag(cls) || subclasses(cls, checker)?.length !== 0) return false;
+  if (classProblem(cls, checker) || /@invariant\b/.test(cls.getFullText()) || subclasses(cls, checker)?.length !== 0)
+    return false;
+  if (cls.members.some((m) => !ts.isMethodDeclaration(m) && hasContractTag(m))) return false;
   const hidden = ts.ModifierFlags.Private | ts.ModifierFlags.Protected | ts.ModifierFlags.Accessor;
   const open = checker
     .getPropertiesOfType(checker.getTypeAtLocation(cls))
     .every(
       ({ valueDeclaration: d }) =>
-        !!d && !ts.isFunctionLike(d) && !decorated(d) && !(ts.getCombinedModifierFlags(d) & hidden),
+        !!d &&
+        (!ts.isFunctionLike(d) || (contracted && ts.isMethodDeclaration(d))) &&
+        !decorated(d) &&
+        !(ts.getCombinedModifierFlags(d) & hidden),
     );
   return open && !cls.members.some((m) => !!m.name && ts.isPrivateIdentifier(m.name));
 }
@@ -235,6 +250,34 @@ export const structural = (cls: ts.ClassLikeDeclaration) =>
 export const interfaceForm = (cls: ts.Node | undefined, checker: ts.TypeChecker) =>
   !!cls && ts.isClassLike(cls) && structural(cls) && !programs.has(checker);
 
+/** The implicit stores have no assignment node for the normal store check to follow.
+ * Only accept uses as a type or direct construction from numeric literals. */
+function plainConstruction(cls: ts.ClassDeclaration, checker: ts.TypeChecker) {
+  const program = programs.get(checker);
+  const ctor = constructorOf(cls);
+  if (!program || !ctor || !cls.name || subclasses(cls, checker)?.length !== 0) return false;
+  const arity = ctor.parameters.length;
+  const target = checker.getSymbolAtLocation(cls.name);
+  if (!target) return false;
+  function unsafe(node: ts.Node): boolean {
+    if (ts.isTypeNode(node) || ts.isImportDeclaration(node)) return false;
+    if (ts.isElementAccessExpression(node) && checker.getTypeAtLocation(node).symbol === target) return true;
+    if (ts.isShorthandPropertyAssignment(node) && checker.getShorthandAssignmentValueSymbol(node) === target)
+      return true;
+    if (ts.isIdentifier(node) && node !== cls.name && resolveSymbol(node, checker) === target) {
+      const call = node.parent;
+      return (
+        !ts.isNewExpression(call) ||
+        call.expression !== node ||
+        call.arguments?.length !== arity ||
+        !call.arguments.every(ts.isNumericLiteral)
+      );
+    }
+    return !!ts.forEachChild(node, unsafe);
+  }
+  return !program.getSourceFiles().some((file) => !file.isDeclarationFile && !platformFile(file) && unsafe(file));
+}
+
 /** Why a function cannot read a field of a class. */
 export function fieldProblem(field: ClassField, type: ts.Type, checker: ts.TypeChecker): string | undefined {
   const cls = ts.findAncestor(field, ts.isClassLike);
@@ -245,6 +288,8 @@ export function fieldProblem(field: ClassField, type: ts.Type, checker: ts.TypeC
   const problem =
     unset(field, cls, key, type) ?? missingValues.get(checker)?.unset(cls.getSourceFile().fileName, nameOf(cls), key);
   if (problem) return problem;
+  if (ts.isParameter(field) && !plainConstruction(cls, checker))
+    return `Cannot check the arguments that initialize parameter property ${key} of ${nameOf(cls)}`;
   const taken = (at: ts.ClassLikeDeclaration) =>
     at.members.some((m) => !ts.isPropertyDeclaration(m) && named(m, key, checker))
       ? `${nameOf(at)} has a method or accessor ${key}, so reading it can run code`
