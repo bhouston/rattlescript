@@ -6298,6 +6298,7 @@ class Execution {
     const previous = this.measures.get(group);
     if (args.length !== fn.params.length) throw new Unsupported(loc, 'Incorrect argument count');
     const env: Env = new Map();
+    for (const name of fn.presenceChoices ?? []) env.set(name, this.symbol('boolean', '#has' + this.fresh++));
     fn.params.forEach(({ name, sort }, i) => {
       const arg = args[i]!;
       if (isArray(sort)) return;

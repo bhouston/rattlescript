@@ -41,6 +41,7 @@ import {
   noteCall,
   declared,
   declares,
+  localAlias,
   early,
   isFunctionValue,
   named,
@@ -439,8 +440,31 @@ function moved(e: Expr, loc: Expr['loc'], node: ts.Node): Expr {
   return { ...mapChildren(e, (child) => moved(child, loc, node)), loc };
 }
 
+/** The projection keeps a local arrow in the same top-level function as its calls. */
+function isolatedArrow(lowering: Lowering, fn: Inner) {
+  const owner = lowering.declaration;
+  const declaration = fn.parent;
+  if (
+    !ts.isVariableDeclaration(declaration) ||
+    declaration.initializer !== fn ||
+    !ts.isVariableDeclarationList(declaration.parent)
+  )
+    return false;
+  const statement = declaration.parent.parent;
+  return (
+    !lowering.methods &&
+    ts.isFunctionDeclaration(owner) &&
+    ts.isSourceFile(owner.parent) &&
+    ts.isArrowFunction(fn) &&
+    !ts.isBlock(fn.body) &&
+    !ts.isArrayLiteralExpression(strip(fn.body)) &&
+    ts.isVariableStatement(statement) &&
+    statement.parent === owner.body
+  );
+}
+
 function checkCall(lowering: Lowering, node: ts.CallExpression, fn: Inner) {
-  if (lowering.projected)
+  if (lowering.projected && !isolatedArrow(lowering, fn))
     fail(node, 'A function inside a method or inside a function checked with --isolated is unsupported');
   checkHead(fn);
   const count = fn.parameters.length;
@@ -510,6 +534,8 @@ export function inline(
   const running = checkCall(lowering, node, fn);
   if (!single(fn)) return expand(lowering, node, fn, scope, mode, use);
   const value = bodyOf(fn);
+  if (lowering.projected)
+    onlyComputes(lowering, value, scope, new Set(fn.parameters.map((p) => lowering.irName(parameterName(p)))));
   // JavaScript evaluates every argument before the body, in the scope of the call.
   const given = node.arguments.map((arg) => {
     const value = lowering.expression(arg, scope, mode);
@@ -810,9 +836,9 @@ export function localFunction(
  * a call takes other bodies than an array method does.
  */
 export function innerDeclaration(lowering: Lowering, d: ts.VariableDeclaration | ts.FunctionDeclaration, scope: Scope) {
-  const fn = declares(d);
+  const fn = declares(d) ?? localAlias(lowering, d);
   if (!fn) return false;
-  if (lowering.projected)
+  if (lowering.projected && !isolatedArrow(lowering, fn))
     fail(d, 'A function inside a method or inside a function checked with --isolated is unsupported');
   if (ts.isVariableDeclaration(d)) {
     if (d.type) fail(d.type, 'Put the types on the parameters and the result of the function, and none on its name');
@@ -1130,16 +1156,19 @@ export function functionArgument(
   const parameter = to.name.getText();
   const { checker, declaration, fn: caller } = lowering;
   if (!arg) return fail(declaration, `Pass a function for ${parameter}`);
+  if (type.rest) fail(arg, 'Passing a rest callback to another function is unsupported');
+  if (type.nullable) fail(arg, 'Passing a nullable callback is unsupported');
   if (type.second) fail(arg, 'Passing a function that returns a pair is unsupported');
   if (type.alternatives) fail(arg, 'Passing a callback that takes a union of type parameters is unsupported');
-  if (type.promise || type.void || type.params.some((sort) => isArray(sort) || isCollection(sort)))
+  const value = strip(arg);
+  const param = ts.isIdentifier(value) ? checker.getSymbolAtLocation(value)?.valueDeclaration : undefined;
+  const forwarded = param && ts.isParameter(param) && param.parent === declaration;
+  if (type.promise || type.void || type.params.some((sort) => (!forwarded && isArray(sort)) || isCollection(sort)))
     fail(
       arg,
       `A call cannot pass a function for ${parameter}, because its type takes an array, a Set or a Map, or returns nothing`,
     );
-  const value = strip(arg);
-  const param = ts.isIdentifier(value) ? checker.getSymbolAtLocation(value)?.valueDeclaration : undefined;
-  if (param && ts.isParameter(param) && param.parent === declaration) {
+  if (forwarded) {
     const name = param.name.getText();
     const own = caller.functions?.[name];
     if (!own || JSON.stringify(own) !== JSON.stringify(type))

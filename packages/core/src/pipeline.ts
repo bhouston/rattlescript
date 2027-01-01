@@ -64,7 +64,7 @@ import { regressionCase, replayPath, replayPlan } from './regression.js';
 import { classInvariants, contractClass, isStaticMember } from './methods.js';
 import { schemaNames } from './schemas.js';
 import { taggedShape } from './tagged-unions.js';
-import { classCaller, classesAsJavaScript, keptClasses, type ImportClass } from './ts-classes.js';
+import { classCaller, staticCaller, classesAsJavaScript, keptClasses, type ImportClass } from './ts-classes.js';
 import { declaresType, importsHelper, leaveCallers, wordsOf } from './isolated.js';
 import {
   acceptedErrors,
@@ -523,7 +523,7 @@ function checkTypes(
       diagnostics.push(...(others ? [first, ...others] : [rejection]));
     }
     for (const use of strayEntryValues(source, checker)) diagnostics.push({ ...location(use), message: entryOnly });
-    if (acceptedErrors.has(source) && diagnostics.length === before) {
+    if (!parsedSource(file)?.invalidContract && acceptedErrors.has(source) && diagnostics.length === before) {
       sources.push(source);
       continue;
     }
@@ -545,6 +545,13 @@ function checkTypes(
       if (contained) for (const owner of owners[i]!) if (!untrusted.has(owner)) untrusted.set(owner, () => problem);
       // A pack can declare a type that the libraries of this program lack.
       if (undefinedName(error) || libraryName(error)) unmodeled.add(errorText(error));
+    }
+    const invalid = parsedSource(file)?.invalidContract;
+    if (invalid) {
+      diagnostics.push(invalid.problem);
+      for (const statement of source.statements)
+        if (ts.isFunctionDeclaration(statement) && statement.name?.text === invalid.name)
+          untrusted.set(statement, () => invalid.problem);
     }
     if (!contained) continue;
     sources.push(source);
@@ -1569,7 +1576,12 @@ function classInputs(
     const names = new Set<string>();
     const checked = program.getSourceFile(file)!;
     for (const node of checked.statements) {
-      if (ts.isFunctionDeclaration(node) && node.name && classCaller(node) && untrusted.has(node)) {
+      if (
+        ts.isFunctionDeclaration(node) &&
+        node.name &&
+        (classCaller(node) || staticCaller(node, checker)) &&
+        untrusted.has(node)
+      ) {
         // The ordinary pass reports the problem. Never check the projected body a second time.
         names.add(node.name.text);
         continue;
@@ -1584,7 +1596,13 @@ function classInputs(
       distrusted.set(typescriptFile.test(file) ? file + '.js' : file, names);
       continue;
     }
-    if (source.statements.filter(contractClass).every((cls) => names.has(cls.name?.text ?? ''))) continue;
+    if (
+      source.statements.filter(contractClass).every((cls) => names.has(cls.name?.text ?? '')) &&
+      !checked.statements.some(
+        (s) => ts.isFunctionDeclaration(s) && staticCaller(s, checker) && !names.has(s.name!.text),
+      )
+    )
+      continue;
     distrusted.set(typescriptFile.test(file) ? file + '.js' : file, names);
     if (!typescriptFile.test(file)) {
       roots.push(file);

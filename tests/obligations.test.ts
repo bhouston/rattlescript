@@ -20,14 +20,14 @@ const types = ' * @param {number} x\n * @returns {number}\n';
 const body = 'export function f(x) { return -1; }\n';
 const ordinary = 'is ignored in an ordinary comment. Use a JSDoc comment that starts with /**';
 
-test('reports contract tags in ordinary comments', async () => {
+test('checks ordinary comments against the declaration and keeps native syntax separate', async () => {
   const typed = `/**\n${types} */\n${body}`;
   for (const [comment, position] of [
-    ['// @ensures result > 0\n', '1:4'],
-    ['/* @ensures result > 0 */\n', '1:4'],
-    ['/*\n * @ensures result > 0\n */\n', '2:4'],
+    ['// @ensures result > 0\n', '1:13'],
+    ['/* @ensures result > 0 */\n', '1:13'],
+    ['/*\n * @ensures result > 0\n */\n', '2:13'],
   ])
-    expect(await messages(fixture(comment + typed))).toEqual([`${position} Contract tag @ensures ${ordinary}`]);
+    expect(await messages(fixture(comment + typed))).toEqual([`${position} Postcondition failed`]);
   const verified = `/**\n${types} * @ensures result < 0\n */\n${body}`;
   expect(await messages(fixture('// @ensures result > 0\n' + verified), true)).toHaveLength(1);
   const native = 'export function f(x: bigint): bigint { return -1n; }';
@@ -46,6 +46,24 @@ test('keeps prose, strings and commented-out JSDoc', async () => {
   const native = 'export function f(): string ensures result === "// @ensures no"; { return "// @ensures no"; }';
   expect(await messages(fixture(native, '.vts'))).toEqual([]);
 });
+
+test.each(['// @ensure false', '/* @ensueres false */', '//@ensurse false', '/* @requiers false */'])(
+  'reports the ordinary contract typo %s',
+  async (comment) => {
+    const code = comment + '\n/**\n' + types + ' * @ensures result < 0\n */\n' + body;
+    for (const isolated of [false, true]) {
+      const report = await verify([fixture(code)], { isolated });
+      expect(report.verified).toEqual([]);
+      expect(report.diagnostics).toEqual([
+        expect.objectContaining({
+          line: 1,
+          column: comment.indexOf('@') + 1,
+          message: expect.stringContaining('Unknown contract tag'),
+        }),
+      ]);
+    }
+  },
+);
 
 test('reports a contract tag with one wrong letter', async () => {
   for (const tag of ['enssures', 'ensurez', 'ensurse', 'ensure', 'ensurEsx'])
@@ -151,4 +169,45 @@ export function g(): string { return '/** @Ensures: false */'; }`,
   ]);
   expect(report.diagnostics).toEqual([]);
   expect(report.warnings).toBeUndefined();
+});
+
+test.each([
+  '// @ensures result === x',
+  '/* @ensures result === x */',
+  '/** @requires x === x */\n/** @ensures result === x */',
+  '// @requires x === x\n// @ensures result === x',
+])('checks adjacent comments %s', async (source) => {
+  const tsBody = '\nexport function f(x: string): string { return x; }';
+  const jsBody = '\n/** @param {string} x\n * @returns {string} */\nexport function f(x) { return x; }';
+  for (const [ext, fn, project] of [
+    ['.ts', tsBody, false],
+    ['.js', jsBody, false],
+    ['.js', jsBody, true],
+  ] as const) {
+    const path = fixture(source + fn, ext);
+    expect((await verify([path], { isolated: project })).verified).toEqual(['f']);
+    const bad = fixture(source.replace('result === x', 'result !== x') + fn, ext);
+    expect(await messages(bad, project)).toEqual([expect.stringContaining('Postcondition failed')]);
+  }
+});
+
+test('an ordinary contract cannot activate a type or a second tag', async () => {
+  for (const comment of [
+    '// @ensures result > 0 @param {string} x',
+    '/* @ensures result > 0 @trusted */',
+    '// @ensures false */ throw 1; /*',
+  ]) {
+    expect(await messages(fixture(comment + '\n/**\n' + types + ' */\n' + body))).toContain(
+      '1:4 Contract tag @ensures ' + ordinary,
+    );
+  }
+});
+
+test('every clause survives joining into a typed JSDoc', async () => {
+  const source =
+    '// @requires x > 0\n/* @ensures result > 0 */\n/**\n' +
+    types +
+    ' * @ensures result === x\n */\nexport function f(x) { return x; }';
+  expect((await verify([fixture(source)])).verified).toEqual(['f']);
+  expect(await messages(fixture(source.replace('result > 0', 'result < 0')))).toEqual(['2:13 Postcondition failed']);
 });

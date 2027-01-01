@@ -395,3 +395,32 @@ test('a native let can read a field of an object parameter', async () => {
   export function f(p: P): int ensures result === p.x; { let q = p; return q.x; }`;
   expect(await verify([save(source)])).toEqual({ verified: ['f'], diagnostics: [] });
 });
+
+test('quoted JavaScript fields work in a return and a parameter', async () => {
+  const body = `/**
+ * @param {number} start
+ * @param {number} end
+ * @returns {{ start: number, end: number }}
+ * @ensures Object.is(result.start, start) && Object.is(result.end, end)
+ */
+export function view(start, end) {
+  return { 'start': start, 'end': end };
+}
+/**
+ * @param {{ 'accept-version': string }} headers
+ * @returns {string}
+ * @ensures result === headers['accept-version']
+ */
+export function versionOf(headers) {
+  return headers['accept-version'];
+}`;
+  expect(await verify([save(body, 'js')])).toMatchObject({ verified: ['view', 'versionOf'], diagnostics: [] });
+});
+
+test.each(['__proto__', 'a.b'])('rejects unsafe quoted key %s', async (key) => {
+  const source = `/** @ensures result === p['${key}'] */
+ export function f(p:{'${key}':string}):string{return p['${key}'];}`;
+  expect((await verify([save(source, 'ts')])).diagnostics).toMatchObject([
+    { message: expect.stringContaining('plain field name') },
+  ]);
+});

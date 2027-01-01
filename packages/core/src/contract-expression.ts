@@ -1,3 +1,4 @@
+import { argumentsUnsupported } from './unsupported.js';
 import { normalizeClause } from './verified-es.js';
 import { clauseSyntax, implicationEdits, type ClauseSyntax } from './clause-syntax.js';
 import ts from 'typescript';
@@ -48,7 +49,10 @@ export const operations = [
 ];
 
 /** What to write for a clause that {@link tagExpression} rejects. */
-export function expressionExpected(node: ts.JSDocTag, lines = 'on one line '): string {
+export function expressionExpected(
+  node: ts.JSDocTag,
+  lines = node.tagName.text === 'decreases' ? 'on one line ' : '',
+): string {
   const tag = node.tagName.text;
   const expected =
     tag === 'snapshot'
@@ -316,7 +320,7 @@ export function bodyComments(host: ts.Node): BodyComment[] {
 export const bodyTags = (host: ts.Node) => bodyComments(host).flatMap(({ tags }) => tags);
 
 /**
- * The text after the name of a tag in a function body. Each line break is blank, with the star after it,
+ * The text after a clause tag in a declaration or function body. Each line break is blank, with the star after it,
  * so an expression can have several lines and every offset stays the same. A line break in a literal is part of
  * its value, so that text is returned as it is, and {@link tagExpression} rejects it.
  */
@@ -415,6 +419,14 @@ export function strayTag(source: ts.SourceFile, offset: number, message: string)
   const statement = source.statements.find((s) => s.pos <= offset && offset < s.end);
   if (statement && addsToPrototype(statement)) return oldClassUnsupported;
   if (statement && assignsFunction(statement)) return assignedFunctionUnsupported;
+  if (statement && ts.isVariableStatement(statement) && offset < statement.getStart()) {
+    const fn = statement.declarationList.declarations[0]?.initializer;
+    const readsArguments = (n: ts.Node): boolean =>
+      ts.isIdentifier(n)
+        ? n.text === 'arguments' && !(ts.isPropertyAccessExpression(n.parent) && n.parent.name === n)
+        : !ts.isFunctionExpression(n) && !ts.isFunctionDeclaration(n) && !!ts.forEachChild(n, readsArguments);
+    if (fn && ts.isFunctionExpression(fn) && readsArguments(fn.body)) return argumentsUnsupported;
+  }
   if (!inBody(source, offset)) return message;
   if (name === 'invariant') return invariantPlace;
   return name === 'decreases'

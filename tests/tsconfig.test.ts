@@ -297,6 +297,19 @@ test('a declaration file cannot pose as the standard library', async () => {
   expect(report.messages.join()).toMatch(/^Declarations cannot replace a member of the standard library/);
 });
 
+test('a literal package import checks the local implementation', async () => {
+  const run = (implementation: string, entry = './id.ts') =>
+    check({
+      'package.json': JSON.stringify({ type: 'module', imports: { '#id': entry } }),
+      'a.ts': use('#id'),
+      'id.ts': implementation,
+      'tsconfig.json': config({ moduleResolution: 'nodenext' }, { files: ['a.ts'] }),
+    });
+  expect(await run(id1)).toEqual({ verified: ['f', 'id'], messages: [] });
+  expect((await run(id1.replace('return x', 'return 0'))).messages.join()).toContain('Postcondition failed');
+  expect((await run(id1, './id.js')).messages.join()).toContain('this is the package being checked');
+});
+
 test('a replacement library package is not used', async () => {
   const report = await check({
     'a.ts': mapGet,
@@ -410,6 +423,25 @@ test('the numeric names of a project are not the ones of this package', async ()
   });
   expect(report.verified).toEqual([]);
   expect(report.messages.join()).toMatch(/cannot replace/);
+});
+
+test('a caller of the verifier sees its API beside contract helpers', async () => {
+  const run = (claim: string) =>
+    check({
+      'a.ts': `import { verify } from '@verifyscript/core';
+/** @ensures ${claim} */
+export function some(files: number): boolean {
+  return files > 0;
+}
+export const run = () => verify(['a.ts']);`,
+      'tsconfig.json': config({ module: 'esnext', moduleResolution: 'bundler', lib: ['esnext', 'dom'] }),
+      'node_modules/@verifyscript/core/index.d.ts': fake,
+    });
+  expect(await run('result === (files > 0)')).toEqual({
+    verified: ['some'],
+    messages: [expect.stringContaining('found Promise')],
+  });
+  expect((await run('result !== (files > 0)')).messages.join()).toContain('Postcondition failed');
 });
 
 test('the editor types of this package keep their meaning in TypeScript', async () => {

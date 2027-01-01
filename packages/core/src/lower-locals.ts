@@ -55,6 +55,7 @@ import {
   ofRecord,
   recordLocal,
 } from './lower-records.js';
+import { constantTable } from './module-scope.js';
 import { defaultsPattern } from './lower-tables.js';
 import {
   chained,
@@ -105,6 +106,61 @@ function checkLocalRange(type: ts.TypeNode, checker: ts.TypeChecker, record?: St
       for (const field of node.members) if (ts.isPropertySignature(field) && field.type) visit(field.type, true);
   };
   visit(type, false);
+}
+
+/** Save the chosen literal in source order, including values skipped by the pattern. */
+function literalPattern(
+  lowering: Lowering,
+  pattern: ts.ArrayBindingPattern,
+  value: ts.Expression,
+  scope: Scope,
+): Stmt[] | undefined {
+  const choice = ts.isConditionalExpression(value) ? value : undefined;
+  const first = choice ? unwrap(choice.whenTrue) : value;
+  const second = choice && unwrap(choice.whenFalse);
+  if (!ts.isArrayLiteralExpression(first) || (second && !ts.isArrayLiteralExpression(second))) return;
+  if (first.elements.length < pattern.elements.length || (second && second.elements.length !== first.elements.length))
+    return fail(value, 'Use literals of the same length with a value for each name');
+  const made: Stmt[] = [];
+  const save = (expr: Expr): Expr => {
+    const name = lowering.freshCallbackBinding();
+    made.push({ kind: 'const', name, expr, loc: expr.loc });
+    return { kind: 'var', name, loc: expr.loc };
+  };
+  const test = choice && save(lowering.condition(choice.condition, scope, executable));
+  const scalar = (node: ts.Expression) => {
+    if (ts.isSpreadElement(node) || ts.isOmittedExpression(node))
+      return fail(node, 'Use a literal without spreads or holes');
+    const item = lowering.expression(node, scope, executable);
+    if (item.sort === 'object') return fail(node, 'Use scalar values in an array pattern');
+    return item;
+  };
+  const values = first.elements.map((node, i) => {
+    const a = scalar(node);
+    if (!second || !test) return { sort: a.sort, expr: save(a.expr) };
+    const b = scalar(second.elements[i]!);
+    const sort = common(a.sort, b.sort, value, fail);
+    return {
+      sort,
+      expr: save({
+        kind: 'conditional',
+        test,
+        yes: convert(a, sort, node),
+        else: convert(b, sort, second.elements[i]!),
+        loc: location(value),
+      }),
+    };
+  });
+  for (const [i, item] of pattern.elements.entries()) {
+    if (ts.isOmittedExpression(item)) continue;
+    if (item.initializer || item.dotDotDotToken || !ts.isIdentifier(item.name))
+      return fail(item, 'A pattern for a literal needs plain names without defaults or rest');
+    const name = lowering.introduce(item.name, scope, true);
+    const { sort, expr } = values[i]!;
+    scope.set(name, sort);
+    made.push({ kind: 'const', name, expr, calls: true, loc: location(item) });
+  }
+  return made;
 }
 
 // A copy keeps its own presence flag. A later read of the module slot can yield another record.
@@ -219,6 +275,8 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
     if (parts) return parts;
     if (!ghost && !note && flags === ts.NodeFlags.Const && ts.isArrayBindingPattern(d.name) && d.initializer) {
       const call = unwrap(d.initializer);
+      const literal = literalPattern(lowering, d.name, call, scope);
+      if (literal) return literal;
       const tuple = ts.isCallExpression(call) && inlineTuple(lowering, call, scope);
       if (tuple) {
         bindPath(lowering, d.name, tuple.path, scope);
@@ -554,6 +612,23 @@ export function assign(
         fail(assignment.right, 'A local function property needs a scalar value');
       scope.set(field, value.sort);
       return [{ kind: 'const', name: field, expr: value.expr, loc }];
+    }
+    if (
+      ts.isElementAccessExpression(left) &&
+      ts.isNumericLiteral(left.argumentExpression) &&
+      assignment.operatorToken.kind === ts.SyntaxKind.EqualsToken
+    ) {
+      const table = constantTable(left.expression, checker, lowering.constants);
+      if (table?.scratchLength !== undefined) {
+        const index = Number(left.argumentExpression.text);
+        if (!Number.isInteger(index) || index < 0 || index >= table.scratchLength)
+          fail(left, 'A scratch array store needs an in-bounds index');
+        // The view never escapes and no proof can read its cells. Preserve
+        // evaluation of the right hand side, including calls and obligations.
+        const value = lowering.expression(assignment.right, scope, executable);
+        if (!numeric(value.sort)) fail(assignment.right, 'A numeric scratch array needs a number');
+        return [{ kind: 'const', name: lowering.freshCallbackBinding(), expr: value.expr, loc }];
+      }
     }
     const call = unwrap(assignment.right);
     if (

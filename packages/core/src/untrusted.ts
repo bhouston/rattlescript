@@ -40,7 +40,12 @@ export const innerTypes = (node: ts.Node): ts.Node[] => {
 };
 
 /** The position of `@ts-nocheck`, which switches off every check of a file, or -1. */
-export const uncheckedFile = (source: ts.SourceFile) => source.text.search(/@ts-nocheck/i);
+export function uncheckedFile(source: ts.SourceFile): number {
+  const { checkJsDirective } = source as ts.SourceFile & { checkJsDirective?: ts.TextRange & { enabled: boolean } };
+  if (!checkJsDirective || checkJsDirective.enabled) return -1;
+  const { pos, end } = checkJsDirective;
+  return pos + source.text.slice(pos, end).indexOf('@');
+}
 
 /**
  * The type errors of a file that a run accepts because it checks only some functions. Each one counts like an error that

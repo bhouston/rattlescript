@@ -166,7 +166,7 @@ export function scalar(
   exactDivision = false,
   requires?: Expr[],
 ): Typed | undefined {
-  if (ts.isParenthesizedExpression(node)) return expression(node.expression);
+  if (ts.isParenthesizedExpression(node) || ts.isSatisfiesExpression(node)) return expression(node.expression);
   if (ts.isBigIntLiteral(node)) {
     return {
       sort: 'bigint',

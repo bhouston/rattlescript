@@ -21,6 +21,32 @@ function check(files: Record<string, string>, names = ['main.js']) {
   );
 }
 
+test('an isolated function reads the value from an explicit package module', async () => {
+  const files = {
+    'node_modules/lib/package.json': JSON.stringify({ name: 'lib', type: 'module' }),
+    'node_modules/lib/flags.js': 'export const FlagA = 1;',
+    'main.js': `import {FlagA} from 'lib/flags.js';
+      /** @param {uint32} flags
+       * @returns {boolean}
+       * @ensures result === ((flags & 1) !== 0) */
+      export function hasA(flags) { return (flags & FlagA) !== 0; }`,
+  };
+  expect(await check(files)).toMatchObject({ verified: ['hasA'], diagnostics: [] });
+  const bad = await check({ ...files, 'main.js': files['main.js'].replace('!== 0', '=== 0') });
+  expect(bad.diagnostics[0]).toMatchObject({
+    message: 'Postcondition failed',
+    line: 4,
+    counterexample: expect.anything(),
+  });
+  files['node_modules/lib/package.json'] = JSON.stringify({
+    name: 'lib',
+    type: 'module',
+    exports: { './flags.js': './other.js' },
+  });
+  const mapped = await check({ ...files, 'node_modules/lib/other.js': 'export const FlagA = 2;' });
+  expect(mapped.diagnostics[0]?.message).toContain('FlagA is imported');
+});
+
 test('a rest parameter can flow to an imported contract through a renamed binding', async () => {
   const files = {
     'helper.js': `/** @param {number} x
@@ -215,15 +241,19 @@ test('a problem of the other file stops only the functions that need it', async 
  * @returns {number}
  * @ensures Object.is(result, x) */
 export function same(x) { return x; }`;
-  // The function is refused, a proof fails, or the whole file has a problem.
+  // The helper is refused, its proof fails or its own contract cannot be read.
   const broken = first.replace('return xs[0];', 'return eval("xs[0]");');
   const wrong = first.replace('return xs[0];', 'return 0;');
-  const file = first + '\n/** @ensurez true */\nfunction g() {}';
-  for (const text of [broken, wrong, file]) {
+  const malformed = first.replace('@ensures', '@ensurez');
+  for (const text of [broken, wrong, malformed]) {
     const { verified, diagnostics } = await check({ 'first.js': text, 'main.js': head + other });
     expect(verified).toEqual(['same']);
     expect(diagnostics.length).toBeGreaterThan(0);
   }
+  const file = first + '\n/** @ensurez true */\nfunction g() {}';
+  const unrelated = await check({ 'first.js': file, 'main.js': head + other });
+  expect(unrelated.verified.toSorted()).toEqual(['first', 'head', 'same']);
+  expect(unrelated.diagnostics).toMatchObject([{ message: expect.stringContaining('Unknown contract tag @ensurez') }]);
 });
 
 test('a file that only a call leads to is checked for the called functions', async () => {

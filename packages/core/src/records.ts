@@ -95,6 +95,14 @@ type Data = ts.PropertySignature | ClassField | ts.JSDocPropertyTag;
 const isData = (node: ts.Node): node is Data =>
   ts.isPropertySignature(node) || isClassField(node) || ts.isJSDocPropertyTag(node);
 
+// Field paths join names with dots. Keep quoted keys to identifier segments and hyphens.
+export function dataName(name: ts.Node): name is ts.Identifier | ts.StringLiteral {
+  return (
+    (ts.isIdentifier(name) || (ts.isStringLiteral(name) && /^[a-zA-Z_$][a-zA-Z0-9_$-]*$/.test(name.text))) &&
+    name.text !== '__proto__'
+  );
+}
+
 const keyName = (node: Member['node']) => {
   if (ts.isTypeReferenceNode(node) || ts.isMappedTypeNode(node)) return;
   if (!ts.isJSDocPropertyTag(node)) return memberName(node);
@@ -543,11 +551,15 @@ function foundMembers(owner: ts.Node, type: ts.Type, from: ts.TypeNode[], checke
 function interfaceMembers(
   type: ts.TypeNode,
   given: ts.Type,
-  { name, declarations }: ts.Symbol,
+  symbol: ts.Symbol,
   from: ts.TypeNode[],
   checker: ts.TypeChecker,
 ): Members {
-  const [declaration, another] = declarations as ts.InterfaceDeclaration[];
+  const { name, declarations } = symbol;
+  const declaration = declarations!.find(ts.isInterfaceDeclaration)!;
+  // A type query can name the value side of a merged symbol, e.g. typeof Space.
+  // Its fields must come from the actual type, not from the namesake interface.
+  const valueSide = declarations!.length > 1 && given !== checker.getDeclaredTypeOfSymbol(symbol);
   const platform = declarations!.filter((d) => platformFile(d.getSourceFile())).length;
   // Another library also adds to Date.
   if (platform && name === 'Date') unsupported(type, dateHint);
@@ -555,8 +567,14 @@ function interfaceMembers(
   if (platform) unsupported(type, builtInObject(name));
   // The class does not set the fields of the interface.
   if (declarations!.some(ts.isClassLike)) unsupported(type, classAndInterface(name));
-  if (!another && !declaration!.heritageClauses && !declaration!.typeParameters) return ownMembers(declaration!);
-  return foundMembers(declaration!, given, from, checker);
+  if (
+    !valueSide &&
+    !declaration.heritageClauses &&
+    !declaration.typeParameters &&
+    declarations!.every((d) => d === declaration || ts.isVariableDeclaration(d))
+  )
+    return ownMembers(declaration);
+  return foundMembers(declaration, given, from, checker);
 }
 
 /** The members of an object type that TypeScript makes of a declaration with type arguments. */
@@ -643,7 +661,7 @@ export function members(type: ts.TypeNode, checker: ts.TypeChecker): Members | u
   // An unresolved name. TypeScript does not report one in a declaration file.
   if (!symbol?.declarations) return;
   const { declarations } = symbol;
-  const declaration = declarations[0]!;
+  const declaration = declarations.find((d) => !ts.isVariableDeclaration(d)) ?? declarations[0]!;
   if (type.typeArguments && platformFile(declaration.getSourceFile())) {
     if (symbol.name === 'ReturnType') return resultMembers(type, checker);
     if (symbol.name === 'Extract' || symbol.name === 'NonNullable')
@@ -995,9 +1013,9 @@ function recordField(
     unsupported(prop, 'Index signatures are unsupported here. Declare each field by name');
   if (!indexed && !isData(prop)) return unsupported(prop, 'Expected a data field, not a method or signature');
   const id = keyName(prop);
-  if (!indexed && (!id || !ts.isIdentifier(id) || id.text === '__proto__'))
+  if (!indexed && (!id || (!ts.isIdentifier(id) && !ts.isPropertySignature(prop)) || !dataName(id)))
     return unsupported(prop, 'Expected a plain field name other than __proto__');
-  const name = indexed?.name ?? (id as ts.Identifier).text;
+  const name = indexed?.name ?? (id as ts.Identifier | ts.StringLiteral).text;
   if (reading?.freshResult !== 'inputs' && (indexed || (isData(prop) && !isClassField(prop)))) {
     const { parent } = prop;
     const own =
