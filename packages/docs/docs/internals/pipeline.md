@@ -558,6 +558,8 @@ For a function with result type `any` that always returns an empty object litera
 
 **Random fills.** `object-writes.ts` lowers `crypto.randomFillSync(view)` from `node:crypto` to a whole-range write. When a range has neither a value nor a source, the engine uses an arbitrary field map indexed by each element address. The element type still bounds every value. No assumption concerns the distribution or equality of the samples. An exception can also leave arbitrary contents.
 
+**Readonly arrays in local functions.** `expand` in `local-functions.ts` can use a required readonly scalar array parameter as a capture or an argument. It records the input name and array sort so that the engine binds the caller’s array at each call. Even a one-expression body uses this path for array arguments. A scalar binding would lose the elements.
+
 **Properties on a local function.** `localFunctionField` uses a separate scalar local for each property of a function declared directly in the enclosing body. A single assignment there captures the value at the write. Reads need that assignment in scope. The function cannot escape or be captured, and built-in function properties are excluded.
 
 **Named helpers in an object.** `helperObject` follows a shorthand field such as `{ isString }` to a module function or a constant arrow. A private object must occur only as the receiver of a direct call to one of those functions. An object shared through an export needs `Object.freeze` because an importer could replace a property. `checkNames` records the target so the regular call lowering checks preconditions and uses the function's guarantees.

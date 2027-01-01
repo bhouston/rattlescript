@@ -462,6 +462,27 @@ const cases: Case[] = [
     "import { invariant } from '@verifyscript/core';",
   ],
   [
+    'a readonly array that a body with statements reads',
+    'f(xs: readonly bigint[]): bigint { const g = (): bigint => { const t = xs.length ? xs[0]! : 0n; return t; }; return g(); }',
+    'result === (xs.length ? xs[0]! : 0n)',
+    'result === 0n',
+    [[3n]],
+  ],
+  [
+    'a readonly array as an argument of a function with statements',
+    'f(xs: readonly bigint[]): bigint { const first = (ys: readonly bigint[]): bigint => { const t = ys.length ? ys[0]! : 0n; return t; }; return first(xs); }',
+    'result === (xs.length ? xs[0]! : 0n)',
+    'result === 0n',
+    [[3n]],
+  ],
+  [
+    'an expression with a readonly array argument and a captured array',
+    'f(xs: readonly bigint[], ys: readonly bigint[]): bigint { const first = (a: readonly bigint[]): bigint => a.length && ys.length ? a[0]! - ys[0]! : 0n; return first(xs); }',
+    'result === (xs.length && ys.length ? xs[0]! - ys[0]! : 0n)',
+    'result === 0n',
+    [[3n], [1n]],
+  ],
+  [
     'a checked function as an argument',
     'f(x: bigint): bigint { return apply(inc, x); }',
     'result === x + 1n',
@@ -1331,14 +1352,9 @@ test.each([
     `${inside} cannot assign`,
   ],
   [
-    'an array that a body with statements reads',
-    'const g = (): bigint => { const t = xs[0] ?? 0n; return t; }; return g();',
-    'reads only the numbers, bigints, booleans and strings',
-  ],
-  [
-    'an array as an argument of a function with statements',
-    'const first = (ys: readonly bigint[]): bigint => { const t = ys[0] ?? 0n; return t; }; return first(xs);',
-    'has to be a number, a bigint, a boolean or a string',
+    'a mutable array passed to a readonly array input of a local function',
+    'const ys: bigint[] = []; const first = (a: readonly bigint[]): bigint => { const t = a[0] ?? 0n; return t; }; return first(ys);',
+    'Pass an unchanged readonly array parameter by name',
   ],
   [
     'a default in a function with statements',
@@ -1398,7 +1414,11 @@ test.each([
   ],
   ['an increment', 'let c = 0n; const bump = (): bigint => c++; bump(); return c;', `${inside} cannot assign`],
   ['a let', 'let g = (k: bigint): bigint => k; return g(x);', stored],
-  ['an array as an argument', 'const first = (ys: readonly bigint[]): bigint => ys[0] ?? 0n; return first(xs);', ''],
+  [
+    'a new array as an argument',
+    'const first = (ys: readonly bigint[]): bigint => ys[0] ?? 0n; return first([1n]);',
+    'Pass an unchanged readonly array parameter by name',
+  ],
   ['a mutable alias', 'const g = (k: bigint): bigint => k; let g2 = g; return g2(x);', stored],
   ['an async arrow function', 'const g = async (k: bigint): Promise<bigint> => k; g(x); return x;', 'cannot be async'],
   ['a type parameter', 'const g = <T,>(k: T): T => k; return g(x);', 'cannot have type parameters'],
@@ -1762,4 +1782,15 @@ test('an omitted tuple element keeps the checks of the local function', async ()
     return end;
   }`;
   expect((await check(code)).messages).toMatch(/bounds/);
+});
+
+test('a readonly array in an inner function needs a guard for each read', async () => {
+  const source = `/** @ensures true */
+    export function f(xs: readonly bigint[]): bigint {
+      const g = (ys: readonly bigint[]): bigint => { const t = ys[0]!; return t; };
+      return g(xs);
+    }`;
+  const report = await check(source);
+  expect(report.verified).not.toContain('f');
+  expect(report.messages).toContain('Array index out of bounds');
 });
