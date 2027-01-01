@@ -4719,6 +4719,16 @@ export function lower(
               continue;
             }
           }
+          if (
+            !external &&
+            !trusted &&
+            param.type &&
+            ts.isConstructorTypeNode(param.type) &&
+            dynamicConstruction(node, checker)
+          ) {
+            params.push({ name: id, sort: 'unknown' });
+            continue;
+          }
           if (!external && unreadParameter(param, checker)) {
             firstOrder(param, 'Function parameters');
             continue;
@@ -5448,7 +5458,12 @@ export function lower(
           !givesPromise(node) &&
           !isGenerator(node) &&
           sort === 'unknown' &&
-          !!(result.flags & ts.TypeFlags.Unknown) &&
+          (!!(result.flags & ts.TypeFlags.Unknown) ||
+            (!fresh &&
+              isDate(result) &&
+              node.parameters[0]?.type &&
+              (ts.isConstructorTypeNode(node.parameters[0].type) ||
+                isDate(checker.getTypeAtLocation(node.parameters[0]))))) &&
           dynamicConstruction(node, checker);
         signatures.set(name, {
           declaration: node,
