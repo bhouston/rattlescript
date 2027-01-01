@@ -84,7 +84,13 @@ export function lengthInput(param: ts.ParameterDeclaration, checker: ts.TypeChec
     if (scalarUnion(element)) return true;
     if (!(element.flags & ts.TypeFlags.Object) || checker.isArrayType(element)) return false;
     const props = element.getProperties();
-    return type.isUnion() || (props.length > 0 && props.every((p) => anything(checker.getTypeOfSymbol(p))));
+    const opaqueKey = props.some((p) => {
+      const field = checker.getTypeOfSymbol(p);
+      return field.isUnion() && field.types.some((part) => part.flags & ts.TypeFlags.ESSymbolLike);
+    });
+    return (
+      type.isUnion() || opaqueKey || (props.length > 0 && props.every((p) => anything(checker.getTypeOfSymbol(p))))
+    );
   });
   if (!opaque) return false;
   const symbol = checker.getSymbolAtLocation(param.name);
