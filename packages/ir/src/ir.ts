@@ -824,6 +824,10 @@ export type FunctionArgument = { parameter: string } | { params: { name: string;
 
 /** The type of a parameter that is a function. */
 export interface FunctionType {
+  /** Applications take zero or more arguments of the last parameter's element sort. */
+  rest?: true;
+  /** A matching unknown parameter holds the function value or null. */
+  nullable?: true;
   /** The sort of a collection stands for a Map parameter. */
   params: (Sort | ArraySort | CollectionSort)[];
   sort: Sort;
@@ -839,6 +843,8 @@ export interface FunctionType {
 }
 
 export interface Fn {
+  /** Per-invocation choices for optional record fields whose value can be undefined. */
+  presenceChoices?: string[];
   spread?: Location;
   rows?: ArraySort;
   /** Matrix parameters whose representation exposes only the outer length. */
