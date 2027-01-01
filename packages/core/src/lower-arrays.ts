@@ -486,6 +486,28 @@ export function iterate(
     fail(node, unsupportedMethod(method));
   const arrow = callbackArgument(lowering, node.arguments[from ? 1 : 0], scope);
   if (
+    method === 'filter' &&
+    !records &&
+    !node.typeArguments &&
+    node.arguments.length === 1 &&
+    arrow &&
+    ts.isIdentifier(arrow) &&
+    arrow.text === 'Boolean' &&
+    builtIn(lowering.checker.getSymbolAtLocation(arrow)?.valueDeclaration) &&
+    elementSort(sort) === 'string'
+  ) {
+    const element = lowering.freshCallbackBinding();
+    const body: Expr = {
+      kind: 'binary',
+      op: '!==',
+      loc,
+      left: { kind: 'var', name: element, loc },
+      right: { kind: 'literal', value: '', loc },
+    };
+    const expr: Expr = { kind: 'iterate', method, name, element, body, sort, loc };
+    return { sort, expr };
+  }
+  if (
     node.typeArguments ||
     node.arguments.length !== (from ? 2 : 1) ||
     !arrow ||
@@ -1173,6 +1195,24 @@ export function arrayValue(
     const sort = target ?? arrayOf(initial.sort);
     const value = convert(initial, elementSort(sort), fill.value);
     result = { sort, expr: { kind: 'filled', sort, length, value, loc } };
+  } else if (
+    ts.isCallExpression(node) &&
+    !ts.isOptionalChain(node) &&
+    ts.isPropertyAccessExpression(node.expression) &&
+    node.expression.name.text === 'concat' &&
+    node.arguments.length === 1 &&
+    !node.typeArguments &&
+    ts.isIdentifier(node.expression.expression) &&
+    ts.isIdentifier(node.arguments[0]!) &&
+    lowering.checker.isArrayType(lowering.checker.getTypeAtLocation(node.expression.expression)) &&
+    lowering.checker.isArrayType(lowering.checker.getTypeAtLocation(node.arguments[0]!)) &&
+    builtIn(lowering.checker.getResolvedSignature(node)?.declaration)
+  ) {
+    const left = arrayValue(lowering, node.expression.expression, scope, mode);
+    const right = arrayValue(lowering, node.arguments[0]!, scope, mode);
+    if (!left || !right || left.sort !== right.sort) return;
+    const sort = left.sort;
+    result = { sort, expr: { kind: 'join', loc, sort, arrays: [left.expr, right.expr] } };
   } else if (isArrayFrom(node, lowering.checker)) {
     const [input, mapper, extra] = node.arguments;
     if (!input || extra || node.typeArguments || node.arguments.some(ts.isSpreadElement))
