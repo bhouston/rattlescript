@@ -1044,6 +1044,8 @@ Grouping files for a call can introduce nullable parameters in unrelated methods
 
 **Non-null JSDoc primitives.** `declaredType` in `method-lowering.ts` treats `!string`, `!number`, `!boolean` and `!bigint` as the corresponding primitive in a method signature. It keeps the checks for nullable types and unions.
 
+For `number | string` method inputs, `annotated` and `obligation` both use `numberOrString` to check that the input has one of those two kinds. A class instance or an array of that class uses an unrestricted value. A test with `Array.isArray` observes that value in the contract and in the body.
+
 **Classes in ordinary modules** take a second pass. The first pass skips them. Then `analyze` calls `checkClasses`, which runs the same stages with isolated checking on the files that contain contract classes. `classInputs` chooses those files, and `classesAsJavaScript` converts TypeScript classes to JavaScript with JSDoc types. `checkClasses` maps the results back to the TypeScript source.
 
 **Branches and assignments in methods.** In `method-lowering.ts`, `initializeEither` saves the condition once when both arms initialize several scalar locals in the same order. It then lowers each pair of assignments to one conditional initializer. A `return (this.field = value)` saves the right side before `store` checks the write, then returns the saved value. A switch on a receiver field uses `switchStatement` when its default does not throw. A throwing component default keeps its check that callers cannot reach it.
