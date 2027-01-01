@@ -179,6 +179,32 @@ const isLiteral = (node: ts.Expression): node is Literal =>
   ts.isObjectLiteralExpression(node) || ts.isArrayLiteralExpression(node);
 const literalFields = (node: Literal) => (ts.isArrayLiteralExpression(node) ? pairValues(node) : dataFields(node));
 
+/** In [item, ...items] the element shape can contain lengths for arrays
+ * that objectFields drops. Look up only the declaration, so that all
+ * expressions are still evaluated in order by stored and receiver. */
+function prefixedFields(
+  lowering: Lowering,
+  node: ts.Expression,
+  values: readonly ts.Expression[],
+  path?: RecordPath,
+): Shape | undefined {
+  if (!path || path.array || path.nil || typeof path.sort === 'string' || !path.sort.some((f) => f.array)) return;
+  const { checker } = lowering;
+  for (const spread of values) {
+    if (!ts.isSpreadElement(spread) || !ts.isIdentifier(spread.expression)) continue;
+    const symbol = checker.getSymbolAtLocation(spread.expression);
+    const source = symbol && lowering.recordParams.get(symbol);
+    if (
+      !source?.array ||
+      typeof source.sort === 'string' ||
+      !source.sort.some((f) => typeof f.sort !== 'string' && f.sort[0]?.name === 'length')
+    )
+      continue;
+    const element = checker.getIndexTypeOfType(checker.getTypeAtLocation(spread.expression), ts.IndexKind.Number);
+    if (element === checker.getTypeAtLocation(node)) return source.sort;
+  }
+}
+
 /** The fields of the first new object in an array, where a number is a float64 if it is one in another new object. */
 function widened(lowering: Lowering, shape: Shape, node: ts.Expression, scope: Scope): Shape {
   if (!isLiteral(node)) return shape;
@@ -355,7 +381,7 @@ export function listed(
     if (bound) lowering.parts.set(node, { name: path.name, records: { ...path, index: keep(path.index!) } });
     if (!sort) {
       const others = isLiteral(node) ? values.slice(values.indexOf(value) + 1).map(strip) : [];
-      const first = objectFields(lowering, node, scope, executable);
+      const first = prefixedFields(lowering, node, values, path) ?? objectFields(lowering, node, scope, executable);
       const fields = others.reduce((all, one) => widened(lowering, all, one, scope), first);
       sort = orMissing(lowering, fields, at);
       if (ts.isArrayLiteralExpression(at) && ts.isVariableDeclaration(at.parent) && ts.isIdentifier(at.parent.name))

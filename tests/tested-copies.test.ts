@@ -7,9 +7,9 @@ import { verify } from '../packages/core/src/verify.js';
 const dir = resolve(mkdtempSync('tested-copies-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let count = 0;
-async function check(body: string, members = '') {
+async function check(body: string, members = '', before = '') {
   const file = join(dir, `case${count++}.ts`);
-  const text = `export class Meter {
+  const text = `${before}export class Meter {
   private last: number | null = 0;
   private shown: number = 0;
   ${members}
@@ -120,4 +120,33 @@ test('says how to store a field that code can change after the test', async () =
   expect(messages).toEqual([
     'Field shown is declared as number but holds this.last, which can be null or undefined there. Copy it to a constant, test the constant and store that',
   ]);
+});
+
+const mutable = 'let cur: number | null = 1;';
+const zap = 'zap(): void { cur = null; }';
+const changing = `let reads = 0;
+interface Source { last: number | null }
+class Changing implements Source { get last(): number | null { return reads++ ? null : 1; } }
+export const go = (c: Meter) => c.copy(new Changing());
+`;
+test.each([
+  ['if (this.last !== null) { const n = this.g; const o = { n: this.last }; this.shown = o.n; }', getter, ''],
+  ['if (cur !== null) { this.zap(); this.shown = cur; }', zap, mutable],
+  ['if (cur !== null) { this.zap(); this.shown = cur; }', 'zap(): void { [cur] = [null]; }', mutable],
+  ['if (this.last !== null) { this.reset(); this.set(this.last); }', 'set(x: number) { this.shown = x; }', ''],
+  ['if (cur !== null) { clear(); this.shown = cur; }', '', mutable + 'function clear() { cur = null; }'],
+  ['', 'copy(d: Source) { if (d.last !== null) this.shown = d.last; }', changing],
+])('a tested value can change before the store %s %s', async (body, members, before) => {
+  const { verified, messages } = await check(body, members, before);
+  expect(verified).toEqual([]);
+  expect(messages.join(' ')).toContain('can change it after a check');
+});
+
+test.each([
+  ['if (this.last !== null) { const o = { n: this.last }; const n = this.g; this.shown = o.n; }', getter, ''],
+  ['const n = cur; if (n !== null) { this.zap(); this.shown = n; }', zap, mutable],
+  ['', 'copy(d: Source) { const n = d.last; if (n !== null) this.shown = n; }', changing],
+])('a tested snapshot keeps its value %s %s', async (body, members, before) => {
+  const { verified, messages } = await check(body, members, before);
+  expect(verified, messages.join(' ')).toEqual(['Meter.value']);
 });
