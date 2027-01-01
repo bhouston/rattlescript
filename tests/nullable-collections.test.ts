@@ -532,3 +532,29 @@ test.each([
   expect(await run(branches, 'result === 1')).toEqual({ ok: false, messages: ['Postcondition failed'] });
   expect((await run(`let x!: ${type}; if(b)x=${yes};`, 'true')).ok).toBe(false);
 });
+
+test('a local name for a nullable Map field keeps its presence flag in isolated JS', async () => {
+  const source = `/**
+ * @param {{chunks: ReadonlyMap<string, string> | null}} store
+ * @param {string} key
+ * @returns {string | undefined}
+ * @ensures missing: implies(store.chunks === null, result === undefined)
+ */
+export function get(store, key) {
+  const chunks = store.chunks;
+  return chunks === null ? undefined : chunks.get(key);
+}`;
+  const run = (text: string) => verify([save(text, '.js')], { isolated: true });
+  const good = await run(source);
+  expect(good.diagnostics).toEqual([]);
+  expect(good.verified).toEqual(['get']);
+  expect((await run(source.replace('result === undefined', 'result !== undefined'))).diagnostics).toMatchObject([
+    { line: 5, clause: 'missing', message: 'Postcondition failed', counterexample: expect.any(Object) },
+  ]);
+  const unguarded = `/** @ensures true */
+    export function get(store: { chunks: ReadonlyMap<string, string> | null }, key: string): string | undefined {
+      const chunks = store.chunks;
+      return chunks!.get(key);
+    }`;
+  expect((await verify([save(unguarded)])).diagnostics[0]?.message).toContain('can be null');
+});
