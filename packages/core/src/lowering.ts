@@ -250,6 +250,8 @@ export interface ObjectForms {
 export type PageChange = 'state' | 'page';
 
 export interface Signature {
+  /** Read this Map at exit for the postcondition. */
+  changedMap?: string;
   /** The result can depend on data on the function itself, outside the arguments. */
   readsFunctionFields?: boolean;
   filled?: ReturnType<typeof filledRecord>;
