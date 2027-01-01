@@ -46,6 +46,7 @@ import {
   isNullable,
   sortParts,
   whenThere,
+  arrayIn,
   fieldArrays,
   leaves,
   numericRefinement,
@@ -147,7 +148,7 @@ import { memberKey, moduleWrites, wrapper } from './module-writes.js';
 import { builtinUse, staticChange, staticValue } from './patches.js';
 import { arrayArgument, instantiation } from './lower-calls.js';
 import { recordResult } from './record-results.js';
-import { jsdocFields, maybeOf, members, presentType } from './records.js';
+import { arrayUnion, jsdocFields, maybeOf, members, presentType } from './records.js';
 import { isGlobal, isVoidZero } from './scopes.js';
 import { notNumber, nullableDomain, unreadable, unreadableResult, type NullableDomain } from './null-guard.js';
 import { isNotification, notification, notificationTag } from './notifications.js';
@@ -1996,6 +1997,27 @@ function lowerWith(
         annotation &&
         (canBeOmitted(param) || unionMembers(annotation).includes('null')) &&
         present(annotation);
+      if (
+        !fallback &&
+        !expanded &&
+        !part &&
+        !waits &&
+        ts.isMethodDeclaration(declaration) &&
+        annotation &&
+        canBeOmitted(param)
+      ) {
+        const either = arrayUnion(annotation, checker.getTypeAtLocation(declaration.parameters[i]!), checker, policy);
+        if (either?.kinds.endsWith('|undefined')) {
+          const name = param.name.getText();
+          params.push(
+            { name, sort: 'unknown', refinement: either.kinds },
+            { name: arrayIn(name), sort: either.sort, when: whenThere(name, 'unknown') },
+          );
+          stableKeys.add('length');
+          missingInput = true;
+          continue;
+        }
+      }
       const original = commentType(param);
       const baseType = original && present(original);
       const keeps =
