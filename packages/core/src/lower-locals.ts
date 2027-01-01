@@ -1,7 +1,7 @@
 import { recordShape } from './records.js';
 import { marker } from './contract-expression.js';
 import ts from 'typescript';
-import { inlineTuple, innerDeclaration } from './local-functions.js';
+import { inlineTuple, innerDeclaration, localFunctionField, isScalar } from './local-functions.js';
 import { aliased, arraySort, arrayType, declared, nilOf, primitive, refuseAny, scalarSort } from './declared-sorts.js';
 import type { ArraySort, Expr, Sort, Stmt } from '@verifyscript/ir';
 import {
@@ -255,6 +255,20 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
         });
         bindPath(lowering, d.name, { name, sort }, scope);
         return made;
+      }
+    }
+    if (!ghost && !note && flags === ts.NodeFlags.Const && ts.isIdentifier(d.name) && d.initializer) {
+      // A private name for a Map field shares the entry arrays and the
+      // presence flag. Do not require the field to be present until a read.
+      const init = d.initializer;
+      if (ts.isPropertyAccessExpression(init) && !init.questionDotToken && ts.isIdentifier(init.expression)) {
+        const owner = checker.getSymbolAtLocation(init.expression)?.valueDeclaration;
+        const map = owner && ts.isParameter(owner) && lowering.mapNamed(init);
+        if (map) {
+          lowering.introduce(d.name, scope, false, map.name);
+          lowering.recordParams.set(checker.getSymbolAtLocation(d.name)!, map);
+          return [];
+        }
       }
     }
     const record =
@@ -608,6 +622,21 @@ export function assign(
   if (!assignment && !step) return;
   const left = target ?? (assignment ? assignment.left : step!.operand);
   if (!saved && assignment && ts.isExpressionStatement(node)) {
+    const field = localFunctionField(lowering, left);
+    if (field) {
+      if (
+        scope.has(field) ||
+        assignment.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+        node.parent !== declaration.body ||
+        node.expression !== assignment
+      )
+        fail(left, 'Set a local function property once in the body of the enclosing function');
+      const value = lowering.expression(assignment.right, scope, executable);
+      if (!isScalar(value.sort) || value.object)
+        fail(assignment.right, 'A local function property needs a scalar value');
+      scope.set(field, value.sort);
+      return [{ kind: 'const', name: field, expr: value.expr, loc }];
+    }
     if (
       ts.isElementAccessExpression(left) &&
       ts.isNumericLiteral(left.argumentExpression) &&

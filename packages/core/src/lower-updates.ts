@@ -2,13 +2,13 @@ import ts from 'typescript';
 import { always } from './evaluation-order.js';
 import { shift } from './lower-arrays.js';
 import { assign } from './lower-locals.js';
-import { executable, type Lowering } from './lowering.js';
+import { convert, nothing, executable, type Lowering } from './lowering.js';
 import { marker } from './contract-expression.js';
 import { unnamed } from './record-results.js';
-import { compoundOperator } from './scalar.js';
+import { compoundOperator, type Typed } from './scalar.js';
 import { proofOnly } from './syntax.js';
 import type { Scope } from './loop-inference.js';
-import { isArray, isCollection, type Expr, type Stmt } from '@verifyscript/ir';
+import { nullable, isArray, isCollection, type Expr, type Stmt } from '@verifyscript/ir';
 import { location } from './unsupported.js';
 import { isCaptured } from './var-scope.js';
 
@@ -48,6 +48,8 @@ function valueUpdates(node: ts.Statement, checker: ts.TypeChecker): Update[] {
 
 /** Lower a statement with updates in indexes and arguments: `++i` runs before the statement, and `i++` after it. */
 export function withUpdates(lowering: Lowering, node: ts.Statement, scope: Scope, lower: () => Stmt[]): Stmt[] {
+  const field = fieldIndex(lowering, node, scope, lower);
+  if (field) return field;
   const updates = valueUpdates(node, lowering.checker);
   if (!updates.length) return lower();
   const step = (update: Update) => assign(lowering, update, update, scope)!;
@@ -122,8 +124,8 @@ export function evaluatedBefore(
   return found;
 }
 
-const isDelete = ({ expression: callee }: ts.CallExpression) =>
-  ts.isPropertyAccessExpression(callee) && callee.name.text === 'delete';
+const isFieldUpdate = ({ expression: callee }: ts.CallExpression) =>
+  ts.isPropertyAccessExpression(callee) && (callee.name.text === 'delete' || callee.name.text === 'pop');
 
 /** Leading updates in arithmetic returns. Only descend through the first operand.
  * Save a conditional's test before either arm can change the value it read. */
@@ -181,7 +183,7 @@ function arithmeticUpdates(lowering: Lowering, root: ts.Expression, scope: Scope
 
 /**
  * Lower a statement with assignments that are used as values, as in `Number.isFinite(x = +x) ? x : 0`, or with calls of
- * `parts.shift()` or `this.names.delete(k)`, whose value is in a const. Each one runs before the statement, in the order of JavaScript, and its
+ * `parts.shift()`, `this.items.pop()` or `this.names.delete(k)`, whose value is in a const. Each one runs before the statement, in the order of JavaScript, and its
  * value is the variable. So what JavaScript evaluates before it has to be names and constants, and cannot read the
  * variable. `expression` refuses every other one.
  */
@@ -215,7 +217,7 @@ export function withAssignments(lowering: Lowering, node: ts.Statement, scope: S
     if (ts.isFunctionLike(part)) return;
     // The assignments inside the value run first.
     ts.forEachChild(part, visit);
-    if (ts.isCallExpression(part) && isDelete(part) && !(ts.isExpressionStatement(node) && part.parent === node)) {
+    if (ts.isCallExpression(part) && isFieldUpdate(part) && !(ts.isExpressionStatement(node) && part.parent === node)) {
       updates.delete(part);
       if (waits(part) || !evaluatedBefore(part, node, checker)?.every((other) => settled(other, ''))) return;
       made.push(
@@ -257,4 +259,72 @@ export function withAssignments(lowering: Lowering, node: ts.Statement, scope: S
   if (!made.length && ts.isReturnStatement(node) && node.expression)
     made.push(...arithmeticUpdates(lowering, node.expression, scope));
   return [...made, ...lower()];
+}
+
+// For `bytes[cursor.value++]`, save the old index, write the field, then access the view.
+function fieldIndex(lowering: Lowering, node: ts.Statement, scope: Scope, lower: () => Stmt[]): Stmt[] | undefined {
+  if (!lowering.methods?.step || proofOnly(node)) return;
+  let access: ts.Expression | undefined;
+  if (ts.isVariableStatement(node) && node.declarationList.declarations.length === 1) {
+    const d = node.declarationList.declarations[0]!;
+    if (ts.isIdentifier(d.name)) access = d.initializer;
+  } else if (ts.isReturnStatement(node)) access = node.expression;
+  else if (
+    ts.isExpressionStatement(node) &&
+    ts.isBinaryExpression(node.expression) &&
+    node.expression.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+    (ts.isIdentifier(node.expression.right) || ts.isNumericLiteral(node.expression.right))
+  )
+    access = node.expression.left;
+  if (access && ts.isNonNullExpression(access)) access = access.expression;
+  if (!access || !ts.isElementAccessExpression(access) || ts.isOptionalChain(access)) return;
+  const { expression: array, argumentExpression: step } = access;
+  if (!ts.isPostfixUnaryExpression(step) || !ts.isPropertyAccessExpression(step.operand)) return;
+  const { expression: owner } = step.operand;
+  if (!ts.isIdentifier(owner) && owner.kind !== ts.SyntaxKind.ThisKeyword) return;
+  if (
+    !ts.isIdentifier(array) &&
+    !(ts.isPropertyAccessExpression(array) && array.expression.kind === ts.SyntaxKind.ThisKeyword)
+  )
+    return;
+  const view = lowering.expression(array, scope, executable);
+  if (!view.object?.view || (view.expr.kind !== 'var' && view.expr.kind !== 'field')) return;
+  const old = lowering.expression(step.operand, scope, executable);
+  if ((old.sort !== 'number' && old.sort !== 'float64') || old.expr.kind !== 'field' || old.expr.object.kind !== 'var')
+    return;
+  // Both reads name data fields. The update cannot replace the view.
+  if (view.expr.kind === 'field' && (view.expr.field === old.expr.field || view.expr.object.kind !== 'var')) return;
+  const write = lowering.methods.step(lowering, step, scope);
+  if (!write) return;
+  const name = lowering.freshCallbackBinding();
+  const loc = location(step);
+  const saved: Typed = { sort: old.sort, expr: { kind: 'var', name, loc } };
+  lowering.updates.set(step, saved);
+  if (ts.isVariableStatement(node) && access === node.declarationList.declarations[0]?.initializer) {
+    const read = lowering.expression(access, scope, executable);
+    if (read.expr.kind === 'field' && read.expr.index && (read.sort === 'number' || read.sort === 'float64')) {
+      const index = read.expr.index;
+      const sort = nullable(read.sort, { null: false, undefined: true });
+      const binary = (op: string, left: Expr, right: Expr): Expr => ({ kind: 'binary', op, left, right, loc });
+      const lower = binary('<=', { kind: 'literal', value: 0, loc }, index);
+      const upper = binary('<', index, { kind: 'field', object: read.expr.object, field: 'length', loc });
+      const inside = binary('&&', lower, upper);
+      const whole: Expr = { kind: 'math', method: 'isSafeInteger', args: [saved.expr], loc };
+      const test = saved.sort === 'number' ? inside : binary('&&', whole, inside);
+      lowering.updates.set(access, {
+        sort,
+        expr: {
+          kind: 'conditional',
+          test,
+          yes: convert(read, sort, access),
+          else: convert(nothing(undefined, loc), sort, access),
+          loc,
+        },
+      });
+    }
+  }
+  const rest = lower();
+  lowering.updates.delete(step);
+  lowering.updates.delete(access);
+  return [{ kind: 'const', name, expr: old.expr, loc }, ...write, ...rest];
 }

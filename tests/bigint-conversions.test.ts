@@ -41,7 +41,7 @@ const messages = async (type: string, clauses: string[], body: string, options?:
 
 const unsafe = 'Number(x) of a bigint requires a safe integer';
 const fraction = 'BigInt(x) throws a RangeError unless x is an integer';
-const count = 'A bigint can be shifted only by a literal count from 0n to 1024n';
+const count = 'A bigint shift count or power of two exponent must be from 0n to 1024n';
 
 let seed = 543;
 function random() {
@@ -194,7 +194,7 @@ test.each([
   ['bigint', 'x >>> 1n', 'TS2365'],
   ['bigint', 'x >> 1', 'TS2365'],
   ['number', 'x >> 1n', 'TS2365'],
-  ['bigint', 'x & 5n', 'A bigint supports & with a low-bit mask, and << and >> with a literal count'],
+  ['bigint', 'x & 5n', 'A bigint supports & with a low-bit mask, and << and >> with a count from 0n to 1024n'],
   ['string | null', 'BigInt(x)', 'TS2345'],
   ['boolean | null', 'Number(x)', 'Compare the value with null or undefined first'],
   ['boolean', 'BigInt(x)', 'BigInt(boolean) is unsupported. Write x ? 1n : 0n'],
@@ -353,4 +353,27 @@ test('a value beyond the safe integers keeps its digits', async () => {
     messages('string', [`requires x === '${digits}'`, `ensures result === ${value}n`], 'return BigInt(x);');
   expect(await claim(digits)).toEqual([]);
   expect(await claim(digits.replace(/0$/, '1'))).toEqual(['Postcondition failed']);
+});
+
+test('variable shifts use all the bits of a bounded count', async () => {
+  await expectProofPair({
+    source: `/** @requires value >= 0n && value <= 255n && Number.isInteger(count) && count >= 0 && count <= 63
+ * @ensures target: result >= 0n */
+export function subject(value: bigint, count: number): bigint { return value << BigInt(count); }`,
+    property: 'result >= 0n',
+    replacement: 'value !== 1n || count !== 63 || result < 9223372036854775808n',
+    witness: { value: '1', count: '63' },
+  });
+  await expectProofPair({
+    source: `/** @requires n >= 0n && n <= 64n
+ * @ensures target: result >= 1n */
+export const subject = (n: bigint): bigint => 2n ** n;`,
+    property: 'result >= 1n',
+    replacement: 'result > 1n',
+    witness: { n: '0' },
+  });
+  expect(
+    await messages('bigint', ['requires x === 1024n', 'ensures result === -2n'], 'return -((1n << 1024n) + 1n) >> x;'),
+  ).toEqual([]);
+  expect(await messages('bigint', ['ensures true'], 'return 2n ** x;')).toEqual([count]);
 });
