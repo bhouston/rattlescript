@@ -42,7 +42,15 @@ import {
 import { unionMembers } from './field-types.js';
 import { checked } from './tagged-unions.js';
 import { iterate } from './lower-arrays.js';
-import { arrayChange, arrayFields, declareArray, moveElements, readArray, writeArray } from './object-array-writes.js';
+import {
+  arrayChange,
+  arrayFields,
+  declareArray,
+  moveElements,
+  readArray,
+  shortenArray,
+  writeArray,
+} from './object-array-writes.js';
 import { literal } from './store-identity.js';
 import { plainInstances } from './class-fields.js';
 import { converted, element, newView, viewLength, viewOf, type ViewName } from './lower-views.js';
@@ -364,6 +372,8 @@ function indexedStore(fn: Callable, node: ts.Node, checker: ts.TypeChecker, proj
   if (!ts.isExpressionStatement(node.parent)) return false;
   const target = written(node);
   if (target && ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+    if (ts.isPropertyAccessExpression(target) && target.name.text === 'length')
+      return storesInto(fn, node, target.expression, checker, projected, false);
     const targets = ts.isArrayLiteralExpression(target) ? target.elements.map(unwrap) : [target];
     return targets.some(
       (at) => ts.isElementAccessExpression(at) && storesInto(fn, node, at.expression, checker, projected, true),
@@ -1641,6 +1651,15 @@ export class ObjectWrites {
         return storeElement(lowering, update, from, target, scope, owner.expr, view);
       }
       if (dense) {
+        if (
+          ts.isPropertyAccessExpression(target) &&
+          target.name.text === 'length' &&
+          !returning &&
+          !part &&
+          ts.isBinaryExpression(update) &&
+          update.operatorToken.kind === ts.SyntaxKind.EqualsToken
+        )
+          return shortenArray(lowering, scope, owner.expr, from);
         if (
           !ts.isElementAccessExpression(target) ||
           !ts.isBinaryExpression(update) ||
