@@ -48,6 +48,7 @@ import {
   literalValues,
   nilOf,
   hasDate,
+  isDate,
   hasError,
   scalarUnion,
   primitive,
@@ -267,6 +268,8 @@ export interface Signature {
   nativeQueuePush?: string;
   /** Present only when the result is an opaque JSX element or null. */
   jsxFactory?: string;
+  /** A browser result only reveals its status or whether it is null. */
+  browserResult?: 'Response' | 'HTMLElement';
   /** A string or number beside a single array type. */
   scalarOrArray?: { sort: ArraySort; kinds: string };
   policy: Policy;
@@ -440,6 +443,8 @@ export function plainName(node: ts.Expression): ts.Expression {
  */
 export class Lowering {
   readonly jsxFactory?: string;
+  readonly browserResult?: Signature['browserResult'];
+  readonly elementsMade = new Set<ts.Symbol>();
   readonly scalarOrArray?: Signature['scalarOrArray'];
   readonly indexedRead?: ts.ElementAccessExpression;
   readonly signatures: Environment['signatures'];
@@ -604,6 +609,7 @@ export class Lowering {
     } = environment);
     ({
       jsxFactory: this.jsxFactory,
+      browserResult: this.browserResult,
       scalarOrArray: this.scalarOrArray,
       indexedRead: this.indexedRead,
       declaration: this.declaration,
@@ -1186,6 +1192,7 @@ export class Lowering {
     if (signature?.fn.rows && node) fail(node, 'Calls returning nested arrays are unsupported');
     if (signature?.opaqueAsync && node) fail(node, 'Checked code cannot call an async function with an opaque input');
     // A JSX presence flag cannot be exposed as a scalar to another function.
+    if (signature?.browserResult && node) fail(node, 'Calls returning a browser object are unsupported');
     if (signature?.jsxFactory && node) fail(node, 'Calls to JSX components are unsupported');
     if (signature?.fn.generator && node && (!signature.fn.promise || signature.fn.fields))
       fail(node, 'A checked consumer needs an async generator of scalar values');
@@ -1294,7 +1301,8 @@ export class Lowering {
       (name === '#return' ? this.scalarOrArray?.kinds : undefined) ??
       numericAnnotationName(array ? scalarAnnotation(array.element) : type, this.checker) ??
       (this.fn.heap && !this.fn.page
-        ? (listedValues(type) ??
+        ? ((sort === 'unknown' && type && isDate(this.checker.getTypeFromTypeNode(type)) ? 'Date' : undefined) ??
+          listedValues(type) ??
           booleanOrLiterals(type) ??
           (sort === 'string[]' &&
           array?.readonly &&

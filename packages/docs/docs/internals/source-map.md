@@ -74,11 +74,11 @@ Start at `lower` near the end of `frontend.ts`. It calls `lowerBody` for each fu
 
 | Module                           | What it lowers                                                                       |
 | -------------------------------- | ------------------------------------------------------------------------------------ |
-| `lower-loops`                    | Loops                                                                                |
+| `lower-loops`                    | Loops and synchronous forEach callbacks that update scalar locals                    |
 | `lower-switch`                   | `switch`                                                                             |
 | `lower-locals`                   | Declarations and assignments                                                         |
 | `lower-updates`                  | `++`, `--`, `shift` and assignments as values, which run before or after a statement |
-| `lower-arrays`                   | Arrays and their callbacks                                                           |
+| `lower-arrays`                   | Arrays and callbacks, including checked unary predicates in filter                   |
 | `typed-callbacks`                | The numeric types that the parameters and result of a callback declare               |
 | `value-search`                   | The search for an equal value in an array or in the keys of a `Map`                  |
 | `comparators`                    | The order that a comparator such as `(a, b) => a - b` gives to `sort` and `toSorted` |
@@ -88,12 +88,14 @@ Start at `lower` near the end of `frontend.ts`. It calls `lowerBody` for each fu
 | `lower-strings`, `lower-math`    | String operations and direct or destructured `Math` calls with their contracts       |
 | `lower-process`                  | Node process bindings, platform reads, working directories and empty callbacks       |
 | `lower-node-classes`             | Node class imports, opaque storage instances and agent comparisons                   |
+| `lower-browser-results`          | New responses and detached HTML elements returned by a checked function              |
 | `lower-records`, `lower-objects` | Records, and objects of a library                                                    |
 | `page-state`                     | What a function forgets after it changes a library object                            |
 | `lower-matches`                  | Matches, their groups and loops, and iterators of arrays and `matchAll`              |
 | `lower-replacements`             | The functions that `replace` and `replaceAll` call for each match                    |
 | `lower-dates`                    | Dates and unary plus on unions of dates, numbers and strings                         |
 | `lower-calls`                    | Calls                                                                                |
+| `lower-socket`                   | First fulfillment of a socket probe with one-shot listeners and a timer              |
 | `lower-await`                    | Async functions and generators. A promise parameter is a function in the IR          |
 | `lower-unknown`                  | `typeof`, `instanceof` and casts                                                     |
 | `local-functions`                | A function inside a function, or one that a call passes                              |

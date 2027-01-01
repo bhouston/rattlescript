@@ -235,6 +235,15 @@ export function positive(x: number): number {
 - In a method, and in a function that reads the fields of an instance, the first assignment must be in the same block as the declaration, before any other use. Both arms of a simple `if` can supply that value in a method.
 - A `var` without a value cannot be in a loop, because it keeps the value of the previous round. Use `let` there, which starts as `undefined` in each round.
 
+## Define a property before returning
+
+A top-level function can call [`Object.defineProperty`](https://tc39.es/ecma262/multipage/fundamental-objects.html#sec-object.defineproperty) immediately before a return in two cases.
+
+- Add a getter such as `{ get: () => true }` to a new object literal held in a `const`, then return it. Use a literal key absent from both the object and its return type. The getter must return a literal number, string or boolean.
+- Define a string value on a `Record<string, string>` parameter with `{ value, enumerable: true }` or another combination of literal descriptor flags. The dictionary must be an ordinary object. It cannot be used anywhere else in the function. All other parameters must be scalars.
+
+The proof covers normal returns. A definition can throw on a nonextensible dictionary. VerifyScript checks these functions independently and rejects calls to them from checked code.
+
 ## Console output
 
 A statement such as `console.warn('Invalid count', count)` checks each argument. The global methods `log`, `info`, `warn`, `error` and `debug` can take strings, numbers, bigints, booleans, `null` and `undefined`.

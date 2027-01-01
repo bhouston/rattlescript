@@ -104,13 +104,13 @@ const viewNames = [
   'Int32Array',
   'Uint32Array',
 ] as const;
-export type ViewName = (typeof viewNames)[number];
+export type ViewName = (typeof viewNames)[number] | 'DataView';
 export const viewNamed = (name?: string) => viewNames.find((view) => view === name);
 /** The kind of typed array that a type is. The project can declare a type with such a name. */
 export function viewOf(type: ts.Type): ViewName | undefined {
   const symbol = type.getSymbol();
   const known = symbol?.declarations?.every((d) => platformFile(d.getSourceFile()) || packFile(d.getSourceFile()));
-  return known ? viewNamed(symbol?.name) : undefined;
+  return known ? (symbol?.name === 'DataView' ? 'DataView' : viewNamed(symbol?.name)) : undefined;
 }
 
 /** The library types that an expression, a declaration or a type uses, for one that has no model. */

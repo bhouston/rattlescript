@@ -7,6 +7,7 @@ sidebar_label: Arrays and collections
 
 A local copy such as `var keys = xs.slice()` or `let keys = xs.map(f)` can be read like a `const` when the binding is never assigned again. The usual scope checks for `var` still apply.
 
+You can index a list of number or string literals directly, as in `[1, 2, 5][i % 3]`. The index must be in bounds.
 Two required array parameters can refer to the same array. If `a === b`, their lengths are equal. Equal lengths alone do not establish identity.
 
 Use `xs.length` to count elements. For `Object.keys(xs)` to enumerate exactly the indexes in order, each index must be an enumerable own property and there must be no extra enumerable string keys. An array type alone cannot establish these conditions.
@@ -264,6 +265,8 @@ A function can use `has`, `size`, `get(k) ?? fallback` and [updates to a local](
 - `forEach` is rejected.
 
 ## Lookup tables
+
+On a nonempty constant list of string literals, `some` and `every` check the callback in order. They stop at the first entry that decides the result. Use this form outside other callbacks.
 
 A private top-level array of up to 16 arrow functions can be searched with `for (const pass of passes) { if (pass(a) === pass(b)) return true; }`. For pairs of a string and a regular expression, use `for (const [name, pattern] of kinds) { if (pattern.test(text)) return name; }`. Use the table only for these searches. Omit the stateful flags `g` and `y`.
 

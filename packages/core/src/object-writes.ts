@@ -43,7 +43,7 @@ import {
 } from './declared-sorts.js';
 import { unionMembers } from './field-types.js';
 import { checked } from './tagged-unions.js';
-import { iterate } from './lower-arrays.js';
+import { iterate, literalArgument } from './lower-arrays.js';
 import {
   arrayChange,
   arrayFields,
@@ -78,7 +78,7 @@ import { schemaPart } from './schemas.js';
 import { trustedBody } from './contract-expression.js';
 import { isScalar } from './local-functions.js';
 import { checkEntryValue, isEntryCall, scalarSnapshot } from './entry-value.js';
-import { handedOver } from './read-keys.js';
+import { handedOver, readKeys } from './read-keys.js';
 import { isLemma, proofOnly, commentReturnType, commentType } from './syntax.js';
 import { fail, location, Unsupported } from './unsupported.js';
 
@@ -147,6 +147,9 @@ function dictionary(param: ts.ParameterDeclaration, checker: ts.TypeChecker): So
   const actual = checker.getTypeAtLocation(param);
   if (!actual.getStringIndexType() || actual.getProperties().length) return;
   switch (type.typeArguments[1]!.kind) {
+    case ts.SyntaxKind.AnyKeyword:
+    case ts.SyntaxKind.UnknownKeyword:
+      return 'unknown';
     case ts.SyntaxKind.NumberKeyword:
       return 'float64';
     case ts.SyntaxKind.StringKeyword:
@@ -655,7 +658,8 @@ export function objectChangers(
         const target = written(node);
         // A typed array can share its elements with every other one, and a new one has an identity.
         if (ts.isExpression(node) && newViewOf(node, checker)) return true;
-        if (ts.isExpression(node) && /^(?:fill|set)$/.test(viewCall(node, checker)?.method ?? '')) return true;
+        if (ts.isExpression(node) && /^(?:fill|set|setUint32)$/.test(viewCall(node, checker)?.method ?? ''))
+          return true;
         if (target && ts.isElementAccessExpression(target) && viewOf(checker.getTypeAtLocation(target.expression)))
           return true;
         if (target && (ts.isArrayLiteralExpression(target) || ts.isObjectLiteralExpression(target)))
@@ -707,9 +711,17 @@ const copyName = (name: string) => name + ' (body)';
 function readView(lowering: Lowering, access: Access, scope: Scope, mode: Mode, object: Expr, view: ViewName): Typed {
   const loc = location(access);
   if (ts.isPropertyAccessExpression(access)) {
-    if (access.name.text !== 'length') fail(access, `Read the length or an element of the ${view}`);
+    const key = access.name.text;
+    if (
+      view === 'DataView' ? key !== 'byteLength' : key !== 'length' && !(key === 'byteLength' && view === 'Uint8Array')
+    )
+      fail(
+        access,
+        view === 'DataView' ? 'Read byteLength of the DataView' : `Read the length or an element of the ${view}`,
+      );
     return { sort: 'number', expr: { kind: 'field', object, field: 'length', entry: mode.entry, loc } };
   }
+  if (view === 'DataView') fail(access, 'Read byteLength of the DataView');
   const { key, declared } = element(() => {}, view);
   const index = lowering.expected(access.argumentExpression, scope, mode, 'number');
   return { sort: declared.sort as Sort, expr: { kind: 'field', object, field: key, index, entry: mode.entry, loc } };
@@ -858,7 +870,10 @@ export class ObjectWrites {
       const type = constrained?.type ?? checker.getTypeAtLocation(param);
       // An unknown input carries only a tag and scalar views. It contributes no
       // field facts to the heap, even when it aliases an object being updated.
-      if (type.flags & ts.TypeFlags.Unknown) {
+      if (
+        type.flags & ts.TypeFlags.Unknown ||
+        (type.flags & ts.TypeFlags.Any && node.parameters.some((p) => dictionary(p, checker) === 'unknown'))
+      ) {
         params.push({ name: id, sort: 'unknown' });
         continue;
       }
@@ -1214,12 +1229,19 @@ export class ObjectWrites {
       this.oneType(at, pair);
       return pair;
     }
+    // Expand only named keys, using the same heap field as a fixed
+    // property of another parameter. A dynamic key could change any field.
+    const dictionaries = type
+      .getProperties()
+      .filter((p) => this.checker.getTypeOfSymbol(p).getStringIndexType()?.flags === ts.TypeFlags.String);
+    const keys = ts.isParameter(at) && dictionaries.length ? readKeys(at.name, this.checker) : undefined;
+    const nestedDictionary = keys && dictionaries.some((p) => keys.get(p.name)?.size);
     const shape = recordShape(
       annotation,
       this.checker,
       { ...policy, changes: true },
       {
-        ...reading(),
+        ...(nestedDictionary ? { ...reading(() => keys), all: true } : reading()),
         arrays: true,
         unions: (node) => {
           const field = this.checker.getTypeFromTypeNode(node);
@@ -1344,6 +1366,7 @@ export class ObjectWrites {
     shape: Shape,
     key: string,
     node: ts.Node,
+    write = false,
   ): { sort: Sort; refinement?: string; shape?: Shape; dense?: Sort } {
     if (this.mixedPresence.has(key))
       fail(
@@ -1355,7 +1378,8 @@ export class ObjectWrites {
       refuseKey(node, shape, key);
       return fail(node, `${key} is not a data field with a type that a checked function can read`);
     }
-    if (found.nil || found.indexed || found.tag || found.when || found.cases)
+    const store = write && found.indexed && found.sort === 'string|undefined';
+    if (found.nil || (found.indexed && !store) || found.tag || found.when || found.cases)
       fail(
         node,
         `The field ${key} can be missing or belongs to a union, which is unsupported in an object that can change. Declare it as a required field`,
@@ -1660,6 +1684,10 @@ export class ObjectWrites {
         }
         if (passed.includes(arg)) fail(arg, cannotPass(arg));
         if (isArray(sort) || isCollection(sort)) {
+          if (isArray(sort) && !target.fn.params[i]!.set) {
+            const literal = literalArgument(lowering, arg, scope, mode, sort);
+            if (literal) return literal;
+          }
           if (!ts.isIdentifier(arg) || scope.get(lowering.irName(arg)) !== sort)
             fail(arg, `Expected the name of a ${sort}${isArray(sort) ? ' array' : ''}`);
           if (lowering.mutable.has(lowering.irName(arg)))
@@ -1892,6 +1920,8 @@ export class ObjectWrites {
         const target = written(node);
         if (target && ts.isElementAccessExpression(target) && shares(target.expression)) return true;
         const call = ts.isExpression(node) ? viewCall(node, checker) : undefined;
+        // Even a newly constructed DataView can write into the slice's backing storage.
+        if (call?.view === 'DataView' && call.method === 'setUint32') return true;
         if (call && /^(?:fill|set)$/.test(call.method) && shares(call.owner)) return true;
         const callee = calleeOf(node, checker);
         return !!callee && this.changing.has(callee);
@@ -1906,6 +1936,35 @@ export class ObjectWrites {
       const zero: Expr = { kind: 'literal', value: 0, loc };
       const make = (size: Expr, shared?: { object: Expr; index: Expr }) =>
         newView(name, view, size, loc, (field, declared) => this.declareField(field, declared), shared);
+      if (view === 'DataView') {
+        const args = ts.isNewExpression(node) && node.arguments;
+        const expected = 'Use new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength) with one Uint8Array';
+        if (!args || args.length !== 3) fail(node, expected);
+        const fields = ['buffer', 'byteOffset', 'byteLength'];
+        const owners = args.map((arg, i) => {
+          if (
+            !ts.isPropertyAccessExpression(arg) ||
+            arg.questionDotToken ||
+            arg.name.text !== fields[i] ||
+            !ts.isIdentifier(arg.expression)
+          )
+            return fail(arg, expected);
+          return arg.expression;
+        });
+        const bytes = owners[0]!;
+        if (
+          !owners.every((id) => checker.getSymbolAtLocation(id) === checker.getSymbolAtLocation(bytes)) ||
+          !refers(lowering, bytes, scope)
+        )
+          fail(node, expected);
+        const source = object(lowering, bytes, scope, {}).value;
+        if ((source.object as Reference).view !== 'Uint8Array') fail(bytes, expected);
+        this.declareView(view);
+        return [
+          { kind: 'const', name, expr: { kind: 'new', loc }, loc },
+          { kind: 'write', object: made, field: 'length', value: lengthOf(source.expr), loc },
+        ];
+      }
       if (zeroBuffer(node, checker)) return make(lowering.expected(node.arguments[0]!, scope, {}, 'number'));
       const call = viewCall(node, checker);
       if (call) {
@@ -1990,6 +2049,29 @@ export class ObjectWrites {
         ];
       }
       const call = viewCall(node, checker);
+      if (call?.view === 'DataView' && call.method === 'setUint32') {
+        const [offset, value, little] = call.node.arguments;
+        if (call.optional || !offset || !value || call.node.arguments.length > 3)
+          fail(node, 'Expected setUint32(offset, value, littleEndian?)');
+        const loc = location(node);
+        const { before, save } = steps(loc);
+        const target = save(object(lowering, call.owner, scope, {}).value.expr);
+        const index = save(lowering.expected(offset, scope, {}, 'number'));
+        save(lowering.expected(value, scope, {}, 'float64'));
+        if (little) save(lowering.expected(little, scope, {}, 'boolean'));
+        // Other views can share the same bytes. A write to the DataView cells invalidates their contents.
+        return [
+          ...before,
+          {
+            kind: 'write',
+            object: target,
+            field: this.declareView('DataView').key,
+            index,
+            count: { kind: 'literal', value: 4, loc },
+            loc,
+          },
+        ];
+      }
       if (!call || !/^(?:fill|set)$/.test(call.method)) return;
       const { view, optional } = call;
       const [first, ...others] = call.node.arguments;
@@ -2110,7 +2192,9 @@ export class ObjectWrites {
       }
       const place = isPair(shape) && isCalculated(target) ? target.argumentExpression : undefined;
       const key = place ? '0' : keyOf(target);
-      const field = this.field(shape, key, target);
+      const simpleStore =
+        ts.isBinaryExpression(update) && update.operatorToken.kind === ts.SyntaxKind.EqualsToken && !returning;
+      const field = this.field(shape, key, target, simpleStore);
       if (place && (field.shape || !shape.every((f) => this.field(shape, f.name, target).sort === field.sort)))
         fail(target, sameElements);
       if (field.dense) fail(target, 'Assign one array element or use push instead of replacing the whole array');

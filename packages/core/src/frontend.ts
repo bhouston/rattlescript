@@ -1,5 +1,6 @@
 import { returnedRows, rowBody, rowReads } from './row-results.js';
 import { bucketBody, bucketShape, bucketReads } from './bucket-results.js';
+import { elementStatement, browserReturn } from './lower-browser-results.js';
 import { checkJsxResult, jsxFactory, returnedJsx } from './lower-jsx.js';
 import { isAssignment, withAssignments, withUpdates } from './lower-updates.js';
 import {
@@ -164,6 +165,7 @@ import {
   objectRead,
   external,
   cancelTimer,
+  defineProperty,
   globalRead,
   pagePresence,
   documentTest,
@@ -181,6 +183,7 @@ import {
   whole,
 } from './lower-objects.js';
 import { nodeClass, nodeImport, nodeObject } from './lower-node-classes.js';
+import { socketImport } from './lower-socket.js';
 import { pathMember, pathValue } from './lower-path.js';
 import { counterCache } from './module-cache.js';
 import { forgetPage } from './page-state.js';
@@ -212,6 +215,8 @@ import {
   hasElement,
   memberTest,
   entryCount,
+  descriptorQuery,
+  freezeParameter,
   objectAnd,
   missingBinding,
   ofRecord,
@@ -233,6 +238,7 @@ import {
   textReplacedHere,
   isNewArray,
   iterate,
+  tablePredicate,
   noteArrays,
   push,
   recordCall,
@@ -276,7 +282,7 @@ import {
   sameElement,
   unnamed,
 } from './record-results.js';
-import { doLoop, forLoop, forOf, measure, whileLoop } from './lower-loops.js';
+import { doLoop, forLoop, forEachLoop, forOf, measure, whileLoop } from './lower-loops.js';
 import { functionCall, isSnapshot, rangedParameters, taggedCall, unlikeEntry } from './lower-calls.js';
 import { tableRead, wholeTable } from './lower-tables.js';
 import { conversion, indexedRounding, mathCall, moduleVariable, numberConstant } from './lower-math.js';
@@ -644,7 +650,7 @@ function optionalIndex(
 
 /** A read that gives undefined if there is nothing to read, although its type may not say so. */
 const maybeMissing = (...read: Parameters<typeof optionalRead>) =>
-  tableRead(...read) ?? optionalRead(...read) ?? mapEntry(...read);
+  tablePredicate(...read) ?? tableRead(...read) ?? optionalRead(...read) ?? mapEntry(...read);
 
 /** Whether a name can be undefined where TypeScript says it is not, because of its type or its first value. */
 function hidesUndefined(symbol: ts.Symbol, checker: ts.TypeChecker): boolean {
@@ -1146,7 +1152,10 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   }
   const joined = join(lowering, node, scope, mode);
   if (joined) return joined;
-  const asksMember = entryCount(lowering, node, scope, mode) ?? memberTest(lowering, node, scope, mode);
+  const asksMember =
+    entryCount(lowering, node, scope, mode) ??
+    descriptorQuery(lowering, node, scope, mode) ??
+    memberTest(lowering, node, scope, mode);
   if (asksMember) return asksMember;
   const entry = maybeMissing(lowering, node, scope, mode);
   if (entry) {
@@ -1641,6 +1650,7 @@ const canBeNull = ({ params }: Fn, { name }: ts.ParameterDeclaration) =>
 
 function returned(lowering: Lowering, value: ts.Expression, scope: Scope, loc: Location): Stmt[] {
   const { fn } = lowering;
+  if (lowering.browserResult) return browserReturn(lowering, value, scope);
   if (lowering.scalarOrArray) {
     const arms = returnedArms(lowering, value, scope, (arm, inner) => returned(lowering, arm, inner, loc));
     if (arms) return arms;
@@ -2364,6 +2374,10 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
     return unnamed(lowering, value, scope, () => returned(lowering, value, scope, loc));
   }
   if (ts.isThrowStatement(node)) return [thrown(lowering, node, scope)];
+  if (lowering.browserResult === 'HTMLElement') {
+    const created = elementStatement(lowering, node, scope);
+    if (created) return created;
+  }
   const error = errorStatement(lowering, node, scope);
   if (error) return error;
   if (ts.isFunctionDeclaration(node) && innerDeclaration(lowering, node, scope)) return [];
@@ -2393,6 +2407,8 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
     return variables(lowering, node.declarationList, scope, ghost);
   }
   const update = ts.isExpressionStatement(node) ? node.expression : undefined;
+  const frozen = update && freezeParameter(lowering, update, scope);
+  if (frozen) return frozen;
   // `matchReads` has lowered `it.next();`, and `replacementLoops` a call whose text nothing reads.
   if (update && (lowering.matches.has(unwrap(update)) || (ts.isCallExpression(update) && lowering.updates.has(update))))
     return [];
@@ -2412,6 +2428,8 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
   if (assigned) return changes;
   if (ts.isExpressionStatement(node) && ts.isCallExpression(node.expression)) {
     const call = node.expression;
+    const iteration = forEachLoop(lowering, node, call, scope);
+    if (iteration) return iteration;
     // A `@lemma` comment is a call of the marker with the call of the lemma.
     const comment = !call.questionDotToken && generated(call) && marker(checker, call) === 'lemma';
     const use = comment ? call.arguments.at(0) : call;
@@ -2497,6 +2515,8 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
       ];
     }
     if (emptyTick(lowering, call)) return [];
+    const defined = defineProperty(lowering, call, scope);
+    if (defined) return defined;
     if (
       ts.isPropertyAccessExpression(access) &&
       ts.isIdentifier(access.expression) &&
@@ -3291,7 +3311,8 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
             lowering.updates.set(read, { sort: fn.sort, expr: { kind: 'var', name: result, loc: location(read) } });
           if (fn.rows) rowReads(lowering, arg.body, param, result, inner, fn.rows);
           if (fn.buckets) bucketReads(checker, arg.body, param);
-          if (signature.jsxFactory) checkJsxResult(arg.body, param, checker);
+          if (signature.jsxFactory || signature.browserResult === 'HTMLElement')
+            checkJsxResult(arg.body, param, checker, signature.browserResult);
           const resultType = checker.getTypeAtLocation(param);
           if (returnsVoid && !fn.lemma && !methods && mention(arg.body, param.name, checker))
             fail(call, 'Void functions have no result for ensures');
@@ -3301,6 +3322,7 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
           if (
             !methods &&
             !signature.jsxFactory &&
+            !signature.browserResult &&
             !returnsVoid &&
             !fn.fields &&
             !fn.arrayResult &&
@@ -4017,6 +4039,10 @@ export function lower(
           (ts.isPropertyAccessExpression(node.parent) && node.parent.name.text === 'globalAgent'))
       ) {
         if (!library.approves(use.module.text)) fail(node, 'The contracts of ' + use.module.text + ' are not approved');
+        return;
+      }
+      if (!type && use.module.text === 'node:net' && socketImport(node, checker)) {
+        if (!library.approves(use.module.text)) fail(node, 'The contracts of node:net are not approved');
         return;
       }
       if (
@@ -5128,6 +5154,12 @@ export function lower(
           result.types.every(
             (t) => t.flags & (ts.TypeFlags.UniqueESSymbol | ts.TypeFlags.String | ts.TypeFlags.Undefined),
           );
+        const resultSymbol = checker.getNonNullableType(result).getSymbol();
+        const descriptor =
+          !trusted &&
+          !external &&
+          resultSymbol?.name === 'PropertyDescriptor' &&
+          resultSymbol.declarations?.every(builtIn);
         const iteratorResult =
           plain &&
           !external &&
@@ -5136,13 +5168,29 @@ export function lower(
           result.getSymbol()?.name === 'IteratorObject' &&
           builtIn(result.getSymbol()?.declarations?.[0]);
         const whole =
+          descriptor ||
           iteratorResult ||
           sentinel ||
           !!projection ||
           identityResult ||
           !!scalarOrArray ||
           !!scalarUnion(result, undefined, true);
-        const object = plain && !whole ? objectResult(node, checker, numericPolicy) : undefined;
+        const resultLibrary =
+          plain &&
+          !external &&
+          !givesPromise(node) &&
+          !isGenerator(node) &&
+          ['Response', 'HTMLElement'].includes(checker.getNonNullableType(result).getSymbol()?.name ?? '') &&
+          libraryOf(presentType(written, checker) ?? written);
+        const browserResult =
+          resultLibrary &&
+          packOf(resultLibrary.file) === 'dom' &&
+          (resultLibrary === libs.get('Response') && !nilOf(result).null && !nilOf(result).undefined
+            ? 'Response'
+            : resultLibrary === libs.get('HTMLElement') && !nilOf(result).undefined
+              ? 'HTMLElement'
+              : undefined);
+        const object = plain && !whole && !browserResult ? objectResult(node, checker, numericPolicy) : undefined;
         // With 'results', a claim about the array changes the mode.
         const refused = float64 && !numericPolicy.mixed && !uncallable && !trusted;
         const holds = () => objectResult(node, checker, { ...numericPolicy, mixed: true }, true)?.made;
@@ -5250,21 +5298,23 @@ export function lower(
             ? filledRecord(node, checker, numericPolicy.defaultSort)
             : undefined;
         const fields =
-          identityResult || factory || uncallable
-            ? undefined
-            : object
-              ? resultFields(object)
-              : missing
-                ? [{ name: presenceOf(''), sort: missing }]
-                : (filled?.fields ??
-                  freshFields ??
-                  recordFields(
-                    identified || opaque ? undefined : inline && written,
-                    checker,
-                    numericPolicy.defaultSort,
-                    fail,
-                    trusts || freshRecord,
-                  ));
+          browserResult === 'Response'
+            ? [{ name: 'status', sort: numericPolicy.defaultSort }]
+            : descriptor || identityResult || factory || uncallable || browserResult
+              ? undefined
+              : object
+                ? resultFields(object)
+                : missing
+                  ? [{ name: presenceOf(''), sort: missing }]
+                  : (filled?.fields ??
+                    freshFields ??
+                    recordFields(
+                      identified || opaque ? undefined : inline && written,
+                      checker,
+                      numericPolicy.defaultSort,
+                      fail,
+                      trusts || freshRecord,
+                    ));
         if (fields && proofOnly(node)) fail(node, 'Record results require an executable function');
         // Only the check of the body can show that a result of type `T[]` is a new array.
         const arrayResult =
@@ -5278,7 +5328,7 @@ export function lower(
         if (arrayResult && (proofOnly(node) || callback))
           fail(node, 'Array results require an executable first-order function');
         if (arrayResult && float64 && !numericPolicy.mixed) fail(node, 'Array results are unsupported in float64 mode');
-        const first = (plain || opaque) && !(whole || (fields && !missing) || arrayResult);
+        const first = !browserResult && (plain || opaque) && !(whole || (fields && !missing) || arrayResult);
         const elements = mapResult ?? (first && list ? elementsShape(list, checker, numericPolicy) : undefined);
         const recordsResult = elements
           ? { sort: elements, array: true as const }
@@ -5300,13 +5350,14 @@ export function lower(
           fail(returnTag, trusted ? literalResult : literalProblem(node, checker, numericPolicy));
         const sort = identityResult
           ? nullable(identitySort, nil)
-          : factory
+          : factory || browserResult === 'HTMLElement'
             ? nullable('boolean', { null: true, undefined: false })
             : arrayResult || recordsResult
               ? 'number'
               : returnsVoid || fields
                 ? (object?.nil ?? 'boolean')
-                : iteratorResult ||
+                : descriptor ||
+                    iteratorResult ||
                     sentinel ||
                     scalarOrArray ||
                     lookup ||
@@ -5347,6 +5398,7 @@ export function lower(
           ...(lookup && { indexedRead: lookup.read }),
           ...(opaqueAsync && { opaqueAsync }),
           ...(factory && { jsxFactory: factory }),
+          ...(browserResult && { browserResult }),
           ...(scalarOrArray && { scalarOrArray }),
           ...(trusted && { trusted }),
           preconditions: 0,

@@ -6,6 +6,10 @@ A function can read [`AbortSignal.aborted`](https://dom.spec.whatwg.org/#dom-abo
 
 The [NodeList](https://dom.spec.whatwg.org/#interface-nodelist) length bound also applies to `NodeListOf<T>`. An optional `HTMLElement` field of a parameter exposes only its presence. A nullable [EventTarget](https://dom.spec.whatwg.org/#interface-eventtarget) can be tested with `instanceof Element`. On a nullable [SVGPathElement](https://svgwg.org/svg2-draft/paths.html#InterfaceSVGPathElement), check for null before calling [`getTotalLength()`](https://svgwg.org/svg2-draft/types.html#__svg__SVGGeometryElement__getTotalLength). The proof allows any floating-point result or a throw.
 
+A function can return [`new Response(text, { status: 404 })`](https://fetch.spec.whatwg.org/#dom-response) and check `result.status`. The default is 200. Use a literal integer from 200 to 599 and omit the body or use null for 204, 205 and 304.
+
+A local constant can hold a [detached HTML element](https://dom.spec.whatwg.org/#dom-document-createelement) created with a plain tag name and no options. Code can set `textContent`, `id`, `className` and `title` to strings. Return the element or null and compare the result directly with null.
+
 Read [`Request.method` and `RequestInit.method`](https://fetch.spec.whatwg.org/#request-class) on parameters. The latter can be absent. Code and contracts can use `has` with one string literal on [Headers](https://fetch.spec.whatwg.org/#dom-headers-has), [FormData](https://xhr.spec.whatwg.org/#dom-formdata-has) and [URLSearchParams](https://url.spec.whatwg.org/#dom-urlsearchparams-has). Use a valid HTTP field name for headers. The answer stays the same while the object stays unchanged.
 
 The global [`crypto.randomUUID()`](https://www.w3.org/TR/webcrypto-2/#Crypto-method-randomUUID) gives a fresh string with no uniqueness guarantee in a proof. String fields such as `hostname` can be read directly on [`new URL(text)`](https://url.spec.whatwg.org/#dom-url-url). Invalid addresses can throw. Both [`atob`](https://html.spec.whatwg.org/multipage/webappapis.html#dom-atob) and [`decodeURI`](https://tc39.es/ecma262/#sec-decodeuri-encodeduri) return an empty string on empty input. Only the result type is known for other inputs, which can also throw.
@@ -112,6 +116,8 @@ Code can also read a scalar field of a global such as `navigator` or `screen`, a
 Also missing are methods whose result can be null, such as `getAttribute` and `Storage.getItem`, the ARIA fields such as `role` and `ariaLabel`, `Window.top` and `Window.parent`, `XMLHttpRequest.responseXML`, which can throw, and fields with several object types, such as `FileReader.result` and `HTMLMediaElement.srcObject`.
 
 ## Checking graphics calls
+
+An isolated synchronous method can call a graphics method on a required parameter, such as `gl.drawArrays(gl.TRIANGLES, 0, 3)` on a `WebGL2RenderingContext` or `buffer.destroy()` on a `GPUBuffer`. The verifier assumes the graphics object is a host object distinct from the class instance. It checks the arguments and keeps the receiver’s fields unchanged by the host call. In isolated JavaScript without an explicit `lib`, a graphics type in a JSDoc `@param` selects the WebGL and WebGPU declarations. Explicit contract approvals still apply.
 
 ```text
 function draw(gl: WebGL2RenderingContext, firstIndex: int, count: int): void
