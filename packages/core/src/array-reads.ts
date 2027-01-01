@@ -69,15 +69,18 @@ export function written(node: ts.Expression): boolean {
 
 /** A list whose elements have no single supported shape still has a length.
  * Check the contracts and body before omitting every element field. */
-export function lengthInput(param: ts.ParameterDeclaration, checker: ts.TypeChecker): boolean {
+export function lengthInput(param: ts.ParameterDeclaration, checker: ts.TypeChecker): false | 'array' | 'string|Array' {
   if (!ts.isIdentifier(param.name) || param.dotDotDotToken || param.initializer || checker.isOptionalParameter(param))
     return false;
   const type = checker.getTypeAtLocation(param);
-  const arrays = type.isUnion() ? type.types : [type];
-  if (!arrays.every((part) => checker.isArrayType(part))) return false;
+  const parts = type.isUnion() ? type.types : [type];
+  const arrays = parts.filter((part) => !(part.flags & ts.TypeFlags.String));
+  if (!arrays.length || !arrays.every((part) => checker.isArrayType(part))) return false;
+  const text = arrays.length !== parts.length;
   const opaque = arrays.some((part) => {
     const element = checker.getIndexTypeOfType(part, ts.IndexKind.Number);
     if (!element) return false;
+    if (text && (element.isUnion() ? element.types : [element]).some((t) => checker.isArrayType(t))) return true;
     if (scalarUnion(element)) return true;
     if (!(element.flags & ts.TypeFlags.Object) || checker.isArrayType(element)) return false;
     const props = element.getProperties();
@@ -100,7 +103,8 @@ export function lengthInput(param: ts.ParameterDeclaration, checker: ts.TypeChec
     }
     return !!ts.forEachChild(node, other);
   };
-  return !other(param.parent) && seen;
+  if (other(param.parent) || !seen) return false;
+  return text ? 'string|Array' : 'array';
 }
 
 /** Whether a node is a call of the built-in Array.isArray. */
