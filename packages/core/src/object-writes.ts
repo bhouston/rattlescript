@@ -390,9 +390,17 @@ function comparesRecords(node: ts.Node, fn: Callable, checker: ts.TypeChecker) {
     const parameter = checker.getSymbolAtLocation(value)?.valueDeclaration;
     if (!parameter || !ts.isParameter(parameter) || parameter.parent !== fn) return false;
     const type = checker.getTypeAtLocation(parameter);
+    if (dictionary(parameter, checker) === 'unknown') return true;
+    // Keep method-bearing types and opaque callbacks on their existing path.
+    // Only a plain data record contributes shared fields to the heap here.
     return (
       !checker.isTupleType(type) &&
-      ((isObject(type, checker) && !scalarIn(type, checker)) || dictionary(parameter, checker) === 'unknown')
+      isObject(type, checker) &&
+      !scalarIn(type, checker) &&
+      type.getProperties().every((field) => {
+        const member = field.valueDeclaration;
+        return !!member && ts.isPropertySignature(member) && !checker.getTypeOfSymbol(field).getCallSignatures().length;
+      })
     );
   });
 }
