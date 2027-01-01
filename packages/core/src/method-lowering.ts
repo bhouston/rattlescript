@@ -3201,6 +3201,29 @@ function lowerWith(
         return fixed(binding.initializer, entry);
     }
 
+    /** Only the lookup starts at the base. The field read still uses the receiver of this method. */
+    function superField(node: ts.PropertyAccessExpression) {
+      if (getters.size || !ts.isClassDeclaration(method.parent) || !ts.isClassElement(method) || isStaticMember(method))
+        return;
+      const getter = methods.baseGetter(method.parent, node.name.text);
+      if (
+        !getter ||
+        getter.body?.statements.length !== 1 ||
+        ts.getJSDocTags(getter).some((t) => t.tagName.text === 'trusted')
+      )
+        return;
+      const line = getter.body.statements[0]!;
+      const value = ts.isReturnStatement(line) && line.expression;
+      if (
+        value &&
+        ts.isPropertyAccessExpression(value) &&
+        !value.questionDotToken &&
+        value.expression.kind === ts.SyntaxKind.ThisKeyword &&
+        ts.isIdentifier(value.name)
+      )
+        return getter;
+    }
+
     /** The value of a property that has a getter, which is a single return of an expression over fields. */
     function expandGetter<T>(
       lowering: Lowering,
@@ -3210,11 +3233,12 @@ function lowerWith(
       lower: (value: ts.Expression) => T,
       /** What to do with the value if a subclass overrides the getter. */
       any: (value: Typed) => T | undefined,
+      above?: ts.GetAccessorDeclaration,
     ): T | undefined {
       if (!ts.isPropertyAccessExpression(node) || node.questionDotToken) return;
-      const object = lowering.expression(node.expression, scope, mode);
+      const object = above ? self : lowering.expression(node.expression, scope, mode);
       const type = object.object?.type;
-      const getter = type && methods.accessor(type, node.name.text, true);
+      const getter = type && (above ?? methods.accessor(type, node.name.text, true));
       const domain = type && !getter ? nullableDomain(methods.fieldTypeNode(type, node.name.text)) : undefined;
       if (domain?.numeric || domain?.boolean) {
         const read = nullableField(object, node.name.text, node, mode);
@@ -3250,11 +3274,11 @@ function lowerWith(
           return any(load(object, key, { sort: 'string' }, location(node), mode.entry));
         }
       }
-      const overrides = methods.overriding(methods.resolve(type), getter);
+      const overrides = above ? [] : methods.overriding(methods.resolve(type), getter);
       if (overrides.length) return any(readAny(lowering, node, mode, object, getter, overrides));
-      methods.checkMember(getter.parent as ts.ClassDeclaration, getter);
+      if (!above) methods.checkMember(getter.parent as ts.ClassDeclaration, getter);
       // An empty override list still links the read to the checked body via Fn.relies.
-      if (localGetter(getter, type)) return any(readAny(lowering, node, mode, object, getter, overrides));
+      if (!above && localGetter(getter, type)) return any(readAny(lowering, node, mode, object, getter, overrides));
       // The copy maps the position of a failed check to the source. Its contract comes before the return.
       const line = withContract(sources, getter).declaration.body?.statements.at(-1);
       const single = getter.body?.statements.length === 1;
@@ -4325,8 +4349,20 @@ function lowerWith(
           refers(lowering, node, scope, mode)
           ? call(lowering, node, scope, mode, use.statement)
           : undefined;
-      if (ts.isPropertyAccessExpression(node) && node.expression.kind === ts.SyntaxKind.SuperKeyword)
-        fail(node, `Reading ${node.getText()} is unsupported. Move the code to a method, which super can call`);
+      if (ts.isPropertyAccessExpression(node) && node.expression.kind === ts.SyntaxKind.SuperKeyword) {
+        const getter = superField(node);
+        if (!getter)
+          fail(node, `Reading ${node.getText()} is unsupported. Move the code to a method, which super can call`);
+        return expandGetter(
+          lowering,
+          node,
+          scope,
+          mode,
+          (value) => lowering.expression(value, new Map(), mode),
+          (value) => value,
+          getter,
+        );
+      }
       if (!isAccess(node) || !refers(lowering, node, scope, mode)) return;
       const value = expandGetter(
         lowering,

@@ -2299,6 +2299,15 @@ export class Methods {
     return setter;
   }
 
+  /** Super starts at the parent of the declaring class, even on a more derived receiver. */
+  baseGetter(user: ts.ClassDeclaration, key: string) {
+    const [, base] = this.chain(user);
+    if (!base?.name) return;
+    const getter = this.accessor({ file: base.getSourceFile(), name: base.name.text }, key, true);
+    if (getter) this.checkMember(getter.parent as ts.ClassDeclaration, getter, base, true);
+    return getter;
+  }
+
   // What reading or writing `key` on an instance of `type` does. Plain data
   // yields undefined. A getter is returned so that a caller can expand its
   // body. Anything else that could run code or hold a function is refused. With `any`, subclasses can override the
