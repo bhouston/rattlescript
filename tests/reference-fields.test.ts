@@ -439,6 +439,34 @@ test('a non-array branch stores the class member of a union', async () => {
     expect((await check(bad)).verified).toEqual([]);
 });
 
+test('writing a class instance under a string key after resetting the dictionary', async () => {
+  const source =
+    geometry.slice(0, geometry.indexOf('/** @param {Geometry} other')) +
+    `
+ /** @param {string} name
+  * @param {Attribute} attr
+  * @requires name !== '__proto__'
+  * @ensures result === this
+  * @ensures this.attributes[name] === attr */
+ init(name,attr){
+   this.attributes = {};
+   this.attributes[name] = attr;
+   return this;
+ }
+ }`;
+  expect(await check(source)).toMatchObject({ verified: ['Geometry.init'], diagnostics: [] });
+  for (const other of [
+    source.replace('this.attributes[name] === attr', 'this.attributes[name] !== attr'),
+    source.replace('this.attributes[name] === attr', "this.attributes['other'] === attr"),
+    source.replace(" * @requires name !== '__proto__'", ''),
+    source.replace('this.attributes = {};\n   this.attributes[name]', 'this.attributes[name]'),
+    source.replace('this.attributes[name] = attr;', ''),
+    source.replace('this.attributes[name] = attr;', "this.attributes['other'] = attr;"),
+    source.replace('this.attributes[name] === attr', 'old(this.attributes[name]) === attr'),
+  ])
+    expect((await check(other)).verified, other).toEqual([]);
+});
+
 test('a dictionary field can be reset to a fresh empty object', async () => {
   const reset = geometry
     .replace('this.index = other.index;', 'this.attributes = {}; this.index = other.index;')
@@ -539,32 +567,4 @@ test('a readonly class result retains the identity of the field', async () => {
     'Expected a supported @return type',
   );
   expect((await check('/** @typedef {number} Readonly */\n' + source)).diagnostics.length).toBeGreaterThan(0);
-});
-
-test('writing a class instance under a string key after resetting the dictionary', async () => {
-  const source =
-    geometry.slice(0, geometry.indexOf('/** @param {Geometry} other')) +
-    `
- /** @param {string} name
-  * @param {Attribute} attr
-  * @requires name !== '__proto__'
-  * @ensures result === this
-  * @ensures this.attributes[name] === attr */
- init(name,attr){
-   this.attributes = {};
-   this.attributes[name] = attr;
-   return this;
- }
- }`;
-  expect(await check(source)).toMatchObject({ verified: ['Geometry.init'], diagnostics: [] });
-  for (const other of [
-    source.replace('this.attributes[name] === attr', 'this.attributes[name] !== attr'),
-    source.replace('this.attributes[name] === attr', "this.attributes['other'] === attr"),
-    source.replace(" * @requires name !== '__proto__'", ''),
-    source.replace('this.attributes = {};\n   this.attributes[name]', 'this.attributes[name]'),
-    source.replace('this.attributes[name] = attr;', ''),
-    source.replace('this.attributes[name] = attr;', "this.attributes['other'] = attr;"),
-    source.replace('this.attributes[name] === attr', 'old(this.attributes[name]) === attr'),
-  ])
-    expect((await check(other)).verified, other).toEqual([]);
 });
