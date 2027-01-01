@@ -451,6 +451,12 @@ For a function with result type `any` that always returns an empty object litera
 
 **Defaults in object patterns.** `tableProblem` checks mutation and escape of the whole table before `defaultsPattern` selects fields from `options ?? DEFAULTS`. A nested literal or imported array can coexist with scalar fields. `tableIn` refuses to read its contents because an alias can mutate them independently.
 
+**BigInt OR and XOR.** `commonBits` in `engine.ts` computes the intersection recursively, removing the low bit of each operand until one becomes 0 or −1. Subtracting that intersection once or twice from the sum gives OR or XOR. The first proof attempt uses only the sign bits.
+
+**BigInt shifts and powers.** The frontend lowers `2n ** n` to `1n << n`. In `engine.ts`, `bitwiseValue` checks the count is between 0 and 1024. It multiplies or floor-divides by a power of two for a constant shift. For a variable shift it composes one conditional shift for each bit of the count.
+
+**BigInt widths.** In `lower-math.ts`, `mathCall` lowers [`BigInt.asUintN`](https://tc39.es/ecma262/#sec-bigint.asuintn) to a low-bit mask. For [`BigInt.asIntN`](https://tc39.es/ecma262/#sec-bigint.asintn) it adds half the modulus before masking and subtracts it afterwards. The operand appears once, even for a zero width.
+
 **Byte inputs.** `byteInput` in `lower-views.ts` replaces a `Uint8Array` parameter by an array of numbers, if the function only does what gives the same for both. The input is `typed`, so its length can be greater than that of an ordinary array, and its elements are from 0 to 255 without a union. Any other use, such as `Array.isArray(bytes)`, keeps the library object.
 
 **Typed array parameters.** `libraryOf` uses `viewOf` to resolve the platform declaration through a type alias before looking up the contract pack. A project interface with the same name keeps its own fields.
@@ -497,13 +503,7 @@ For a function with result type `any` that always returns an empty object litera
 
 **Powers of two.** `exponentOfTwo` in `module-scope.ts` finds `2 ** x` and `Math.pow(2, x)`. For a whole `x` from -1,074 to 1,023, `powerOfTwo` in `float64.ts` writes `x` into the exponent bits of the result, or sets one bit of the significand if the result is subnormal. That trusts the engine to return a power that binary64 can represent, as for a power of constants. Any other result is a function of `x` with the bounds of the `Math.pow` contract. Most proofs need only the range of the power, so an attempt that can only prove replaces it by any value within `powerBounds`. A power from 0 to 1 is also a `scaledUnit`: rounding is monotone, so a comparison of `power * a + b` with a constant follows from the values at both ends.
 
-**BigInt OR and XOR.** `commonBits` in `engine.ts` computes the intersection recursively, removing the low bit of each operand until one becomes 0 or −1. Subtracting that intersection once or twice from the sum gives OR or XOR. The first proof attempt uses only the sign bits.
-
-**BigInt shifts and powers.** The frontend lowers `2n ** n` to `1n << n`. In `engine.ts`, `bitwiseValue` checks the count is between 0 and 1024. It multiplies or floor-divides by a power of two for a constant shift. For a variable shift it composes one conditional shift for each bit of the count.
-
 **Bits of a float64 sum.** `arithmeticWord` in `int32.ts` gives a float64 sum, difference or product that involves the result of a 32-bit operator a second form: the 32-bit operation on the low bits of its operands. The two agree if the operands are whole and the size of the result stays below 2^53, because the result is then exact. Masks and literals bound the size. A float64 symbol is tested for a whole number in the range of an int32 or uint32, and where a test fails the bits come from the float64 itself. The form is built only when a 32-bit operator reads the value. An attempt that can only prove a goal replaces the bits that come from a float64 by unknown ones.
-
-**BigInt widths.** In `lower-math.ts`, `mathCall` lowers [`BigInt.asUintN`](https://tc39.es/ecma262/#sec-bigint.asuintn) to a low-bit mask. For [`BigInt.asIntN`](https://tc39.es/ecma262/#sec-bigint.asintn) it adds half the modulus before masking and subtracts it afterwards. The operand appears once, even for a zero width.
 
 **32-bit results as integers.** `joined` in `engine.ts` gives the result of `x << k`, of an `|` or `^` whose operands have no bit in common and of `>>> 0` as integer arithmetic. `Word.zeros` counts the lowest bits that a shift has cleared. These equations are only in the attempt that can prove but not refute, where a free integer stands for the bits. `x & -(2 ** k)` of an integer is a remainder in every attempt. `alsoWords` goes the other way: for sums of masked numbers, that attempt compares the bits in place of the integers. A comparison of a 32-bit result with a literal uses the bits, also after a division by a power of two. The bits of `(x >>> 0) / 2 ** 32` alone show that it is below 1, so the solver need not follow how `x` is made.
 
