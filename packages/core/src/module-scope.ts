@@ -1073,8 +1073,8 @@ export function constant(
     const known =
       !!d.initializer &&
       (closed(d.initializer, checker, constants) ||
-        (kind === ts.NodeFlags.Const && constantEpoch(d.initializer, checker) !== undefined) ||
         constantText(d.initializer, checker, constants, d.pos) !== undefined ||
+        (kind === ts.NodeFlags.Const && constantEpoch(d.initializer, checker) !== undefined) ||
         (kind === ts.NodeFlags.Const &&
           (!!builtinAlias(d.initializer, checker) ||
             (ts.isPropertyAccessExpression(d.initializer) &&
