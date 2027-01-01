@@ -749,15 +749,19 @@ export function forLoop(lowering: Lowering, node: ts.ForStatement, scope: Scope)
   const declares = init && ts.isVariableDeclarationList(init);
   if (declares && (init.flags & ts.NodeFlags.BlockScoped) > ts.NodeFlags.Let)
     fail(init, 'Expected a let declaration in the for initializer');
-  if (!node.condition) fail(node, 'Unsupported for loop without a condition');
   // A variable from above the loop keeps its last value after the loop, so it stays in the outer scope.
   const before = init && !declares ? startValues(lowering, node, init, scope) : [];
   const inner = new Map(scope);
   const start = declares ? variables(lowering, init, inner, false) : before;
-  const test = lowering.condition(node.condition, inner, loopTest);
+  const test: Expr = node.condition
+    ? lowering.condition(node.condition, inner, loopTest)
+    : { kind: 'literal', value: true, loc: location(node) };
   const { incrementor } = node;
-  const step = (part: ts.Expression): Stmt[] =>
-    assign(lowering, part, part, inner) ?? fail(part, 'Expected an update such as i++, i--, i += c or i -= c');
+  const step = (part: ts.Expression): Stmt[] => {
+    if (ts.isBinaryExpression(part) && part.operatorToken.kind === ts.SyntaxKind.CommaToken)
+      return [...step(part.left), ...step(part.right)];
+    return assign(lowering, part, part, inner) ?? fail(part, 'Expected an update such as i++, i--, i += c or i -= c');
+  };
   const update = incrementor
     ? lowering.withCalls(incrementor, () =>
         ts.isConditionalExpression(incrementor)

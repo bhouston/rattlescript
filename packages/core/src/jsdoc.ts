@@ -712,11 +712,12 @@ export const defaultDeclarationName = 'vsDefault';
  * Leave every body and contract at its original offset.
  */
 function boundExpressions(source: ts.SourceFile): string | undefined {
-  if (!(source.flags & ts.NodeFlags.JavaScriptFile)) return;
+  const js = !!(source.flags & ts.NodeFlags.JavaScriptFile);
   let chars: string[] | undefined;
   let defaultArrow = false;
   for (const statement of source.statements) {
     if (
+      js &&
       ts.isExportAssignment(statement) &&
       !statement.isExportEquals &&
       ts.isArrowFunction(statement.expression) &&
@@ -756,7 +757,24 @@ function boundExpressions(source: ts.SourceFile): string | undefined {
     if (!ts.isVariableStatement(statement) || !hasContractTag(statement)) continue;
     const list = statement.declarationList;
     const [d] = list.declarations;
-    const native = d?.initializer && fallback(d.initializer);
+    if (!js && !(list.flags & ts.NodeFlags.Const)) continue;
+    // Only erase a repeated assertion. The binding still carries the same signature and
+    // TypeScript must now check the implementation against it without the cast.
+    if (!js && list.declarations.length === 1 && d?.type && d.initializer && ts.isAsExpression(d.initializer)) {
+      const cast = d.initializer;
+      let arrow = cast.expression;
+      while (ts.isParenthesizedExpression(arrow)) arrow = arrow.expression;
+      if (ts.isArrowFunction(arrow) && d.type.getText() === cast.type.getText()) {
+        const outside = source.text.slice(cast.getStart(), arrow.getStart()) + source.text.slice(arrow.end, cast.end);
+        if (outside.includes('/')) continue;
+        chars ??= source.text.split('');
+        for (let i = cast.getStart(); i < cast.end; i++) {
+          if ((i < arrow.getStart() || i >= arrow.end) && !/\s/.test(chars[i]!)) chars[i] = ' ';
+        }
+      }
+      continue;
+    }
+    const native = js && d?.initializer && fallback(d.initializer);
     const fn = native ? native.fn : d?.initializer;
     if (list.declarations.length !== 1 || !d || !ts.isIdentifier(d.name) || !fn || !ts.isFunctionExpression(fn))
       continue;
@@ -806,7 +824,12 @@ function boundExpressions(source: ts.SourceFile): string | undefined {
       if (line >= 0 && mark.length > line) continue;
       if (line >= 0) mark += between.slice(line).replace(/[^\r\n]/g, ' ');
     }
-    if (!/^function\s*(?:[a-zA-Z_$][\w$]*)?\s*\([\w$,\s]*\)\s*$/.test(header) || /[\r\n]/.test(header)) continue;
+    if (js && header.includes(':')) continue;
+    if (
+      !/^function\s*(?:[a-zA-Z_$][\w$]*)?\s*\([\w$,:\s]*\)\s*(?::\s*[\w$]+\s*)?$/.test(header) ||
+      /[\r\n]/.test(header)
+    )
+      continue;
     if (!(list.flags & ts.NodeFlags.BlockScoped) && !stableModuleVar(d)) continue;
     chars ??= source.text.split('');
     if (!(list.flags & ts.NodeFlags.BlockScoped)) chars.splice(list.getStart(), 3, 'l', 'e', 't');

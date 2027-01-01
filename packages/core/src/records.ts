@@ -95,6 +95,14 @@ type Data = ts.PropertySignature | ClassField | ts.JSDocPropertyTag;
 const isData = (node: ts.Node): node is Data =>
   ts.isPropertySignature(node) || isClassField(node) || ts.isJSDocPropertyTag(node);
 
+// Field paths join names with dots. Keep quoted keys to identifier segments and hyphens.
+export function dataName(name: ts.Node): name is ts.Identifier | ts.StringLiteral {
+  return (
+    (ts.isIdentifier(name) || (ts.isStringLiteral(name) && /^[a-zA-Z_$][a-zA-Z0-9_$-]*$/.test(name.text))) &&
+    name.text !== '__proto__'
+  );
+}
+
 const keyName = (node: Member['node']) => {
   if (ts.isTypeReferenceNode(node) || ts.isMappedTypeNode(node)) return;
   if (!ts.isJSDocPropertyTag(node)) return memberName(node);
@@ -1005,9 +1013,9 @@ function recordField(
     unsupported(prop, 'Index signatures are unsupported here. Declare each field by name');
   if (!indexed && !isData(prop)) return unsupported(prop, 'Expected a data field, not a method or signature');
   const id = keyName(prop);
-  if (!indexed && (!id || !ts.isIdentifier(id) || id.text === '__proto__'))
+  if (!indexed && (!id || (!ts.isIdentifier(id) && !ts.isPropertySignature(prop)) || !dataName(id)))
     return unsupported(prop, 'Expected a plain field name other than __proto__');
-  const name = indexed?.name ?? (id as ts.Identifier).text;
+  const name = indexed?.name ?? (id as ts.Identifier | ts.StringLiteral).text;
   if (reading?.freshResult !== 'inputs' && (indexed || (isData(prop) && !isClassField(prop)))) {
     const { parent } = prop;
     const own =
