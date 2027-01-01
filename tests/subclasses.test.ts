@@ -550,3 +550,22 @@ export class HttpError extends ${base} {
     ).toEqual([]);
   }
 });
+
+test('an EventTarget subclass can forward listener registration while checking its own fields', async () => {
+  const source = `/// <reference lib="dom" />
+  export class Source extends EventTarget {
+    private closed = false;
+    /** @ensures this.closed */
+    close(): void { this.closed = true; }
+    override addEventListener(type: string, listener: EventListenerOrEventListenerObject | null): void {
+      if (listener !== null) super.addEventListener(type, listener);
+    }
+  }`;
+  expect(await check(source)).toEqual({ verified: ['Source.close'], messages: [] });
+  expect((await check(source.replace('@ensures this.closed', '@ensures !this.closed'))).messages).toEqual([
+    'Postcondition failed',
+  ]);
+  expect((await check(source.replace('if (listener', 'this.closed = false; if (listener'))).messages.join()).toContain(
+    'Cannot override',
+  );
+});
