@@ -88,6 +88,8 @@ The [limits of such arrays in a method](fields.md#read-an-array-of-objects-in-a-
 - A helper without a contract can leave a required numeric parameter unannotated. Each call must then supply a number.
 - State the length before indexing a fixed-width array, as in `@requires m.elements.length === 16`. A postcondition such as `Object.is(m.elements[0], old(m.elements[0]))` checks that the entry is unchanged.
 
+A function can also call a static method through the imported class name, as in `Failure.invariant(id >= 0)`. The method checker follows the body of the static method. If it throws on a false condition, only the paths where the call returns need to establish the caller’s postcondition.
+
 ## Call an imported helper
 
 A function can pass an array or a function to a helper from another file. The check then uses the contract of the helper, and proves it too.

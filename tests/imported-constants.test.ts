@@ -184,8 +184,25 @@ test.each([
   }
 });
 
+test('a mask can combine imported numeric literals', async () => {
+  const main = `import { SPACE, TAB } from './kinds.js';
+    const BREAKS = 1 << SPACE | 1 << TAB;
+    /** @requires kind === 1 || kind === 5
+     * @ensures result */
+    export function breaksAfter(kind: number): boolean { return (1 << kind & BREAKS) !== 0; }`;
+  const run = (text: string) => check({ 'a.ts': text, 'kinds.ts': 'export const SPACE = 1; export const TAB = 5;' });
+  const right = await run(main);
+  expect(right).toMatchObject({ verified: ['breaksAfter'], messages: [] });
+  const bad = await run(main.replace('@ensures result', '@ensures !result'));
+  expect((await verify([bad.path])).diagnostics[0]).toMatchObject({
+    message: 'Postcondition failed',
+    line: 4,
+    counterexample: expect.anything(),
+  });
+});
+
 // With a cycle, `late` would be read before it is ready.
-test('a constant cannot be initialized with an imported one', async () => {
+test('a constant cannot be initialized through an import cycle', async () => {
   const main = "import { late } from './b.js';\nexport const early = 1;\nexport function f(): number { return late; }";
   for (const value of ['early', 'm.early', '-early', 'Math.pow(early, 2)']) {
     const b = `import { early } from './a.js';\nimport * as m from './a.js';\nexport const late = ${value};`;

@@ -252,7 +252,26 @@ test('a parameter or local can have the name of the function', async () => {
 
 test('the contract word result cannot hide a parameter, and an explicit result can', async () => {
   const tag = '/** @ensures result === 1 */\nexport function f(result: number): number { return 1; }';
-  expect(await check({ 'a.ts': tag })).toEqual({ verified: [], messages: ['Result cannot shadow a parameter'] });
+  expect((await verify(project({ 'a.ts': tag }))).diagnostics).toMatchObject([
+    {
+      line: 2,
+      column: 19,
+      message: 'Rename the parameter result or use ensures with a different name for the return value',
+    },
+  ]);
+  const named = (op: string) => `import {ensures} from '@verifyscript/core';
+export const getSignature = (name: string, result: string) => {
+  ensures((value: string) => value ${op} result + name);
+  return result + name;
+};`;
+  expect(await check({ 'a.ts': named('===') })).toEqual({ verified: ['getSignature'], messages: [] });
+  expect((await verify(project({ 'a.ts': named('!==') }))).diagnostics).toMatchObject([
+    {
+      line: 3,
+      message: 'Postcondition failed',
+      counterexample: { name: expect.any(String), result: expect.any(String) },
+    },
+  ]);
   const explicit = (n: number) => `import { ensures, requires } from '@verifyscript/core';
 export function f(x: number): number { requires(x === 1); ensures((x: number) => x === ${n}); return x + 1; }`;
   expect(await check({ 'a.ts': explicit(2) })).toEqual({ verified: ['f'], messages: [] });
