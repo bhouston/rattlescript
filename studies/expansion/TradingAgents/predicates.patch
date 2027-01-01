@@ -1,0 +1,74 @@
+diff --git a/src/config/credentials.ts b/src/config/credentials.ts
+index 3feb9ad..4e61836 100644
+--- a/src/config/credentials.ts
++++ b/src/config/credentials.ts
+@@ -50,4 +50,5 @@ export async function readCredentials(
+   }
++  const stored = json as Record<string, unknown>;
+   const keys = pick(
+-    json,
++    stored,
+     credentialFields,
+@@ -56,3 +57,3 @@ export async function readCredentials(
+   ) as FileCredentials;
+-  return typeof json.modelEndpoint === "string" ? { ...keys, modelEndpoint: json.modelEndpoint } : keys;
++  return typeof stored.modelEndpoint === "string" ? { ...keys, modelEndpoint: stored.modelEndpoint } : keys;
+ }
+@@ -66,3 +67,3 @@ export async function writeCredentials(path: string, entries: Record<string, str
+     if (!isRecord(parsed)) throw new Error(message("config.fixFirst", { path }));
+-    current = parsed;
++    current = parsed as Record<string, unknown>;
+   }
+diff --git a/src/config/json.ts b/src/config/json.ts
+index e32b185..194d935 100644
+--- a/src/config/json.ts
++++ b/src/config/json.ts
+@@ -18,3 +18,3 @@ export function parseJson(text: string): unknown {
+  */
+-export function isRecord(value: unknown): value is Record<string, unknown> {
++export function isRecord(value: unknown): boolean {
+   return typeof value === "object" && value !== null && !Array.isArray(value);
+diff --git a/src/config/settings.ts b/src/config/settings.ts
+index c533062..6cbccdc 100644
+--- a/src/config/settings.ts
++++ b/src/config/settings.ts
+@@ -377,3 +377,4 @@ async function readConfigFile(
+   }
+-  const { model, providers } = json;
++  const config = json as Record<string, unknown>;
++  const { model, providers } = config;
+   const out: {
+@@ -387,7 +388,7 @@ async function readConfigFile(
+   } = {
+-    ...(json.reasoning === undefined ? {} : { reasoning: json.reasoning }),
++    ...(config.reasoning === undefined ? {} : { reasoning: config.reasoning }),
+     ...(model === undefined ? {} : { modelNamed: true }),
+-    ...(json.sync === undefined ? {} : { sync: json.sync }),
+-    ...(json.autoUpdate === undefined ? {} : { autoUpdate: json.autoUpdate }),
+-    ...(json.limits === undefined ? {} : { limits: json.limits }),
++    ...(config.sync === undefined ? {} : { sync: config.sync }),
++    ...(config.autoUpdate === undefined ? {} : { autoUpdate: config.autoUpdate }),
++    ...(config.limits === undefined ? {} : { limits: config.limits }),
+   };
+@@ -405,3 +406,3 @@ async function readConfigFile(
+   const blocks: Record<string, unknown> = {};
+-  for (const [id, block] of Object.entries(providers)) {
++  for (const [id, block] of Object.entries(providers as Record<string, unknown>)) {
+     if (!PROVIDER_IDS.includes(id as ProviderId)) {
+@@ -417,3 +418,3 @@ async function readConfigFile(
+     blocks[id] = pick(
+-      block,
++      (block as Record<string, unknown>),
+       fields,
+@@ -501,4 +502,4 @@ export async function saveServer(
+   const path = await rewriteConfig(paths, (current) => {
+-    const blocks = isRecord(current.providers) ? current.providers : {};
+-    const block = isRecord(blocks["openai-compatible"]) ? blocks["openai-compatible"] : {};
++    const blocks = isRecord(current.providers) ? (current.providers as Record<string, unknown>) : {};
++    const block = isRecord(blocks["openai-compatible"]) ? (blocks["openai-compatible"] as Record<string, unknown>) : {};
+     return {
+@@ -529,3 +530,3 @@ async function rewriteConfig(
+     if (!isRecord(parsed)) throw new Error(message("config.notObjectFixFirst", { path }));
+-    current = parsed;
++    current = parsed as Record<string, unknown>;
+   } catch (error) {
