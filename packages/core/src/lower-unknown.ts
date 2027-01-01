@@ -5,6 +5,7 @@ import {
   allKinds,
   castResult,
   isAny,
+  isDate,
   knownSort,
   literalValues,
   plain,
@@ -813,14 +814,14 @@ const typeofHint =
 
 /** A getter or constructor can run arbitrary code. Only check a terminal return, with no caller or input observations. */
 export function dynamicConstruction(node: ts.SignatureDeclaration, checker: ts.TypeChecker) {
-  if (!ts.isFunctionDeclaration(node) || !node.body || node.parameters.length !== 1) return;
-  const parameter = node.parameters[0]!;
+  if (!ts.isFunctionDeclaration(node) || !node.body || !node.parameters.length || node.parameters.length > 2) return;
+  const [parameter, input] = node.parameters;
   const last = node.body.statements.at(-1);
   if (
+    !parameter ||
     !ts.isIdentifier(parameter.name) ||
     parameter.initializer ||
     parameter.dotDotDotToken ||
-    !(checker.getTypeAtLocation(parameter).flags & ts.TypeFlags.Any) ||
     !last ||
     !ts.isReturnStatement(last) ||
     !last.expression ||
@@ -829,14 +830,47 @@ export function dynamicConstruction(node: ts.SignatureDeclaration, checker: ts.T
     return;
   const call = last.expression;
   const access = call.expression;
-  if (
-    !ts.isPropertyAccessExpression(access) ||
-    access.name.text !== 'constructor' ||
-    !ts.isIdentifier(access.expression) ||
-    checker.getSymbolAtLocation(access.expression)?.valueDeclaration !== parameter ||
-    !call.arguments?.every((a) => ts.isNumericLiteral(a))
-  )
-    return;
+  const direct =
+    parameter.type &&
+    ts.isConstructorTypeNode(parameter.type) &&
+    !parameter.questionToken &&
+    !parameter.type.typeParameters &&
+    parameter.type.parameters.length === 1 &&
+    parameter.type.parameters[0]!.type?.kind === ts.SyntaxKind.NumberKeyword &&
+    !parameter.type.parameters[0]!.dotDotDotToken &&
+    isDate(checker.getTypeFromTypeNode(parameter.type.type)) &&
+    call.arguments?.length === 1 &&
+    ts.isIdentifier(access) &&
+    checker.getSymbolAtLocation(access)?.valueDeclaration === parameter;
+  const property =
+    checker.getTypeAtLocation(parameter).flags & ts.TypeFlags.Any &&
+    ts.isPropertyAccessExpression(access) &&
+    access.name.text === 'constructor' &&
+    ts.isIdentifier(access.expression) &&
+    checker.getSymbolAtLocation(access.expression)?.valueDeclaration === parameter;
+  if (input) {
+    // Casting date.constructor cannot prove that the property still holds Date.
+    const cast = inner(access);
+    const arg = call.arguments?.[0];
+    if (
+      !isDate(checker.getTypeAtLocation(parameter)) ||
+      !ts.isAsExpression(cast) ||
+      !ts.isConstructorTypeNode(cast.type) ||
+      !ts.isPropertyAccessExpression(cast.expression) ||
+      cast.expression.name.text !== 'constructor' ||
+      !ts.isIdentifier(cast.expression.expression) ||
+      checker.getSymbolAtLocation(cast.expression.expression)?.valueDeclaration !== parameter ||
+      input.initializer ||
+      input.dotDotDotToken ||
+      input.questionToken ||
+      input.type?.kind !== ts.SyntaxKind.NumberKeyword ||
+      !arg ||
+      call.arguments?.length !== 1 ||
+      !ts.isIdentifier(arg) ||
+      checker.getSymbolAtLocation(arg)?.valueDeclaration !== input
+    )
+      return;
+  } else if ((!direct && !property) || !call.arguments?.every(ts.isNumericLiteral)) return;
   const observes = (part: ts.Node): boolean =>
     (ts.isIdentifier(part) && checker.getSymbolAtLocation(part)?.valueDeclaration === parameter) ||
     !!ts.forEachChild(part, observes);
@@ -854,7 +888,7 @@ export function dynamicConstruction(node: ts.SignatureDeclaration, checker: ts.T
     return last;
 }
 
-/** A successful construction can return any object, even a function or the receiver itself. */
+/** A supplied typed Date constructor promises a Date on success. An untyped constructor can return any object. */
 export function constructedValue(lowering: Lowering, node: ts.ReturnStatement): Stmt[] {
   const loc = location(node);
   const name = lowering.freshCallbackBinding();
@@ -868,7 +902,13 @@ export function constructedValue(lowering: Lowering, node: ts.ReturnStatement): 
     },
     {
       kind: 'if',
-      test: predicate('object', expr, 'unknown')!,
+      test: predicate(
+        node.expression && ts.isNewExpression(node.expression) && ts.isIdentifier(node.expression.expression)
+          ? 'Date'
+          : 'object',
+        expr,
+        'unknown',
+      )!,
       yes: [{ kind: 'return', expr, loc }],
       else: [{ kind: 'throw', values: [], loc }],
       loc,
