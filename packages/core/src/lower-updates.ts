@@ -20,31 +20,35 @@ const isUpdate = (node: ts.Node): node is Update =>
   ts.isIdentifier(node.operand);
 
 /**
- * The `++` and `--` in the indexes of a statement, as in `result[count++] = xs[i]`. The variable has to appear once, so
+ * The `++` and `--` in indexes or arguments of a statement, as in `result[count++] = xs[i]`. The variable has to appear once, so
  * that nothing else in the statement can tell when the update runs. A function that reads it could be called there.
  */
-function indexUpdates(node: ts.Statement, checker: ts.TypeChecker): Update[] {
+function valueUpdates(node: ts.Statement, checker: ts.TypeChecker): Update[] {
   const assignment = ts.isExpressionStatement(node) && ts.isBinaryExpression(node.expression);
   if (!assignment && !ts.isVariableStatement(node) && !ts.isReturnStatement(node)) return [];
   const found: Update[] = [];
   const names = new Map<string, number>();
   const visit = (child: ts.Node): void => {
     if (ts.isIdentifier(child)) names.set(child.text, (names.get(child.text) ?? 0) + 1);
-    if (isUpdate(child) && ts.isElementAccessExpression(child.parent) && child.parent.argumentExpression === child)
-      found.push(child);
+    if (isUpdate(child)) {
+      const { parent } = child;
+      if (ts.isElementAccessExpression(parent) && parent.argumentExpression === child && always(child, node))
+        found.push(child);
+      // Calls can be optional, conditional or erased contract markers.
+      if (ts.isCallExpression(parent) && parent.arguments.includes(child) && evaluatedBefore(child, node, checker))
+        found.push(child);
+    }
     ts.forEachChild(child, visit);
   };
   visit(node);
   // After an exception, a handler could read the variable.
   if (!found.length || proofOnly(node) || ts.findAncestor(node, ts.isTryStatement)) return [];
-  return found.filter(
-    (update) => names.get(update.operand.text) === 1 && always(update, node) && !isCaptured(update.operand, checker),
-  );
+  return found.filter((update) => names.get(update.operand.text) === 1 && !isCaptured(update.operand, checker));
 }
 
-/** Lower a statement with the updates in its indexes: `++i` runs before the statement, and `i++` after it. */
+/** Lower a statement with updates in indexes and arguments: `++i` runs before the statement, and `i++` after it. */
 export function withUpdates(lowering: Lowering, node: ts.Statement, scope: Scope, lower: () => Stmt[]): Stmt[] {
-  const updates = indexUpdates(node, lowering.checker);
+  const updates = valueUpdates(node, lowering.checker);
   if (!updates.length) return lower();
   const step = (update: Update) => assign(lowering, update, update, scope)!;
   const before = updates.filter(ts.isPrefixUnaryExpression).flatMap(step);

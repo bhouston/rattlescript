@@ -1525,3 +1525,57 @@ export function width(node: Node): number { return node.width; }`,
   });
   expect(augmented.messages.join()).toContain('several declarations');
 });
+
+test.each([true, false])('a package interface shares a name with a constant, value first %s', async (first) => {
+  const type = 'export interface Kind { readonly name: string }';
+  const value = 'export declare const Kind: (name: string) => Kind;';
+  const files = {
+    'acme/index.d.ts': (first ? [value, type] : [type, value]).join('\n'),
+    'main.ts': `import type { Kind } from 'acme';
+/** @ensures name: result === kind.name */
+export function f(kind: Kind): string { return kind.name; }`,
+  };
+  expect(await check(files)).toMatchObject({ verified: ['f'], messages: [] });
+  const failure = await check({ ...files, 'main.ts': files['main.ts'].replace('===', '!==') });
+  expect(failure.diagnostics).toMatchObject([
+    {
+      clause: 'name',
+      line: 2,
+      message: expect.stringMatching(/^Postcondition failed/),
+      counterexample: expect.any(Object),
+    },
+  ]);
+});
+
+test('a workspace re-exports a checked source type through its declarations', async () => {
+  const dir = project({
+    'lib/package.json': '{"name":"shapes","types":"dist/index.d.ts"}',
+    'lib/dist/index.d.ts': "export * from '../src/index.js';",
+    'lib/src/index.ts':
+      'export interface Item { readonly items: readonly Item[] }\n/** @ensures result */\nexport function yes(): boolean {return true;}',
+    'main.ts': `import type { Item } from 'shapes';
+/** @ensures result === item.items.length */
+export function count(item: Item): number { return item.items.length; }`,
+  });
+  symlinkSync(join(dir, 'lib'), join(dir, 'node_modules/shapes'), 'junction');
+  expect(await verify([join(dir, 'main.ts'), join(dir, 'lib/src/index.ts')])).toMatchObject({
+    verified: expect.arrayContaining(['count', 'yes']),
+    diagnostics: [],
+  });
+});
+
+test('contract imports preserve a semicolonless type before a closing brace', async () => {
+  expect(
+    await check({
+      'main.ts': `/// <reference path="./pkg.d.ts" />
+import { home } from 'other';
+/** @ensures result !== '' */
+export function dir(): string { return home() }`,
+      'pkg.d.ts': `declare module 'empty' { export type Agent = string }
+declare module 'other' {
+  /** @ensures result !== '' */
+  export function home(): string
+}`,
+    }),
+  ).toMatchObject({ verified: ['dir'], messages: [] });
+});

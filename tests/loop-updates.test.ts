@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { compile, verify, type Options } from '../packages/core/src/verify.js';
+import { expectProofPair } from './proof-pair.js';
 
 // `while (++i < n) body` lowers to `i = i + 1; while (i < n) { body; i = i + 1 }`. Every claim about the
 // value of the counter is compared with Node.
@@ -419,6 +420,41 @@ test('a method cannot update a field or text in a condition', async () => {
   }
 });
 
+test('a boolean chooses the direction of the update in a while condition', async () => {
+  const source = `/**
+ * @param {readonly number[]} array
+ * @param {boolean} fromRight
+ * @returns {number}
+ * @ensures target: result === -1 || array[result] === 0
+ */
+export function findZero(array, fromRight) {
+  let index = fromRight ? array.length : -1;
+  /**
+   * @invariant -1 <= index && index <= array.length
+   * @decreases fromRight ? index : array.length - index
+   */
+  while (fromRight ? index-- : ++index < array.length) {
+    if (array[index] === 0) return index;
+  }
+  return -1;
+}`;
+  expect(await check(source)).toMatchObject({ verified: ['findZero'], diagnostics: [] });
+  const reversed = source
+    .replace('fromRight ? index-- : ++index < array.length', 'fromRight ? ++index < array.length : index--')
+    .replace('fromRight ? array.length : -1', 'fromRight ? -1 : array.length')
+    .replace('fromRight ? index : array.length - index', 'fromRight ? array.length - index : index');
+  expect(await check(reversed)).toMatchObject({ verified: ['findZero'], diagnostics: [] });
+  await rejects(
+    source.replace('fromRight ? array.length : -1', 'fromRight ? array.length : -2'),
+    'Array index out of bounds',
+  );
+  const failure = await rejects(
+    source.replace('result === -1 || array[result] === 0', 'result !== -1'),
+    'Postcondition failed',
+  );
+  expect(failure).toMatchObject({ line: 5, clause: 'target', counterexample: { $result: '-1' } });
+});
+
 test('the emitted module keeps the loop', async () => {
   const file = join(dir, 'emit.vts');
   writeFileSync(
@@ -431,3 +467,47 @@ test('the emitted module keeps the loop', async () => {
   const { f } = await import('data:text/javascript,' + encodeURIComponent(outputs[0]!.javascript));
   expect(f(4)).toBe(4);
 });
+
+test('a call reads the index before the update in a string hash', async () => {
+  await expectProofPair({
+    source: `/** @ensures target: result.startsWith('css-') */
+export const subject = (text: string): string => {
+  let i = 0
+  let out = 11
+  /** @invariant 0 <= i && i <= text.length
+   * @decreases text.length - i */
+  while (i < text.length) {
+    out = (101 * out + text.charCodeAt(i++)) >>> 0
+  }
+  return 'css-' + out
+}`,
+    property: "result.startsWith('css-')",
+    replacement: "result.startsWith('other-')",
+    witness: { text: expect.any(String) },
+  });
+});
+
+test('a postfix argument leaves its new value for the following statement', async () => {
+  await expectProofPair({
+    source: `/** @ensures target: result === 13 */
+export function subject(): number {
+  let i = 1;
+  const old = Math.abs(i++);
+  return old * 10 + Math.abs(++i);
+}`,
+    property: 'result === 13',
+    replacement: 'result === 23',
+    witness: { $result: '13' },
+  });
+});
+
+test.each(['n > 0 && Math.abs(i++) > 1', 'Math.max(i, i++) > 1', 'n > 0 ? Math.abs(i++) > 1 : true'])(
+  'rejects a skipped or observable argument update in %s',
+  async (expression) => {
+    await rejects(
+      `/** @param {int} n @returns {boolean} @ensures true */
+export function f(n) { let i = 0; return ${expression}; }`,
+      /Unsupported \+\+ as a value/,
+    );
+  },
+);

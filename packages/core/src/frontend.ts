@@ -283,6 +283,7 @@ import {
   checkModule,
   describesAsset,
   closed,
+  constantEpoch,
   constantPower,
   exponentOfTwo,
   constant,
@@ -919,6 +920,12 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       };
     }
     wholeTable(lowering, node);
+    const epoch = constantEpoch(named.initializer!, checker);
+    if (epoch !== undefined)
+      return {
+        sort: float64 && !mixed ? 'float64' : 'number',
+        expr: { kind: 'literal', value: epoch, floating: float64 && !mixed, loc },
+      };
     const value = constantText(named.initializer!, checker, constants);
     if (value !== undefined) return { sort: 'string', expr: { kind: 'literal', value, loc } };
     return lowering.expression(named.initializer!, new Map(), mode);
@@ -2497,7 +2504,14 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
             continue;
           }
           // A generated clause declares its result out of sight, so it must not hide a parameter.
-          if (clause && params.has('#' + parameterName(param).text)) fail(param, 'Result cannot shadow a parameter');
+          if (clause && params.has('#' + parameterName(param).text)) {
+            const name = parameterName(param).text;
+            const hidden = declaration.parameters.flatMap((p) => boundNames(p.name)).find((id) => id.text === name);
+            fail(
+              hidden ?? param,
+              `Rename the parameter ${name} or use ensures with a different name for the return value`,
+            );
+          }
           const inner = new Map(params);
           const result = lowering.introduce(parameterName(param), inner);
           if (fn.object)
@@ -3103,7 +3117,7 @@ export function lower(
         fail(node, 'A namespace import can only be used to name its exports, as in m.f()');
       const from = use as LibraryUse;
       try {
-        if (type) declaration = schemaTypeName(use.symbol, checker) ?? library.declaration(from);
+        if (type) declaration = schemaTypeName(use.symbol, checker) ?? library.declaration(from, true);
         else {
           const found = library.contract(from);
           const { trusted } = found;

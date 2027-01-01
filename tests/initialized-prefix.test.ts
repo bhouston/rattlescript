@@ -58,3 +58,12 @@ test('a closure cannot expose the incomplete prefix', async () => {
     .replace('return result;', 'return result; function leak() { return result; }');
   expect((await check(source, 'js')).verified).toEqual([]);
 });
+
+test('a var can hold a preallocated array until the loop fills it', async () => {
+  const source = copy.replace('const result', 'var result');
+  expect(await check(source, 'js')).toEqual({ verified: ['copy'], messages: [] });
+  expect(
+    (await check(source.replace('return result;', 'result = []; return result;'), 'js')).messages.join(),
+  ).toContain('never assigned again');
+  expect((await check(source.replace('i<xs.length', 'i<xs.length-1'), 'js')).messages.join()).toContain('initialized');
+});

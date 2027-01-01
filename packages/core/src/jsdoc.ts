@@ -163,8 +163,12 @@ export function ignoredTags(source: ts.SourceFile): { offset: number; message: s
     // Only a tag that starts its line. Commented-out JSDoc in `//` lines has a `*` first.
     for (const match of text.slice(start, end).matchAll(/(?<=^(?:\/\/\s*|\/?[\s*]*))@(\w+)(?![\w-])/gm)) {
       const name = match[1]!;
-      // Other tools read near misses such as `// @require` in ordinary comments.
-      const tag = jsdoc ? intended(name, knownTags) : knownTags.find((t) => t === name);
+      // Userscript metadata uses @require in ordinary comments. Other near misses of
+      // preconditions and postconditions must not make an unchecked clause look proved.
+      const tag = jsdoc
+        ? intended(name, knownTags)
+        : (knownTags.find((t) => t === name) ??
+          (name === 'require' ? undefined : intended(name, ['requires', 'ensures'])));
       if (!tag || (jsdoc && name === tag)) continue;
       // A detached dependency note can start with @requires and a package name.
       // Keep reporting anything that parses as an expression or sits against a declaration.
@@ -618,11 +622,51 @@ export function tagWarnings(source: ts.SourceFile) {
 }
 
 /**
+ * A trailing contract comment can hide the types in the preceding JSDoc. Attach its
+ * clauses to that comment before normalizing the spelling. Never join two signatures.
+ */
+function typedClauses(source: ts.SourceFile): string | undefined {
+  const { text } = source;
+  let chars: string[] | undefined;
+  for (const statement of source.statements) {
+    if (!(ts.isFunctionDeclaration(statement) && statement.body) && !boundArrow(statement)) continue;
+    const ranges = ts.getLeadingCommentRanges(text, statement.pos);
+    if (!ranges || ranges.length < 2) continue;
+    const docs = (statement as ts.Statement & { jsDoc?: readonly ts.JSDoc[] }).jsDoc;
+    const last = ranges.at(-1)!;
+    let end = statement.getStart();
+    for (const range of ranges.toReversed()) {
+      if (!/^\s*$/.test(text.slice(range.end, end))) break;
+      const doc = docs?.find((d) => d.pos === range.pos);
+      if (doc?.tags?.length && doc.tags.every((t) => ts.isJSDocParameterTag(t) || ts.isJSDocReturnTag(t))) {
+        if (range === last) break;
+        chars ??= text.split('');
+        chars.fill(' ', range.end - 2, range.end);
+        for (const clause of ranges.filter((r) => r.pos > range.pos)) {
+          chars.fill(' ', clause.pos, clause.pos + (text.startsWith('/**', clause.pos) ? 3 : 2));
+          if (clause.kind === ts.SyntaxKind.SingleLineCommentTrivia) {
+            if (clause === last) chars[clause.end - 1] += '*/';
+          } else if (clause !== last) chars.fill(' ', clause.end - 2, clause.end);
+        }
+        break;
+      }
+      const line = range.kind === ts.SyntaxKind.SingleLineCommentTrivia;
+      const body = text.slice(range.pos + 2, range.end - (line ? 0 : 2));
+      if (!/^[\s*]*@(?:requires|ensures)\b[^@]*$/i.test(body) || body.includes('*/')) break;
+      end = range.pos;
+    }
+  }
+  return chars?.join('');
+}
+
+/**
  * Normalize only attached preconditions and postconditions. Keep the width of
  * each tag so type errors and counterexamples still point into the input.
  */
-export function contractSpelling(source: ts.SourceFile): string | undefined {
-  if (!/@(?:requires|ensures)\b/i.test(source.text)) return;
+export function contractSpelling(input: ts.SourceFile): string | undefined {
+  if (!/@(?:requires|ensures)\b/i.test(input.text)) return;
+  const typed = typedClauses(input);
+  const source = typed ? ts.createSourceFile(input.fileName, typed, ts.ScriptTarget.ES2022, true) : input;
   let chars: string[] | undefined;
   for (const statement of source.statements) {
     if (!(ts.isFunctionDeclaration(statement) && statement.body) && !boundArrow(statement)) continue;
@@ -637,7 +681,7 @@ export function contractSpelling(source: ts.SourceFile): string | undefined {
       if (colon) chars[word.end + colon[0].length - 1] = ' ';
     }
   }
-  return chars?.join('');
+  return chars?.join('') ?? typed;
 }
 
 // The members of these objects do not use `this`.
@@ -659,6 +703,8 @@ function replacedNative(fn: ts.Node) {
 
 /** The name that `export default (x) => x` gets in the copy to prove. */
 export const defaultArrowName = 'vsArrow';
+/** The name given to a declaration such as `export default function () {}`. */
+export const defaultDeclarationName = 'vsDefault';
 
 /**
  * A function expression that neither uses its private name nor observes the
@@ -686,6 +732,25 @@ function boundExpressions(source: ts.SourceFile): string | undefined {
         chars ??= source.text.split('');
         chars.splice(start, header.length, ...`const ${defaultArrowName} =`.padEnd(header.length).split(''));
         defaultArrow = true;
+      }
+    }
+    if (
+      ts.isFunctionDeclaration(statement) &&
+      !statement.name &&
+      statement.body &&
+      !statement.asteriskToken &&
+      hasContractTag(statement) &&
+      !source.text.includes(defaultDeclarationName) &&
+      !/\\u/.test(source.text)
+    ) {
+      // The anonymous declaration is hoisted. Keep it a declaration and replace only
+      // the header up to the opening parenthesis, leaving the parameters in place.
+      const start = statement.getStart();
+      const header = source.text.slice(start, statement.parameters.pos - 1);
+      if (/^export[ \t]+default[ \t]+function[ \t]*$/.test(header)) {
+        chars ??= source.text.split('');
+        chars.splice(start, header.length, ...`function ${defaultDeclarationName}`.padEnd(header.length).split(''));
+        chars.push(`\n;export { ${defaultDeclarationName} as default };\n`);
       }
     }
     if (!ts.isVariableStatement(statement) || !hasContractTag(statement)) continue;
