@@ -12,6 +12,7 @@ import {
   bodyTags,
   clauseNames,
   listEnd,
+  literalAtSigns,
   confusedLimit,
   contractEdits,
   expressionExpected,
@@ -1199,6 +1200,15 @@ function annotateText(
     node.getChildren(source).forEach(inspect);
   }
   inspect(source);
+  // An at sign in a quoted value can spell a directive without starting a tag.
+  // Remove only literal positions in an attached and syntactically valid clause.
+  for (const statement of source.statements) {
+    if (!(ts.isFunctionDeclaration(statement) && statement.body) && !boundArrow(statement)) continue;
+    for (const tag of contractOf(statement)) {
+      if (!markers.has(tag.tagName.text)) continue;
+      for (const at of literalAtSigns(tag)) unbound.delete(at);
+    }
+  }
   // The ordinary check of a file reports these.
   if (!classesOnly) trustedProblems(source, reject);
   const problem = bodyProblem(source);

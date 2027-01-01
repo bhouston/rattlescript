@@ -335,6 +335,24 @@ export function bodyClause(tag: ts.JSDocTag): string {
   return broken(clauseSyntax(normalizeClause(text), tag).source) ? raw : text;
 }
 
+/** Positions of at signs inside complete literals in a single valid clause.
+ * The opening parenthesis added by clauseSyntax accounts for one character. */
+export function literalAtSigns(tag: ts.JSDocTag): number[] {
+  if (!tag.getSourceFile().text.slice(tag.tagName.end, tag.end).includes('@')) return [];
+  const clause = clauseSyntax(bodyClause(tag));
+  if (!tagExpression(clause)) return [];
+  const positions: number[] = [];
+  function visit(node: ts.Node) {
+    if (isLiteralText(node)) {
+      const start = tag.tagName.end + node.getStart() - 1;
+      for (const match of node.getText().matchAll(/@/g)) positions.push(start + match.index);
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(clause.source);
+  return positions;
+}
+
 /** Find calls by syntax, including those inside template substitutions. Labels are still
  * present when checking a dependency before the annotation pass blanks them. */
 export function clauseCalls(tag: ts.JSDocTag): string[] {

@@ -39,3 +39,37 @@ test('literal line breaks remain illegal', async () => {
   expect(report.verified).toEqual([]);
   expect(report.diagnostics[0]?.message).toContain('Expected one expression');
 });
+
+test.each(['ts', 'js', 'isolated'])('a quoted marker has its literal value in %s', async (mode) => {
+  for (const literal of ["'@ensures'", '`@requires`', "'a@assert'"]) {
+    const source = `/** @returns {string}
+ * @ensures result === ${literal}
+ */
+export function example(){return ${literal};}`;
+    const good = await check(source, mode);
+    expect(good.diagnostics).toEqual([]);
+    expect(good.verified).toEqual(['example']);
+    const bad = await check(source.replace('===', '!=='), mode);
+    expect(bad.verified).toEqual([]);
+    expect(bad.diagnostics[0]).toMatchObject({
+      line: 2,
+      column: 13,
+      message: 'Postcondition failed',
+      counterexample: expect.any(Object),
+    });
+  }
+});
+
+test('a quoted keyword cannot hide a later false postcondition', async () => {
+  const code = `/** @ensures result === '@ensures'
+ * @ensures result === 'other' */
+export function example():string{return '@ensures';}`;
+  const report = await check(code, 'ts');
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics[0]).toMatchObject({
+    line: 2,
+    column: 13,
+    message: 'Postcondition failed',
+    counterexample: expect.any(Object),
+  });
+});
