@@ -201,6 +201,8 @@ When an ordinary record parameter exceeds the field budget, `recordShape` can re
 
 **Template strings in records.** For a readonly input field with several scalar kinds, `scalarUnion` treats a template string as any string. This includes every matching string and can yield counterexamples outside the template. The approximation does not apply to a result or a mutable field.
 
+**One entry after a dictionary reset.** For an `Object<string, T>` field where `T` names a class, method lowering can check a reset followed by an insertion and a return of `this`. The reset makes a fresh dictionary, so the receiver identifies the new table. A string-indexed heap slot records the stored instance. Exit clauses can read that exact key. The check excludes `__proto__`, since assignment to that name can change the prototype instead of adding an entry.
+
 **Index signatures with array alternatives.** For a read-only use of a dictionary such as `Record<string, string | string[]>`, `recordField` tracks the kind of the value and includes a missing key. A test can distinguish an array without reading its elements.
 
 **A record or an array.** For a parameter such as `Patch | readonly Patch[]`, `parameterSort` leaves the value unrestricted. Even a structural record can be an array. A runtime check such as `Array.isArray` lets `unknownRead` read its length.
