@@ -2393,6 +2393,55 @@ test('a derived field copy cannot pollute initialized data of the base', async (
     expect(report.diagnostics.map((d) => d.message).join()).toMatch(early);
   }
 });
+test('a base constructor calls the first options helper through a module namespace', async () => {
+  const run = async (before: string, extra = '', patch = '') => {
+    const folder = join(directory, String(++count));
+    mkdirSync(folder);
+    const file = join(folder, 'counter.js');
+    writeFileSync(
+      join(folder, 'options.js'),
+      `
+   /** @param {{x?: number}} obj */
+   export function init(obj) {
+     if(!Object.hasOwn(obj, 'x')) obj.x=1;
+     return /** @type {number} */ (obj.x);
+   }
+   ${patch}
+  `,
+    );
+    writeFileSync(
+      file,
+      `import * as Options from './options.js';
+ export class Base {
+   constructor() {
+     ${before}
+     /** @type {number} */
+     this.y=Options.init(this);
+     this.x=1;
+   }
+   /** @returns {boolean} @ensures result */
+   good(){return typeof this.y==='number'}
+ }
+ export class Child extends Base {
+   constructor() { super(); this.z=0; }
+   ${extra}
+ }
+ `,
+    );
+    return verify([file], { isolated: true });
+  };
+  const guard = 'if (/** @type {any} */(this).legacy) {throw new Error()}';
+  const report = await run(guard);
+  expect(report.verified, JSON.stringify(report.diagnostics)).toContain('Base.good');
+  for (const result of [
+    await run(guard, 'get legacy(){this.x=undefined;return false}'),
+    await run(guard + ' /** @type {any} */ (this).x=undefined;'),
+    await run('Object.defineProperty(this,"x",{writable:true});'),
+    await run(guard, '', 'init = function (obj){return obj.x}'),
+  ])
+    expect(result.verified, JSON.stringify(result)).not.toContain('Base.good');
+});
+
 test('the first helper can initialize an absent own property', async () => {
   const source = `/** @param {{x?: number}} o @returns {number} */
  function pick(o) { if (!Object.hasOwn(o, 'x')) o.x = 1; return /** @type {number} */ (o.x); }

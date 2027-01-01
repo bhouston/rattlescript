@@ -603,6 +603,32 @@ function isFresh(given: ts.Expression): boolean {
   return makesObject(given) && !mixes(given);
 }
 
+// Even a truthiness test can install an own undefined field through a getter.
+const getters = new WeakMap<ts.SourceFile, Set<string>>();
+function plainGuard(files: Iterable<ts.SourceFile>, key: string) {
+  for (const file of files) {
+    if (file.isDeclarationFile) continue;
+    let keys = getters.get(file);
+    if (!keys) {
+      const seen = new Set<string>();
+      const visit = (node: ts.Node): void => {
+        if (ts.isGetAccessorDeclaration(node)) seen.add(memberKey(node.name) ?? '*');
+        if (
+          (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) &&
+          /^(?:definePropert(?:y|ies)|__defineGetter__)$/.test(node.text)
+        )
+          seen.add('*');
+        ts.forEachChild(node, visit);
+      };
+      visit(file);
+      keys = seen;
+      getters.set(file, keys);
+    }
+    if (keys.has(key) || keys.has('*')) return false;
+  }
+  return true;
+}
+
 /** The names of fields in some files that can get an object that is not written there. */
 const mixedNames = new WeakMap<Iterable<ts.SourceFile>, Set<string>>();
 function mixedIn(files: Iterable<ts.SourceFile>, checker: ts.TypeChecker): Set<string> {
@@ -1760,7 +1786,7 @@ function walk(
 
   // The very first call on a fresh receiver can distinguish an absent own
   // property from one explicitly set to undefined. A bare field is already own.
-  function initialTest(code: Code, call: ts.CallExpression | undefined) {
+  function initialTest(code: Code, call: ts.CallExpression | undefined, uncertain: boolean) {
     if (
       !call ||
       call.arguments[0]?.kind !== ts.SyntaxKind.ThisKeyword ||
@@ -1801,9 +1827,30 @@ function walk(
       !isGlobal(fn.expression)
     )
       return;
-    const ctor = constructorOf(cls);
+    const ctor = ts.findAncestor(call, ts.isConstructorDeclaration);
+    if (!ctor || !ts.isConstructorDeclaration(ctor)) return;
+    // Calls through a namespace import have an immutable receiver. Unlike an
+    // arbitrary object member, the exported binding cannot be a getter that
+    // runs code on the new instance before the helper starts.
+    if (uncertain) {
+      const callee = call.expression;
+      const symbol = code.name && checker.getSymbolAtLocation(code.name);
+      if (
+        !ts.isPropertyAccessExpression(callee) ||
+        !ts.isIdentifier(callee.expression) ||
+        !checker.getSymbolAtLocation(callee.expression)?.declarations?.some(ts.isNamespaceImport) ||
+        !symbol ||
+        resolveSymbol(callee, checker)?.valueDeclaration !== code ||
+        !isFixed(symbol, checker)
+      )
+        return;
+    }
+    // A derived class initializes its own fields only after super returns.
+    const startAt = chain.indexOf(ctor.parent);
+    if (startAt < 0) return;
+    const active = chain.slice(startAt);
     if (
-      !ctor?.body ||
+      !ctor.body ||
       ctor.parameters.some((p) => !!p.initializer || !!p.modifiers?.length || !ts.isIdentifier(p.name)) ||
       chain.at(-1)?.heritageClauses?.some((c) => c.token === ts.SyntaxKind.ExtendsKeyword)
     )
@@ -1811,7 +1858,7 @@ function walk(
     const lines = ctor.body.statements;
     const start = lines[0];
     if (
-      chain.length > 1 &&
+      active.length > 1 &&
       (!start ||
         !ts.isExpressionStatement(start) ||
         !ts.isCallExpression(start.expression) ||
@@ -1819,7 +1866,20 @@ function walk(
         start.expression.arguments.length)
     )
       return;
-    const statement = lines[chain.length > 1 ? 1 : 0];
+    const offset = active.length > 1 ? 1 : 0;
+    const guard = lines[offset];
+    const skip =
+      guard &&
+      ts.isIfStatement(guard) &&
+      !guard.elseStatement &&
+      ts.isPropertyAccessExpression(guard.expression) &&
+      unwrap(guard.expression.expression).kind === ts.SyntaxKind.ThisKeyword &&
+      !isGetter(guard.expression.name.text) &&
+      ts.isBlock(guard.thenStatement) &&
+      guard.thenStatement.statements.length === 1 &&
+      ts.isThrowStatement(guard.thenStatement.statements[0]!);
+    if (skip && !plainGuard(files, guard.expression.name.text)) return;
+    const statement = lines[offset + (skip ? 1 : 0)];
     if (!statement || !ts.isExpressionStatement(statement)) return;
     const expr = statement.expression;
     if (
@@ -1833,7 +1893,7 @@ function walk(
     )
       return;
     if (
-      chain.some(
+      active.some(
         (c) =>
           !!ts.getDecorators(c)?.length ||
           c.members.some(
@@ -1887,7 +1947,7 @@ function walk(
       ts.isMethodDeclaration(code) &&
       !isGenerator(code) &&
       !(ts.getCombinedModifierFlags(code) & ts.ModifierFlags.Async);
-    const initial = !guess && !bound && !leaked && initialTest(code, call);
+    const initial = !bound && initialTest(code, call, !!guess || leaked);
     const id = [
       !!initial,
       ignoresResult,
