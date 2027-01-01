@@ -3863,17 +3863,28 @@ class Execution {
       }
       return { sort: 'bigint', z };
     }
-    if (a.sort === 'bigint' && e.right.kind === 'literal' && typeof e.right.value === 'bigint') {
+    if (a.sort === 'bigint' && b.sort === 'bigint') {
       // For negative inputs too, the low k bits are the Euclidean residue modulo 2^k.
-      if (e.op === '&') {
+      if (e.op === '&' && e.right.kind === 'literal' && typeof e.right.value === 'bigint') {
         const mask = e.right.value;
         if (mask < 0n || (mask & (mask + 1n)) !== 0n) throw new Unsupported(e.loc, 'Expected a low-bit mask');
         return { sort: 'bigint', z: a.z.mod(mask + 1n) };
       }
-      const power = 2n ** e.right.value;
-      // Division by a positive number rounds down in SMT, as the shift does.
-      if (e.op === '<<') return { sort: 'bigint', z: a.z.mul(power) };
-      if (e.op === '>>') return { sort: 'bigint', z: a.z.div(power) };
+      if (e.op === '<<' || e.op === '>>') {
+        const shift = (z: Arith, n: bigint) => (e.op === '<<' ? z.mul(2n ** n) : z.div(2n ** n));
+        if (this.ctx.isIntVal(b.z) && b.z.value() >= 0n && b.z.value() <= 1024n)
+          return { sort: 'bigint', z: shift(a.z, b.z.value()) };
+        this.queries.push({
+          loc: e.right.loc,
+          message: 'A bigint shift count or power of two exponent must be from 0n to 1024n',
+          formula: path.and(b.z.lt(0).or(b.z.gt(1024))),
+        });
+        // Compose shifts for the set bits of the count. SMT division by
+        // a positive integer rounds down, even for a negative dividend.
+        let z = a.z;
+        for (let k = 1; k <= 1024; k *= 2) z = this.ctx.If(b.z.div(k).mod(2).eq(1), shift(z, BigInt(k)), z);
+        return { sort: 'bigint', z };
+      }
     }
     if ((a.sort !== 'number' && a.sort !== 'float64') || (b.sort !== 'number' && b.sort !== 'float64'))
       throw new Unsupported(e.loc, 'Bitwise operators require numbers');

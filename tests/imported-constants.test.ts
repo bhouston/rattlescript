@@ -272,7 +272,7 @@ test.each([
   expect(report.messages.join('\n')).toContain(`${text} is unsupported. A power works only`);
 });
 
-test.each(['x ** 3', 'Number(2n ** 3n)', 'imported ** x'])('%s is rejected in a function', async (text) => {
+test.each(['x ** 3', 'Number(3n ** 3n)', 'imported ** x'])('%s is rejected in a function', async (text) => {
   const main = `import { imported } from './b.js';\nexport function f(x: number): number { return ${text}; }`;
   const report = await check({ 'a.ts': main, 'b.ts': 'export const imported = 3;' });
   expect(report.verified).toEqual([]);
