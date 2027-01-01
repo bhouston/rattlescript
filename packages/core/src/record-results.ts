@@ -478,7 +478,13 @@ export function objectResult(
     tagged ??
     pairShape(own, checker, policy, true) ??
     (nil.null ? presentRecordShape(own, checker, policy, reads) : undefined);
-  if (single) return { sort: single, ...(missing && { nil: nullable('boolean', nil) as Nullable }) };
+  if (single)
+    return {
+      sort: single,
+      ...(checker.isTupleType(checker.getNonNullableType(whole)) &&
+        single.some((f) => f.array) && { made: changeable(checker, checker.getNonNullableType(whole), single) }),
+      ...(missing && { nil: nullable('boolean', nil) as Nullable }),
+    };
   if (missing || !claimed || !arrayKeys(whole, checker).size || schemaElement(type, checker, policy)) return;
   const sort = recordShape(type, checker, policy, { ...reads, arrays: true });
   if (!sort || !inputsOf('', sort).some((input) => isArray(input.sort)) || givesElement(node, checker)) return;

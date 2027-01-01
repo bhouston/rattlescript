@@ -362,6 +362,7 @@ export function flip(range: Range): Range {
 ```
 
 - A tuple result can include a plain record or a record with `undefined`. Check `result[1] !== undefined` before using `result[1].type`.
+- A tuple result can return named arrays, including `[T[], T[]]`. Return fresh arrays for any positions a caller can change.
 - Each element has its own type: a number, a bigint, a boolean, a string, a [literal union](values.md#literal-types) or a [union of them](values.md#unions-of-scalar-types), also with `null` and `undefined`.
 - Supported are a read by a literal index, `const [min, max] = range`, `range.length`, `range?.length`, `const other = range`, a call that takes the same type, and `return` of a parameter, of a call or of a new array such as `[a, b]`.
 - Such an array can also be a field of an object, as in `match.range[1]`, or an element of another array, as in `ranges[0][1]`, `ranges.some(([min, max]) => min > max)` and `for (const [min, max] of ranges)`.
@@ -373,7 +374,7 @@ export function flip(range: Range): Range {
 
 **Limits.**
 
-- Rejected types: a union with two members of the same length, optional elements or a rest element, and elements that are arrays or dates. Object elements are supported only in results.
+- Rejected types: a union with two members of the same length, optional elements or a rest element, and elements that are dates. Object and array elements are supported only in results.
 - A function that changes no element reads them by a literal index. Other uses of such a parameter or result are rejected, such as `range[i]`, `[...range]`, `range.map(f)`, `for...of`, `===`, and a call that takes a `readonly number[]`.
 - [A function that assigns to an element](../vts/records.md#change-a-record), as in `range[0] = 0`, can also read and write by a calculated index, as in `range[i] = 0`, if all elements have one type. It cannot be async, and it cannot also take another array or an object with one, because both could be the same array. A function that changes an object has the same rules for such a parameter, and cannot read such an array in a field.
 - Not supported: a pattern as a parameter, class methods, such an array as the whole result of a function checked with `--isolated`, functions with `@trusted` or of a package, and [runtime checks](../jsdoc.md#check-calls-at-run-time).

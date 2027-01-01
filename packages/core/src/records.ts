@@ -1311,9 +1311,13 @@ export function pairShape(
     const numericType = numericAnnotationName(value, checker);
     const sort = numericSort(numericType);
     if (sort) return { name, sort: admit(sort), ...refined(numericType) };
-    if (result && value && !policy.method && !policy.changes && members(value, checker)) {
+    if (result && value && !arrayType(value,checker) && !policy.method && !policy.changes && members(value, checker)) {
       const nested = recordShape(value, checker, policy, reading());
       if (nested) return { name, sort: nested, ...(names && { nil: admit('boolean') as Nullable }) };
+    }
+    if (result && !names && !policy.method && !policy.changes) {
+      const list = arraySort(own, checker, policy, 'parameter');
+      if (list) return { name, sort: elementSort(list), array: true };
     }
     return scalarField(name, own, {}, { written: value, names, admit }, checker, policy);
   });

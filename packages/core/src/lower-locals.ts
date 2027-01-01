@@ -371,7 +371,11 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
     }
     // The first element does not show that others can have another type, so the declared type decides.
     const plain = arraySort(note, checker, policy, 'parameter');
-    const wide = plain && (plain === 'unknown[]' || isNullable(elementSort(plain)));
+    const wide =
+      plain &&
+      ((ts.isArrayLiteralExpression(d.initializer) && !d.initializer.elements.length) ||
+        plain === 'unknown[]' ||
+        isNullable(elementSort(plain)));
     const replaceable =
       flags === ts.NodeFlags.Let &&
       ts.isArrayLiteralExpression(unwrap(d.initializer)) &&
