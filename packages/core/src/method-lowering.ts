@@ -3922,6 +3922,12 @@ function lowerWith(
                 receiver: '',
                 spec: {
                   name: 'Object.hasOwn',
+                  declaration: {
+                    ...loc,
+                    name: 'Object.hasOwn',
+                    declaration:
+                      'An own-property query on an ordinary dictionary returns a boolean without changing it.',
+                  },
                   throws: true,
                   params: [{ name: 'key', sort: 'string' }],
                   fields: new Set(),

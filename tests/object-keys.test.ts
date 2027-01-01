@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
-import { compile, verify } from '../packages/core/src/verify.js';
+import { compile, verify, verifyWithAssumptions } from '../packages/core/src/verify.js';
 
 // `Object.keys(o)` is an array of strings about which nothing else is known. Each refuted claim below would pass if the
 // proof relied on the fields in the type of the object.
@@ -245,4 +245,15 @@ test('strict identity with Object distinguishes objects from null and other prim
     messages: ['Postcondition failed'],
   });
   expect((await one('(x:unknown)', 'boolean', 'return Object(x) == x')).verified).toEqual([]);
+});
+
+test('the trust report describes class dictionary membership', async () => {
+  const file = save(`export class View {
+  private readonly fields:Record<string,unknown>={};
+  /** @ensures true */
+  complete(key:string):boolean {return Object.hasOwn(this.fields,key)}
+}`);
+  const report = await verifyWithAssumptions([file]);
+  expect(report.verified).toEqual(['View.complete']);
+  expect(report.assumptions.flatMap((a) => a.trusted.map((t) => t.name))).toContain('Object.hasOwn');
 });
