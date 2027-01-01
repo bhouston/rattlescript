@@ -5622,11 +5622,11 @@ function lowerWith(
         if (pass) return pass;
       }
       const loc = location(node);
-      if (ts.isForInStatement(node)) return copyEntries(lowering, node, scope);
       if (ts.isExpressionStatement(node)) {
         const updated = recordUpdate(lowering, node, scope);
         if (updated) return updated;
       }
+      if (ts.isForInStatement(node)) return copyEntries(lowering, node, scope);
       const keeping = kept.size && keptStore(node);
       if (keeping && kept.has(keeping.value.text)) {
         const { name } = keeping.target;
