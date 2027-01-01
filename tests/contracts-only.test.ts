@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { loadProject } from '../packages/core/src/project.js';
 import { verify, verifyWithEvidence } from '../packages/core/src/verify.js';
+import { expectProofPair } from './proof-pair.js';
 
 const root = mkdtempSync(join(tmpdir(), 'verifyscript-contracts-only-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -63,6 +64,37 @@ test('a function without a contract is checked only if one with a contract uses 
   });
   expect((await check({ ...files, 'half.ts': half.replace('x - x', '2n') })).verified).toEqual(['f', 'half', 'twice']);
 }, 60000);
+
+const readerAndWriter = `/** @ensures target: result.startsWith('(') */
+export const subject = (args: string[]) => \`(\${args.join(' ')})\`;
+export function append(args: string[]): string {
+  args.push('b');
+  return subject(args);
+}
+`;
+
+test('an unchecked array writer does not require a heap copy of a reader', async () => {
+  await expectProofPair(
+    {
+      source: readerAndWriter,
+      property: "result.startsWith('(')",
+      replacement: "result.startsWith(')')",
+      witness: {},
+    },
+    (paths) => verify(paths, { contractsOnly: true }),
+  );
+});
+
+test('a reachable array writer still checks the reader on its heap', async () => {
+  const source =
+    readerAndWriter +
+    `/** @ensures result.length > 0 */
+export function caller(args: string[]): string { return append(args); }`;
+  const report = await check({ 'format.ts': source });
+  expect(report.verified).toEqual(['subject']);
+  expect(report.problems).toContainEqual(contains('format.ts:2 join needs an array of strings'));
+  expect(report.problems).toContainEqual(contains('Unverified callee append'));
+});
 
 test('nothing is reported for the code that no contract needs', async () => {
   const files = {
