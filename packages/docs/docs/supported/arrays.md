@@ -7,6 +7,8 @@ sidebar_label: Arrays and collections
 
 A local copy such as `var keys = xs.slice()` or `let keys = xs.map(f)` can be read like a `const` when the binding is never assigned again. The usual scope checks for `var` still apply.
 
+Two required array parameters can refer to the same array. If `a === b`, their lengths are equal. Equal lengths alone do not establish identity.
+
 Use `xs.length` to count elements. For `Object.keys(xs)` to enumerate exactly the indexes in order, each index must be an enumerable own property and there must be no extra enumerable string keys. An array type alone cannot establish these conditions.
 
 In a top-level TypeScript or JSDoc function, an assignment such as `a[i] = value` can update a dense parameter declared as `number[]`, `bigint[]`, `string[]` or `boolean[]`. The checker proves that each write is in bounds and accounts for aliases through calls. These arrays must have writable data properties. Use unrefined element types. Returning an array parameter preserves its identity and its updates in the caller.
@@ -123,7 +125,7 @@ export function suffix(n: number): string {
 
 **Limits.**
 
-- Negative and fractional indices give `undefined`.
+- Negative and fractional indices give `undefined`. A top-level function whose result type allows `undefined` can return this read directly or as one arm of a conditional.
 - `||` also takes the fallback for an element that is `''`, `0`, `NaN` or `0n`.
 - `flags[i] || other` with boolean elements is a test, so the index must be in bounds. Write `flags[i] ?? false` if the element can be missing.
 - The fallback is checked like any other expression, so its own reads need a valid index. In `xs[i] || xs[j] || other`, only `other` does.
@@ -133,6 +135,8 @@ export function suffix(n: number): string {
 A private constant array of numeric pairs supports a column projection such as `zones.map(([, to]) => to)` when all uses select a column and no row can escape.
 
 ## Arrays of arrays
+
+For a required parameter of type `unknown[][]` or an array of rows of records, the checker exposes the outer length and the length of each row. Individual cell reads are unsupported for these types.
 
 A function can read the numbers, strings, booleans or bigints in a parameter that is an array of arrays, as in `number[][]` or `readonly (readonly string[])[]`. State the length of the rows in the contract, because each index must be in bounds.
 
@@ -155,10 +159,11 @@ export function firstX(ring: number[][]): number {
 **Limits.**
 
 - The function can only read the array and its rows.
-- A row cannot be returned, passed to a function or used with an array method such as `ring[0].every`. Read its elements by index.
+- Copy a row with `rows[0].slice()`. Use a literal or a named integer for the row index and prove it is in bounds. Returning or passing the original row and calling methods such as `ring[0].every` are unsupported.
 - A call cannot pass an array literal of arrays.
 - The numbers have the type `number` or `int`, not a range such as `uint8`, and no element can be `null` or `undefined`.
-- An array of arrays of arrays, such an array in a field, and one in a class method or a function that [changes an object](../vts/records.md#change-a-record) are unsupported.
+- In a read-only function, an array of arrays in a parameter field exposes the number of rows and their lengths, including in a `some` callback.
+- An array of arrays of arrays, and an array of arrays in a class method or a function that [changes an object](../vts/records.md#change-a-record) are unsupported.
 - [Checked exports](../jsdoc.md#check-calls-at-run-time) reject such a parameter.
 
 ## Arrays of one type or another
@@ -262,7 +267,7 @@ A function can use `has`, `size`, `get(k) ?? fallback` and [updates to a local](
 
 A private top-level array of up to 16 arrow functions can be searched with `for (const pass of passes) { if (pass(a) === pass(b)) return true; }`. For pairs of a string and a regular expression, use `for (const [name, pattern] of kinds) { if (pattern.test(text)) return name; }`. Use the table only for these searches. Omit the stateful flags `g` and `y`.
 
-A function can read a table that a top-level `const` lists in full, and the contents count in the proof.
+A function can read a table that a top-level `const` lists in full, and the contents count in the proof. A lookup with a variable index preserves the kind of each value, so a list can contain both `1` and `"1"`.
 
 ```ts
 const NEWLINES = new Set([10, 13]);

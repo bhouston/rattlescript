@@ -566,6 +566,11 @@ function testsMissingIndex(lowering: Lowering, node: ts.Expression, scope: Scope
     return parent.condition !== node && testsMissingIndex(lowering, parent, scope);
   if (ts.isTypeOfExpression(parent)) return true;
   if (
+    parent === lowering.declaration ||
+    (ts.isReturnStatement(parent) && ts.findAncestor(parent, ts.isFunctionLike) === lowering.declaration)
+  )
+    return !lowering.methods && !lowering.fn.arrayResult && !!sortParts(lowering.fn.sort).undefined;
+  if (
     !ts.isVariableDeclaration(parent) ||
     !ts.isIdentifier(parent.name) ||
     !ts.isVariableDeclarationList(parent.parent) ||
@@ -4743,7 +4748,7 @@ export function lower(
             each && (mapShape(each, checker, numericPolicy) || setSort(each, checker, numericPolicy))
               ? [{ name: 'size', sort: 'number', refinement: 'NonNegativeInteger' }]
               : checked
-                ? rowShape(array, checker, numericPolicy)
+                ? rowShape(array, checker, numericPolicy, false, !missing)
                 : undefined;
           const elements =
             library || shape

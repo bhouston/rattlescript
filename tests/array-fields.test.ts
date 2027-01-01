@@ -255,11 +255,7 @@ test.each([
     'return box.orders[0]!.items.length;',
     'only if the outer array is a parameter of a function',
   ],
-  [
-    'm: { rows: number[][] }',
-    'return m.rows.length;',
-    'An array in a field needs elements that are scalars or objects of one plain type',
-  ],
+  ['m: { rows: number[][] }', 'return m.rows[0]![0]!;', 'only the length can be read'],
   [
     'a: Order, b: Order',
     'return a.items === b.items ? 1 : 2;',
