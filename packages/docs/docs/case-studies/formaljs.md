@@ -1,9 +1,9 @@
 ---
-title: Verifying Formal JavaScript with VerifyScript
+title: Formal Verification of Formal JavaScript
 sidebar_label: Formal JavaScript
 ---
 
-# Verifying Formal JavaScript with VerifyScript
+# Formal Verification of Formal JavaScript
 
 [Formal JavaScript](https://github.com/aidenybai/formaljs) is an open index of formally verified JavaScript, with a website and a script that checks its models. We verified contracts on **22 of 176 functions and methods** and found that the script can accept a Lean proof that rests on its own axiom, that it rejects a TLA+ proof whose module list spans two lines, and that the search of the website can put the project that the reader named last.
 
@@ -17,6 +17,22 @@ pnpm verify
 ```
 
 The check verifies 22 functions. Last checked with VerifyScript 0.0.24.
+
+## Example contract
+
+[`getNextRow`](https://github.com/bhouston/formaljs/blob/verifyscript-contracts/packages/website/src/bug-map/calculations.ts) moves through the results of the search with the arrow keys. It goes around both ends, and −1 means that no row is active.
+
+```ts
+/**
+ * @numeric int
+ * @requires count > 0 && count <= 100
+ * @requires active >= -1 && active < count
+ * @requires step === 1 || step === -1
+ * @ensures range: result >= 0 && result < count
+ * @ensures next: step !== 1 || result === (active === count - 1 ? 0 : active + 1)
+ * @ensures previous: step !== -1 || result === (active <= 0 ? count - 1 : active - 1)
+ */
+```
 
 ## Bugs found
 
@@ -135,22 +151,6 @@ Other limitations made us rewrite code or drop a claim:
 - `Math.hypot` cannot be used in a contract ([#2241](https://github.com/bhouston/verifyscript/issues/2241)), and `Math.hypot(x, 0)` is not known to be at least `x` ([#1855](https://github.com/bhouston/verifyscript/issues/1855)). The contracts therefore do not say that the bug below the pointer is within reach.
 - A regular expression that is built from the query cannot be read ([#1931](https://github.com/bhouston/verifyscript/issues/1931)). We checked the marks in a small model.
 - `(low + high) / 2` is not known to lie between the two numbers ([#1849](https://github.com/bhouston/verifyscript/issues/1849)), and `%` needs whole numbers ([#1848](https://github.com/bhouston/verifyscript/issues/1848)).
-
-## Example contract
-
-[`getNextRow`](https://github.com/bhouston/formaljs/blob/verifyscript-contracts/packages/website/src/bug-map/calculations.ts) moves through the results of the search with the arrow keys. It goes around both ends, and −1 means that no row is active.
-
-```ts
-/**
- * @numeric int
- * @requires count > 0 && count <= 100
- * @requires active >= -1 && active < count
- * @requires step === 1 || step === -1
- * @ensures range: result >= 0 && result < count
- * @ensures next: step !== 1 || result === (active === count - 1 ? 0 : active + 1)
- * @ensures previous: step !== -1 || result === (active <= 0 ? count - 1 : active - 1)
- */
-```
 
 ## Scope
 

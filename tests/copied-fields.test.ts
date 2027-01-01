@@ -40,6 +40,16 @@ export class A {
 }
 `;
 
+/** All the origins of a value. */
+function originsOf(graph: ReturnType<typeof copiedValues>, value: ts.Expression) {
+  const found: ts.Expression[] = [];
+  graph.someOrigin(value, (node) => {
+    found.push(node);
+    return false;
+  });
+  return found;
+}
+
 test('repeated reads of an indexed type share complete depth searches (#3133)', () => {
   const file = join(directory, 'indexed.ts');
   writeFileSync(
@@ -63,7 +73,7 @@ function read(items: List) {
   );
   const read = source.statements[1] as ts.FunctionDeclaration;
   const result = read.body!.statements[0] as ts.ReturnStatement;
-  const origins = graph.originsOf(result.expression!);
+  const origins = originsOf(graph, result.expression!);
   expect(origins).toHaveLength(33);
   expect(index).toHaveBeenCalledTimes(1);
 });
@@ -1361,7 +1371,7 @@ function run(sink: Sink, actual: string) {
   const sink = source.statements[0] as ts.ClassDeclaration;
   const put = sink.members[0] as ts.MethodDeclaration;
   const parameter = put.parameters[0]!.name as ts.Identifier;
-  expect(graph.originsOf(parameter).map((node) => node.getText())).toEqual(['value', 'actual']);
+  expect(originsOf(graph, parameter).map((node) => node.getText())).toEqual(['value', 'actual']);
   expect(lookups).toBeGreaterThan(0);
 });
 
@@ -1386,7 +1396,7 @@ function walk(x: Tree, key: keyof Tree) { x = x[key]; (x as any).run(); }
   );
   const walk = source.statements[1] as ts.FunctionDeclaration;
   const x = walk.parameters[0]!.name as ts.Identifier;
-  expect(graph.originsOf(x).map((node) => node.getText())).toEqual(['x', 'x[key]', 'x']);
+  expect(originsOf(graph, x).map((node) => node.getText())).toEqual(['x', 'x[key]', 'x']);
   const copied = graph.copied(
     (symbol, path) => (symbol.name === 'f' && path.join('.') === 'e.d.c' ? 'wrong value' : undefined),
     () => true,
@@ -1423,7 +1433,7 @@ function walk(key: keyof Tree, first: Tree, second: Tree, old: Tree, later: Tree
   const walk = source.statements[1] as ts.FunctionDeclaration;
   const result = walk.body!.statements.at(-1) as ts.ReturnStatement;
   const lookups = vi.spyOn(checker, 'getPropertyOfType');
-  const origins = graph.originsOf(result.expression!).map((node) => node.getText());
+  const origins = originsOf(graph, result.expression!).map((node) => node.getText());
   expect(origins).toEqual(['tree[key].value', 'later', 'first', 'second']);
   // Expanding the seven names independently at each step takes over 1,500 lookups.
   expect(lookups.mock.calls.length).toBeLessThan(500);
@@ -1458,7 +1468,7 @@ function walk(tree: Tree, item: Tree) {
   const walk = source.statements[1] as ts.FunctionDeclaration;
   const result = walk.body!.statements.at(-1) as ts.ReturnStatement;
   const lookups = vi.spyOn(checker, 'getSymbolAtLocation');
-  expect(graph.originsOf(result.expression!).map((node) => node.getText())).toEqual(['tree.value', 'item']);
+  expect(originsOf(graph, result.expression!).map((node) => node.getText())).toEqual(['tree.value', 'item']);
   const fields = lookups.mock.calls.filter(
     ([node]) => ts.isPropertyAccessExpression(node.parent) && node.parent.name === node,
   );
@@ -1523,4 +1533,39 @@ test('a call through an overload gives the implementation a value of another typ
 export function go(v: N): void { v.set(${value}); }`;
   expect((await check(set("'x'"), 'ts')).verified).toEqual([]);
   expect((await check(set('2'), 'ts')).verified).toEqual(['N.ok']);
+});
+
+test('searches that share a large part find the same origins as searches of their own (#3846)', () => {
+  const file = join(directory, 'shared-search.ts');
+  const size = 200;
+  // The value of type any connects all the members, so the search of each use gets to all of them.
+  const members = Array.from({ length: size }, (_, i) => `bag.k${i} = { v: bag.k0, w: bag };`);
+  const uses = [0, 1, 2, 3].map(
+    (i) => `function put${i}(p${i}: { n: number }) { bag.a${i} = p${i}; }
+function use${i}(own${i}: any, c: boolean) { return c ? bag.a${i} : own${i}; }`,
+  );
+  writeFileSync(file, `const bag: any = {};\nfunction fill() { ${members.join(' ')} }\n${uses.join('\n')}\n`);
+  const program = ts.createProgram([file], { noLib: true, strict: true });
+  const source = program.getSourceFile(file)!;
+  const graphOf = () =>
+    copiedValues(
+      [source],
+      program.getTypeChecker(),
+      () => '',
+      () => undefined,
+    );
+  const values = source.statements
+    .filter(ts.isFunctionDeclaration)
+    .filter(({ name }) => name!.text.startsWith('use'))
+    .map(({ body }) => (body!.statements[0] as ts.ReturnStatement).expression!);
+  const textsOf = (graph: ReturnType<typeof copiedValues>, value: ts.Expression) =>
+    [...new Set(originsOf(graph, value))].map((node) => `${node.pos} ${node.getText()}`).toSorted();
+  const shared = graphOf();
+  values.forEach((value, i) => {
+    const found = textsOf(shared, value);
+    // The first search of a graph is always one of its own.
+    expect(found).toEqual(textsOf(graphOf(), value));
+    expect(found.some((text) => text.endsWith(` p${(i + 1) % 4}`))).toBe(true);
+    expect(found.some((text) => text.endsWith(` own${i}`))).toBe(true);
+  });
 });

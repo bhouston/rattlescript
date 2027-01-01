@@ -1,9 +1,9 @@
 ---
-title: Verifying Luxon with VerifyScript
+title: Formal Verification of Luxon
 sidebar_label: Luxon
 ---
 
-# Verifying Luxon with VerifyScript
+# Formal Verification of Luxon
 
 [Luxon](https://github.com/moment/luxon) is a library for dates, times, durations and time zones in JavaScript. We verified contracts on **74 of 586 functions and methods** and found that `DateTime.utc` changes the options of its caller, that relative times lose a hundredth, and that normalized durations can mix signs.
 
@@ -17,6 +17,20 @@ npm run verify
 ```
 
 The check verifies 74 functions. Last checked with VerifyScript 0.0.24.
+
+## Example contract
+
+[`to24Hour`](https://github.com/bhouston/luxon/blob/verifyscript-contracts/src/impl/tokenParser.js) turns the hour of a 12-hour clock into an hour of the day. The three clauses together allow only one result for each input.
+
+```js
+/**
+ * @requires 1 <= hour && hour <= 12
+ * @requires meridiem === 0 || meridiem === 1
+ * @ensures 0 <= result && result <= 23
+ * @ensures (result >= 12) === (meridiem === 1)
+ * @ensures result % 12 === hour % 12
+ */
+```
 
 ## Bugs found
 
@@ -146,20 +160,6 @@ Other limitations made us rewrite code or drop a claim:
 - A class with a calculated member name cannot have contracts ([#1734](https://github.com/bhouston/verifyscript/issues/1734)). The branch assigns the inspection methods for Node.js after the class.
 - Some claims about rounding stay undecided in a `switch` ([#1736](https://github.com/bhouston/verifyscript/issues/1736)).
 - A field without a declared type is taken as a number, also if it holds an object. We dropped contracts that relied on such fields ([#1720](https://github.com/bhouston/verifyscript/issues/1720)).
-
-## Example contract
-
-[`to24Hour`](https://github.com/bhouston/luxon/blob/verifyscript-contracts/src/impl/tokenParser.js) turns the hour of a 12-hour clock into an hour of the day. The three clauses together allow only one result for each input.
-
-```js
-/**
- * @requires 1 <= hour && hour <= 12
- * @requires meridiem === 0 || meridiem === 1
- * @ensures 0 <= result && result <= 23
- * @ensures (result >= 12) === (meridiem === 1)
- * @ensures result % 12 === hour % 12
- */
-```
 
 ## Scope
 

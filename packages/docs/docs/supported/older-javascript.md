@@ -5,7 +5,7 @@ sidebar_label: Older JavaScript
 
 # Older JavaScript constructs
 
-See [Unsupported features](../unsupported.md) for a quick list of alternatives.
+VerifyScript rejects these constructs on purpose. Each section says what to write instead. [Unsupported features](../unsupported.md) has the short list.
 
 ## CommonJS
 
@@ -17,7 +17,7 @@ With `--isolated`, the file is not rejected, because that mode does not follow t
 
 ## `for...in`
 
-`for (const key in p)` visits the names of the fields of `p`, also those that `p` inherits and those that its type does not list, so nobody knows how often the loop runs. Name the fields that the code needs, as in `p.x + p.y`, or visit the object's own fields with [`Object.keys`](../vts/records.md#visit-the-keys-of-an-object):
+`for (const key in p)` also visits the names that `p` inherits and those that its type does not list, so nobody knows how often the loop runs. Name the fields that the code needs, as in `p.x + p.y`, or visit the object's own fields with [`Object.keys`](../vts/records.md#visit-the-keys-of-an-object):
 
 ```ts
 /** @ensures result.length > 1 */
@@ -27,15 +27,7 @@ export function longKey(settings: Record<string, number>): string {
 }
 ```
 
-To visit the values of a plain record or dictionary, use `for...of` over `Object.values(o)` or `Object.entries(o)`. Check each value with `typeof`, because an extra field can have any type. For values of a known type, use an array and `for...of`:
-
-```ts
-/** @ensures result === xs.every((x) => x > 0) */
-export function allPositive(xs: readonly number[]): boolean {
-  for (const x of xs) if (!(x > 0)) return false;
-  return true;
-}
-```
+`for...of` over `Object.values(o)` or `Object.entries(o)` works too. Check each value with `typeof`, because an extra field can have any type.
 
 ## `delete`
 
@@ -70,9 +62,7 @@ A value of type `unknown` or `any` needs [a test of its type](values.md#values-o
 
 ## `call`, `apply` and `bind`
 
-`f.call(p, x)` and `f.apply(p, [x])` call `f` with `p` as `this`, and `f.bind(p)` makes a function that does so. Without [`this` in functions](#this-outside-a-class), they do nothing that a normal call does not do, and `apply` hides how many values a call passes. Write `f(x)`, and an arrow function such as `(x) => f(x, 1)` in place of `bind`.
-
-A class can have methods of its own with these names.
+`f.call(p, x)` and `f.apply(p, [x])` call `f` with `p` as `this`, and `f.bind(p)` makes a function that does so. Write `f(x)`, and an arrow function such as `(x) => f(x, 1)` in place of `bind`.
 
 ## `this` outside a class
 
@@ -119,9 +109,7 @@ A static method is rejected too if code in its file assigns to it.
 
 ## `arguments`
 
-The one supported use is [forwarding the native object to a queue](values.md#forwarding-arguments) in a strict function.
-
-`arguments` is an object with every value that a call passes. Its elements have the type `any`, and outside strict mode it can be another name for the parameters, so that `arguments[0] = 5` also changes the first one. Use named parameters:
+`arguments` is an object with every value that a call passes. Its elements have the type `any`, and outside strict mode `arguments[0] = 5` also changes the first parameter. Use named parameters:
 
 ```ts
 /** @ensures result >= first && result >= second */
@@ -130,7 +118,7 @@ export function larger(first: bigint, second: bigint): bigint {
 }
 ```
 
-For any number of values, take a [readonly array](arrays.md).
+For any number of values, take a [readonly array](arrays.md). The one supported use of `arguments` is [forwarding it to a queue](values.md#forwarding-arguments).
 
 ## Arrays with holes
 
@@ -145,7 +133,7 @@ xs.every((x) => x !== undefined); // true
 
 VerifyScript assumes that every element exists, also in the arrays that [callers pass](values.md#values-that-can-be-null-or-undefined). Write a value for every element, such as `[1, 0, 3]`. An assignment to `length` has to be proved not to make the array longer.
 
-For a `const` initialized with `Array(n)` or `new Array(n)`, an immediately following `for` loop can fill each position in order. During the loop the checker permits indexed access only, and each read must be in the initialized prefix. It checks that the prefix reaches the allocated length on exit. For other uses of the constructor, write `[1, 2]`, or start with `[]` and [`push`](../vts/collections.md#build-an-array-with-push) the elements.
+A `const` initialized with `Array(n)` or `new Array(n)` is accepted if the next statement is a `for` loop that fills each position in order. Otherwise write `[1, 2]`, or start with `[]` and [`push`](../vts/collections.md#build-an-array-with-push) the elements.
 
 ## Labels and the comma operator
 
@@ -165,25 +153,21 @@ export function contains(xs: readonly string[], x: string): boolean {
 
 `Object.create(p)`, `Object.setPrototypeOf(o, p)` and `o.__proto__ = p` choose the object from which another one inherits. Then the class of an object no longer tells which methods it has and which contracts they keep. Use `class`, `extends` and `new`.
 
-`Object.create(Counter.prototype)` also makes a `Counter` without its constructor, so nothing gave its fields a value. For an object without inherited names, where `Object.create(null)` is often used, use a [`Map`](../vts/collections.md#use-map-and-set).
+Where `Object.create(null)` is used for an object without inherited names, use a [`Map`](../vts/collections.md#use-map-and-set).
 
 ## Objects for numbers, strings and booleans
 
 `new Number(1)`, `new String('a')` and `new Boolean(false)` make objects: `new Number(1) === 1` is false, and `new Boolean(false)` counts as true in a condition. Use the plain value. Without `new`, `Number(x)`, `String(x)` and `Boolean(x)` convert a value and make no object.
 
-In JSDoc on JavaScript functions, TypeScript reads `{Number}`, `{String}` and `{Boolean}` as primitive types. Pass primitive values to those functions. In TypeScript source, use lowercase `number`, `string` and `boolean`. An annotation such as `a: Number` can admit an object.
+In TypeScript source, use lowercase `number`, `string` and `boolean`. An annotation such as `a: Number` can admit an object.
 
 ## `eval` and `Function`
 
-Both run a text as code, as in `eval('x + 1')` and `new Function('return 1')`. The checker never sees that code, and it can give another value to every name that it can reach: `eval` reaches the functions and variables around it, and the code of `Function` reaches global names, such as `Math`. Write the code as a function.
+Both run a text as code, as in `eval('x + 1')` and `new Function('return 1')`. The checker never sees that code, and it can give another value to every name that it can reach. Write the code as a function.
 
 Comparisons such as `f instanceof Function`, and `Function` as a type, are supported.
 
-**In code that is not checked,** they also stop checks:
-
-- `eval` rejects every function of the file, and of the files that it is connected to by imports.
-- `Function` does the same with `--isolated`, and if one of the files can run as a script, because it has no `import` or `export`. The functions of a script are global names. In other modules, it rejects only class methods in the same file and functions that use a built-in object.
-- In a project file without a contract that no import connects with a checked file, both reject only the functions of scripts. VerifyScript [assumes](../verification.md#changes-to-built-ins-prototypes-and-methods) that the text changes no built-in.
+In code that is not checked, they still stop checks. `eval` rejects every function of the file, and of the files that it is connected to by imports. `Function` can reach only global names, so in a module it rejects the class methods in the same file and the functions that use a built-in object. With `--isolated`, or in a file that can run as a script, it rejects every function as `eval` does.
 
 ## `with`
 
@@ -196,4 +180,4 @@ export function sum(p: { readonly x: number; readonly y: number }): number {
 }
 ```
 
-JavaScript forbids `with` in strict mode and in modules, and TypeScript reports it in every file. It rejects the whole file, as `eval` does.
+`with` rejects the whole file, as `eval` does.

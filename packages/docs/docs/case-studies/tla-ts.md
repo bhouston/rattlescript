@@ -1,9 +1,9 @@
 ---
-title: Verifying TLA-ts with VerifyScript
+title: Formal Verification of TLA-ts
 sidebar_label: TLA-ts
 ---
 
-# Verifying TLA-ts with VerifyScript
+# Formal Verification of TLA-ts
 
 [TLA-ts](https://github.com/aidenybai/tla-ts) checks TypeScript programs with TLA+. It translates a program into a TLA+ module and contains its own model checker and prover. We verified contracts on **330 of 25,780 functions and methods** and found that it writes names that start with `WF_` or `SF_` into TLA+, where they mean fairness, and that a model file with a dot in its name becomes a module that does not parse.
 
@@ -17,6 +17,19 @@ pnpm verify
 ```
 
 The check verifies 330 functions. Last checked with VerifyScript 0.0.24.
+
+## Example contract
+
+[`hasPositionInRange`](https://github.com/bhouston/tla-ts/blob/verifyscript-contracts/packages/tla-ts/src/typescript/spec/eval-code.ts) looks in a sorted list for a position between two ends. TLA-ts uses it to see whether a part of a program contains a call of `eval`. The contract says that the binary search only answers yes if such a position is in the list.
+
+```ts
+/**
+ * @requires !Number.isNaN(start) && !Number.isNaN(end)
+ * @requires positions.length <= 1000000 && positions.every((position) => Number.isInteger(position))
+ * @requires positions.every((position, index) => index === 0 || positions[index - 1] <= position)
+ * @ensures found: implies(result, positions.some((position) => start <= position && position < end))
+ */
+```
 
 ## Bugs found
 
@@ -83,19 +96,6 @@ Other limitations made us change code:
 - A file that is connected to `new Function` or to a JSON import cannot be checked ([on purpose](../supported/older-javascript.md#eval-and-function), [#2202](https://github.com/bhouston/verifyscript/issues/2202)). The branch moves 54 verified functions out of such files into 20 files with the name `*-helpers.ts`.
 - A type with the name `Function` counts as the constructor `Function` and stops every connected file ([#2534](https://github.com/bhouston/verifyscript/issues/2534)). The branch gives the type another name inside its file.
 - A write to a field with the name `test` stops every regular expression test in the connected files ([#2414](https://github.com/bhouston/verifyscript/issues/2414)). The branch renames one field and builds another object in one step.
-
-## Example contract
-
-[`hasPositionInRange`](https://github.com/bhouston/tla-ts/blob/verifyscript-contracts/packages/tla-ts/src/typescript/spec/eval-code.ts) looks in a sorted list for a position between two ends. TLA-ts uses it to see whether a part of a program contains a call of `eval`. The contract says that the binary search only answers yes if such a position is in the list.
-
-```ts
-/**
- * @requires !Number.isNaN(start) && !Number.isNaN(end)
- * @requires positions.length <= 1000000 && positions.every((position) => Number.isInteger(position))
- * @requires positions.every((position, index) => index === 0 || positions[index - 1] <= position)
- * @ensures found: implies(result, positions.some((position) => start <= position && position < end))
- */
-```
 
 ## Scope
 

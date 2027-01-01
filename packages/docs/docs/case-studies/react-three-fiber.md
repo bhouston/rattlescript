@@ -1,9 +1,9 @@
 ---
-title: Verifying React Three Fiber with VerifyScript
+title: Formal Verification of React Three Fiber
 sidebar_label: React Three Fiber
 ---
 
-# Verifying React Three Fiber with VerifyScript
+# Formal Verification of React Three Fiber
 
 [React Three Fiber](https://github.com/pmndrs/react-three-fiber) is a React renderer for three.js. We verified contracts on **32 of 514 functions and methods** and found that the size of the viewport ignores the zoom of a perspective camera, that removing a prop of a light sets it to 0 instead of its default, and that an object with a pointer capture can get each event twice.
 
@@ -32,6 +32,21 @@ cli="$PWD/node_modules/.bin/vsc"
 ```
 
 Expect `Postcondition failed [given]` and exit code 1. A counterexample is `deltas = [-0]`, `frame = 0`, and `result = undefined`. Both signs of zero are falsy in JavaScript. This checks the helper alone, outside the project's import graph.
+
+## Example contract
+
+[`compareHits`](https://github.com/bhouston/react-three-fiber/blob/verifyscript-contracts/packages/fiber/src/core/calculations.ts) orders the objects below the pointer. A higher priority comes first, and then the nearer object.
+
+```ts
+/**
+ * @requires Number.isInteger(aPriority) && aPriority >= -1000 && aPriority <= 1000
+ * @requires Number.isInteger(bPriority) && bPriority >= -1000 && bPriority <= 1000
+ * @requires Number.isFinite(aDistance) && Number.isFinite(bDistance)
+ * @ensures higher: !(aPriority > bPriority) || result < 0
+ * @ensures lower: !(aPriority < bPriority) || result > 0
+ * @ensures nearer: aPriority !== bPriority || !(aDistance < bDistance) || result < 0
+ */
+```
 
 ## Bugs found
 
@@ -164,21 +179,6 @@ Other limitations made us rewrite code or drop a claim:
 - An index with `Number.isInteger(index)` inside the bounds of an array is undecided, and it verifies with `Number.isSafeInteger(index)` ([#2201](https://github.com/bhouston/verifyscript/issues/2201)).
 - `String(index)` is not accepted for a number that can be `undefined` ([#2199](https://github.com/bhouston/verifyscript/issues/2199)), and a comparison of two arrays with `===` neither ([#2200](https://github.com/bhouston/verifyscript/issues/2200)).
 - `Math.tan` of an angle between 0 and 90 degrees is not known to be positive ([#1904](https://github.com/bhouston/verifyscript/issues/1904)), so the contracts say nothing about the visible height.
-
-## Example contract
-
-[`compareHits`](https://github.com/bhouston/react-three-fiber/blob/verifyscript-contracts/packages/fiber/src/core/calculations.ts) orders the objects below the pointer. A higher priority comes first, and then the nearer object.
-
-```ts
-/**
- * @requires Number.isInteger(aPriority) && aPriority >= -1000 && aPriority <= 1000
- * @requires Number.isInteger(bPriority) && bPriority >= -1000 && bPriority <= 1000
- * @requires Number.isFinite(aDistance) && Number.isFinite(bDistance)
- * @ensures higher: !(aPriority > bPriority) || result < 0
- * @ensures lower: !(aPriority < bPriority) || result > 0
- * @ensures nearer: aPriority !== bPriority || !(aDistance < bDistance) || result < 0
- */
-```
 
 ## Scope
 

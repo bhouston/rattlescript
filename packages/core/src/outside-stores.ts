@@ -59,7 +59,7 @@ export function changes({ key, node }: FieldChange, name: string, checker: ts.Ty
 
 /** Whether the type of a calculated key says that it can be this name. The type string by itself does not. */
 export function canName(index: ts.Expression, name: string, checker: ts.TypeChecker) {
-  const given = checker.getTypeAtLocation(index);
+  const given = typeAt(index, checker);
   const type = checker.getBaseConstraintOfType(given) ?? given;
   const types = type.isUnion() ? type.types : [type];
   // The key of `K extends keyof T` can be any name.
@@ -193,7 +193,7 @@ function wordsOf(file: ts.SourceFile) {
 
 /** The type of the objects of a class, with `any` for each type argument, which is that of its `prototype`. */
 export function anyArguments(cls: ts.ClassLikeDeclaration, checker: ts.TypeChecker) {
-  const type = checker.getTypeAtLocation(cls);
+  const type = typeAt(cls, checker);
   const constructor = ts.isClassExpression(cls) ? type : checker.getTypeOfSymbolAtLocation(type.symbol, cls);
   const prototype = checker.getPropertyOfType(constructor, 'prototype');
   return prototype ? checker.getTypeOfSymbolAtLocation(prototype, cls) : type;
@@ -267,12 +267,38 @@ export function outsideStores(
     return ts.isPropertyDeclaration(member) ? all && node === member : all || hasContractTag(member);
   };
   const known = (type: ts.Type) => !(type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown));
-  const classOf = (type: ts.Type) => type.getSymbol()?.declarations?.find(ts.isClassLike);
+  const classes = new Map<ts.Type, ts.ClassLikeDeclaration | undefined>();
+  const classOf = (type: ts.Type) => {
+    if (!classes.has(type)) classes.set(type, type.getSymbol()?.declarations?.find(ts.isClassLike));
+    return classes.get(type);
+  };
   const related = (a: ts.ClassLikeDeclaration, b: ts.ClassLikeDeclaration) =>
     a === b || mayDerive(a, b, checker) || mayDerive(b, a, checker);
   const constraint = (type: ts.Type) => checker.getBaseConstraintOfType(type) ?? type;
   const typeOf = (node: ts.Node) => constraint(typeAt(node, checker));
-  const fits = (a: ts.Type, b: ts.Type) => checker.isTypeAssignableTo(a, b) || checker.isTypeAssignableTo(b, a);
+  const memberNames = new Map<ts.Type, { all: Set<string>; required: string[] }>();
+  const namesIn = (type: ts.Type) => {
+    let names = memberNames.get(type);
+    if (!names) {
+      const members = type.getProperties();
+      const required = members.filter((p) => !(p.flags & ts.SymbolFlags.Optional) && !(p.name in Object.prototype));
+      names = { all: new Set(members.map((p) => p.name)), required: required.map((p) => p.name) };
+      memberNames.set(type, names);
+    }
+    return names;
+  };
+  /**
+   * Whether a plain object type has no member of a name that another one requires, so that it cannot be assigned to it.
+   * TypeScript keeps each answer, which is too much for all the pairs of a large project.
+   */
+  const lacks = (from: ts.Type, to: ts.Type) => {
+    if (!(from.flags & to.flags & ts.TypeFlags.Object) || from.getCallSignatures().length) return false;
+    if (from.getConstructSignatures().length || openMapped(from)) return false;
+    const { all } = namesIn(from);
+    return namesIn(to).required.some((name) => !all.has(name));
+  };
+  const assignable = (from: ts.Type, to: ts.Type) => !lacks(from, to) && checker.isTypeAssignableTo(from, to);
+  const fits = (a: ts.Type, b: ts.Type) => assignable(a, b) || assignable(b, a);
 
   // The type of a type parameter is not known, and neither is that of a member which a mapped type makes.
   const generic = (node: ts.Node): boolean =>
@@ -409,17 +435,17 @@ export function outsideStores(
     const cast = (from: ts.Type, to: ts.Type) => {
       convert(from, to, shaped(from) && !classOf(from) ? shapes : named);
       for (const { own, classes } of misplaced(from, to, checker, 'all'))
-        for (const cls of classes) convert(constraint(own), checker.getTypeAtLocation(cls), named);
+        for (const cls of classes) convert(constraint(own), typeAt(cls, checker), named);
     };
     for (const file of searched) {
       for (const { node, own, classes } of classStandIns(file, checker))
         for (const cls of classes) {
-          convert(constraint(own), checker.getTypeAtLocation(cls), named);
+          convert(constraint(own), typeAt(cls, checker), named);
           // A value with the type `{ count: number }` can be an object of any class with that shape. A literal is a new
           // object, but what it holds can be any object.
           const written = own.symbol?.declarations?.find(ts.isObjectLiteralExpression);
           if (!(written && makes(node, written)) && (own !== typeAt(node, checker) || !literal(node)))
-            convert(constraint(own), checker.getTypeAtLocation(cls), shapes);
+            convert(constraint(own), typeAt(cls, checker), shapes);
         }
       const errors = new Set(typeErrors(file, checker).map(({ start }) => start));
       const visit = (node: ts.Node): void => {
@@ -535,7 +561,7 @@ export function outsideStores(
     // `list.map((x) => ({ x }))`
     const [given] = ts.isCallExpression(node) ? node.arguments : [];
     if (!given || !ts.isFunctionLike(given)) return;
-    const called = checker.getTypeAtLocation((node as ts.CallExpression).expression);
+    const called = typeAt((node as ts.CallExpression).expression, checker);
     return declaredName(called, (owner) => owner.endsWith('Array')) === 'map' ? [given] : undefined;
   }
 
@@ -593,7 +619,40 @@ export function outsideStores(
       return answer;
     };
   };
-  const overlapsGiven = remembered((type, other) => overlaps(type, other));
+  /**
+   * Takes the types of a list that fit another type out of the ones that are left. The answers are bits, because the
+   * same types of the conversions are compared with thousands of others.
+   */
+  const taking = (list: ts.Type[], compare: (type: ts.Type, other: ts.Type) => boolean) => {
+    const size = Math.ceil(list.length / 32);
+    const rows = new Map<ts.Type, { asked: Uint32Array; fits: Uint32Array }>();
+    const places = (word: number, bits: number) => {
+      const found: number[] = [];
+      for (let rest = bits; rest; rest &= rest - 1) found.push(word * 32 + 31 - Math.clz32(rest & -rest));
+      return found;
+    };
+    return () => {
+      const left = new Uint32Array(size).fill(~0);
+      if (list.length % 32) left[size - 1] = 2 ** (list.length % 32) - 1;
+      return (other: ts.Type): ts.Type[] => {
+        let row = rows.get(other);
+        if (!row) rows.set(other, (row = { asked: new Uint32Array(size), fits: new Uint32Array(size) }));
+        const { asked, fits: fitting } = row;
+        const taken: ts.Type[] = [];
+        for (let word = 0; word < size; word++) {
+          const bits = left[word]!;
+          for (const i of places(word, bits & ~asked[word]!))
+            if (compare(list[i]!, other)) fitting[word]! |= 1 << (i % 32);
+          asked[word]! |= bits;
+          for (const i of places(word, bits & fitting[word]!)) taken.push(list[i]!);
+          left[word]! &= ~fitting[word]!;
+        }
+        return taken;
+      };
+    };
+  };
+  let takingNamed: ReturnType<typeof taking> | undefined;
+  let takingShapes: ReturnType<typeof taking> | undefined;
   const seesGiven = remembered(sees);
   const disguises = new Map<ts.Type, Set<ts.Type>>();
   const namedDisguises = new Map<ts.Type, Set<ts.Type>>();
@@ -605,28 +664,71 @@ export function outsideStores(
     if (!others) {
       const found = (others = new Set([owner]));
       const { named, shapes } = conversions();
-      const [rest, open] = [new Set(named.keys()), new Set(namedOnly ? [] : shapes.keys())];
+      takingNamed ??= taking(
+        [...named.keys()],
+        (from, other) => names(from, other) || (dictionary(from) && dictionary(other) && sees(from, other)),
+      );
+      takingShapes ??= taking([...shapes.keys()], (from, other) => overlaps(from, other));
+      const [takeNamed, takeShapes] = [takingNamed(), takingShapes()];
       const add = (types: Set<ts.Type>) => {
         for (const to of [...types].flatMap(partsOf))
           if (!found.has(to) && (namedOnly || to.isIntersection() || !overlaps(to, owner))) found.add(to);
       };
       // An object can get a type in more than one step.
       for (const other of found) {
-        const any = dictionary(other);
-        for (const from of rest)
-          if ((names(from, other) || (any && dictionary(from) && sees(from, other))) && rest.delete(from))
-            add(named.get(from)!);
-        if (any) continue;
-        // All the others come from the conversions, which are the same for each owner.
-        const overlapping = other === owner ? overlaps : overlapsGiven;
-        for (const from of open) if (overlapping(from, other) && open.delete(from)) add(shapes.get(from)!);
+        for (const from of takeNamed(other)) add(named.get(from)!);
+        if (!namedOnly && !dictionary(other)) for (const from of takeShapes(other)) add(shapes.get(from)!);
       }
       cache.set(owner, others);
     }
-    for (const other of others)
-      if (namedOnly ? names(type, other) : (other === owner ? sees : seesGiven)(type, other)) return true;
+    for (const other of others) if ((namedOnly ? names : other === owner ? sees : seesGiven)(type, other)) return true;
     return false;
   }
+
+  const shapes = new Map<string, ts.Type>();
+  const shapeKeys = new Map<ts.Type, string>();
+  const typeIds = new Map<ts.Type, number>();
+  const shapeKey = (type: ts.Type, depth = 0): string => {
+    let key = shapeKeys.get(type);
+    if (key !== undefined) return key;
+    if (!typeIds.has(type)) typeIds.set(type, typeIds.size);
+    key = String(typeIds.get(type));
+    const { symbol } = type;
+    const isLiteral =
+      !!(type.flags & ts.TypeFlags.Object) &&
+      !!symbol &&
+      !!(symbol.flags & ts.SymbolFlags.ObjectLiteral) &&
+      !!symbol.valueDeclaration &&
+      ts.isObjectLiteralExpression(symbol.valueDeclaration) &&
+      !type.getCallSignatures().length &&
+      !type.getConstructSignatures().length &&
+      !checker.getIndexInfosOfType(type).length;
+    if (isLiteral && depth < 9)
+      key = JSON.stringify(
+        type
+          .getProperties()
+          .map((p) => [p.name, p.flags & ts.SymbolFlags.Optional, shapeKey(checker.getTypeOfSymbol(p), depth + 1)])
+          .toSorted(([a], [b]) => (a! < b! ? -1 : 1)),
+      );
+    shapeKeys.set(type, key);
+    return key;
+  };
+  let converted: Set<ts.Type> | undefined;
+  /**
+   * One type for all the object literals with the same members, which TypeScript gives a type each. A table can have
+   * thousands of them. A type that the code converts stays apart, because `maySame` looks for that very type.
+   */
+  const shapeOf = (type: ts.Type): ts.Type => {
+    if (!converted) {
+      const { named, shapes: given } = conversions();
+      converted = new Set([named, given].flatMap((all) => [...all].flatMap(([from, to]) => [from, ...to])));
+    }
+    if (converted.has(type)) return type;
+    const key = shapeKey(type);
+    const shape = shapes.get(key);
+    if (!shape) shapes.set(key, type);
+    return shape ?? type;
+  };
 
   const isContainer = (type: ts.Type) => checker.isArrayLikeType(type) || isCollection(type);
   /**
@@ -716,7 +818,7 @@ export function outsideStores(
     (change.key === undefined &&
       ts.isElementAccessExpression(change.node) &&
       known(typeOf(change.object)) &&
-      named(checker.getTypeAtLocation(change.node.argumentExpression), key));
+      named(typeAt(change.node.argumentExpression, checker), key));
 
   /** Whether a value may have a member. */
   function mayHave({ value, type }: Argument, key: string): boolean {
@@ -737,7 +839,7 @@ export function outsideStores(
     return has(type);
   }
 
-  const argument = (value: ts.Expression): Argument => ({ value, type: checker.getTypeAtLocation(value) });
+  const argument = (value: ts.Expression): Argument => ({ value, type: typeAt(value, checker) });
   const spread = (list: ts.Expression): Argument[] => {
     if (ts.isArrayLiteralExpression(list)) return argumentsOf(list.elements);
     const type = typeOf(list);
@@ -856,7 +958,7 @@ export function outsideStores(
         const call = ts.isCallExpression(parent) && parent.expression === use;
         const key = keyOf(node);
         const changesIt = call ? !!key && mutators.has(key) : key === 'length' || key === undefined;
-        const index = ts.isElementAccessExpression(node) && checker.getTypeAtLocation(node.argumentExpression);
+        const index = ts.isElementAccessExpression(node) && typeAt(node.argumentExpression, checker);
         // The key of an object, not the index of an array.
         if (index && index.flags & ts.TypeFlags.StringLike) return;
         if (changesIt && (call || changed(node)) && !checkedMember(node) && !fresh(node.expression))
@@ -917,7 +1019,7 @@ export function outsideStores(
       };
       visit(fn.body);
     }
-    const self = checker.getTypeAtLocation(cls);
+    const self = typeAt(cls, checker);
     /** The type of an expression in a clause, which is text of its own. */
     const read = (node: ts.Node): ts.Type | undefined => {
       if (node.kind === ts.SyntaxKind.ThisKeyword) return self;
@@ -1083,11 +1185,11 @@ export function outsideStores(
      */
     holds: (object: FieldChange['object'], cls?: ts.ClassDeclaration) =>
       !(!ts.isClassLike(object) && literal(object)) &&
-      (!cls || holds(object, checker.getTypeAtLocation(cls), cls, true, undefined, true)),
+      (!cls || holds(object, typeAt(cls, checker), cls, true, undefined, true)),
     rangeStore,
     /** A store that can give a static member of a class another value. */
     staticStore(cls: ts.ClassDeclaration, key: string) {
-      const owner = checker.getTypeOfSymbolAtLocation(checker.getTypeAtLocation(cls).symbol, cls);
+      const owner = checker.getTypeOfSymbolAtLocation(typeAt(cls, checker).symbol, cls);
       return storeOf({ owner, key }, cls, ({ node, object }) => {
         // `staticChange` finds the static members that a subclass declares.
         if (ts.isPropertyDeclaration(node) || ts.isParameter(node)) return true;
@@ -1098,6 +1200,7 @@ export function outsideStores(
     replacementOf: (read: Read, cls: ts.ClassDeclaration, ignored: (change: FieldChange) => boolean) =>
       storeOf(read, cls, ignored, true),
     maySame,
+    shapeOf,
     /** A store in code that is not checked and that can break the numeric type of a field. */
     storeFrom(cls: ts.ClassDeclaration, owner: ts.Type, key: string, ignored: (change: FieldChange) => boolean) {
       const [type] = (owner.getProperty(key)?.declarations ?? []).flatMap((d) => numericClaim(typeNodeOf(d)) ?? []);

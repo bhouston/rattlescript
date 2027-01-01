@@ -1,9 +1,9 @@
 ---
-title: Verifying fflate with VerifyScript
+title: Formal Verification of fflate
 sidebar_label: fflate
 ---
 
-# Verifying fflate with VerifyScript
+# Formal Verification of fflate
 
 [fflate](https://github.com/101arrowz/fflate) compresses and decompresses GZIP, Zlib, DEFLATE and ZIP data. We verified contracts on **47 of 232 functions and methods** and found that some file names make a GZIP file unreadable, and that dates from 2044 on come back 128 years too early.
 
@@ -17,6 +17,21 @@ npm run verify
 ```
 
 The check verifies 47 functions and reports 1 diagnostic because of [#2299](https://github.com/bhouston/verifyscript/issues/2299) in VerifyScript 0.0.24. Release 0.0.22 verifies 47 functions without diagnostics.
+
+## Example contract
+
+[`ldsy`](https://github.com/bhouston/fflate/blob/verifyscript-contracts/src/index.ts) stores the length and the distance of a repeated sequence in one number. The contract says that the number cannot be confused with a literal byte, and that the reader gets both table index and extra bits back.
+
+```ts
+/**
+ * @numeric int
+ * @requires 0 <= l && l <= 1023 && 0 <= d && d <= 262143
+ * @ensures match: result > 255
+ * @ensures length: ((result >> 18) & 31) === (l & 31) && ((result >> 23) & 31) === l >> 5
+ * @ensures distance: (result & 31) === (d & 31) && ((result >> 5) & 8191) === d >> 5
+ */
+const ldsy = (l: number, d: number) => 268435456 | (l << 18) | d;
+```
 
 ## Bugs found
 
@@ -104,21 +119,6 @@ Other limitations made us rewrite code or narrow a claim:
 - `size & -32768` is not known to be a multiple of 32768. The contract states this with `&` ([#2071](https://github.com/bhouston/verifyscript/issues/2071)).
 - `Uint8Array.every` is not supported in a contract. `forall` works ([#2072](https://github.com/bhouston/verifyscript/issues/2072)).
 - `Uint8Array | number[]` is not supported as the type of a parameter ([#2073](https://github.com/bhouston/verifyscript/issues/2073)).
-
-## Example contract
-
-[`ldsy`](https://github.com/bhouston/fflate/blob/verifyscript-contracts/src/index.ts) stores the length and the distance of a repeated sequence in one number. The contract says that the number cannot be confused with a literal byte, and that the reader gets both table index and extra bits back.
-
-```ts
-/**
- * @numeric int
- * @requires 0 <= l && l <= 1023 && 0 <= d && d <= 262143
- * @ensures match: result > 255
- * @ensures length: ((result >> 18) & 31) === (l & 31) && ((result >> 23) & 31) === l >> 5
- * @ensures distance: (result & 31) === (d & 31) && ((result >> 5) & 8191) === d >> 5
- */
-const ldsy = (l: number, d: number) => 268435456 | (l << 18) | d;
-```
 
 ## Scope
 

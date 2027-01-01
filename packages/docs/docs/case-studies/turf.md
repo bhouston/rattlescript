@@ -1,9 +1,9 @@
 ---
-title: Verifying Turf with VerifyScript
+title: Formal Verification of Turf
 sidebar_label: Turf
 ---
 
-# Verifying Turf with VerifyScript
+# Formal Verification of Turf
 
 [Turf](https://github.com/Turfjs/turf) is a library for spatial analysis of GeoJSON data, with one package for each operation. We verified contracts on **66 of 773 functions and methods** and found that mean directions to the west and south are wrong, that reducers skip items, and that a second search for the nearest point returns the distance of the first one.
 
@@ -17,6 +17,19 @@ pnpm verify
 ```
 
 The check verifies 66 functions. Last checked with VerifyScript 0.0.24.
+
+## Example contract
+
+[`bitCode`](https://github.com/bhouston/turf/blob/verifyscript-contracts/packages/turf-bbox-clip/lib/lineclip.ts) tells on which sides of a box a point lies, for the clipping of lines and polygons. The contract says that the code is 0 exactly for the points inside the box or on its edge.
+
+```ts
+/**
+ * @requires p.length >= 2 && bbox.length >= 4
+ * @requires p.every((x) => !Number.isNaN(x)) && bbox.every((x) => !Number.isNaN(x))
+ * @ensures 0 <= result && result <= 10
+ * @ensures (result === 0) === (bbox[0] <= p[0] && p[0] <= bbox[2] && bbox[1] <= p[1] && p[1] <= bbox[3])
+ */
+```
 
 ## Bugs found
 
@@ -189,19 +202,6 @@ The table lists all 707 functions that are not verified. Each counts once, under
 Imported packages need a contract before a function can rely on them. The table of factors is exported and not frozen, so other code could change it.
 
 Two more limitations changed our work. A wrong type in a JSDoc comment replaces the TypeScript type, so the branch corrects the comment of `crossProduct` ([#1899](https://github.com/bhouston/verifyscript/issues/1899)). The text of a number is supported only for safe integers, so the contracts for the keys and labels of positions and nodes cover only those ([#1577](https://github.com/bhouston/verifyscript/issues/1577)).
-
-## Example contract
-
-[`bitCode`](https://github.com/bhouston/turf/blob/verifyscript-contracts/packages/turf-bbox-clip/lib/lineclip.ts) tells on which sides of a box a point lies, for the clipping of lines and polygons. The contract says that the code is 0 exactly for the points inside the box or on its edge.
-
-```ts
-/**
- * @requires p.length >= 2 && bbox.length >= 4
- * @requires p.every((x) => !Number.isNaN(x)) && bbox.every((x) => !Number.isNaN(x))
- * @ensures 0 <= result && result <= 10
- * @ensures (result === 0) === (bbox[0] <= p[0] && p[0] <= bbox[2] && bbox[1] <= p[1] && p[1] <= bbox[3])
- */
-```
 
 ## Scope
 

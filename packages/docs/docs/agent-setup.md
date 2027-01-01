@@ -133,4 +133,4 @@ Tell the user:
 
 ## Grow the coverage
 
-Later sessions repeat steps 2 to 7 with more functions. Good moments are a new function, a bug fix and a change to code that has no contract yet. In a JavaScript project, update `files` in the config when new files fall outside the existing globs. The [GitHub Action](tutorial.md#use-the-github-action) reports coverage and can fail below a minimum, which you can raise as coverage grows.
+Later sessions repeat steps 2 to 7 with more functions. Good moments are a new function, a bug fix and a change to code that has no contract yet. In a JavaScript project, update `files` in the config when new files fall outside the existing globs. The [GitHub Action](cli-guide.md#use-the-github-action) reports coverage and can fail below a minimum, which you can raise as coverage grows.

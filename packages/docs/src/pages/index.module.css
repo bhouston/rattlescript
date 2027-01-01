@@ -129,25 +129,6 @@
   margin-bottom: 0;
 }
 
-.studies {
-  display: table;
-  width: 100%;
-  margin-bottom: 1rem;
-  font-size: 0.95rem;
-}
-.studies :is(th, td) {
-  padding: 0.4rem 0.75rem;
-  border-width: 1px 0;
-  text-align: left;
-  background: none;
-}
-.studies tr {
-  background: none;
-}
-.studies th[scope='row'] {
-  white-space: nowrap;
-}
-
 .projects {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(19rem, 100%), 1fr));
@@ -168,6 +149,16 @@
 }
 .projects span {
   white-space: nowrap;
+}
+
+.projects.studies {
+  margin-bottom: 1rem;
+}
+.studies span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25em;
+  font-variant-numeric: tabular-nums;
 }
 
 .tableWrap {

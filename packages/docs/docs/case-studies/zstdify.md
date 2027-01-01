@@ -1,9 +1,9 @@
 ---
-title: Verifying zstdify with VerifyScript
+title: Formal Verification of zstdify
 sidebar_label: zstdify
 ---
 
-# Verifying zstdify with VerifyScript
+# Formal Verification of zstdify
 
 [zstdify](https://github.com/bhouston/zstdify) compresses and decompresses data with Zstandard in JavaScript and can train a dictionary from examples. We verified contracts on **11 of 172 functions** and found that a 64-byte dictionary limit returned 256 bytes.
 
@@ -17,6 +17,20 @@ pnpm verify
 ```
 
 The check verifies 11 functions. The project uses VerifyScript 0.0.21. VerifyScript 0.0.24 verifies the same functions, but its check fails, because it also reports an error for the claim about all elements of a typed array in the contracts of `histogramsEqual` and `bytesEqual`. Last checked with VerifyScript 0.0.24.
+
+## Example contract
+
+When both positions are safe integers in range, `readU16LE` must use the byte at `offset` as the low byte and the byte at `offset + 1` as the high byte.
+
+```ts
+/**
+ * @requires Number.isSafeInteger(offset) && offset >= 0 && offset < data.length
+ * @requires Number.isSafeInteger(offset + 1) && offset + 1 < data.length
+ * @ensures result === (data[offset] | (data[offset + 1] << 8))
+ */
+```
+
+Swapping the two bytes violates the postcondition. With offset 0 and input `[1, 0]`, the original reader returned 1 and the mutation returned 256.
 
 ## Bugs found
 
@@ -43,20 +57,6 @@ generateDictionary([new Uint8Array([1])], { maxDictSize: 64, shrink: true }).len
 ```
 
 **The correct behavior.** The upper bound applies last, with `Math.min(target, Math.max(256, proposed))`, and the example returns 64. The [fix and tests](https://github.com/bhouston/zstdify/pull/14/files) also reject `NaN` training options. A `NaN` split could silently discard samples.
-
-## Example contract
-
-When both positions are safe integers in range, `readU16LE` must use the byte at `offset` as the low byte and the byte at `offset + 1` as the high byte.
-
-```ts
-/**
- * @requires Number.isSafeInteger(offset) && offset >= 0 && offset < data.length
- * @requires Number.isSafeInteger(offset + 1) && offset + 1 < data.length
- * @ensures result === (data[offset] | (data[offset + 1] << 8))
- */
-```
-
-Swapping the two bytes violates the postcondition. With offset 0 and input `[1, 0]`, the original reader returned 1 and the mutation returned 256.
 
 ## How it was integrated
 

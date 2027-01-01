@@ -1,9 +1,9 @@
 ---
-title: Verifying Understand-Anything with VerifyScript
+title: Formal Verification of Understand-Anything
 sidebar_label: Understand-Anything
 ---
 
-# Verifying Understand-Anything with VerifyScript
+# Formal Verification of Understand-Anything
 
 [Understand-Anything](https://github.com/KnowifyLab/Understand-Anything) turns a codebase into a graph of its files, functions and concepts, and shows it in a dashboard. We verified contracts on **109 of 1,122 functions and methods** in the core package, the helpers of the dashboard and the source of the plugin. We found 51 bugs. For example, steps of two flows that have the same name become one step in the graph.
 
@@ -17,6 +17,22 @@ pnpm verify
 ```
 
 The check verifies 109 functions. Last checked with VerifyScript 0.0.24.
+
+## Example contract
+
+[`overlap`](https://github.com/bhouston/Understand-Anything/blob/verifyscript-contracts/understand-anything-plugin/packages/core/src/containers.ts) says how much two groups of files have in common. The code uses it to find the group that a name from the language model belongs to. The contract says that the result is always a share from 0 to 1, although the function divides, and that groups without a common file have the share 0.
+
+```ts
+/**
+ * @requires 0 <= shared && shared <= first && shared <= second && first <= 1000000000 && second <= 1000000000
+ * @ensures 0 <= result && result <= 1
+ * @ensures shared !== 0 || result === 0
+ */
+function overlap(shared: int, first: int, second: int): number {
+  const union = first + second - shared;
+  return union === 0 ? 0 : shared / union;
+}
+```
 
 ## Bugs found
 
@@ -213,22 +229,6 @@ Other limitations made us rewrite code or drop a claim:
 - An array callback cannot call most functions of the project ([#2419](https://github.com/bhouston/verifyscript/issues/2419), [#2576](https://github.com/bhouston/verifyscript/issues/2576)), so the contract of `buildLayerDetectionPrompt` says nothing about the list of files.
 - The flag `u` in a regular expression ([#2415](https://github.com/bhouston/verifyscript/issues/2415)) and a module variable that changes stop the functions that split a text into words for the search.
 - A class with a parameter property is [refused on purpose](../unsupported.md#parameter-properties). `GraphIndex`, `GraphCache`, `QuerySession` and `FigmaApiSource` have one. Without it, their methods stop at a limitation of the table.
-
-## Example contract
-
-[`overlap`](https://github.com/bhouston/Understand-Anything/blob/verifyscript-contracts/understand-anything-plugin/packages/core/src/containers.ts) says how much two groups of files have in common. The code uses it to find the group that a name from the language model belongs to. The contract says that the result is always a share from 0 to 1, although the function divides, and that groups without a common file have the share 0.
-
-```ts
-/**
- * @requires 0 <= shared && shared <= first && shared <= second && first <= 1000000000 && second <= 1000000000
- * @ensures 0 <= result && result <= 1
- * @ensures shared !== 0 || result === 0
- */
-function overlap(shared: int, first: int, second: int): number {
-  const union = first + second - shared;
-  return union === 0 ? 0 : shared / union;
-}
-```
 
 ## Scope
 
