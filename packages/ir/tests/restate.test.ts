@@ -698,3 +698,14 @@ test('a range uses an implication only if the ranges decide its condition', () =
   expect(decided).toBeGreaterThan(100);
   expect(open).toBeGreaterThan(100);
 }, 60_000);
+
+test('a self comparison in a domain guard needs an input known to exclude NaN', () => {
+  const bounds = x
+    .le(x)
+    .and(x.ge(x))
+    .implies(y.ge(-4).and(y.le(4)));
+  const result = (facts: Bool[]) => rangesOf([...facts, bounds].flatMap((fact) => parts(fact)))(y);
+  expect(result([x.abs().le(100)])).toEqual({ min: -4, max: 4, mayNaN: false });
+  expect(result([]).mayNaN).toBe(true);
+  expect(result([x.gt(100).not()]).mayNaN).toBe(true);
+});

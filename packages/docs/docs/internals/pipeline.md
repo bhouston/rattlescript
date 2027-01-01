@@ -605,6 +605,8 @@ For an integer bound `k` with `|k| < 2^52`, `roundedComparison` in `float64.ts` 
 
 Comparisons with literals that hold for the whole query also give a range for each operand. Interval arithmetic with the corners of these ranges, as in `binary64-range.ts`, bounds the results, such as a polynomial of an input from 0 to 1. Rounding to an integer preserves a range consisting only of signed zeros, with the same possibility of NaN. If the ranges leave only one case of an implication or an `||`, that case counts too, such as the limits of `Math.cos(x)` for an `x` that is finite. A converted safe integer keeps its order relative to the others. What a quantifier says about its own variable gets no such facts.
 
+For an argument whose range excludes NaN, the order proof discards the failure of a comparison like `x <= x` or `x >= x`. This lets a domain check on both inputs of `Math.atan2` establish bounds through a rounded calculation. When a Math call depends on rounding to a whole number the solver tries these bounds before expanding binary64 operations.
+
 An array of float64 values with a changed element, or one that a condition chooses, becomes the array of the places with the same change or choice. So a read next to a changed element, such as `xs[0]` after `xs.push(a + b * i)`, depends only on the integers of the indexes.
 
 The actual calculation is one of the possible functions, so an unsatisfiable query proves the goal. A part of the query without such a form is left out, which only adds models. This attempt never supplies a counterexample.
