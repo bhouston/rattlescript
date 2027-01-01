@@ -222,7 +222,8 @@ export function append(array, value) { array[array.length] = value; return array
   const full = await check(source.replace('< 4294967295', '=== 4294967295'), 'js');
   expect(full.verified).toEqual([]);
   expect(full.messages.join()).toContain('prove that the array length is less than 4294967295');
-  const array = new Array<number>(4294967295);
+  const array: number[] = [];
+  array.length = 4294967295;
   array[array.length] = 1;
   expect(array.length).toBe(4294967295);
 });
