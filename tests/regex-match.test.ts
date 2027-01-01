@@ -6,10 +6,11 @@ import { afterAll, expect, test } from 'vitest';
 import { compile, verify } from '../packages/core/src/index.js';
 import { aroundFirst, firstMatch, lastPart } from '../packages/ir/src/string-functions.js';
 import {
-  coversSet,
+  parseSeparator,
   endAlternatives,
   exactMatch,
   groupPlaces,
+  groupFacts,
   parseMatch,
   startAlternative,
 } from '../packages/ir/src/regex.js';
@@ -237,6 +238,34 @@ test.each([
   }
 });
 
+test.each([
+  ['a(b)', 1],
+  ['(a)(?=b)', 0],
+  ['(?=(a))a', 0],
+  ['(?<x>a+)(b)', 2],
+  ['(?<x>a+)(b)(c?)', 0],
+  ['(a|bc)(?<y>a)$', 2],
+  ['^(a)|b', 0],
+  ['(?:(a)|b)+c', 0],
+  ['(?!(b))(a|c)', 0],
+  ['(a){2}(b)?', 0],
+] as [string, number][])('the groups of /%s/ in the text of each match are those in Node.js', (pattern, count) => {
+  const places = groupPlaces(`/${pattern}/`, undefined, true)?.slice(1) ?? [];
+  const { certain, names } = groupFacts(`/${pattern}/`);
+  expect(places.filter(Boolean)).toHaveLength(count);
+  const absent = new Set<number>();
+  for (const s of words('abc', 6))
+    for (const match of s.matchAll(new RegExp(pattern, 'g'))) {
+      for (const [k, place] of places.entries())
+        if (place) expect(match[0].slice(place.from, place.to), s).toBe(match[k + 1]);
+      for (const [name, [k]] of names) expect(match.groups![name], s).toBe(match[k!]);
+      for (const k of match.keys()) if (match[k] === undefined) absent.add(k);
+    }
+  // A group that is not certain is missing in some match.
+  const all = Array.from(new RegExp(pattern + '|').exec('')!.keys()).slice(1);
+  expect(all.filter((k) => !certain.has(k))).toEqual(all.filter((k) => absent.has(k)));
+});
+
 test.each(['a(b)', 'a$|^b', '^(a)|b', '(a)'])('/%s/ can match in several places', (pattern) => {
   expect(groupPlaces(`/${pattern}/`)?.[0]).toBeUndefined();
 });
@@ -279,11 +308,29 @@ test('only a start alternative comes before the others', () => {
     expect(startAlternative(literal), literal).toBeUndefined();
 });
 
-test.each(['[ab]', '[ab]+', 'a{1,2}', '[ab]a*'])(
+test.each(['ba|b|a', 'b?a|b', 'b|ba|a', '(?:ab|cb)|a|b|c', 'a|b'])(
+  'the first unit of /%s/ and the first of its texts tell the match in Node.js',
+  (pattern) => {
+    const { loose, units } = parseSeparator(`/${pattern}/`);
+    const texts = loose?.texts ?? ['a', 'b'];
+    for (const s of words('abc', 5)) {
+      const at = Array.from(s).findIndex((c) => units!.has(c.charCodeAt(0)));
+      const found = new RegExp(pattern).exec(s);
+      expect([at, texts.find((x) => at >= 0 && s.startsWith(x, at))], s).toEqual([found?.index ?? -1, found?.[0]]);
+    }
+  },
+);
+
+test('the texts of alternatives do not tell a match that can start or end inside another', () => {
+  for (const pattern of ['ab|b', 'and|or', 'a|ac', '(?:a|ab)|b|c', '(?:a|b)+?c|a'])
+    expect(parseSeparator(`/${pattern}/`).loose?.texts, pattern).toBeUndefined();
+});
+
+test.each(['[ab]', '[ab]+', 'a{1,2}', '[ab]a*', 'b?a', 'ba|b|a', 'b?a|b'])(
   'the facts about the last part for /%s/ have one solution',
   (pattern) => {
     const literal = `/${pattern}/`;
-    expect(coversSet(parseMatch(literal))).toBe(true);
+    expect(parseSeparator(literal).ends).toBe(true);
     const facts: Term<boolean>[] = [];
     const last = lastPart(context, subject, literal, (fact) => facts.push(term(fact)));
     for (const s of words('abc', 5)) {
@@ -373,14 +420,9 @@ test.each([
   // Another match can be left, also of the alternative that did not win.
   ["!result.includes('a')", "return s.replace(/a|b/, '');", 'Postcondition failed'],
   ["!result.startsWith('a')", "return s.replace(/^a|b+$/g, '');", 'Postcondition failed'],
-  ['true', 'return s.split(/(,)/)[0];', 'a group'],
-  ['true', 'return s.split(/^a/)[0];', 'split needs a regular expression without ^ and $'],
+  ['true', 'return s.split(/(,)/)[0];', 'a capturing group in split'],
+  ['true', 'return s.split(/^a/)[0];', 'the anchors ^ and $ in split'],
   ['true', 'return s.split(/a*/)[0];', 'a pattern that can match an empty string'],
-  [
-    'true',
-    String.raw`return s.split(/,\s*/).pop()!;`,
-    'The last part of a split is supported only for a regular expression',
-  ],
 ])('rejects %s for %s', async (ensures, body, message) => {
   const report = await check(f(ensures, body));
   expect(report.verified).toEqual([]);

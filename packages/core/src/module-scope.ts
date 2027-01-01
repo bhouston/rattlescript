@@ -31,7 +31,7 @@ import {
 import { knownNumericType, lostConstantType } from './jsdoc-numeric.js';
 import type { LoweredMethod } from './method-lowering.js';
 import type { LibraryImports } from './library-imports.js';
-import { namedWrites, wrapper } from './module-writes.js';
+import { namedWrites, usesEval, wrapper } from './module-writes.js';
 import { bindingOf, bindingsOf, namesOf } from './scopes.js';
 import { assigned } from './untrusted.js';
 import { isNative, proofOnly, commentType } from './syntax.js';
@@ -170,6 +170,74 @@ function moduleTable(
     if (entries) return { kind: 'Map', entries, frozen: false };
   }
   return table;
+}
+
+/** A private table of named functions, or a frozen one shared with importers. */
+export function helperObject(d: ts.Declaration | undefined, checker: ts.TypeChecker) {
+  if (!d || !(ts.isVariableDeclaration(d) || ts.isExportAssignment(d))) return;
+  if (
+    ts.isVariableDeclaration(d) &&
+    (!ts.isIdentifier(d.name) ||
+      !(ts.getCombinedNodeFlags(d) & ts.NodeFlags.Const) ||
+      !ts.isSourceFile(d.parent.parent.parent))
+  )
+    return;
+  const initializer = ts.isVariableDeclaration(d) ? d.initializer : d.expression;
+  const literal = initializer && frozenValue(initializer);
+  if (!literal || !ts.isObjectLiteralExpression(literal.node) || !literal.node.properties.length) return;
+  const file = d.getSourceFile();
+  const helpers = new Map<string, ts.Declaration>();
+  for (const field of literal.node.properties) {
+    if (
+      !ts.isShorthandPropertyAssignment(field) ||
+      field.objectAssignmentInitializer ||
+      field.name.text === '__proto__' ||
+      helpers.has(field.name.text)
+    )
+      return;
+    const target = resolveSymbol(field.name, checker)?.valueDeclaration;
+    if (!target || target.getSourceFile() !== file) return;
+    if (ts.isFunctionDeclaration(target) && ts.isSourceFile(target.parent) && target.name && target.body) {
+      if (
+        contains(target, (n) => n.kind === ts.SyntaxKind.ThisKeyword) ||
+        namesOf(file)
+          .get(target.name.text)
+          ?.some((id) => assigned(id) && valueSymbol(id, checker)?.valueDeclaration === target)
+      )
+        return;
+    } else if (
+      !inertArrowBinding(target) ||
+      !(target.parent.flags & ts.NodeFlags.Const) ||
+      !ts.isSourceFile(target.parent.parent.parent) ||
+      target.end > d.pos
+    )
+      return;
+    helpers.set(field.name.text, target);
+  }
+  if (usesEval(file)) return;
+  if (literal.frozen) return helpers;
+  if (
+    !ts.isVariableDeclaration(d) ||
+    !ts.isIdentifier(d.name) ||
+    !isModule(file, checker) ||
+    ts.getCombinedModifierFlags(d) & ts.ModifierFlags.Export
+  )
+    return;
+  // Every use must be a direct call. Even returning the object could expose
+  // a write in another module or through another alias.
+  for (const use of namesOf(file).get(d.name.text) ?? []) {
+    if (use === d.name || !bindingsOf(use).includes(d.name)) continue;
+    const access = use.parent;
+    if (
+      !ts.isPropertyAccessExpression(access) ||
+      access.expression !== use ||
+      !helpers.has(access.name.text) ||
+      !ts.isCallExpression(access.parent) ||
+      access.parent.expression !== access
+    )
+      return;
+  }
+  return helpers;
 }
 
 /** Whether an expression reads a field of a constant object by its name, and the value of the field is known. */
@@ -379,7 +447,7 @@ const regexConstant = (d: ts.VariableDeclaration, checker: ts.TypeChecker, const
 
 /** Methods of a string whose result is a string. */
 const textMethods = new Set(
-  'charAt concat normalize padEnd padStart repeat replace replaceAll slice substr substring toLowerCase toUpperCase trim trimEnd trimStart'.split(
+  'charAt concat normalize padEnd padStart repeat replace replaceAll slice substr substring toLocaleLowerCase toLocaleUpperCase toLowerCase toUpperCase trim trimEnd trimStart'.split(
     ' ',
   ),
 );
@@ -1217,6 +1285,19 @@ export function symbolConstant(d: ts.VariableDeclaration, checker: ts.TypeChecke
   );
 }
 
+/** A stable record key, distinct from a string field of the same spelling. */
+export function symbolField(key: ts.Expression, checker: ts.TypeChecker, constants: Constants) {
+  if (!ts.isIdentifier(key)) return;
+  const declaration = namedConstant(key, checker, constants);
+  if (
+    declaration &&
+    declaration.end < key.pos &&
+    declaration.getSourceFile() === key.getSourceFile() &&
+    symbolConstant(declaration, checker)
+  )
+    return '#symbol:' + key.text;
+}
+
 // Only the canonical UTC format has a portable round trip, independent
 // of the host's time zone and its handling of nonstandard date strings.
 export function constantEpoch(node: ts.Expression, checker: ts.TypeChecker): number | undefined {
@@ -1329,9 +1410,11 @@ export function constant(
     else if (lost) unknown(d, lost);
     else if (
       kind === ts.NodeFlags.Const &&
-      ((symbolConstant(d, checker) &&
-        (!type || (ts.isTypeOperatorNode(type) && type.operator === ts.SyntaxKind.UniqueKeyword))) ||
-        (!type && privateSegmenter(d, checker)))
+      (!type ||
+        (ts.isTypeOperatorNode(type) &&
+          type.operator === ts.SyntaxKind.UniqueKeyword &&
+          type.type.kind === ts.SyntaxKind.SymbolKeyword)) &&
+      (symbolConstant(d, checker) || (!type && privateSegmenter(d, checker)))
     )
       constants.add(d);
     else if (regex) {
