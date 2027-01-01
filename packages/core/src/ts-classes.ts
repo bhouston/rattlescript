@@ -479,7 +479,6 @@ export function classCaller(fn: ts.FunctionDeclaration) {
     !p.type ||
     !ts.isTypeReferenceNode(p.type) ||
     !ts.isIdentifier(p.type.typeName) ||
-    !p.type.typeArguments?.length ||
     p.initializer ||
     p.dotDotDotToken ||
     p.questionToken
@@ -490,8 +489,11 @@ export function classCaller(fn: ts.FunctionDeclaration) {
   if (
     !cls ||
     !ts.isClassDeclaration(cls) ||
-    cls.typeParameters?.length !== 1 ||
-    cls.typeParameters[0]!.constraint?.kind !== ts.SyntaxKind.StringKeyword ||
+    (cls.typeParameters
+      ? cls.typeParameters.length !== 1 ||
+        cls.typeParameters[0]!.constraint?.kind !== ts.SyntaxKind.StringKeyword ||
+        !p.type.typeArguments?.length
+      : !!p.type.typeArguments) ||
     !plainClass(cls) ||
     unsupportedMember(cls)
   )

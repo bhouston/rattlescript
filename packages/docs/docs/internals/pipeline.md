@@ -1095,6 +1095,8 @@ When a field names a type alias for a union of string literals, `classesAsJavaSc
 
 For a method result of type `Readonly<C>`, `annotated` in `method-lowering.ts` uses the reference to `C` if the global utility type and the class both resolve. The reference keeps its identity and aliases. The annotation gives no guarantee against writes through another reference.
 
+**Readonly parameter properties.** In `class-fields.ts`, `plainConstruction` checks the uses of a class with only an empty numeric constructor before a function can read a readonly parameter property. The constructor has no explicit field store to inspect. A direct construction must pass a numeric literal for each parameter. Other value uses and subclasses prevent this inference.
+
 At a call to a synchronous method with a rest parameter, `call` lowers the fixed arguments first and packs the remaining scalar arguments as `elements` or, for a spread, with `joined`. `lowerCallable` gives the method one array input for that sequence. Override checks reject rest parameters because a subclass could pack the arguments differently.
 
 The program of the run does not exist yet at that point, so [method-source.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/method-source.ts) makes one for each file, with the contracts as calls in the bodies and without the imports of the file. Nobody reports its type errors, so a type from its checker may select a form but never prove anything. An error that says that a stored value does not fit its field rejects the methods that read the field.
@@ -1114,6 +1116,10 @@ When a static TypeScript method constructs its own class by name, `ts-classes.ts
 For a TypeScript field or method result written as `Array<D>`, `numericArray` in `ts-classes.ts` uses `Array<number>` if TypeScript resolves `D` to a union of numeric literals. This keeps the identity and length of the array. A read may give any number, so a proof cannot rely on membership in the union.
 
 For a class field with a numeric inline record type, `checkRecordRange` in `methods.ts` checks the literal initializers and possible stores to each narrow numeric property before the method can rely on its range. The check uses property names across files because a plain record may have aliases.
+
+**Conditional getters.** For an uncontracted getter beginning with an early return, `localGetter` in `method-lowering.ts` checks for a pure sequence of field tests, constants and returns. The caller runs the body when there are no overrides. A virtual read still needs a checked contract.
+
+**Reads through super.** For a getter that returns one field, `baseGetter` in `methods.ts` starts lookup at the parent of the class containing the read. `expandGetter` in `method-lowering.ts` evaluates that field on the current receiver. A getter with preconditions cannot use this expansion.
 
 **Inline record fields.** In `method-lowering.ts`, `assign` saves the receiver before creating an object for a literal. It writes each required boolean or numeric member in source order, then replaces the field. An initializer can still read the previous object. A method whose only statement returns `{}` as `Object` gives a fresh identity with no readable data fields.
 
@@ -1169,7 +1175,7 @@ Grouping files for a call can introduce nullable parameters in unrelated methods
 
 `scalarClassCaller` in `ts-classes.ts` selects a TypeScript function with no parameters and a postcondition that returns a scalar from an imported contract class. It can also return a field of a local class constructed directly or through a local constant. The checker resolves both the constant and the constructor by their declarations. The loader keeps the original caller even in a file with no class. Its JavaScript projection imports the class so the method checker can track the constructed object through the call and field read.
 
-`classCaller` in `ts-classes.ts` selects a synchronous function with a postcondition and one parameter of a local contract class with a string type parameter. A direct method call on that parameter needs the method checker to see the same heap. The projection retains the caller and widens references to the class type parameter to its string constraint. In `isolated.ts` the method checker checks the call against its preconditions and follows writes to the receiver. Other module functions stay in the ordinary pass.
+`classCaller` in `ts-classes.ts` selects a synchronous function with a postcondition and one parameter of a local contract class. The class can be non-generic or have one type parameter constrained to strings. A direct method call on that parameter needs the method checker to see the same heap. The projection retains the caller and widens references to the class type parameter to its string constraint. In `isolated.ts` the method checker checks the call against its preconditions and follows writes to the receiver. Other module functions stay in the ordinary pass.
 
 ## Where a mistake can cause a false proof
 
