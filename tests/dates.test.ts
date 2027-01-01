@@ -55,6 +55,12 @@ test.each([
     "typeof d !== 'number' || Object.is(result, d)",
     "typeof d === 'number' || result > 0",
   ],
+  [
+    'd: Date | number | string',
+    'return +d;',
+    "(typeof d !== 'number' || Object.is(result, d)) && (!(d instanceof Date) || Object.is(result, d.getTime()))",
+    "typeof d !== 'number' || result === d",
+  ],
   ['d: Date', 'const e: Date | string = d; return +e;', 'Object.is(result, +d)', 'result !== +d'],
   ['d: unknown', 'return d instanceof Date ? +d : 0;', '!!d || result === 0', 'result === 0'],
   ['d: Date', 'return Number.isNaN(+d) ? 0 : valid(d);', 'Number.isNaN(+d) || result === +d', 'result === +d'],
