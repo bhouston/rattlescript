@@ -1025,6 +1025,7 @@ function proofLevel(item: Assumptions): NonNullable<CompileReport['proofLevels']
   const reasons: string[] = [];
   if (item.scope === 'isolated') reasons.push('isolated declarations and field types hold at runtime');
   if (item.closedRegexImports) reasons.push('all regular expression imports are known');
+  if (item.inverseTrig) reasons.push('inverse trigonometric accuracy of ' + item.inverseTrig.implementation);
   if (item.smallAngleTrig) reasons.push('trigonometric accuracy of ' + item.smallAngleTrig.implementation);
   if (item.instanceFields)
     reasons.push('class fields are initialized plain data of their declared types: ' + item.instanceFields.join(', '));
@@ -1050,6 +1051,10 @@ function describeProofs(
     const inputs = {
       ...item,
       ...(config.closedRegexImports && !config.projected && { closedRegexImports: true as const }),
+      ...(config.inverseTrigImplementation &&
+        item.trusted.some(({ name }) => name === 'Math.asin' || name === 'Math.acos') && {
+          inverseTrig: { implementation: config.inverseTrigImplementation, maxAbsError: 2 ** -40 },
+        }),
       ...(config.smallAngleTrigImplementation &&
         item.trusted.some(({ name }) => name === 'Math.sin' || name === 'Math.cos') && {
           smallAngleTrig: {
@@ -1413,7 +1418,16 @@ function linkedFunctions({ loaded, groups, names }: NonNullable<Checked['checked
     const { parameters } = (ts.isVariableDeclaration(declaration) ? declaration.initializer : declaration) as
       | ts.FunctionDeclaration
       | ts.ArrowFunction;
-    const other = Object.entries(fn).some(([key, value]) => value && !scalarParts.has(key));
+    const freshRecords =
+      !fn.records?.length &&
+      fn.newArray &&
+      fn.recordResult?.array &&
+      !fn.recordResult.optional &&
+      fn.recordResult.sort.every(isScalarField);
+    const other = Object.entries(fn).some(
+      ([key, value]) =>
+        value && !scalarParts.has(key) && !(freshRecords && (key === 'newArray' || key === 'recordResult')),
+    );
     // An object parameter stands for one input for each of its fields.
     const flat = fn.records?.every(
       ({ sort, nil, array }) => !nil && !array && typeof sort !== 'string' && sort.every(isScalarField),
@@ -1443,7 +1457,7 @@ function linkedFunctions({ loaded, groups, names }: NonNullable<Checked['checked
       fn.params.some((param, i) => param.name !== inputs[i]) ||
       parameters.some((param) => param.dotDotDotToken)
     )
-      return `A method can call ${name} only if its result is a number, bigint, string, boolean, null, undefined or unknown, and each parameter is one too, a readonly array of them or an object with such fields that the function does not change`;
+      return `A method can call ${name} only if its result is a number, bigint, string, boolean, null, undefined, unknown or a fresh list of scalar records, and each parameter is a scalar, a readonly array of them or an object with such fields that the function does not change`;
     for (const each of needed.values()) if (!each.trusted) each.fn.linked = true;
     return { target: signature, needed: [...needed.values()], parameters };
   };
@@ -2020,6 +2034,9 @@ function validate(paths: string[], build: boolean, config: Options) {
       throw new Error('Expected ' + name + ' in the range 1 to 2147483647');
   }
   if (config.isolated && config.closedRegexImports) throw new Error('Closed regex imports require whole modules');
+  const inverse = config.inverseTrigImplementation;
+  if (inverse !== undefined && (typeof inverse !== 'string' || !inverse.trim()))
+    throw new Error('Name the implementation that guarantees inverse trigonometric accuracy');
   const runtime = config.smallAngleTrigImplementation;
   if (runtime !== undefined && (typeof runtime !== 'string' || !runtime.trim()))
     throw new Error('Name the implementation that guarantees small-angle accuracy');

@@ -84,19 +84,31 @@ const numberLike = (t: ts.Type): boolean =>
 // Only the scalar shape matters. The method makes the object itself, so no accessor can come from the caller.
 function freshResult(method: ts.MethodDeclaration, checker: ts.TypeChecker) {
   const node = method.type;
-  if (!node || !ts.isTypeReferenceNode(node) || !method.body || !returnsOnly(method.body, ts.isObjectLiteralExpression))
-    return;
+  if (!node || !ts.isTypeReferenceNode(node) || !method.body) return;
   const declarations = resolveSymbol(node.typeName, checker)?.declarations;
   if (declarations?.length !== 1) return;
   const alias = declarations[0]!;
   if (!ts.isTypeAliasDeclaration(alias)) return;
+  const nullable =
+    ts.isUnionTypeNode(alias.type) &&
+    alias.type.types.length === 2 &&
+    alias.type.types.some(ts.isTypeLiteralNode) &&
+    alias.type.types.some((t) => ts.isLiteralTypeNode(t) && t.literal.kind === ts.SyntaxKind.NullKeyword);
+  if (
+    !returnsOnly(
+      method.body,
+      (value) => ts.isObjectLiteralExpression(value) || (nullable && value.kind === ts.SyntaxKind.NullKeyword),
+    )
+  )
+    return;
   // Preserve written field types for a direct scalar record. Parameters and methods
   // that can return their input keep the named type for identity checks.
-  if (alias.getSourceFile() === method.getSourceFile()) {
+  if (!nullable && alias.getSourceFile() === method.getSourceFile()) {
     if (!alias.typeParameters && jsdocFields(alias.type, 'float64')) return type(alias.type);
     return;
   }
-  const result = checker.getTypeFromTypeNode(node);
+  const whole = checker.getTypeFromTypeNode(node);
+  const result = nullable ? checker.getNonNullableType(whole) : whole;
   if (
     !(result.flags & ts.TypeFlags.Object) ||
     result.getCallSignatures().length ||
@@ -118,7 +130,7 @@ function freshResult(method: ts.MethodDeclaration, checker: ts.TypeChecker) {
       return;
     fields.push(field.name + ': ' + checker.typeToString(value));
   }
-  if (fields.length) return '{ ' + fields.join(', ') + ' }';
+  if (fields.length) return '{ ' + fields.join(', ') + ' }' + (nullable ? '|null' : '');
 }
 
 // The members of an interface or object type as a class of data fields. The
@@ -800,8 +812,15 @@ export function classesAsJavaScript(
     if (ts.isClassDeclaration(cls) && cls.name) kept.add(cls.name.text);
   }
   segments.push({ from: text.length, origin: source.getStart(), span: 0 });
-  // Another file imports each class by its own name.
-  if (kept.size) text += `export { ${[...kept].join(', ')} };\n`;
+  // Another file imports each class by its own name. Re-exporting a named export
+  // gives its symbol a second declaration, so classProblem cannot identify its fields.
+  const missing = new Set(kept);
+  for (const cls of classes) {
+    const flags = ts.getCombinedModifierFlags(cls);
+    if (cls.name && flags & ts.ModifierFlags.Export && !(flags & ts.ModifierFlags.Default))
+      missing.delete(cls.name.text);
+  }
+  if (missing.size) text += `export { ${[...missing].join(', ')} };\n`;
   text += context(source, program, checker, kept, importClass, classArrays, callers);
   return {
     text,
