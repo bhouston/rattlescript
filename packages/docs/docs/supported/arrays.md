@@ -173,8 +173,8 @@ A function can [read fields of the elements, search, and use `filter`, `slice`, 
 
 **Limits.**
 
-- Functions read only the length of an array inside an element.
-- A spread of an object and a change to an element are rejected. See [#598](https://github.com/bhouston/verifyscript/issues/598).
+- A function can read a required scalar list inside an element of a record array parameter, as in `orders[i].tags[j]`, when it checks both lengths. For a list of objects, only its length is available. After `const all = [order, ...orders]`, `all[0].items.length` gives the length of `order.items` when `order` has the same type as the elements of `orders`.
+- Support for object spreads and changes to elements is limited. See [#598](https://github.com/bhouston/verifyscript/issues/598).
 - An assertion that repeats the type, as in `return xs[0] as Item`, still requires a proof that the element exists.
 
 ## Optional array methods
