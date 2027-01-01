@@ -269,8 +269,10 @@ function enters(node: ts.ForStatement, checker: ts.TypeChecker): boolean {
 function exhaustive(node: ts.SwitchStatement, checker: ts.TypeChecker): boolean {
   const { clauses } = node.caseBlock;
   if (clauses.some(ts.isDefaultClause)) return true;
-  if (!ts.isIdentifier(node.expression)) return false;
-  const d = checker.getSymbolAtLocation(node.expression)?.valueDeclaration;
+  const access = ts.isPropertyAccessExpression(node.expression) ? node.expression : undefined;
+  const parameter = access?.expression ?? node.expression;
+  if (!ts.isIdentifier(parameter)) return false;
+  const d = checker.getSymbolAtLocation(parameter)?.valueDeclaration;
   if (!d || !ts.isParameter(d) || !ts.isConstructorDeclaration(d.parent) || d.questionToken || d.initializer || !d.type)
     return false;
   const type = checker.getTypeFromTypeNode(d.type);
@@ -281,7 +283,24 @@ function exhaustive(node: ts.SwitchStatement, checker: ts.TypeChecker): boolean 
     if (ts.isStringLiteral(c.expression)) keys.add(c.expression.text);
     if (ts.isNumericLiteral(c.expression)) keys.add(Number(c.expression.text));
   }
-  return type.types.every((t) => (t.isStringLiteral() || t.isNumberLiteral()) && keys.has(t.value));
+  if (access && (access.questionDotToken || d.parent.body?.statements[0] !== node)) return false;
+  return type.types.every((part) => {
+    let t: ts.Type = part;
+    if (access) {
+      const prop = part.getProperty(access.name.text);
+      const declared = prop?.valueDeclaration;
+      if (
+        !prop ||
+        !declared ||
+        !ts.isPropertySignature(declared) ||
+        declared.questionToken ||
+        !(ts.getCombinedModifierFlags(declared) & ts.ModifierFlags.Readonly)
+      )
+        return false;
+      t = checker.getTypeOfSymbol(prop);
+    }
+    return (t.isStringLiteral() || t.isNumberLiteral()) && keys.has(t.value);
+  });
 }
 
 /** Whether the statements around an expression always calculate it, in code that `within` is the body of. */
