@@ -768,3 +768,31 @@ test('an isolated function reads numeric fields of a JSDoc import', async () => 
   });
   expect((await run(source, 'string')).diagnostics.length).toBeGreaterThan(0);
 });
+
+test('an isolated build flag takes both branches', async () => {
+  const run = (body: string, extra = '', fallback = 'count', claim = 'Object.is(result, count)') =>
+    check({
+      'main.js': `${extra}
+/** @param {number} count
+ * @returns {number}
+ * @ensures ${claim}
+ */
+export function warnAndReturn(count) {
+ if (__DEV__) { ${body} }
+ return ${fallback};
+}`,
+    });
+  expect(await run("console.error('development only');")).toMatchObject({
+    verified: ['warnAndReturn'],
+    diagnostics: [],
+  });
+  expect((await run('return 1;')).diagnostics.map((d) => d.message).join()).toContain('Postcondition failed');
+  expect((await run('return count;', '', '1')).diagnostics.map((d) => d.message).join()).toContain(
+    'Postcondition failed',
+  );
+  expect((await run('', '', 'count', 'result === count')).diagnostics[0]).toMatchObject({
+    message: 'Postcondition failed',
+    counterexample: { count: 'NaN' },
+  });
+  expect((await run('return 1;', "import { __DEV__ } from './config.js';")).verified).toEqual([]);
+});
