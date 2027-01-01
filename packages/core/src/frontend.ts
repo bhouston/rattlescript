@@ -372,6 +372,7 @@ import {
   givesPromise,
   isAsync,
   isGenerator,
+  yieldedRecord,
   promiseAll,
   promiseType,
   resultAnnotation,
@@ -1365,7 +1366,7 @@ function returned(lowering: Lowering, value: ts.Expression, scope: Scope, loc: L
       fn.fields,
       (e, sort) => lowering.expected(e, scope, executable, sort),
       fail,
-      !!commentReturnType(lowering.declaration),
+      !!fn.generator || !!commentReturnType(lowering.declaration),
     );
     return [{ loc, kind: 'return', expr: { kind: 'literal', loc, value: true }, fields }];
   }
@@ -1374,13 +1375,13 @@ function returned(lowering: Lowering, value: ts.Expression, scope: Scope, loc: L
 }
 
 /**
- * Lower `yield e;` and `return;` in an async generator. Undefined for any other statement. The consumer can go on with
+ * Lower `yield e;` and `return;` in a generator. Undefined for any other statement. The consumer can go on with
  * the next value, stop the generator, which runs each `finally` around it, or throw there.
  */
 function yields(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[] | undefined {
   const loc = location(node);
   if (ts.isReturnStatement(node)) {
-    if (node.expression) fail(node, 'A checked async generator can only give values with yield. Write return;');
+    if (node.expression) fail(node, 'A checked generator can only give values with yield. Write return;');
     return [complete(loc)];
   }
   const given = ts.isExpressionStatement(node) ? unwrap(node.expression) : undefined;
@@ -1394,8 +1395,10 @@ function yields(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[] | 
     else: [],
     loc,
   });
+  const [item] = returned(lowering, given.expression, scope, loc);
+  if (item?.kind !== 'return') fail(given, 'Yield a scalar or a fresh record');
   return [
-    { kind: 'yield', expr: lowering.expected(given.expression, scope, executable, lowering.fn.sort), loc },
+    { ...item, kind: 'yield' },
     choose('throw', { kind: 'throw', values: [], loc }),
     choose('stop', complete(loc)),
   ];
@@ -3218,7 +3221,7 @@ export function lower(
           (!ts.isFunctionDeclaration(node) && !ts.isArrowFunction(node)) ||
           (ts.isFunctionDeclaration(node) && !node.name) ||
           !node.body ||
-          (node.asteriskToken && (!isAsync(node) || isNative(file) || !!external)) ||
+          (node.asteriskToken && ((!isAsync(node) && !node.type) || isNative(file) || !!external)) ||
           (!external &&
             node.modifiers?.some(
               (m) =>
@@ -3242,7 +3245,7 @@ export function lower(
           assumed.add(name);
           checkTrusted(node, checker, library);
         }
-        if (isAsync(node) || givesPromise(node)) checkAsync(node, checker, trusts || !!external);
+        if (isGenerator(node) || isAsync(node) || givesPromise(node)) checkAsync(node, checker, trusts || !!external);
         const trusted = external?.trusted ?? (trusts ? trustedDeclaration(node, name) : undefined);
         const objects: Libraries = new Map();
         const records: NonNullable<Fn['records']> = [];
@@ -3908,23 +3911,25 @@ export function lower(
               )
           );
         const freshFields =
-          !written &&
-          !external &&
-          !trusted &&
-          !callback &&
-          !proofOnly(node) &&
-          !givesPromise(node) &&
-          !(node.flags & ts.NodeFlags.JavaScriptFile) &&
-          newFields
-            ? inferredFields(result, checker, numericPolicy.defaultSort)
-            : node.flags & ts.NodeFlags.JavaScriptFile &&
+          isGenerator(node) && written
+            ? jsdocFields(yieldedRecord(written, checker), numericPolicy.defaultSort)
+            : !written &&
+                !external &&
                 !trusted &&
                 !callback &&
                 !proofOnly(node) &&
-                (newFields || !plain) &&
-                (projected || readonlyResult(commentReturnType(node)))
-              ? jsdocFields(commentReturnType(node), numericPolicy.defaultSort)
-              : undefined;
+                !givesPromise(node) &&
+                !(node.flags & ts.NodeFlags.JavaScriptFile) &&
+                newFields
+              ? inferredFields(result, checker, numericPolicy.defaultSort)
+              : node.flags & ts.NodeFlags.JavaScriptFile &&
+                  !trusted &&
+                  !callback &&
+                  !proofOnly(node) &&
+                  (newFields || !plain) &&
+                  (projected || readonlyResult(commentReturnType(node)))
+                ? jsdocFields(commentReturnType(node), numericPolicy.defaultSort)
+                : undefined;
         const fields =
           identityResult || factory || uncallable
             ? undefined

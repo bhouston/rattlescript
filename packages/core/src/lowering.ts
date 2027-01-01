@@ -1135,6 +1135,8 @@ export class Lowering {
     if (signature?.fn.rowInputs && node) fail(node, 'Calls taking nested arrays are unsupported');
     if (signature?.fn.rows && node) fail(node, 'Calls returning nested arrays are unsupported');
     if (signature?.jsxFactory && node) fail(node, 'Calls to JSX components are unsupported');
+    if (signature?.fn.generator && node && (!signature.fn.promise || signature.fn.fields))
+      fail(node, 'A checked consumer needs an async generator of scalar values');
     if (signature?.fn.generator && node && !(ts.isCallExpression(node.parent) && this.started.has(node.parent)))
       fail(
         node,
