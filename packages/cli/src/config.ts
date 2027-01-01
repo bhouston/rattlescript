@@ -64,6 +64,7 @@ export const schema = z
     requireClauseCoverage: flag,
     workers: z.int().positive().optional(),
     watch: flag,
+    progress: flag,
     reporter: z.enum(['default', 'plain']).optional(),
     format: z.literal('github').optional(),
     checkedExports: flag,

@@ -181,6 +181,30 @@ export function guarded(items: Item[]): number { return 2; }`,
   ]);
 });
 
+test('replays a named default declaration without falling back to a different default', async () => {
+  const typed = join(dir, 'default.ts');
+  writeFileSync(typed, '/** @ensures result > x */\nexport default function same(x: bigint) { return x; }');
+  expect((await verifyWithReplay([typed])).replays).toMatchObject([{ status: 'confirmed' }]);
+  const file = join(dir, 'default.js');
+  const source = `/**
+ * @param {string} s
+ * @ensures result.length > 0
+ */
+export default function label(s) { return s.trim(); }`;
+  writeFileSync(file, source);
+  expect((await verifyWithReplay([file], { isolated: true })).replays).toEqual([
+    { diagnostic: 0, status: 'confirmed', actual: "''" },
+  ]);
+  writeFileSync(file, source.replace('export default ', '') + '\nexport default function other() { return "ok"; }');
+  expect((await verifyWithReplay([file], { isolated: true })).replays).toMatchObject([
+    { status: 'skipped', reason: 'not-named-export' },
+  ]);
+  writeFileSync(file, source + '\nlabel = function label(s) { return "ok"; };');
+  expect((await verifyWithReplay([file], { isolated: true })).replays).toMatchObject([
+    { status: 'skipped', reason: 'unsupported-diagnostic' },
+  ]);
+});
+
 test('replays an isolated function through each way to export it', async () => {
   const folder = join(dir, 'common');
   mkdirSync(folder);

@@ -74,3 +74,36 @@ test.each(['default', 'plain'])(
   },
   15000,
 );
+
+test('review progress stays on stderr and preserves the JSON report and failure status', () => {
+  const args = [...cli, 'check', '--review', '--json', 'examples/failing/caller.ts'];
+  const check = (...flags: string[]) =>
+    spawnSync(process.execPath, [...args, ...flags], {
+      encoding: 'utf8',
+    });
+  const quiet = check();
+  expect(quiet.stderr).toBe('');
+  expect(quiet.status).toBe(1);
+  const logged = check('--progress');
+  expect(logged.status).toBe(quiet.status);
+  expect(JSON.parse(logged.stdout)).toEqual(JSON.parse(quiet.stdout));
+  expect(logged.stderr.trimEnd().split(/\r?\n/)).toEqual([
+    'checking withdraw (0 checks completed)',
+    'verified withdraw (1 check completed)',
+    'checking payFee (1 check completed)',
+    'failed payFee (2 checks completed)',
+    'reviewing withdraw (0 reviews completed)',
+    'reviewed withdraw (1 review completed)',
+  ]);
+}, 30000);
+
+test('review progress counts across files in a successful run', () => {
+  const result = spawnSync(
+    process.execPath,
+    [...cli, 'check', '--review', '--json', '--progress', 'examples/refund.js', 'examples/native/discount.vts'],
+    { encoding: 'utf8' },
+  );
+  expect(result.status).toBe(0);
+  expect(JSON.parse(result.stdout).verified).toEqual(['refund', 'discount']);
+  expect(result.stderr).toContain('reviewed discount (2 reviews completed)');
+}, 30000);

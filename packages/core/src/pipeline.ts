@@ -70,6 +70,7 @@ import { taggedShape } from './tagged-unions.js';
 import {
   getterCaller,
   classCaller,
+  instanceCaller,
   scalarClassCaller,
   classesAsJavaScript,
   keptClasses,
@@ -981,7 +982,12 @@ async function checkGroup(
         );
       }),
     pass,
-    review: review && { ...review, summarize, staticMethods },
+    review: review && {
+      ...review,
+      summarize,
+      staticMethods,
+      onProgress: review.onProgress && ((id, status) => review.onProgress!(displayName(id, config), status)),
+    },
     evidence: goals,
     tape,
     policy: config.requirePostconditions ? policy : undefined,
@@ -1746,7 +1752,7 @@ function classInputs(
       if (
         ts.isFunctionDeclaration(node) &&
         node.name &&
-        (classCaller(node) || scalarClassCaller(node, checker)) &&
+        (classCaller(node) || instanceCaller(node) || scalarClassCaller(node, checker)) &&
         untrusted.has(node)
       ) {
         // The ordinary pass reports the problem. Never check the projected body a second time.

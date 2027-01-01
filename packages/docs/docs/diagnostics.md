@@ -12,6 +12,8 @@ A failed proof gives a real counterexample, a model that your program may not re
 
 A message without a model can also be a type error or code that VerifyScript does not support. See [Common rejections](supported/rejections.md) and [Unsupported features](unsupported.md) for what to write instead.
 
+On trusted code, [compare a replacement with its model](cli-guide.md#compare-a-replacement-with-its-model) or [replay a default export](cli-guide.md#replay-a-default-export) to see what happens when Node runs the example.
+
 ### `Counterexample`
 
 A `Counterexample` lists values that you can pass to the function. A shop takes a coupon and store credit, and each must fit the price. Save this as `checkout.js`.

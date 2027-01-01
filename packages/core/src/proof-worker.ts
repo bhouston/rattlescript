@@ -13,6 +13,7 @@ async function check({ functions, settings, trace, unsupported, policy, review }
   const result: Exclude<Response, { local: true }> = {
     report: { verified: [], diagnostics: [] },
     queries: [],
+    reviews: [],
     review: review && { changes: review.changes, cases: [], strength: [] },
   };
   const local = new Error('Needs the source program for numeric widening');
@@ -29,6 +30,7 @@ async function check({ functions, settings, trace, unsupported, policy, review }
         review: review && {
           ...result.review!,
           staticMethods: review.staticMethods,
+          onProgress: (...event) => result.reviews.push(event),
           summarize: (fn) => review.summaries.get(fn)!,
         },
         onProgress: (...event) => process.send!({ event }),

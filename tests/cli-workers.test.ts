@@ -53,6 +53,7 @@ test('keep imported callees and their failures together and preserve review and 
     'check',
     '--no-config',
     '--review',
+    '--progress',
     '--require-postconditions',
     '--json',
     'caller.ts',
@@ -67,6 +68,8 @@ test('keep imported callees and their failures together and preserve review and 
   expect(report.diagnostics.some((d: { message: string }) => d.message.includes('Unverified callee'))).toBe(true);
   expect(parallel.status, parallel.stderr).toBe(serial.status);
   expect(parallel.stdout).toBe(serial.stdout);
+  expect(serial.stderr).toContain('reviewed');
+  expect(parallel.stderr).toBe(serial.stderr);
 });
 
 test('reject invalid counts and never return a successful check after losing a solver', () => {

@@ -358,8 +358,12 @@ export function printReport(
       console.log(
         `${relative(process.cwd(), file)}: ${count(contracts, 'contract')} not checked. Only its types are imported`,
       );
+    const guarantees = report.summaries?.filter((s) => s.postconditions > s.trivialPostconditions).length;
     console.log(
       `${report.verified.length} verified, ` +
+        (report.summaries?.length === report.verified.length && guarantees !== report.verified.length
+          ? `${guarantees} with a nontrivial postcondition, `
+          : '') +
         (report.trusted ? `${report.trusted.length} trusted, ` : '') +
         `${report.diagnostics.length} diagnostics` +
         (report.unchecked ? `, ${report.unchecked} not checked` : ''),

@@ -242,3 +242,36 @@ test('an intersection with overlapping fields suggests one readonly record', asy
   ]);
   expect(await verify([config(record)])).toMatchObject({ verified: ['config'], diagnostics: [] });
 });
+
+test('explains approximate replacement results and leaves exact replacements alone', async () => {
+  const file = fixture(
+    String.raw`
+/** @ensures implies(s === "001", result === "1") */
+export function unpad(s: string): string {
+  return s.replace(/^0+(?=\d)/u, "");
+}
+/** @ensures implies(s === "a 1!", result === "a1") */
+export function keep(s: string): string {
+  return s.replace(/[^\p{L}\p{N}]/gu, "");
+}
+/** @ensures implies(s === " xyz/ ", result === "xyz") */
+export function trim(s: string): string {
+  return s.trim().replace(/\/+$/gu, "");
+}
+/** @ensures implies(s === "001", result === "1") */
+export function exact(s: string): string { return s.replace("0", ""); }
+`,
+    '.ts',
+  );
+  const { diagnostics } = await verify([file]);
+  expect(diagnostics).toHaveLength(4);
+  for (const failure of diagnostics.slice(0, 3)) {
+    expect(failure).toMatchObject({
+      message: 'Postcondition failed',
+      abstract: true,
+      hint: expect.stringMatching(/approximates the replacement text.*vsc replay/),
+    });
+  }
+  expect(diagnostics[3]?.counterexample).toMatchObject({ s: '"001"', $result: '"01"' });
+  expect(diagnostics[3]?.hint).toBeUndefined();
+});

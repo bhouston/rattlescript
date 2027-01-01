@@ -109,6 +109,10 @@ A declaration file next to a script, such as `math.d.ts` next to `math.js`, is n
 
 VerifyScript does not read the configuration of your bundler, so check separately that it loads the same files.
 
+### Worker imports
+
+With a bundler that runs workers in a separate global environment, a file can import a constructor such as `import W from './double.worker?worker'`. A declaration for `*?worker` must give the default export a constructor that returns the DOM `Worker` type. The relative path must identify a single worker script. VerifyScript can check unrelated contracts in the importing file. It does not verify the behavior of the worker through this import.
+
 ### Files that are not code
 
 A bundler can also load files such as `./shader.frag`, `./style.css` or `./text.txt?raw`. Such an import is accepted if the file exists and a declaration gives its types, as TypeScript requires:
@@ -132,7 +136,9 @@ A file such as `style.d.css.ts` next to `style.css` works too, with `allowArbitr
 | Video  | `.mp4`, `.webm`, `.ogv`, `.mov`, `.m4v`                                                                                               |
 | Text   | `.txt`, `.csv`, `.tsv`                                                                                                                |
 
-Any other file, such as `.svg`, `.vue` or `.wasm`, is rejected, because a bundler can load it as code.
+A default import such as `import icon from './icon.svg'` also works when `declare module '*.svg'` gives the default export the type `string`. Check that the bundler supplies a URL and runs no component code. Loader queries and component declarations are unsupported.
+
+Any other file, such as `.vue` or `.wasm`, is rejected, because a bundler can load it as code.
 
 ## Path aliases
 

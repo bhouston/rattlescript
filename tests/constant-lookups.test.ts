@@ -919,6 +919,42 @@ export function subject(n) {
   expect((await check(code.replace('!==', '==='), { extension: 'js' })).messages).toContain('Postcondition failed');
 });
 
+const initialized = `const tags: Record<string, boolean> = {};
+tags['int8'] = true;
+tags.object = false;
+/** @ensures target: implies(tag === 'int8', result) */
+export function subject(tag: string): boolean {
+  return Object.hasOwn(tags, tag) ? tags[tag] ?? false : false;
+}`;
+
+test('literal writes immediately following an empty table supply its fields', async () => {
+  await expectProofPair({
+    source: initialized,
+    property: "implies(tag === 'int8', result)",
+    replacement: "implies(tag === 'int8', !result)",
+    witness: { tag: '"int8"' },
+  });
+});
+
+test('a table filled by assignments still inherits from Object.prototype', async () => {
+  const code = initialized
+    .replace('const tags: Record<string, boolean>', '/** @type {Record<string, boolean>} */\nconst tags')
+    .replace('/** @ensures', '/** @param {string} tag\n * @returns {boolean}\n * @ensures')
+    .replace('(tag: string): boolean', '(tag)')
+    .replace('Object.hasOwn(tags, tag) ? tags[tag] ?? false : false', 'tags[tag] ?? false');
+  const report = await check(code, { extension: 'js' });
+  expect(report.messages.join()).toContain('Object.prototype');
+});
+
+test.each(["subject('int8');", 'const alias = tags;', "tags['__proto__'] = false;", "tags['int8'] = subject('int8');"])(
+  'cannot observe or change a table during initialization through %s',
+  async (step) => {
+    const report = await check(initialized.replace("tags['int8']", step + "\ntags['int8']"));
+    expect(report.verified).toEqual([]);
+    expect(report.messages.join()).toMatch(/can change it/);
+  },
+);
+
 const closing = `
 /** @ensures target: implies(open === '[', result === ']') */
 export function closing(open: string): string {

@@ -25,6 +25,7 @@ export type Response =
   | {
       report: ProofReport;
       queries: QueryTiming[];
+      reviews: Parameters<NonNullable<Review['onProgress']>>[];
       review?: Review;
     };
 
@@ -117,6 +118,7 @@ class Worker {
     for (const timing of result.queries) options.onQuery?.(timing);
     for (const event of progress) hooks.onProgress?.(...event);
     if (result.review && review) {
+      for (const event of result.reviews) review.onProgress?.(...event);
       review.cases.push(...result.review.cases);
       review.strength.push(...result.review.strength);
     }
@@ -147,7 +149,12 @@ export async function parallelGroups<T>(
       const index = next++;
       const events: (() => void)[] = [];
       const { onSummary, onProgress, onQuery } = settings;
-      const local: Review | undefined = review && { changes: review.changes, cases: [], strength: [] };
+      const local: Review | undefined = review && {
+        changes: review.changes,
+        cases: [],
+        strength: [],
+        onProgress: review.onProgress && ((...event) => events.push(() => review.onProgress!(...event))),
+      };
       pending.set(index, () => {
         for (const emit of events) emit();
         if (local && review) {

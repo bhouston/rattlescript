@@ -174,7 +174,7 @@ export function replayPath(file: string, source: string) {
 function exportPath(source: ts.SourceFile, declaration: ts.FunctionDeclaration): string[] | undefined {
   const name = declaration.name!.text;
   const flags = ts.getCombinedModifierFlags(declaration);
-  if (flags & ts.ModifierFlags.Export) return flags & ts.ModifierFlags.Default ? undefined : [name];
+  if (flags & ts.ModifierFlags.Export) return flags & ts.ModifierFlags.Default ? ['default'] : [name];
   const named = (node: ts.Node) => ts.isIdentifier(node) && node.text === name;
   for (const statement of source.statements) {
     if (!ts.isExpressionStatement(statement) || !ts.isBinaryExpression(statement.expression)) continue;
