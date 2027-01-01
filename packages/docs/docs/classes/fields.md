@@ -163,6 +163,7 @@ Declare the field with an object type, such as `/** @type {Object} */ this.reque
 - A field cannot share its name with an accessor or method of the class or of a base class.
 - The code of a method cannot name a member with a `$`, as in `this.$total`. A parameter or a local can have such a name.
 - A read through another object that may alias the one written can see the store, unless a precondition such as `@requires this !== other` separates them.
+- A field of a TypeScript class can hold a named union of plain records, optionally with `null`. Check for null and test the tag before reading a scalar field that only some members have. The method cannot modify the fields of those records.
 - A field declared as `Object<string, Attribute>` can be reset with `this.attributes = {}`, and `@ensures this.attributes !== old(this.attributes)` checks that the replacement is fresh. Reading and writing entries by key and looping over the keys are unsupported.
 - For a parameter such as `Array<number> | Attribute`, store the other value with `if (Array.isArray(index)) { ... } else { this.index = index; }`. The assignment must be the first statement of the `else` arm.
 
@@ -216,6 +217,8 @@ A method can read `size` and `has(k)`, call `set`, `add`, `delete` and `clear` a
 - A `WeakMap` or `WeakSet` has object keys and no `size` or `clear`.
 - Two fields can hold the same collection, also in two objects. After `this.names.set(k, v)`, a claim about `other.names` needs `@requires this.names !== other.names`.
 - Code that is not checked can change the map between two calls. So a method knows about its content only what its `@requires` says, and a class `@invariant` can only compare a map, as in `this.names === null`.
+- For a `Map` of class instances without invariants, `this.pools.forEach(pool => { pool.size = 0; })` can assign a numeric literal to one plain numeric field. The map keeps its entries. The checker forgets the previous values of that field on all objects because they could also be in the map.
+- A typed field initializer such as `new Map<string, Entry>()` provides the key type for `has` even if the value type is a tagged union. Before a `push` to a companion array, prove its length is less than 4294967295.
 - After a loop that changes a map, only the loop `@invariant` says what any map contains. Repeat there what the method needs afterwards, such as `this.names.has(id)`.
 - Unsupported: the result of `set` and `add`, chained calls such as `this.names.set('a', 1).set('b', 2)`, iteration, `forEach`, `keys`, `values` and `entries`.
 - A map stays in its field. It cannot be an argument, a local, a result or a condition, and it cannot come from elsewhere, as in `this.names = names` or `new Map(entries)`. It can be compared with another map or with `null`.
@@ -256,6 +259,8 @@ export class Best {
 
 An array has at most 4294967295 elements, so the method needs a precondition or a test that bounds the length. Two fields can hold the same array, and then both lengths change. To rule that out for fields declared as `Array<number>`, write `@requires this.xs !== this.ys`.
 
+A synchronous method without checked callers or overrides can return an array of scalar values or `undefined`. Guard reads of the result, as in `@ensures implies(result !== undefined, result.length > limit)`.
+
 If the elements are numbers, strings, booleans or bigints, the contract can also say what they are, as in `@ensures Object.is(this.scores[this.scores.length - 1], score)` after `this.scores.push(score)`. The elements before it stay the same. The index can be any whole number that is proved to be below the length, such as `0`, `i` or `this.scores.length - 1`.
 
 A method can also remove the last element with `pop()` as a statement. The length then is one less, or still `0` if the array was empty. To use the element, read it first, as in `const last = this.scores[this.scores.length - 1]`.
@@ -266,7 +271,7 @@ The numbers in a pushed object literal must fit the declared types of its fields
 
 - The elements are unknown after a `push` of objects, or of values of a type such as `string | null`. A method that adds these, and every method that it calls, cannot read elements of arrays.
 - A method that changes a length cannot use an element at a constant index of an array whose length is stated with `===`. State a limit instead, such as `@requires this.scores.length >= 2`.
-- Elements cannot be read in a loop.
+- A loop can read a scalar array field at a calculated index. Prove the index in bounds from the loop invariant. For a binary search, use `low + ((high - low) >>> 1)`. The sum in `(low + high) >>> 1` wraps at 2³² and can give an index below `low`.
 - The method cannot have a parameter that is a read-only array, because it can be the array in the field.
 - The result of `push` or `pop`, a spread such as `push(...xs)`, and other methods that change an array, such as `shift`, are unsupported.
 
@@ -342,6 +347,8 @@ export class Cart {
   }
 }
 ```
+
+A standalone synchronous method can take a rest parameter such as `...items: readonly Item[]`. A method can pass `[item]` or `[item, other]` to a constructor that only stores the array in a field of the same type. Use named parameters as elements. The caller can then prove the length of the stored array.
 
 Declare the array as `Item[]` or `readonly Item[]`, where `Item` is an interface or an object type without `extends`, type parameters and tagged unions. In JavaScript, use `@typedef`. A field needs its type at its declaration in the class of the method. For another form, such as `[...this.items]`, use a function.
 

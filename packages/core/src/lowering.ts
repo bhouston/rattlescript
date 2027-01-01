@@ -254,6 +254,8 @@ export interface ObjectForms {
 export type PageChange = 'state' | 'page';
 
 export interface Signature {
+  /** Read this Map at exit for the postcondition. */
+  changedMap?: string;
   /** A warning or error factory supplies an opaque call. */
   notification?: boolean;
   opaqueAsync?: Map<ts.Statement, ts.Expression | undefined>;
@@ -503,6 +505,8 @@ export class Lowering {
   /** The IR names of the local Maps and Sets in scope. */
   bucket?: ts.Identifier;
   readonly collections = new Set<string>();
+  /** Local maps used only for membership and literal object stores. */
+  readonly membershipStores = new Set<ts.Symbol>();
   /** Numeric requirements on each local Map or Set slot, from both declaration and constructor. */
   readonly collectionRanges = new Map<string, (string | undefined)[][]>();
   readonly setResults = new Set<ts.Symbol>();
@@ -552,6 +556,8 @@ export class Lowering {
    * input, or one array and an index.
    */
   readonly recordParams = new Map<ts.Symbol, RecordPath>();
+  /** Projected keys of local maps observed only through has(). */
+  readonly recordIndexes = new Map<ts.Symbol, { name: string; sort: ArraySort }>();
   /** The value of each record that a call gives to a type parameter, by the name of the record. See `givenRecord`. */
   readonly codes = new Map<string, Expr>();
   /** The flags that must hold before a field of an object can be read. */
@@ -641,13 +647,16 @@ export class Lowering {
     const shifts = method?.name.text === 'shift';
     const left = ts.isBinaryExpression(node) && plainName(node.left);
     const target =
-      method && (shifts || method.name.text === 'push' || method.name.text === 'pop')
+      method && (shifts || method.name.text === 'push' || method.name.text === 'pop' || method.name.text === 'splice')
         ? method.expression
         : ts.isBinaryExpression(node) &&
             node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
             node.operatorToken.kind <= ts.SyntaxKind.LastAssignment &&
             left &&
-            ts.isElementAccessExpression(left)
+            (ts.isElementAccessExpression(left) ||
+              (ts.isPropertyAccessExpression(left) &&
+                left.name.text === 'length' &&
+                this.checker.isArrayType(this.checker.getTypeAtLocation(left.expression))))
           ? left.expression
           : undefined;
     const binding = target && ts.isIdentifier(target) && this.checker.getSymbolAtLocation(target);

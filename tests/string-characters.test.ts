@@ -55,12 +55,68 @@ export function subject(s: string): boolean { return 'abc'.includes(s); }`,
     witness: { $result: 'true' },
   },
   {
+    title: 'the first segment excludes its separator even if there is no match',
+    source: `/** @requires separator.length === 1
+ * @ensures target: !result.includes(separator) */
+export function subject(path: string, separator: string): string {
+  const cut = path.indexOf(separator);
+  return cut === -1 ? path : path.slice(0, cut);
+}`,
+    property: '!result.includes(separator)',
+    replacement: '!result.includes(separator) && result.length < path.length',
+    witness: {},
+  },
+  {
+    title: 'an empty needle still occurs before the first match',
+    source: `/** @ensures target: result === (needle.length === 0) */
+export function subject(s: string, needle: string): boolean {
+  return s.slice(0, s.indexOf(needle)).includes(needle);
+}`,
+    property: 'result === (needle.length === 0)',
+    replacement: '!result',
+    witness: { needle: '""' },
+  },
+  {
+    title: 'searching past the first character can skip a match',
+    source: `/** @requires s === 'aa'
+ * @ensures target: result */
+export function subject(s: string): boolean {
+  return s.slice(0, s.indexOf('a', 1)).includes('a');
+}`,
+    property: 'result',
+    replacement: '!result',
+    witness: { s: '"aa"' },
+  },
+  {
     title: 'the text occurs at the result of indexOf',
     source: `/** @ensures target: result === -1 || (result >= 1 && text.startsWith('b/', result)) */
 export function subject(text: string): number { return text.indexOf('b/', 1); }`,
     property: "result === -1 || (result >= 1 && text.startsWith('b/', result))",
     replacement: "result === -1 || text.startsWith('b/')",
     witness: {},
+  },
+  {
+    title: 'keeping the host or slicing off its port always returns a prefix',
+    source: `/** @requires host.length > 0
+ * @ensures target: host.startsWith(result) */
+export function subject(host: string): string {
+  if (host[0] === '[') return host.slice(0, host.indexOf(']') + 1);
+  const port = host.indexOf(':');
+  return port === -1 ? host : host.slice(0, port);
+}`,
+    property: 'host.startsWith(result)',
+    replacement: "host.startsWith(result) && (host !== 'x' || result.length < host.length)",
+    witness: { host: '"x"' },
+  },
+  {
+    title: 'both choices have to be prefixes',
+    source: `/** @ensures target: s.startsWith(result) */
+export function subject(s: string, keep: boolean): string {
+  return keep ? s : s.slice(0, 1);
+}`,
+    property: 's.startsWith(result)',
+    replacement: "s.startsWith(keep ? result : 'a')",
+    witness: { keep: 'false' },
   },
   {
     title: 'a slice up to an unsigned index is a prefix',
