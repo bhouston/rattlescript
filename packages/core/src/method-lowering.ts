@@ -4705,14 +4705,17 @@ function lowerWith(
         const key = item.propertyName ?? item.name;
         if (!ts.isIdentifier(key) || !ts.isIdentifier(item.name) || item.dotDotDotToken || item.initializer)
           fail(item, 'Name each field separately, as in const { x, y } = point');
-        const declared = data(object, key.text, item);
-        if (declared.sort === 'object' || declared.nullable || declared.missing)
+        const declared = data(object, key.text, item, undefined, views);
+        const instance = declared.type && methods.classDeclaration(declared.type);
+        if ((declared.sort === 'object' && !instance && !declared.view) || declared.nullable || declared.missing)
           fail(item, 'Declare this field in a separate const');
         const slot = field(key.text, declared, item, owner);
         access(object, key.text, 'read', item, {});
         const id = lowering.introduce(item.name, scope);
         scope.set(id, declared.sort);
-        result.push({ kind: 'const', name: id, expr: load(saved, slot, declared, location(item)).expr, loc });
+        const value = load(saved, slot, declared, location(item));
+        if (value.object) lowering.methods!.known.set(id, value.object);
+        result.push({ kind: 'const', name: id, expr: value.expr, loc });
       }
       return result;
     }
