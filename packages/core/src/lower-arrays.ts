@@ -55,6 +55,9 @@ import {
 } from './lowering.js';
 import {
   bindPath,
+  behindOptional,
+  optionalPath,
+  checkFields,
   convertedArray,
   counted,
   elementPath,
@@ -191,7 +194,33 @@ function callbackBody(
         const outer = scope.get(d.name.text);
         if (projected && scope.has('#' + d.name.text) && (!outer || isArray(outer) || isCollection(outer)))
           return fail(d, 'Shadowing is supported only for scalar locals in isolated mode');
-        let value = lowering.expression(d.initializer, scope, { ...inner, callbackLocals: env });
+        const init = d.initializer;
+        const here = { ...inner, callbackLocals: env };
+        if (
+          !d.type &&
+          !commentType(d) &&
+          ts.isCallExpression(init) &&
+          ts.isPropertyAccessExpression(init.expression) &&
+          init.expression.name.text === 'get' &&
+          lowering.mapNamed(init.expression.expression)
+        ) {
+          const path = optionalPath(lowering, init, scope, here);
+          if (path?.optional && path.index && typeof path.sort !== 'string') {
+            // Keep both the lookup position and its presence flag inside the
+            // callback, even when no later read needs the object.
+            checkFields(checker, init, checker.getTypeAtLocation(d.name));
+            const { optional, ...known } = path;
+            const before = behindOptional(lowering, d, known, optional, scope);
+            const nextValue = bind(index + 1, env);
+            let expr = nextValue.expr;
+            for (const step of before.toReversed()) {
+              if (step.kind !== 'const') return fail(d, 'A callback can read only an immutable Map');
+              expr = { kind: 'binding', name: step.name, loc: step.loc, value: step.expr, body: expr };
+            }
+            return { sort: nextValue.sort, expr };
+          }
+        }
+        let value = lowering.expression(init, scope, here);
         const annotation = d.type ?? commentType(d);
         if (annotation) {
           if (
