@@ -27,22 +27,31 @@ export { integerDomain, listed, numericRefinement, numericSort, predicate } from
 export type { Premise, Support } from './premises.js';
 export {
   type Match,
+  containsParts,
   countDelimiter,
-  coversSet,
   exactMatch,
   fixedText,
   literalParts,
   capturePattern,
   replacementPattern,
   groupPlaces,
+  type Groups,
+  groupFacts,
+  hasEmptyMatch,
+  codePoint,
   startAlternative,
   endAlternatives,
   hasGroups,
+  groupPatterns,
+  wholeMatch,
   templateParts,
   fixedReplacement,
   type Place,
   parseMatch,
+  matchBounds,
   parseRegex,
+  plainText,
+  parseSeparator,
 } from './regex.js';
 export {
   type ReplayInput,
@@ -56,6 +65,7 @@ export type { ContractStrength, ContractSummary, NumericAssumptions, Review, Rev
 export { resourceLimits } from './solver-limits.js';
 export { maxRepeat, overlaps, quote } from './strings.js';
 export { tags } from './terms.js';
+export { abstractMathArity } from './float64.js';
 export { trigArity } from './verified-math.js';
 // The JSDoc of these uses number types that a program without core does not have.
 export const nextState: (state: number) => number = sampling.nextState;

@@ -328,8 +328,10 @@ test('counterexamples print escaped JS string literals', async () => {
 
 test.each([
   ['s.codePointAt(0) === 0 ? s : s', 'String method codePointAt is unsupported'],
-  ["s.localeCompare('a') === 0 ? s : s", 'String method localeCompare is unsupported'],
-  ['s.split(/(ab|c)/)[0]!', 'Unsupported regular expression /(ab|c)/: a group'],
+  [
+    's.split(/(ab|c)/)[0]!',
+    'Unsupported regular expression /(ab|c)/: a capturing group in split, which adds its text to the parts. Use (?:...)',
+  ],
   ['s.length.toString(1)', 'Expected a number and a literal radix from 2 to 36 for toString'],
   ['s.slice()', 'Invalid argument count for String method slice'],
   ['s.trim?.()', 'Optional chaining on a method is unsupported'],
@@ -339,15 +341,6 @@ test.each([
   const result = await check(`export function f(s: string): string { return ${expr}; }`);
   expect(result.verified).toEqual([]);
   expect(result.messages).toEqual([message]);
-});
-
-test('rejects for...of over a string', async () => {
-  const result = await check(
-    `export function f(s: string): number { let n = 0; for (const c of s) { n += 1; } return n; }`,
-  );
-  expect(result.messages).toEqual([
-    'for...of is only supported over a readonly array parameter, a Map or Set that is a local or a parameter of a function, or a const array local. Strings, other Maps and Sets and other iterables are unsupported',
-  ]);
 });
 
 test('strings work in float64 and mixed modes; inconclusive answers never verify', async () => {
