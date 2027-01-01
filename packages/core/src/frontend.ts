@@ -3329,7 +3329,8 @@ export function lower(
               ts.isSourceFile(node.parent) &&
               !isAsync(node) &&
               !proofOnly(node) &&
-              elementsShape(parameterType(param, checker), checker, numericPolicy);
+              (rowShape(parameterType(param, checker), checker, numericPolicy, true) ??
+                elementsShape(parameterType(param, checker), checker, numericPolicy));
             if (!rows || !rows.every((f) => typeof f.sort === 'string' && !f.nil && !f.array && !f.when)) {
               const sort = external ? 'unknown' : parameterSort(param, checker, general, true);
               if (!isArray(sort)) fail(param, 'A rest parameter must be an array of scalars, as in ...xs: number[]');

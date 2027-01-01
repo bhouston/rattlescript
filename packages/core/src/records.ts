@@ -1626,8 +1626,14 @@ export function elementShape(
  * The shape of the elements of a parameter that is an array of arrays, as in `ring: number[][]`: the length of each.
  * What a row holds follows from which array it is. See `cellOf`.
  */
-export function rowShape(type: ts.TypeNode | undefined, checker: ts.TypeChecker, policy: Policy): Shape | undefined {
-  const row = arrayType(type, checker)?.element;
+export function rowShape(
+  type: ts.TypeNode | undefined,
+  checker: ts.TypeChecker,
+  policy: Policy,
+  requireReadonly = false,
+): Shape | undefined {
+  const row = type && ts.isJSDocVariadicType(type) ? type.type : arrayType(type, checker)?.element;
+  if (requireReadonly && !arrayType(row, checker)?.readonly) return;
   if (row) {
     const given = checker.getTypeFromTypeNode(row);
     const nil = nilOf(given);

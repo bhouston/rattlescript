@@ -1072,6 +1072,8 @@ export function functionCall(
             ...(j === 0 && { spreadArgs: true }),
           }));
         }
+        if (suppliedRows.length && shape.some((field) => field.row))
+          fail(node, 'Spread one named array of arrays into this rest parameter');
         // Transpose only effect-free literals. A computed field could otherwise
         // run out of order when fields become separate argument arrays.
         const values = suppliedRows.map((arg) => {
