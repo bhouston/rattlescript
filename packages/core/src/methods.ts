@@ -1,4 +1,4 @@
-import { MethodSymbols } from './method-symbols.js';
+import { declares, resultAnnotation, MethodSymbols } from './method-symbols.js';
 import { tableOf } from './constant-tables.js';
 import { integerInRange } from './verified-es.js';
 import { integerDomain, type Shape } from '@verifyscript/ir';
@@ -90,7 +90,7 @@ import { isEnumValue } from './refused-features.js';
 import { basename, dirname, resolve } from 'node:path';
 import ts from 'typescript';
 import { clauseSyntax } from './clause-syntax.js';
-import { commentReturnType, commentType } from './syntax.js';
+import { commentType } from './syntax.js';
 
 // Dispatch in isolated mode is static. A class is identified by its declaration,
 // not by its spelling in the importing module. Never execute imported modules.
@@ -774,12 +774,6 @@ function importedName(file: ts.SourceFile, name: string, constants = false) {
   }
 }
 
-// Whether a statement at the top level of a module declares a name.
-const declares = (s: ts.Statement, name: string) =>
-  ts.isVariableStatement(s)
-    ? s.declarationList.declarations.some((d) => boundNames(d.name).some(({ text }) => text === name))
-    : (s as ts.DeclarationStatement).name?.text === name;
-
 // The declaration a name denotes only if the module never binds it again.
 export function stable<T extends ts.ClassDeclaration | ts.FunctionDeclaration | ts.VariableStatement>(node: T): T {
   const name = ts.isVariableStatement(node) ? boundArrow(node)?.name : node.name;
@@ -1004,8 +998,8 @@ export class Methods {
     imports: readonly (ts.Statement | ts.JSDocImportTag)[] = file.statements,
     seen: readonly string[] = [],
   ): T | undefined {
-    const local = file.statements.filter(match).filter((c) => declares(c, name));
-    if (local.length === 1) return this.consulting === 'receiver' ? local[0]! : stable(local[0]!);
+    const local = this.symbols.local(file, name, match);
+    if (local) return this.consulting === 'receiver' ? local : stable(local);
     for (const node of imports) {
       if (!(ts.isImportDeclaration(node) || ts.isJSDocImportTag(node)) || !ts.isStringLiteral(node.moduleSpecifier))
         continue;
@@ -3469,15 +3463,7 @@ export class Methods {
   }
 
   private resultOrigin(fn: ts.SignatureDeclaration): Origin {
-    // The result is a promise or a generator.
-    if (
-      ts.getCombinedModifierFlags(fn as ts.Declaration) & ts.ModifierFlags.Async ||
-      (fn as ts.MethodDeclaration).asteriskToken
-    )
-      return {};
-    const type = commentReturnType(fn) ?? commentType(fn) ?? fn.type;
-    const lost = type ? undefined : lostSignature(fn);
-    if (lost) throw new Error(lost);
+    const type = resultAnnotation(fn);
     return type ? typed(type) : {};
   }
 
@@ -3486,14 +3472,8 @@ export class Methods {
     const owners = this.owners(object, seen);
     return owners?.flatMap((owner) => {
       for (const cls of this.lineage(owner)) {
-        const named = this.symbols.members(cls, key);
-        if (!named.length) continue;
-        const found = named.filter((m) => ts.isMethodDeclaration(m) || ts.isGetAccessorDeclaration(m));
-        // A call can take any overload, so the result is known only if all declare the same one.
-        const overloads = found.length > 1 ? found.filter((m) => !m.body) : found;
-        return new Set(overloads.map((m) => (commentReturnType(m) ?? m.type)?.getText())).size > 1
-          ? [undefined]
-          : overloads.slice(0, 1);
+        const signatures = this.symbols.signatures(cls, key);
+        if (signatures) return signatures;
       }
       return [];
     });
