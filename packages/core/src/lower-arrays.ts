@@ -18,6 +18,7 @@ import { builtIn } from './extensions.js';
 import { promiseAll, refuseStarted, startedMap } from './lower-await.js';
 import type { ArrayMethod, ArraySort, Expr, Fn, Scalar, Sort, Stmt } from '@verifyscript/ir';
 import {
+  mapChildren,
   instantiateSort,
   arrayOf,
   children,
@@ -484,6 +485,55 @@ export function iterate(
   if (!['every', 'some', 'find', 'findIndex', 'findLast', 'findLastIndex', 'map', 'flatMap', 'filter'].includes(method))
     fail(node, unsupportedMethod(method));
   const arrow = callbackArgument(lowering, node.arguments[from ? 1 : 0], scope);
+  if (
+    method === 'filter' &&
+    !records &&
+    !node.typeArguments &&
+    node.arguments.length === 1 &&
+    arrow &&
+    ts.isIdentifier(arrow) &&
+    !mode.inContract &&
+    !mode.inCallback
+  ) {
+    const target = lowering.signatureOf(arrow);
+    if (target && ts.isFunctionDeclaration(target.declaration) && target.declaration.parameters.length === 1) {
+      const { fn, declaration } = target;
+      const [param] = fn.params;
+      const [statement] = fn.body;
+      const input = declaration.parameters[0]!;
+      const scalar = (expr: Expr): boolean =>
+        expr.kind === 'var'
+          ? expr.name === param?.name && !expr.guard
+          : ['binary', 'literal', 'convert', 'unary', 'conditional'].includes(expr.kind) &&
+            children(expr).every(scalar);
+      if (
+        !input.initializer &&
+        !input.dotDotDotToken &&
+        ts.isIdentifier(input.name) &&
+        !fn.requires.length &&
+        !fn.trusted &&
+        !fn.promise &&
+        !fn.spec &&
+        !fn.lemma &&
+        fn.sort === 'boolean' &&
+        fn.params.length === 1 &&
+        param &&
+        !param.refinement &&
+        !param.range &&
+        param.sort === elementSort(sort) &&
+        fn.body.length === 1 &&
+        statement?.kind === 'return' &&
+        scalar(statement.expr)
+      ) {
+        const element = lowering.freshCallbackBinding();
+        const replace = (expr: Expr): Expr =>
+          expr.kind === 'var' ? { ...expr, name: element } : mapChildren(expr, replace);
+        const expr: Expr = { kind: 'iterate', method, name, element, body: replace(statement.expr), sort, loc };
+        ((lowering.outer ?? lowering).fn.passes ??= []).push({ name: fn.name, loc, called: true });
+        return { sort, expr };
+      }
+    }
+  }
   if (
     node.typeArguments ||
     node.arguments.length !== (from ? 2 : 1) ||
