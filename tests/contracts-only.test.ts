@@ -724,10 +724,11 @@ test.each([
   60000,
 );
 
-test('a function that a problem of its own stops gets no second message', async () => {
+test('one malformed clause gets a single diagnostic and leaves an independent proof intact', async () => {
   const bad = '/** @ensures result === */\nexport function bad(): number { return 1; }\n';
-  const { problems } = await check({ 'a.ts': one + bad });
-  expect(problems).toEqual([contains('a.ts:3 Expected'), contains('a.ts:2 one is not checked. A problem in a.ts:3 ')]);
+  const { verified, problems } = await check({ 'a.ts': one + bad });
+  expect(verified).toEqual(['one']);
+  expect(problems).toEqual([contains('a.ts:3 Expected one expression after @ensures')]);
 }, 30000);
 
 test('the evidence is that of a check of all functions', async () => {

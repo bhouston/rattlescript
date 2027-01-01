@@ -29,6 +29,7 @@ export const dateHint =
 
 export const literalResult =
   'Declare the new object with required readonly scalar fields in the return type, as in { readonly x: number }';
+export const argumentsUnsupported = 'arguments is unsupported in checked code. Give each value a named parameter';
 export const holesUnsupported = 'Arrays with holes are unsupported. Write a value for every element';
 export const enumUnsupported = (name: string) =>
   `${name} is an enum, which is unsupported in checked code. Declare a constant for each value, or a union of the values as a type`;

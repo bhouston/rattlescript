@@ -129,11 +129,13 @@ for (const [i, x] of xs.entries())
 
 `for (let i = a; test; update) body` means `let i = a; while (test) { body; update }`. `for (let i = 0; i < xs.length; i++)` infers its bounds and progress like the [integer scan](#infer-bounds-and-progress-for-an-integer-scan).
 
+Omitting the test gives a loop with a constant true condition. Supply an invariant and a decreasing measure and leave the loop with a `return` or `break`.
+
 The loop can also assign a local from above it, as in `let i; for (i = 0; i < n; i++)` or `for (i = 0, n = xs.length; i < n; i++)`. The local keeps its last value after the loop, also after a `break`.
 
 **Limits.**
 
-- The update of a counted `for` loop runs after the body, also where a `continue` ends it and after any `finally` block. It is `i++`, `i--`, `i += c`, `i -= c` or any assignment to a `let` local. A loop without an update fails the progress check.
+- The update of a counted `for` loop runs after the body, also where a `continue` ends it and after any `finally` block. It is `i++`, `i--`, `i += c`, `i -= c` or any assignment to a `let` local. Multiple updates run from left to right. For example, `j = i, i += 1` saves the old index in `j` before advancing `i`.
 - `for...of` visits a nonempty array literal of scalars, a module constant with known array contents, a readonly array parameter, a `const` array local such as a `map` result, [`Object.keys(o)`](records.md#visit-the-keys-of-an-object), a [local `Map` or `Set`](collections.md#visit-a-local-map-or-set) or a [`Set` or `Map` parameter](collections.md#read-a-set-parameter).
 - The element is bound after the invariants, so an invariant cannot mention `x`. The index `i` cannot be assigned.
 - Both forms of `for...of` assume the standard array iterator.

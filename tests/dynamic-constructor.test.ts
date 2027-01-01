@@ -1,0 +1,60 @@
+import { afterAll, expect, test } from 'vitest';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { verify } from '../packages/core/src/verify.js';
+
+const dir = mkdtempSync(join(tmpdir(), 'vs-dynamic-constructor-'));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+let id = 0;
+function check(body: string) {
+  const path = join(dir, 'array' + ++id + '.js');
+  writeFileSync(path, body);
+  return verify([path]);
+}
+
+const example = `/**
+ * @param {any} array
+ * @returns {unknown}
+ * @ensures result !== undefined
+ */
+export function empty(array) {
+  return new array.constructor(0);
+}
+`;
+test('a dynamic constructor can throw but returns an object on success', async () => {
+  expect(await check(example)).toMatchObject({ verified: ['empty'], diagnostics: [], mayThrow: ['empty'] });
+  expect((await check(example.replace('result !== undefined', 'result === undefined'))).diagnostics).toMatchObject([
+    { line: 4, message: 'Postcondition failed', counterexample: expect.any(Object) },
+  ]);
+});
+test('a constructor can return a function', async () => {
+  const report = await check(example.replace('result !== undefined', "typeof result === 'object'"));
+  expect(report.diagnostics).toMatchObject([
+    { line: 4, message: 'Postcondition failed', counterexample: expect.any(Object) },
+  ]);
+});
+test('the unchecked constructor cannot run through a checked call', async () => {
+  const report = await check(
+    example +
+      `
+/** @param {any} value
+ * @returns {unknown}
+ * @ensures result !== undefined
+ */
+export function other(value){return empty(value);}
+`,
+  );
+  expect(report.verified).toEqual(['empty']);
+  expect(report.diagnostics[0]?.message).toMatch(/dynamic constructor/);
+});
+test.each([
+  example.replace('result !== undefined', 'result !== array'),
+  example.replace('constructor(0)', 'constructor(array[0])'),
+  example.replace('return new array.constructor(0);', 'const x = new array.constructor(0); return x;'),
+  example.replace('return new array.constructor(0);', 'try {return new array.constructor(0);}catch{return undefined;}'),
+])('refuses input observations or nested calls %#', async (source) => {
+  const report = await check(source);
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics[0]?.message).toMatch(/unsupported|newexpression/i);
+});

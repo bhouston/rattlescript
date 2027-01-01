@@ -473,7 +473,11 @@ export function guardExports(
     cursor = at;
   };
   for (const fn of functions)
-    if (fn.spread)
+    if (fn.presenceChoices)
+      diagnostics.push(
+        parsed.original({ ...fn.loc, message: 'Checked exports do not support field presence guarantees' }),
+      );
+    else if (fn.spread)
       diagnostics.push(
         parsed.original({
           ...fn.spread,

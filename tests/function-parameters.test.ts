@@ -108,7 +108,11 @@ test.each([
     'f(g: (n: number | null) => boolean): boolean { return g(1); }',
     'number|null is unsupported'.replace('number', 'float64'),
   ],
-  ['@pure g', 'f(g: (...n: number[]) => boolean): boolean { return g(1); }', 'Only simple required parameters'],
+  [
+    '@pure g',
+    'f(g: (...n: number[]) => boolean): boolean { return g(...[1]); }',
+    'Pass each argument of a rest callback separately',
+  ],
   [
     '@pure g',
     'f(xs: readonly number[], g: (n: number) => boolean): boolean { return xs.every(g); }',

@@ -340,3 +340,25 @@ test('non-null JSDoc primitives keep their types in method signatures', async ()
     counterexample: { value: 'null' },
   });
 });
+
+test('a write to a parameter leaves a module function of the same name alone', async () => {
+  const source = `/** @param {number} x
+ * @returns {number}
+ * @ensures target: result === x
+ */
+export function scale(x) { return x; }
+export function stretch(x, scale) {
+  scale = scale === undefined ? 1 : scale;
+  return x * scale;
+}`;
+  expect(await check(source)).toEqual({ verified: ['scale'] });
+  expect(await check(source.replace('=== x', '!== x'))).toMatchObject({
+    line: 3,
+    clause: 'target',
+    message: expect.stringMatching(/^Postcondition failed/),
+    counterexample: { x: expect.any(String) },
+  });
+  expect(await check(source.replace('stretch(x, scale)', 'stretch(x)'))).toMatchObject({
+    message: expect.stringContaining('scale is assigned or declared again'),
+  });
+});
