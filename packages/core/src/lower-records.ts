@@ -2801,6 +2801,11 @@ export function descriptorQuery(lowering: Lowering, node: ts.Expression, scope: 
             args: [],
             spec: {
               name: 'PropertyDescriptor.get',
+              declaration: {
+                ...loc,
+                name: 'PropertyDescriptor.get',
+                declaration: 'The getter of a defined property descriptor may be absent.',
+              },
               sort: 'unknown',
               fields: new Set(),
               float64: true,
