@@ -47,7 +47,7 @@ import { literal } from './store-identity.js';
 import { plainInstances } from './class-fields.js';
 import { converted, element, newView, viewLength, viewOf, type ViewName } from './lower-views.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
-import { platformFile } from './library.js';
+import { platformFile, platformGlobal } from './library.js';
 import { parameterType } from './signature-types.js';
 import { pairShape, reading, recordShape, refuseKey } from './records.js';
 import { binary, compoundOperator, numeric, type ObjectType, type Typed } from './scalar.js';
@@ -322,8 +322,23 @@ function viewCall(node: ts.Expression, checker: ts.TypeChecker) {
   );
 }
 
-/** The kind of a typed array that `new` or `slice` makes in this expression. */
+/** Only the one-argument overload allocates a zero-initialized Buffer without converting a fill value. */
+function zeroBuffer(node: ts.Expression, checker: ts.TypeChecker): node is ts.CallExpression {
+  return (
+    ts.isCallExpression(node) &&
+    !ts.isOptionalChain(node) &&
+    ts.isPropertyAccessExpression(node.expression) &&
+    node.expression.name.text === 'alloc' &&
+    platformGlobal(node.expression.expression, checker) &&
+    node.expression.expression.text === 'Buffer' &&
+    node.arguments.length === 1 &&
+    !!(checker.getTypeAtLocation(node.arguments[0]!).flags & ts.TypeFlags.NumberLike)
+  );
+}
+
+/** The kind of a typed array that `new`, `Buffer.alloc` or `slice` makes in this expression. */
 function newViewOf(node: ts.Expression, checker: ts.TypeChecker): ViewName | undefined {
+  if (zeroBuffer(node, checker)) return 'Uint8Array';
   const call = viewCall(node, checker);
   if (call) return call.method === 'slice' ? call.view : undefined;
   return ts.isNewExpression(node) &&
@@ -1544,6 +1559,7 @@ export class ObjectWrites {
       const zero: Expr = { kind: 'literal', value: 0, loc };
       const make = (size: Expr) =>
         newView(name, view, size, loc, (field, declared) => this.declareField(field, declared));
+      if (zeroBuffer(node, checker)) return make(lowering.expected(node.arguments[0]!, scope, {}, 'number'));
       const call = viewCall(node, checker);
       if (call) {
         if (call.optional || call.node.arguments.length > 2) fail(node, 'Expected slice(start, end)');
