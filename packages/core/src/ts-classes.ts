@@ -589,7 +589,11 @@ export function classesAsJavaScript(
   }
   function annotation(node: ts.TypeNode, same: ts.TypeNode | undefined) {
     const body = aliasBody(same);
-    if (body && (body.kind === ts.SyntaxKind.NumberKeyword || body.kind === ts.SyntaxKind.StringKeyword))
+    if (
+      body &&
+      !numericAnnotationName(same, checker) &&
+      (body.kind === ts.SyntaxKind.NumberKeyword || body.kind === ts.SyntaxKind.StringKeyword)
+    )
       return type(body);
     if (same && ts.isTypeReferenceNode(same)) {
       const parameter = checker.getSymbolAtLocation(same.typeName)?.declarations?.[0];
