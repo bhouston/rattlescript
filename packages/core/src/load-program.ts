@@ -23,6 +23,7 @@ import { checkerOptions, platformPacks, redeclarations, resolveImports } from '.
 import { annotateDeclarations } from './library-imports.js';
 import {
   declarationFile,
+  describedScript,
   implementationFile,
   javascriptFile,
   sourceOfMethod,
@@ -272,6 +273,45 @@ function missingScripts(program: ts.Program, known: readonly string[]) {
   return [...found];
 }
 
+// TypeScript resolves each module name only once in a file. Keep the value import on the script,
+// and put its type-only specifiers in a separate import of the actual declaration file.
+function separateTypes(
+  source: ts.SourceFile,
+  options: ts.CompilerOptions,
+  host: ts.CompilerHost,
+  declarations: ReadonlySet<string>,
+) {
+  if ((source as ts.SourceFile & { parseDiagnostics: readonly ts.Diagnostic[] }).parseDiagnostics.length) return;
+  let chars: string[] | undefined;
+  for (const node of source.statements) {
+    if (!ts.isImportDeclaration(node) || !ts.isStringLiteral(node.moduleSpecifier)) continue;
+    const clause = node.importClause;
+    const bindings = clause?.namedBindings;
+    if (!bindings || !ts.isNamedImports(bindings) || !bindings.elements.some((e) => e.isTypeOnly)) continue;
+    if ((!clause.name && bindings.elements.every((e) => e.isTypeOnly)) || /\/[*/]/.test(bindings.getText())) continue;
+    const name = node.moduleSpecifier.text;
+    if (!/\.[cm]?js$/.test(name)) continue;
+    const mode = ts.getModeForUsageLocation(source, node.moduleSpecifier, options);
+    const resolved = ts.resolveModuleName(name, source.fileName, options, host, undefined, undefined, mode);
+    const found = resolved.resolvedModule;
+    if (!found || !declarations.has(resolve(found.resolvedFileName)) || !describedScript(found, source.fileName, name))
+      continue;
+    const target = name.replace(/\.([cm]?)js$/, '.d.$1ts');
+    const exact = ts.resolveModuleName(target, source.fileName, options, host, undefined, undefined, mode);
+    if (exact.resolvedModule?.resolvedFileName !== found.resolvedFileName) continue;
+    const items = bindings.elements.filter((e) => e.isTypeOnly);
+    const types = items.map((e) => (e.propertyName ? e.propertyName.getText() + ' as ' : '') + e.name.getText());
+    chars ??= source.text.split('');
+    for (const [i, item] of bindings.elements.entries()) {
+      if (!item.isTypeOnly) continue;
+      const end = bindings.elements.at(i + 1)?.getStart() ?? bindings.end - 1;
+      for (let j = item.getStart(); j < end; j++) if (!/[\n\r\u2028\u2029]/.test(chars[j]!)) chars[j] = ' ';
+    }
+    chars.push('\nimport type { ' + types.join(', ') + ' } from ' + JSON.stringify(target) + ';');
+  }
+  return chars?.join('');
+}
+
 // Create the program from rewritten sources. TypeScript asks the host for files
 // while it creates the program, so the maps are complete only on return.
 function rewriteProgram(
@@ -289,6 +329,7 @@ function rewriteProgram(
   { classes, proposal, trackFields, keepOriginals }: LoadRequest,
 ) {
   const { native } = inputs;
+  const declarations = new Set(config.projected ? [] : inputs.ambient);
   const { bundled, projectPacks, definitions } = packs;
   const { projected, classesOnly, float64 } = config;
   // Types described by a pack or by TypeScript's own library, which a projection
@@ -473,9 +514,16 @@ function rewriteProgram(
         proposal !== undefined && path === inputs.proposed
           ? hideExamples(ts.createSourceFile(path, proposal, format, true), format)
           : read(path, format, ...args);
+      const split =
+        input && declarations.size && typescriptFile.test(path) && separateTypes(input, options, host, declarations);
+      const typed = split ? ts.createSourceFile(path, split, format, true) : input;
+      const beside = !projected && javascriptFile.test(path) && path.replace(/\.([cm]?)jsx?$/, '.d.$1ts');
+      const declaration = beside && declarations.has(beside) ? readDeclarations(beside).source : undefined;
       const moved =
-        input && !input.isDeclarationFile && implementationFile(path) ? exportClauses(input, path) : undefined;
-      const loaded = moved ? ts.createSourceFile(path, moved.text, format, true) : input;
+        typed && !typed.isDeclarationFile && implementationFile(path)
+          ? exportClauses(typed, path, declaration)
+          : undefined;
+      const loaded = moved ? ts.createSourceFile(path, moved.text, format, true) : typed;
       if (loaded && definitions.includes(path)) {
         if (projectPacks.has(path)) return annotateDeclarations(packForChecker(loaded), format);
         packSources.set(path, loaded);
