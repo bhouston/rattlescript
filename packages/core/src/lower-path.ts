@@ -45,6 +45,9 @@ function extension(args: readonly ts.Expression[]) {
 }
 
 export function pathValue(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+  // Method lowering also visits defaults from a different declaration. Those
+  // nodes do not belong to the caller's checker and cannot name its imports.
+  if (lowering.methods) return;
   const access = ts.isCallExpression(node) ? node.expression : node;
   const key = pathMember(access, lowering.checker);
   if (!key) return;
