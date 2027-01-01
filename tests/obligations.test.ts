@@ -159,6 +159,24 @@ test.each(['ts', 'js', 'isolated'])('reads attached contract spelling in %s', as
   expect((await check(source('Ensure:', 'result < 0'))).verified).toEqual([]);
 });
 
+test('only suggests spelling changes for VerifyScript tags in mixed JSDoc', async () => {
+  const path = fixture(`/**
+ * @param {boolean} n
+ * @projectLabel
+ * @Ensures: result === n
+ */
+export function keep(n) { return n; }
+
+/** @setSelection: Move the cursor. */
+function move() {}
+/** @option: Hide the cursor. */
+function hide() {}`);
+  const report = await verify([path], { isolated: true });
+  expect(report.verified).toEqual(['keep']);
+  expect(report.diagnostics).toEqual([]);
+  expect(report.warnings?.map((w) => w.tag)).toEqual(['Ensures']);
+});
+
 test('keeps label colons, colons in expressions and JSDoc in strings out of formatting warnings', async () => {
   const report = await verify([
     fixture(

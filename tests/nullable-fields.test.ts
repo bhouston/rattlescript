@@ -720,6 +720,22 @@ test.each(['', '/** @type {string} */'])(
   },
 );
 
+test('a condition on an optional dictionary reads its presence, not its keys (#2718)', async () => {
+  const source = `export class Router {
+    #handlers?: Record<string, string[]>;
+    constructor() { this.#handlers = {}; }
+    /** @ensures target: result === (this.#handlers === undefined) */
+    isBuilt(): boolean { return !this.#handlers; }
+  }`;
+  expect(await check(source, false)).toEqual({ verified: ['Router.isBuilt'], diagnostics: [] });
+  const bad = await check(source.replace('result ===', 'result !=='), false);
+  expect(bad.diagnostics).toMatchObject([
+    { message: 'Postcondition failed', line: 4, clause: 'target', counterexample: expect.any(Object) },
+  ]);
+  const mixed = await check(source.replace('Record<string, string[]>', 'Record<string, string[]> | string'), false);
+  expect(mixed.diagnostics).toMatchObject([{ message: expect.stringContaining('Only plain string fields') }]);
+});
+
 test('a structural alias also admitting the empty string is not necessarily truthy', async () => {
   const source = identity('TextLike', '/** @typedef {{length: number}} TextLike */', '!!result');
   expect((await check(source)).verified).toEqual([]);
@@ -785,4 +801,64 @@ test.each([
   const { verified, messages } = await members(`/** @ensures true */\n  m(${params}): number { ${body} }`);
   expect(verified).toBe(0);
   expect(messages.join()).toContain('can be undefined');
+});
+
+test('reads the string payload on the non-null branch', async () => {
+  const source = `export class Node {
+  constructor() {
+    /** @type {?string} */
+    this.name = null;
+  }
+  /** @return {string}
+   * @ensures target: implies(this.name === null, result === 'node') */
+  getName() { return this.name === null ? 'node' : this.name; }
+}`;
+  expect(await check(source)).toMatchObject({ verified: ['Node.getName'], diagnostics: [] });
+  expect((await check(source.replace("result === 'node'", "result !== 'node'"))).diagnostics).toMatchObject([
+    {
+      clause: 'target',
+      line: 7,
+      message: 'Postcondition failed',
+      counterexample: expect.any(Object),
+    },
+  ]);
+});
+
+test('a stored boolean includes its value as well as its presence', async () => {
+  const source = `export class Message {
+  constructor() {
+    /** @type {boolean | undefined} */
+    this.stopped = undefined;
+  }
+  /** @ensures target: this.stopped === true */
+  stop() { this.stopped = true; }
+}`;
+  expect(await check(source)).toMatchObject({ verified: ['Message.stop'], diagnostics: [] });
+  expect((await check(source.replace('=== true', '=== false'))).diagnostics).toMatchObject([
+    {
+      clause: 'target',
+      line: 6,
+      message: 'Postcondition failed',
+      counterexample: expect.any(Object),
+    },
+  ]);
+});
+
+test('an optional property of a method parameter keeps each text alternative', async () => {
+  const source = `interface Slot { name: string; type?: 'a' | 'b'; optional?: boolean }
+export class Writer {
+  /** @ensures result.endsWith(slot.name) */
+  separator(slot: Slot): string { return (slot.optional ? '::' : ':') + slot.name; }
+  /** @ensures target: slot.type !== undefined || result === slot.name */
+  typed(slot: Slot): string { return slot.type === 'a' ? 'A' + slot.name : slot.name; }
+}`;
+  expect(await check(source, false)).toMatchObject({ verified: ['Writer.separator', 'Writer.typed'], diagnostics: [] });
+  expect((await check(source.replace('!== undefined', "!== 'a'"), false)).diagnostics).toMatchObject([
+    {
+      clause: 'target',
+      line: 5,
+      message: 'Postcondition failed',
+      counterexample: expect.any(Object),
+    },
+  ]);
 });

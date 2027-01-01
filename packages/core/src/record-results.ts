@@ -1,3 +1,4 @@
+import { freshWrapper } from './patches.js';
 import { fillLoop } from './refused-features.js';
 import { checkArrayBinding } from './var-scope.js';
 import ts from 'typescript';
@@ -1713,6 +1714,25 @@ export function unnamed(lowering: Lowering, given: ts.Expression, scope: Scope, 
     } else visit(given);
   }
   const after = lower();
+  // A logical assignment reads its local before the write path starts. Keep
+  // temporaries on that path, and compare their order only with the right operand.
+  const store = given.parent;
+  const [guard] = after;
+  if (
+    before.length &&
+    after.length === 1 &&
+    guard?.kind === 'if' &&
+    ts.isBinaryExpression(store) &&
+    store.right === given &&
+    ts.isIdentifier(store.left) &&
+    ts.isExpressionStatement(store.parent) &&
+    ['&&=', '||=', '??='].includes(store.operatorToken.getText())
+  ) {
+    const branch = store.operatorToken.kind === ts.SyntaxKind.BarBarEqualsToken ? guard.else : guard.yes;
+    checkEarly(early, given, [...statements(branch)].flatMap(expressions), true);
+    branch.unshift(...before);
+    return after;
+  }
   checkEarly(early, given, [...statements(after)].flatMap(expressions));
   return [...before, ...after];
 }
@@ -1771,7 +1791,7 @@ const startsWith = (whole: ts.Node, part: ts.Node) =>
   /^\(*$/.test(whole.getSourceFile().text.slice(whole.getStart(), part.getStart()));
 
 /** Refuse an array with a name that JavaScript makes after something else. `result` is what the statement becomes. */
-function checkEarly(early: Early[], given: ts.Expression, result: Expr[]) {
+function checkEarly(early: Early[], given: ts.Expression, result: Expr[], withinRight = false) {
   const whole = given.parent;
   for (const { node, ...part } of early) {
     // An array inside another one, as in `(s.match(/a/g) ?? []).slice(1)`, runs before the statements of that one. What
@@ -1779,9 +1799,9 @@ function checkEarly(early: Early[], given: ts.Expression, result: Expr[]) {
     let outer: Early | undefined;
     for (let at = node.parent; at && at !== whole && !outer; at = at.parent)
       outer = early.find((other) => other.node === at);
-    const within = outer?.node ?? (ts.isBinaryExpression(whole) ? undefined : given);
+    const within = outer?.node ?? (!withinRight && ts.isBinaryExpression(whole) ? undefined : given);
     if (within && startsWith(within, node)) continue;
-    if (!canRunFirst(node, outer?.node ?? whole, { ...part, result: outer?.values ?? result }))
+    if (!canRunFirst(node, outer?.node ?? (withinRight ? given : whole), { ...part, result: outer?.values ?? result }))
       fail(
         node,
         `JavaScript evaluates what is to the left of ${node.getText()} first. Give this array a name, as in const kept = xs.filter(...)`,
@@ -2320,6 +2340,38 @@ function returnedFields(
   const symbol = ts.isIdentifier(node) ? checker.getSymbolAtLocation(node) : undefined;
   const d = symbol && records.has(symbol) ? symbol.valueDeclaration : undefined;
   const call = d && ts.isVariableDeclaration(d) && d.initializer ? strip(d.initializer) : node;
+  if (
+    !d &&
+    ts.isNewExpression(call) &&
+    ts.isIdentifier(call.expression) &&
+    call.arguments?.length === 2 &&
+    call.arguments[1]!.kind === ts.SyntaxKind.FalseKeyword &&
+    !ts.isSpreadElement(call.arguments[0]!)
+  ) {
+    const cls = checker.getSymbolAtLocation(call.expression)?.valueDeclaration;
+    const key = cls && ts.isClassDeclaration(cls) && cls.parent === call.getSourceFile() && freshWrapper(cls);
+    const [field] = sort;
+    if (
+      !key ||
+      sort.length !== 1 ||
+      !field ||
+      field.name !== key ||
+      field.optional ||
+      field.refinement ||
+      (field.sort !== 'float64' && field.sort !== 'number')
+    )
+      return;
+    const loc = location(node);
+    const input = lowering.expected(call.arguments[0]!, scope, executable, field.sort);
+    const fields = fieldArrays('', sort).map((column): Expr => {
+      const value: Expr =
+        column.name === identities('')
+          ? { kind: 'apply', name: newObject, sort: 'bigint', args: [], fresh: true, loc }
+          : input;
+      return { kind: 'elements', values: [value], sort: column.sort, loc };
+    });
+    return [{ kind: 'return', loc, expr: { kind: 'literal', value: 1, loc }, fields }];
+  }
   if (!ts.isCallExpression(call)) return;
   const { fn } = lowering.signatureOf(call.expression) ?? {};
   if (!fn?.fields || fn.object || fn.missing || fn.trusted || fn.promise || fn.fields.some((f) => f.payload)) return;

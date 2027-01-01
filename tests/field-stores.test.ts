@@ -949,6 +949,50 @@ test.each([
   expect(verified).toEqual(safe ? ['claim'] : []);
 });
 
+test('a loop over a fresh namespace only copies the members it contains (#3853)', async () => {
+  const check = (members: string, change = '', comparison = '===') => {
+    const folder = fieldFiles({
+      'main.ts': `interface Texture { format: number }
+/** @ensures format: result ${comparison} true */
+export function channels(texture: Texture): boolean { return typeof texture.format === 'number'; }
+export function setup(texture: Texture) {
+  const global = { ${members} };
+  ${change}
+  if (!globalThis["Needle"]) globalThis["Needle"] = global;
+  else {
+    for (const key in global) texture[key] = global[key];
+  }
+}`,
+    });
+    return verify([join(folder, 'main.ts')], { contractsOnly: true });
+  };
+  const members = 'progressive: { setup: 1 }';
+  const safe = await check(members);
+  expect(safe.verified, JSON.stringify(safe.diagnostics)).toContain('channels');
+  const negative = await check(members, '', '!==');
+  expect(negative.diagnostics).toContainEqual(
+    expect.objectContaining({
+      line: 2,
+      clause: 'format',
+      message: 'Postcondition failed',
+      counterexample: expect.anything(),
+    }),
+  );
+  for (const [source, change] of [
+    ["format: 'bad'", ''],
+    ["...{ format: 'bad' }", ''],
+    [members, "const alias: any = global; alias.format = 'bad';"],
+    [members, "(Object.prototype as any).format = 'bad';"],
+  ] as const) {
+    const bad = await check(source, change);
+    expect(bad.verified).not.toContain('channels');
+    expect(
+      bad.diagnostics.some((d) => d.message.includes('Field format is given a value of another type')),
+      JSON.stringify(bad.diagnostics),
+    ).toBe(true);
+  }
+});
+
 test('counts a store through a base interface for a function that reads a derived one', async () => {
   const store = (value: string) =>
     run({
@@ -1809,6 +1853,53 @@ function fieldProject(files: Record<string, string>) {
   return verify(project.files, { compilerOptions: project.compilerOptions });
 }
 
+test('a fresh object made for a list of schema branches cannot change another optional field (#3421)', async () => {
+  const read = `/** @ensures numeric: result === undefined || typeof result === 'number' */
+export function readCreatedAt(entry: { createdAt?: number }): number | undefined {
+  return entry.createdAt;
+}`;
+  const schema = `export function expand(schema: Record<string, unknown>): Record<string, unknown> {
+  const { type, ...rest } = schema;
+  const types = Array.isArray(type) ? [...type] : [type];
+  const branch = Object.fromEntries(Object.entries(rest));
+  return { anyOf: types.map((entry) => Object.assign({}, branch, { type: entry })) };
+}`;
+  const check = (use = '', reader = read) =>
+    fieldProject({
+      'main.ts': reader + "\nimport './use.js';\nimport './schema.js';",
+      'schema.ts': schema,
+      'use.ts': use,
+    });
+  const safe = await check();
+  expect(safe.verified, JSON.stringify(safe.diagnostics)).toContain('readCreatedAt');
+  expect((await check('', read + '\nreadCreatedAt({ createdAt: 1 });')).verified).toContain('readCreatedAt');
+  const negative = await check(
+    '',
+    read.replace("result === undefined || typeof result === 'number'", 'result !== undefined'),
+  );
+  expect(negative.diagnostics).toContainEqual(
+    expect.objectContaining({
+      line: 1,
+      clause: 'numeric',
+      message: 'Postcondition failed',
+      counterexample: expect.anything(),
+    }),
+  );
+  for (const [imports, invoke] of [
+    ["import { readCreatedAt } from './main.js';", 'readCreatedAt'],
+    ["import * as readers from './main.js';", "readers['readCreatedAt']"],
+    ['', "(await import('./main.js'))['readCreatedAt']"],
+  ]) {
+    const bad = await check(`${imports}
+import { expand } from './schema.js';
+export async function change() { return ${invoke}((expand({ createdAt: 'bad' }).anyOf as any)[0]); }`);
+    expect(bad.verified, invoke + JSON.stringify(bad.diagnostics)).not.toContain('readCreatedAt');
+    expect(bad.diagnostics.some((d) => d.message.includes('Field createdAt is given a value of another type'))).toBe(
+      true,
+    );
+  }
+});
+
 test.each(["''", '42', '42 as unknown as string'])(
   'checks a write of %s to an instantiated generic field (#2291)',
   async (value) => {
@@ -1988,6 +2079,43 @@ test.each([
 
   expect(r.verified.includes('Box.valid')).toBe(ok);
   expect(r.messages.join()).toMatch(ok ? /^$/ : /^Field width/);
+});
+
+// A getter can give a call another receiver, but the call still deletes a member or stores null (#3380).
+test('a delete does not store the value used to look up the receiver', async () => {
+  const result = await run({
+    'main.ts': `
+type Props = Record<string, any>;
+/** @ensures stylesheet: implies(result, props.rel === "stylesheet") */
+export function stylesheet(props: Props): boolean {
+  return props.rel === 'stylesheet' && 'precedence' in props;
+}
+const map = new Map<object, Record<string, number>>();
+function remove(container: object, key: string) {
+  const bindings = map.get(container);
+  if (bindings) delete bindings[key];
+}
+export function update(child: { e?: object }) {
+  if (child.e) { const el = child.e; remove(el, "rel"); }
+}`,
+  });
+  expect(result.verified, result.messages.join(' ')).toContain('stylesheet');
+});
+
+test.each([true, false])('a null store through a tested receiver requires a nullable field: %s', async (nullable) => {
+  const result = await run({
+    'main.ts': `
+export class Block {
+  n: number${nullable ? ' | null' : ''} = 0;
+  /** @ensures result === true */
+  ok(): boolean { return ${nullable ? 'this.n === null || ' : ''}typeof this.n === 'number'; }
+}
+function release(block: Block) { block.n = null; }
+export function change(source: { block?: Block }) {
+  if (source.block) release(source.block);
+}`,
+  });
+  expect(result.verified.includes('Block.ok'), result.messages.join(' ')).toBe(nullable);
 });
 
 test('repeated writes compare receiver types once without hiding a mismatched value (#3133)', () => {
@@ -2308,4 +2436,13 @@ export class Renderer {
 ${use}`,
   });
   expect(result.verified.includes('claim'), result.messages.join('\n')).toBe(safe);
+});
+
+test('a writer with a postcondition cannot store a string in a public number field', async () => {
+  const { verified, messages } = await run({
+    'main.ts': `${typed}/** @ensures p.x === 1 */
+export function store(p: Point): void { p.x = 'a' as any; }`,
+  });
+  expect(verified).toEqual(['Point.second']);
+  expect(messages).toEqual(expect.arrayContaining(inLine('\\d+ of main\\.ts')));
 });

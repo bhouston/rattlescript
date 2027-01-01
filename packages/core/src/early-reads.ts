@@ -1,7 +1,7 @@
 import { basename, resolve } from 'node:path';
 import ts from 'typescript';
 import { ambient, arms, canBeUnset, hidesNil, isClassField } from './class-fields.js';
-import { nameOf, returnsGiven } from './patches.js';
+import { nameOf, returnsGiven, hasOwnChanged } from './patches.js';
 import { unwrap } from './constant-tables.js';
 import { hasContractTag } from './contract-expression.js';
 import { nilOf } from './declared-sorts.js';
@@ -232,6 +232,90 @@ function waits(node: ts.Node): boolean {
   return isAwait(ts.isBinaryExpression(e) && e.operatorToken.kind === ts.SyntaxKind.EqualsToken ? e.right : e);
 }
 
+/** Own enumerable defaults copied to data fields before the options object can escape. */
+function copiedDefaults(loop: ts.ForInStatement, cls: ts.ClassLikeDeclaration, checker: ts.TypeChecker): string[] {
+  const ctor = constructorOf(cls);
+  const body = ctor?.body;
+  const first = body?.statements[0];
+  if (
+    !body ||
+    loop !== body.statements[1] ||
+    !first ||
+    !ts.isVariableStatement(first) ||
+    cls.heritageClauses ||
+    ctor.parameters.some((p) => !!p.initializer || !ts.isIdentifier(p.name)) ||
+    cls.members.some((m) => ts.isPropertyDeclaration(m) && m.initializer)
+  )
+    return [];
+  const list = first.declarationList;
+  const local = list.declarations[0];
+  const init = loop.initializer;
+  if (
+    !(list.flags & ts.NodeFlags.Const) ||
+    list.declarations.length !== 1 ||
+    !local ||
+    !local.initializer ||
+    !ts.isObjectLiteralExpression(local.initializer) ||
+    !ts.isIdentifier(local.name) ||
+    !ts.isVariableDeclarationList(init) ||
+    !(init.flags & ts.NodeFlags.Const) ||
+    init.declarations.length !== 1
+  )
+    return [];
+  const key = init.declarations[0]!;
+  const stmt =
+    ts.isBlock(loop.statement) && loop.statement.statements.length === 1
+      ? loop.statement.statements[0]!
+      : loop.statement;
+  if (
+    !ts.isIdentifier(key.name) ||
+    key.initializer ||
+    !ts.isExpressionStatement(stmt) ||
+    !ts.isBinaryExpression(stmt.expression)
+  )
+    return [];
+  const { left, right, operatorToken } = stmt.expression;
+  const isLocal = (node: ts.Expression, decl: ts.VariableDeclaration) =>
+    ts.isIdentifier(node) && checker.getSymbolAtLocation(node)?.valueDeclaration === decl;
+  if (
+    operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+    !isLocal(loop.expression, local) ||
+    !ts.isElementAccessExpression(left) ||
+    left.expression.kind !== ts.SyntaxKind.ThisKeyword ||
+    !isLocal(left.argumentExpression, key) ||
+    !ts.isElementAccessExpression(right) ||
+    !isLocal(right.expression, local) ||
+    !isLocal(right.argumentExpression, key)
+  )
+    return [];
+  const keys: string[] = [];
+  let bare = false;
+  for (const p of local.initializer.properties) {
+    if (!ts.isPropertyAssignment(p) || !ts.isIdentifier(p.name)) return [];
+    const name = p.name.text;
+    if (name === '__proto__' && p.initializer.kind === ts.SyntaxKind.NullKeyword) {
+      bare = true;
+      continue;
+    }
+    if (
+      !ts.isNumericLiteral(p.initializer) ||
+      !cls.members.some(
+        (m) =>
+          ts.isPropertyDeclaration(m) &&
+          !isStaticMember(m) &&
+          ts.isIdentifier(m.name) &&
+          m.name.text === name &&
+          !m.modifiers?.length &&
+          checker.getTypeAtLocation(m).flags === ts.TypeFlags.Number,
+      )
+    )
+      return [];
+    keys.push(p.name.text);
+  }
+  // An inherited enumerable key could trigger a setter during iteration.
+  return bare ? keys : [];
+}
+
 /** A literal initial value and bound can settle the first test without simulating the loop. */
 function enters(node: ts.ForStatement, checker: ts.TypeChecker): boolean {
   const { initializer, condition } = node;
@@ -269,8 +353,10 @@ function enters(node: ts.ForStatement, checker: ts.TypeChecker): boolean {
 function exhaustive(node: ts.SwitchStatement, checker: ts.TypeChecker): boolean {
   const { clauses } = node.caseBlock;
   if (clauses.some(ts.isDefaultClause)) return true;
-  if (!ts.isIdentifier(node.expression)) return false;
-  const d = checker.getSymbolAtLocation(node.expression)?.valueDeclaration;
+  const access = ts.isPropertyAccessExpression(node.expression) ? node.expression : undefined;
+  const parameter = access?.expression ?? node.expression;
+  if (!ts.isIdentifier(parameter)) return false;
+  const d = checker.getSymbolAtLocation(parameter)?.valueDeclaration;
   if (!d || !ts.isParameter(d) || !ts.isConstructorDeclaration(d.parent) || d.questionToken || d.initializer || !d.type)
     return false;
   const type = checker.getTypeFromTypeNode(d.type);
@@ -281,7 +367,24 @@ function exhaustive(node: ts.SwitchStatement, checker: ts.TypeChecker): boolean 
     if (ts.isStringLiteral(c.expression)) keys.add(c.expression.text);
     if (ts.isNumericLiteral(c.expression)) keys.add(Number(c.expression.text));
   }
-  return type.types.every((t) => (t.isStringLiteral() || t.isNumberLiteral()) && keys.has(t.value));
+  if (access && (access.questionDotToken || d.parent.body?.statements[0] !== node)) return false;
+  return type.types.every((part) => {
+    let t: ts.Type = part;
+    if (access) {
+      const prop = part.getProperty(access.name.text);
+      const declared = prop?.valueDeclaration;
+      if (
+        !prop ||
+        !declared ||
+        !ts.isPropertySignature(declared) ||
+        declared.questionToken ||
+        !(ts.getCombinedModifierFlags(declared) & ts.ModifierFlags.Readonly)
+      )
+        return false;
+      t = checker.getTypeOfSymbol(prop);
+    }
+    return (t.isStringLiteral() || t.isNumberLiteral()) && keys.has(t.value);
+  });
 }
 
 /** Whether the statements around an expression always calculate it, in code that `within` is the body of. */
@@ -603,6 +706,32 @@ function isFresh(given: ts.Expression): boolean {
   return makesObject(given) && !mixes(given);
 }
 
+// Even a truthiness test can install an own undefined field through a getter.
+const getters = new WeakMap<ts.SourceFile, Set<string>>();
+function plainGuard(files: Iterable<ts.SourceFile>, key: string) {
+  for (const file of files) {
+    if (file.isDeclarationFile) continue;
+    let keys = getters.get(file);
+    if (!keys) {
+      const seen = new Set<string>();
+      const visit = (node: ts.Node): void => {
+        if (ts.isGetAccessorDeclaration(node)) seen.add(memberKey(node.name) ?? '*');
+        if (
+          (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) &&
+          /^(?:definePropert(?:y|ies)|__defineGetter__)$/.test(node.text)
+        )
+          seen.add('*');
+        ts.forEachChild(node, visit);
+      };
+      visit(file);
+      keys = seen;
+      getters.set(file, keys);
+    }
+    if (keys.has(key) || keys.has('*')) return false;
+  }
+  return true;
+}
+
 /** The names of fields in some files that can get an object that is not written there. */
 const mixedNames = new WeakMap<Iterable<ts.SourceFile>, Set<string>>();
 function mixedIn(files: Iterable<ts.SourceFile>, checker: ts.TypeChecker): Set<string> {
@@ -785,6 +914,52 @@ export type UnsetField = (
   by?: 'copy' | 'making',
 ) => string | undefined;
 
+/** No value from the derived object can reach a root consisting only of receiver-independent
+ * methods. Keep the refusal for every override, computed member or possible field collision. */
+function independentRoot(base: ts.ClassLikeDeclaration, derived: ts.ClassLikeDeclaration) {
+  if (
+    !ts.isClassDeclaration(base) ||
+    !base.members.length ||
+    base.heritageClauses ||
+    ts.getDecorators(base)?.length ||
+    classInvariants(base).length
+  )
+    return false;
+  const keys = new Set<string>();
+  for (const member of base.members) {
+    if (
+      !ts.isMethodDeclaration(member) ||
+      !ts.isIdentifier(member.name) ||
+      !member.body ||
+      member.parameters.length ||
+      ts.getDecorators(member)?.length ||
+      /\b(?:this|super)\b/.test(member.getFullText())
+    )
+      return false;
+    const [line] = member.body.statements;
+    if (
+      member.body.statements.length !== 1 ||
+      !line ||
+      !ts.isReturnStatement(line) ||
+      !line.expression ||
+      !(
+        ts.isLiteralExpression(line.expression) ||
+        line.expression.kind === ts.SyntaxKind.TrueKeyword ||
+        line.expression.kind === ts.SyntaxKind.FalseKeyword
+      )
+    )
+      return false;
+    keys.add(member.name.text);
+  }
+  function collision(node: ts.Node): boolean {
+    if (ts.isElementAccessExpression(node) || ts.isComputedPropertyName(node)) return true;
+    if (ts.isPropertyAccessExpression(node) && keys.has(node.name.text)) return true;
+    if (ts.isClassElement(node) && node.name && keys.has(memberKey(node.name) ?? '')) return true;
+    return !!ts.forEachChild(node, collision);
+  }
+  return !collision(derived);
+}
+
 /**
  * The classes whose objects can have a field without a value because of a read in the constructor, each with that read,
  * and the fields that the constructor does not certainly set. An object of a derived class can stand for one of its base
@@ -825,9 +1000,14 @@ export function earlyReads(files: Iterable<ts.SourceFile>, checker: ts.TypeCheck
     const [unknown] = wide?.exposed.values() ?? [];
     if (unknown && ts.isSourceFile(node.parent)) stopped.set(idOf(node.parent.fileName, node.name?.text, ''), unknown);
     if (!early) return;
+    if (independentFields(chain, early.key)) chain.pop();
     const message = `\`${early.key}\` is read before the constructor sets it, so a field can be undefined although its type does not say so. Set \`${early.key}\` first`;
     for (const at of chain)
-      if (!found.has(at) && !at.getSourceFile().isDeclarationFile) {
+      if (
+        !found.has(at) &&
+        !at.getSourceFile().isDeclarationFile &&
+        !(chain.length === 2 && at !== node && independentRoot(at, node))
+      ) {
         found.set(at, { ...location(early.node), message });
         // An isolated check of a function has only the names of its classes.
         if (ts.isSourceFile(at.parent)) stopped.set(idOf(at.parent.fileName, at.name?.text, ''), message);
@@ -846,6 +1026,94 @@ export function earlyReads(files: Iterable<ts.SourceFile>, checker: ts.TypeCheck
     );
   };
   return { early: found, unset, member: member.of };
+}
+
+// A derived class can copy an unset field into one of its own fields without changing
+// the independent, initialized data read by its base. Check every store, not just the
+// first early read. Unknown members, overrides and escapes keep the usual rejection.
+function independentFields(chain: ts.ClassLikeDeclaration[], key: string) {
+  const [child, base] = chain;
+  if (
+    chain.length !== 2 ||
+    !base ||
+    !child ||
+    base.heritageClauses ||
+    chain.some((cls) => !ts.isClassDeclaration(cls) || !!ts.getDecorators(cls)?.length || !!classInvariants(cls).length)
+  )
+    return false;
+  const literal = (e: ts.Expression) =>
+    ts.isNumericLiteral(e) ||
+    ts.isStringLiteralLike(e) ||
+    e.kind === ts.SyntaxKind.TrueKeyword ||
+    e.kind === ts.SyntaxKind.FalseKeyword;
+  const named = (e: ts.Expression, fields: Set<string>) =>
+    ts.isPropertyAccessExpression(e) && e.expression.kind === ts.SyntaxKind.ThisKeyword && fields.has(e.name.text);
+  const roots = new Set<string>();
+  const fields = new Set<string>();
+  for (const m of base.members) {
+    if (
+      !m.name ||
+      !ts.isIdentifier(m.name) ||
+      roots.has(m.name.text) ||
+      (ts.canHaveModifiers(m) && ts.getModifiers(m)?.length) ||
+      (ts.canHaveDecorators(m) && ts.getDecorators(m)?.length)
+    )
+      return false;
+    roots.add(m.name.text);
+    if (ts.isPropertyDeclaration(m) && m.initializer && literal(m.initializer)) fields.add(m.name.text);
+    else if (!ts.isMethodDeclaration(m)) return false;
+  }
+  if (!fields.size || roots.has(key)) return false;
+  for (const m of base.members) {
+    if (!ts.isMethodDeclaration(m)) continue;
+    const line = m.body?.statements[0];
+    if (
+      !line ||
+      m.body!.statements.length !== 1 ||
+      m.parameters.length ||
+      !ts.isReturnStatement(line) ||
+      !line.expression ||
+      !(literal(line.expression) || named(line.expression, fields))
+    )
+      return false;
+  }
+  const own = new Set<string>();
+  for (const m of child.members) {
+    if (ts.isConstructorDeclaration(m)) continue;
+    if (
+      !ts.isPropertyDeclaration(m) ||
+      m.modifiers?.length ||
+      !ts.isIdentifier(m.name) ||
+      roots.has(m.name.text) ||
+      m.name.text in Object.prototype ||
+      own.has(m.name.text)
+    )
+      return false;
+    own.add(m.name.text);
+  }
+  if (!own.has(key)) return false;
+  const local = (value: ts.Expression) => literal(value) || named(value, own);
+  for (const m of child.members) {
+    if (ts.isPropertyDeclaration(m)) {
+      if (m.initializer && !local(m.initializer)) return false;
+      continue;
+    }
+    if (!ts.isConstructorDeclaration(m) || !m.body || m.parameters.length || m.modifiers?.length) return false;
+    for (const line of m.body.statements) {
+      if (!ts.isExpressionStatement(line)) return false;
+      const expr = line.expression;
+      if (ts.isCallExpression(expr) && expr.expression.kind === ts.SyntaxKind.SuperKeyword && !expr.arguments.length)
+        continue;
+      if (
+        !ts.isBinaryExpression(expr) ||
+        expr.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+        !named(expr.left, own) ||
+        !local(expr.right)
+      )
+        return false;
+    }
+  }
+  return true;
 }
 
 /** Expressions that can hold an object which was made elsewhere. The others contain such an expression. */
@@ -1084,6 +1352,8 @@ function walk(
   let strangers = new Set<ts.Symbol>();
   /** Variables that got the value of a field before it was set. */
   const held = new Map<ts.Symbol, string>();
+  // A present fallback local need not have got its value from the missing field.
+  const fallbackLocals = new Set<ts.Symbol>();
   const running = new Set<ts.Node>();
   const argumentsOf = new Map<ts.Node, (Known | undefined)[]>();
   const recursive = new Map<Code, Set<string>>();
@@ -1343,6 +1613,21 @@ function walk(
     return value === 'near' ? value : undefined;
   };
 
+  // Only the syntax is shared. Each call can return different objects through its parameters.
+  const returnedValues = new Map<Code, ts.Expression[]>();
+  function returnExpressions(code: Code) {
+    const cached = returnedValues.get(code);
+    if (cached) return cached;
+    const result: ts.Expression[] = [];
+    function collect(node: ts.Node): void {
+      if (ts.isReturnStatement(node) && node.expression) result.push(node.expression);
+      if (!ts.isFunctionLike(node) && !ts.isClassLike(node)) ts.forEachChild(node, collect);
+    }
+    if (ts.isBlock(code.body)) collect(code.body);
+    else result.push(code.body as ts.Expression);
+    returnedValues.set(code, result);
+    return result;
+  }
   const answering = new Set<ts.Node>();
   /** What the call of a function or a getter can give. */
   function resultOf({ code, self, also }: Run): Known | undefined {
@@ -1353,16 +1638,10 @@ function walk(
     const outer = values;
     values = new Map();
     const all: (Known | undefined)[] = [];
-    const add = (value: ts.Expression) => {
+    for (const value of returnExpressions(code)) {
       const what = known(value, self);
       all.push(what === 'object' && unwrap(value).kind !== ts.SyntaxKind.ThisKeyword ? 'near' : what);
-    };
-    const collect = (node: ts.Node): void => {
-      if (ts.isReturnStatement(node) && node.expression) add(node.expression);
-      if (!ts.isFunctionLike(node) && !ts.isClassLike(node)) ts.forEachChild(node, collect);
-    };
-    if (ts.isBlock(code.body)) collect(code.body);
-    else add(code.body as ts.Expression);
+    }
     answering.delete(code);
     values = outer;
     all.push(...(also ?? []).map(resultOf));
@@ -1667,6 +1946,130 @@ function walk(
       ? [value.code.pos, value.self, value.weak, ...(value.also ?? []).map(textOf)].join('/')
       : value;
 
+  // The very first call on a fresh receiver can distinguish an absent own
+  // property from one explicitly set to undefined. A bare field is already own.
+  function initialTest(code: Code, call: ts.CallExpression | undefined, uncertain: boolean) {
+    if (
+      !call ||
+      call.arguments[0]?.kind !== ts.SyntaxKind.ThisKeyword ||
+      !ts.isFunctionDeclaration(code) ||
+      call.arguments.slice(1).some((a) => !ts.isIdentifier(a)) ||
+      !ts.isBlock(code.body) ||
+      checked ||
+      invariant ||
+      code.parameters.some((p) => !!p.initializer || !!p.dotDotDotToken || !ts.isIdentifier(p.name)) ||
+      !code.parameters.length ||
+      (!ts.isIdentifier(call.expression) &&
+        !(ts.isPropertyAccessExpression(call.expression) && ts.isIdentifier(call.expression.expression)))
+    )
+      return;
+    const line = code.body.statements[0];
+    if (
+      !line ||
+      !ts.isIfStatement(line) ||
+      !ts.isPrefixUnaryExpression(line.expression) ||
+      line.expression.operator !== ExclamationToken ||
+      !ts.isCallExpression(line.expression.operand)
+    )
+      return;
+    const test = line.expression.operand;
+    const [object, key] = test.arguments;
+    const fn = test.expression;
+    if (
+      !object ||
+      !ts.isIdentifier(object) ||
+      !key ||
+      !ts.isStringLiteralLike(key) ||
+      test.arguments.length !== 2 ||
+      checker.getSymbolAtLocation(object)?.valueDeclaration !== code.parameters[0] ||
+      !ts.isPropertyAccessExpression(fn) ||
+      fn.name.text !== 'hasOwn' ||
+      !ts.isIdentifier(fn.expression) ||
+      fn.expression.text !== 'Object' ||
+      !isGlobal(fn.expression)
+    )
+      return;
+    const ctor = ts.findAncestor(call, ts.isConstructorDeclaration);
+    if (!ctor || !ts.isConstructorDeclaration(ctor)) return;
+    // Calls through a namespace import have an immutable receiver. Unlike an
+    // arbitrary object member, the exported binding cannot be a getter that
+    // runs code on the new instance before the helper starts.
+    if (uncertain) {
+      const callee = call.expression;
+      const symbol = code.name && checker.getSymbolAtLocation(code.name);
+      if (
+        !ts.isPropertyAccessExpression(callee) ||
+        !ts.isIdentifier(callee.expression) ||
+        !checker.getSymbolAtLocation(callee.expression)?.declarations?.some(ts.isNamespaceImport) ||
+        !symbol ||
+        resolveSymbol(callee, checker)?.valueDeclaration !== code ||
+        !isFixed(symbol, checker)
+      )
+        return;
+    }
+    // A derived class initializes its own fields only after super returns.
+    const startAt = chain.indexOf(ctor.parent);
+    if (startAt < 0) return;
+    const active = chain.slice(startAt);
+    if (
+      !ctor.body ||
+      ctor.parameters.some((p) => !!p.initializer || !!p.modifiers?.length || !ts.isIdentifier(p.name)) ||
+      chain.at(-1)?.heritageClauses?.some((c) => c.token === ts.SyntaxKind.ExtendsKeyword)
+    )
+      return;
+    const lines = ctor.body.statements;
+    const start = lines[0];
+    if (
+      active.length > 1 &&
+      (!start ||
+        !ts.isExpressionStatement(start) ||
+        !ts.isCallExpression(start.expression) ||
+        start.expression.expression.kind !== ts.SyntaxKind.SuperKeyword ||
+        start.expression.arguments.length)
+    )
+      return;
+    const offset = active.length > 1 ? 1 : 0;
+    const guard = lines[offset];
+    const skip =
+      guard &&
+      ts.isIfStatement(guard) &&
+      !guard.elseStatement &&
+      ts.isPropertyAccessExpression(guard.expression) &&
+      unwrap(guard.expression.expression).kind === ts.SyntaxKind.ThisKeyword &&
+      !isGetter(guard.expression.name.text) &&
+      ts.isBlock(guard.thenStatement) &&
+      guard.thenStatement.statements.length === 1 &&
+      ts.isThrowStatement(guard.thenStatement.statements[0]!);
+    if (skip && !plainGuard(files, guard.expression.name.text)) return;
+    const statement = lines[offset + (skip ? 1 : 0)];
+    if (!statement || !ts.isExpressionStatement(statement)) return;
+    const expr = statement.expression;
+    if (
+      expr !== call &&
+      !(
+        ts.isBinaryExpression(expr) &&
+        expr.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+        (ts.isIdentifier(expr.left) || (ts.isPropertyAccessExpression(expr.left) && isThis(expr.left.expression))) &&
+        expr.right === call
+      )
+    )
+      return;
+    if (
+      active.some(
+        (c) =>
+          !!ts.getDecorators(c)?.length ||
+          c.members.some(
+            (m) =>
+              (ts.isConstructorDeclaration(m) && m !== ctor) ||
+              (ts.isPropertyDeclaration(m) && !isStaticMember(m)) ||
+              (ts.canHaveDecorators(m) && ts.getDecorators(m)?.length),
+          ),
+      )
+    )
+      return;
+    return hasOwnChanged(files) ? undefined : line;
+  }
+  let firstOwn: ts.IfStatement | undefined;
   let omittedIn: Code | undefined;
   /** Run code with its arguments. */
   function run(
@@ -1706,7 +2109,9 @@ function walk(
       ts.isMethodDeclaration(code) &&
       !isGenerator(code) &&
       !(ts.getCombinedModifierFlags(code) & ts.ModifierFlags.Async);
+    const initial = !bound && initialTest(code, call, !!guess || leaked);
     const id = [
+      !!initial,
       ignoresResult,
       patched,
       leaked,
@@ -1760,7 +2165,19 @@ function walk(
     const previous = argumentsOf.get(code);
     argumentsOf.set(code, args);
     const start = copy(set);
-    const outer = [exits, breaks, body, checked, setterValue, emptyReturn, caught, omittedIn, discarded] as const;
+    const outer = [
+      exits,
+      breaks,
+      body,
+      checked,
+      setterValue,
+      emptyReturn,
+      caught,
+      omittedIn,
+      discarded,
+      firstOwn,
+    ] as const;
+    firstOwn = initial || undefined;
     caught ||= !!(ts.getCombinedModifierFlags(code) & ts.ModifierFlags.Async);
     emptyReturn = checked || invariant ? undefined : emptyReturnGuard(code);
     omittedIn = emptySuper ? code : undefined;
@@ -1791,7 +2208,7 @@ function walk(
     if (ts.getCombinedModifierFlags(code) & ts.ModifierFlags.Async || isGenerator(code)) set = both(start, set);
     // Another function, which does not throw, can run instead of this one.
     if (guess) set ??= start;
-    [exits, breaks, body, checked, setterValue, emptyReturn, caught, omittedIn, discarded] = outer;
+    [exits, breaks, body, checked, setterValue, emptyReturn, caught, omittedIn, discarded, firstOwn] = outer;
     strangers = known;
     if (previous) argumentsOf.set(code, previous);
     else argumentsOf.delete(code);
@@ -1817,7 +2234,7 @@ function walk(
     if (ts.isPrefixUnaryExpression(node) && node.operator === ExclamationToken) assume(node.operand, !holds, self);
     else if (ts.isIdentifier(node) && holds) {
       const symbol = symbolOf(node);
-      if (symbol && missing(symbol)) set?.add(held.get(symbol)!);
+      if (symbol && missing(symbol) && !fallbackLocals.has(symbol)) set?.add(held.get(symbol)!);
       if (symbol) set?.add(symbol);
     } else if (isAccess(node) && holds && known(node.expression, self) === 'object' && sure(node.expression, self))
       set?.add(missingField(node, self) ?? '');
@@ -1948,23 +2365,68 @@ function walk(
 
   /** Give a variable a value. A missing one is an error only where the code uses the variable. */
   function store(symbol: ts.Symbol, value: ts.Expression, self: boolean, first = false) {
-    const field = missingField(value, self);
     const what = valueOf(value, self);
+    const source = unwrap(value);
+    const fallback =
+      !what &&
+      first &&
+      ts.isBinaryExpression(source) &&
+      source.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken &&
+      ts.isPropertyAccessExpression(source.right) &&
+      !isGetter(source.right.name.text) &&
+      missingField(source.right, self) !== undefined;
+    if (fallback) look(source.left, self);
+    const field = missingField(fallback ? source.right : value, self);
     if (field === undefined) {
       look(value, self);
     } else {
+      const other = ts.isIdentifier(source) && symbolOf(source);
+      if (fallback || (other && fallbackLocals.has(other))) fallbackLocals.add(symbol);
       held.set(symbol, field);
       set?.delete(symbol);
       return;
     }
-    set?.add(symbol);
-    if (first) begin(symbol, what);
+    // A const arrow never holds a missing field. Keep it out of the cached field sets.
+    const local = first && typeof what === 'object' && calledHere(symbol);
+    if (!local) set?.add(symbol);
+    if (first) begin(symbol, what, local);
     else hold(symbol, what);
   }
 
+  /** A const function called only in its own block cannot change the behavior of a cached
+   * call elsewhere. The call of the local function still checks its body and captures. */
+  function calledHere(symbol: ts.Symbol) {
+    const d = symbol.valueDeclaration;
+    if (
+      !d ||
+      !ts.isVariableDeclaration(d) ||
+      !ts.isIdentifier(d.name) ||
+      !d.initializer ||
+      !ts.isArrowFunction(d.initializer) ||
+      !ts.isVariableDeclarationList(d.parent) ||
+      !(d.parent.flags & ts.NodeFlags.Const) ||
+      !ts.isVariableStatement(d.parent.parent)
+    )
+      return false;
+    const block = d.parent.parent.parent;
+    if (!ts.isBlock(block) || !ts.isFunctionLike(block.parent)) return false;
+    const name = d.name;
+    function escapes(node: ts.Node): boolean {
+      if (ts.isIdentifier(node) && node !== name && node.text === name.text) {
+        return (
+          !ts.isCallExpression(node.parent) ||
+          node.parent.expression !== node ||
+          ts.findAncestor(node, ts.isFunctionLike) !== block.parent
+        );
+      }
+      return !!ts.forEachChild(node, escapes);
+    }
+    return !escapes(block);
+  }
+
   /** Give a variable or a parameter its first value. A function that is made earlier can still use the value before. */
-  function begin(symbol: ts.Symbol, value: Known | undefined) {
-    remember(symbol, value);
+  function begin(symbol: ts.Symbol, value: Known | undefined, local = false) {
+    if (!local) remember(symbol, value);
     const before = names.get(symbol);
     const what = value ?? (before === 'object' ? 'maybe' : weaken(before));
     if (what) names.set(symbol, what);
@@ -2083,6 +2545,17 @@ function walk(
         const name = m.parameters.at(0)?.name;
         const argument = present && name && ts.isIdentifier(name) && symbolOf(name);
         run({ code: m, self: true }, [value], exact, argument && isFixed(argument, checker) ? argument : undefined);
+      } else if (
+        ts.isBinaryExpression(parent) &&
+        parent.left === target &&
+        ts.isIdentifier(parent.right) &&
+        parent.right.text === 'undefined' &&
+        isGlobal(parent.right) &&
+        checker.getTypeAtLocation(node.expression).flags & ts.TypeFlags.Any
+      ) {
+        set?.delete(key);
+        set?.delete(certainly(key));
+        replaced.add(key);
       } else if (!ts.isBinaryExpression(parent) || parent.left !== target || !hides(key, parent.right)) {
         set?.add(key);
         if (exact) set?.add(certainly(key));
@@ -2408,6 +2881,39 @@ function walk(
         }
   }
 
+  /** A private module literal used only as this source still has its own enumerable properties. */
+  function defaults(arg: ts.Expression) {
+    if (!ts.isIdentifier(arg)) return;
+    const file = arg.getSourceFile();
+    const d = symbolOf(arg)?.valueDeclaration;
+    if (
+      !d ||
+      !ts.isVariableDeclaration(d) ||
+      !ts.isIdentifier(d.name) ||
+      !d.initializer ||
+      !ts.isObjectLiteralExpression(d.initializer) ||
+      !ts.isVariableDeclarationList(d.parent) ||
+      !(d.parent.flags & ts.NodeFlags.Const) ||
+      !ts.isVariableStatement(d.parent.parent) ||
+      d.parent.parent.parent !== file ||
+      d.parent.parent.modifiers?.length ||
+      !ts.isExternalModule(file)
+    )
+      return;
+    const names = namesOf(file);
+    if (names.has('eval') || names.get(arg.text)?.some((use) => use !== d.name && use !== arg)) return;
+    if (
+      d.initializer.properties.every(
+        (p) =>
+          ts.isPropertyAssignment(p) &&
+          ts.isIdentifier(p.name) &&
+          p.name.text !== '__proto__' &&
+          ts.isNumericLiteral(p.initializer),
+      )
+    )
+      return d.initializer.properties;
+  }
+
   /** `Object.assign(this, { x })` and `Object.defineProperty(this, 'x', { value })`. */
   function defines(node: ts.CallExpression, name: string | undefined, args: ts.Expression[]): boolean {
     const object = (node.expression as ts.PropertyAccessExpression).expression;
@@ -2469,7 +2975,11 @@ function walk(
       }
       define(key, value);
       // It replaces the value that the field has.
-      if (!value) set?.delete(certainly(key));
+      if (!value) {
+        set?.delete(certainly(key));
+        if (as && ts.isObjectLiteralExpression(as) && !as.properties.some((p) => p.name && memberKey(p.name) === 'get'))
+          set?.delete(key);
+      }
     } else if (name === 'assign' || name === 'defineProperties') {
       for (const arg of args.slice(1)) {
         const type = checker.getTypeAtLocation(arg);
@@ -2477,7 +2987,11 @@ function walk(
         const source = unwrap(arg);
         const d = ts.isIdentifier(source) && symbolOf(source)?.valueDeclaration;
         if (type.flags & ts.TypeFlags.Any || (d && ts.isParameter(d))) patched = true;
-        const literal = ts.isObjectLiteralExpression(arg) ? arg.properties : [];
+        const literal = ts.isObjectLiteralExpression(arg)
+          ? arg.properties
+          : name === 'assign' && object.text === 'Object' && isGlobal(object) && args.length === 2
+            ? (defaults(arg) ?? [])
+            : [];
         for (const p of checker.getPropertiesOfType(type)) {
           const setter = name === 'assign' && member(p.name, 0, ts.SyntaxKind.GetAccessor);
           if (setter && ts.isSetAccessorDeclaration(setter) && hasBody(setter)) {
@@ -2488,8 +3002,26 @@ function walk(
             p.flags & ts.SymbolFlags.Property &&
             !(p.flags & ts.SymbolFlags.Optional) &&
             hasValue(checker.getTypeOfSymbol(p))
-          )
-            define(p.name, name === 'assign' && literal.some((own) => own.name && memberKey(own.name) === p.name));
+          ) {
+            const own = literal.find((m) => m.name && memberKey(m.name) === p.name);
+            if (
+              name === 'defineProperties' &&
+              own &&
+              ts.isPropertyAssignment(own) &&
+              ts.isObjectLiteralExpression(own.initializer) &&
+              !own.initializer.properties.some(
+                (m) =>
+                  (m.name && memberKey(m.name) === 'get') ||
+                  (ts.isPropertyAssignment(m) &&
+                    memberKey(m.name) === 'value' &&
+                    hasValue(checker.getTypeAtLocation(m.initializer))),
+              )
+            ) {
+              set?.delete(p.name);
+              set?.delete(certainly(p.name));
+              replaced.add(p.name);
+            } else define(p.name, name === 'assign' && !!own);
+          }
         }
       }
     } else if (name === 'deleteProperty') {
@@ -3127,6 +3659,10 @@ function walk(
       const [test, yes, no] = ts.isIfStatement(node)
         ? [node.expression, node.thenStatement, node.elseStatement]
         : [node.condition, node.whenTrue, node.whenFalse];
+      if (node === firstOwn && !checked) {
+        next(test);
+        return next(yes);
+      }
       next(test);
       if (skippedForOmission(node, test)) return next(no);
       const before = copy(set);
@@ -3172,6 +3708,12 @@ function walk(
           },
           ts.isWhileStatement(node) && node.expression.kind === ts.SyntaxKind.TrueKeyword,
         );
+        if (self && ts.isForInStatement(node))
+          for (const key of copiedDefaults(node, cls, checker)) {
+            set?.add(key);
+            set?.add(certainly(key));
+            replaced.add(key);
+          }
       }
     } else if (ts.isSwitchStatement(node)) {
       next(node.expression);

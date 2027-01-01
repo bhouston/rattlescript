@@ -1,8 +1,17 @@
 import ts from 'typescript';
 import type { ViewName } from './lower-views.js';
 import { bindingName, lostSignature, lostStatementType } from './jsdoc-numeric.js';
-import { foreignWrites, isConstant, isPattern, memberKey, reflected, storing, wrapper } from './module-writes.js';
-import { bindingOf, bindingsOf, namesOf } from './scopes.js';
+import {
+  foreignWrites,
+  isConstant,
+  isPattern,
+  memberKey,
+  reflected,
+  storing,
+  unwrap,
+  wrapper,
+} from './module-writes.js';
+import { bindingOf, bindingsOf, isGlobal, namesOf } from './scopes.js';
 import { declaredType } from './string-tokens.js';
 
 export function unwrapped(givenNode: ts.Expression) {
@@ -302,4 +311,124 @@ export function foreignName(file: ts.SourceFile, name: string) {
         !!imported && ts.isStringLiteral(imported.moduleSpecifier) && !/^[.#]/.test(imported.moduleSpecifier.text)
       );
     });
+}
+
+/** A module-local constant whose only use as a value is the one we are examining. */
+function privateInitial(read: ts.Expression) {
+  if (!ts.isIdentifier(read)) return;
+  const name = bindingOf(read);
+  const d = name?.parent;
+  if (
+    !d ||
+    !ts.isVariableDeclaration(d) ||
+    !isConstant(d) ||
+    !d.initializer ||
+    d.name !== name ||
+    !ts.isVariableStatement(d.parent.parent) ||
+    !ts.isSourceFile(d.parent.parent.parent) ||
+    ts.getCombinedModifierFlags(d) & ts.ModifierFlags.Export
+  )
+    return;
+  for (const use of namesOf(read.getSourceFile()).get(name.text) ?? [])
+    if (use !== name && use !== read && !ts.isTypeQueryNode(use.parent)) return;
+  return unwrap(d.initializer);
+}
+
+/** Whether a test on a string loop key excludes this field. A type predicate alone says nothing about its implementation. */
+function rejectsKey(test: ts.Expression, binding: ts.Identifier, key: string): boolean {
+  if (ts.isBinaryExpression(test) && test.operatorToken.kind === ts.SyntaxKind.BarBarToken)
+    return rejectsKey(test.left, binding, key) && rejectsKey(test.right, binding, key);
+  if (!ts.isCallExpression(test) || !ts.isIdentifier(test.expression) || test.arguments.length !== 1) return false;
+  const argument = test.arguments[0]!;
+  if (!ts.isIdentifier(argument) || bindingOf(argument) !== binding) return false;
+  const name = bindingOf(test.expression);
+  const fn = name?.parent;
+  if (
+    !fn ||
+    !ts.isFunctionDeclaration(fn) ||
+    !ts.isSourceFile(fn.parent) ||
+    !fn.body ||
+    !name ||
+    fn.asteriskToken ||
+    ts.getCombinedModifierFlags(fn) & ts.ModifierFlags.Async ||
+    fn.parameters.length !== 1 ||
+    reassigned(name)
+  )
+    return false;
+  const param = fn.parameters[0]!;
+  if (!ts.isIdentifier(param.name) || param.dotDotDotToken || param.initializer) return false;
+  const reads = (node: ts.Expression) => ts.isIdentifier(node) && bindingOf(node) === param.name;
+  const body = fn.body.statements;
+  const result = body.at(-1);
+  if (!result || !ts.isReturnStatement(result) || !result.expression) return false;
+  let call = result.expression;
+  // A conjunction can only pass when its right operand does. Limit the left operand to a type test.
+  const typeTest = (node: ts.Expression) =>
+    ts.isBinaryExpression(node) &&
+    (node.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken ||
+      node.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken) &&
+    ts.isTypeOfExpression(node.left) &&
+    reads(node.left.expression) &&
+    ts.isStringLiteral(node.right);
+  if (body.length === 2) {
+    const first = body[0]!;
+    if (!ts.isIfStatement(first) || first.elseStatement || !typeTest(first.expression)) return false;
+    const arm = first.thenStatement;
+    const exit = ts.isBlock(arm) && arm.statements.length === 1 ? arm.statements[0]! : arm;
+    if (!ts.isReturnStatement(exit) || exit.expression?.kind !== ts.SyntaxKind.FalseKeyword) return false;
+  } else if (body.length !== 1) return false;
+  if (
+    ts.isBinaryExpression(call) &&
+    call.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken &&
+    typeTest(call.left)
+  )
+    call = call.right;
+  if (!ts.isCallExpression(call) || !ts.isPropertyAccessExpression(call.expression) || call.arguments.length !== 1)
+    return false;
+  const method = call.expression;
+  const value = call.arguments[0]!;
+  if (method.name.text === 'startsWith' && reads(method.expression) && ts.isStringLiteral(value))
+    return !key.startsWith(value.text);
+  if (method.name.text !== 'has' || !reads(value)) return false;
+  const set = privateInitial(method.expression);
+  if (
+    !set ||
+    !ts.isNewExpression(set) ||
+    !ts.isIdentifier(set.expression) ||
+    set.expression.text !== 'Set' ||
+    !isGlobal(set.expression) ||
+    set.arguments?.length !== 1
+  )
+    return false;
+  const entries = privateInitial(set.arguments[0]!);
+  return (
+    !!entries &&
+    ts.isArrayLiteralExpression(entries) &&
+    entries.elements.every((item) => ts.isStringLiteral(item) && item.text !== key)
+  );
+}
+
+/** A guarded write under a for-in key only reaches the keys that pass the guard. */
+export function filteredKey(node: ts.ElementAccessExpression, key: string) {
+  const index = node.argumentExpression;
+  if (
+    !ts.isIdentifier(index) ||
+    !ts.isBinaryExpression(node.parent) ||
+    node.parent.left !== node ||
+    !ts.isExpressionStatement(node.parent.parent)
+  )
+    return false;
+  const statement = node.parent.parent;
+  const arm = ts.isBlock(statement.parent) ? statement.parent : statement;
+  const test = arm.parent;
+  if (!ts.isIfStatement(test) || test.thenStatement !== arm) return false;
+  const binding = bindingOf(index);
+  return (
+    !!binding &&
+    ts.isVariableDeclaration(binding.parent) &&
+    isConstant(binding.parent) &&
+    ts.isForInStatement(binding.parent.parent.parent) &&
+    ts.isExternalModule(node.getSourceFile()) &&
+    rejectsKey(test.expression, binding, key)
+  );
 }

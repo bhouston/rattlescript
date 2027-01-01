@@ -20,7 +20,7 @@ npm test
 npm run check
 ```
 
-The example verifies twelve methods of `Line3`, and `npm run check` reports 903 functions and methods. Last checked with VerifyScript 0.0.24. To see a failure, replace the body of `at` or `set` in a temporary copy of the source with the upstream body [below](#bugs-found) or put the brackets back in `Matrix3.js`, then check the copy with `npm run vsc -- check --isolated --float64 path/to/Line3.js`.
+The example verifies twelve methods of `Line3`, and `npm run check` reports 903 functions and methods. The [inventory investigation](https://github.com/bhouston/verifyscript/issues/3322) tracks which of these proofs reproduce in the study workflow. Checking `UniformsGroup.js` alone proves both methods. Including `BackgroundBlurGenerator.js` brings in a computed read in `Material.setValues` during construction. In contrast, `new Matrix2(1)` passes three omitted arguments to `set` and stores undefined in a numeric array even when checked alone. To see a failure, replace the body of `at` or `set` in a temporary copy of the source with the upstream body [below](#bugs-found) or put the brackets back in `Matrix3.js`, then check the copy with `npm run vsc -- check --isolated --float64 path/to/Line3.js`.
 
 ## Example contract
 

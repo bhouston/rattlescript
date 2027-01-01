@@ -322,25 +322,60 @@ export class Heap {
     const { host } = this;
     const seen: { object: Place; value: FieldValue }[] = [];
     // A quantifier needs the elements as a function of the address. Other reads get constants, which are simpler.
-    let elements: ((address: Arith) => Term) | undefined;
-    // For a dense array, pair an arbitrary integer index with the 32-bit
-    // owner. Even out-of-bounds keys in a masked read have distinct addresses.
+    let elements: ((place: Place) => Term) | undefined;
     const dense = field.name === '#dense element';
-    const address = (place: Place) =>
-      dense
-        ? (place.key!.z as Arith).mul(2 ** 32).add(host.ctx.BV2Int(place.z as BitVec<32>, false))
-        : this.start(place).add(place.index!);
-    const link = ({ object, value }: (typeof seen)[number]) =>
-      host.assume(host.same(value, elements!(address(object))));
+    const records = this.fields.some((f) => f.name === '#dense element' && f.sort === 'object');
+    const record =
+      records &&
+      !isHidden(field.name) &&
+      !field.keys &&
+      !field.refinement &&
+      ['float64', 'boolean', 'string', 'bigint'].includes(field.sort);
+    const cells = (): ((place: Place) => Term) => {
+      const { ctx } = host;
+      // Quantified record reads need two functions: an array and index give
+      // an identity, and that identity determines the record's field value.
+      if (dense && records) {
+        const refs = ctx.Function.declare(
+          '#records' + ++this.count,
+          ctx.BitVec.sort(32),
+          ctx.Int.sort(),
+          ctx.BitVec.sort(32),
+        );
+        return (place) => ({ sort: 'object', z: refs.call(place.z as BitVec<32>, place.key!.z as Arith) });
+      }
+      if (record) {
+        const sort =
+          field.sort === 'float64'
+            ? ctx.Float.sort64()
+            : field.sort === 'boolean'
+              ? ctx.Bool.sort()
+              : field.sort === 'string'
+                ? ctx.String.sort()
+                : ctx.Int.sort();
+        const get = ctx.Function.declare('#recordField' + ++this.count, ctx.BitVec.sort(32), sort);
+        return (place) => ({ sort: field.sort, z: get.call(place.z as BitVec<32>) }) as Term;
+      }
+      // For a dense scalar array, pair an arbitrary integer index with the
+      // 32-bit owner. Even masked out-of-bounds keys have distinct addresses.
+      const at = host.elements(field);
+      return (place) =>
+        at(
+          dense
+            ? (place.key!.z as Arith).mul(2 ** 32).add(host.ctx.BV2Int(place.z as BitVec<32>, false))
+            : this.start(place).add(place.index!),
+        );
+    };
+    const link = ({ object, value }: (typeof seen)[number]) => host.assume(host.same(value, elements!(object)));
     const read = (object: Place): FieldValue => {
       const known = seen.find((other) => this.same(other.object, object));
       if (known) return known.value;
-      if ((dense ? object.key : object.index && isViewCells(field.name)) && host.bound()) {
+      if ((dense ? object.key : record || (object.index && isViewCells(field.name))) && host.bound()) {
         if (!elements) {
-          elements = host.elements(field);
+          elements = cells();
           for (const entry of seen) if (!dense || entry.object.key) link(entry);
         }
-        return elements(address(object));
+        return elements(object);
       }
       // Each arm tells when an object in its field can come to exist. A read of null is an error of its own.
       const arms = this.arms(object);

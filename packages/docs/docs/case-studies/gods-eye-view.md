@@ -142,9 +142,11 @@ We limited the study to a part of the application on purpose. The table explains
 | A character that a regular expression allows, looked up in a constant text                                                                         | 1         | `layerTokenNumber`       | [#2557](https://github.com/bhouston/verifyscript/issues/2557)                                                                                                                               |
 | A function inside another function                                                                                                                 | 1         | `judgeFix`               | [#491](https://github.com/bhouston/verifyscript/issues/491)                                                                                                                                 |
 
+The four inverse angle examples in [#2551](https://github.com/bhouston/verifyscript/issues/2551) need different guarantees. The default checks prove that the two `Math.acos` results for the latitude and guarded quotient examples are nonnegative. For the two differences of angles, proving the lower bound of −0.001 radians needs an [explicit runtime accuracy assumption](../numbers.md#inverse-angles-on-a-known-runtime). Use `--inverse-trig-implementation` with a runtime name and version only with independent evidence that the absolute error is at most 2⁻⁴⁰ for sine and cosine in the first quadrant and for their inverses on [0, 1]. The study does not make that assumption.
+
 Other limitations made us rewrite code or drop a claim:
 
-- `Math.acos(x)` is not known to be at most `Math.PI`. The upper bound of the proof is slightly larger ([#2530](https://github.com/bhouston/verifyscript/issues/2530)).
+- The study allows a slightly larger upper bound than `Math.PI` for `Math.acos(x)`. The ES pack bounds the result by `Math.PI` on its domain ([#2530](https://github.com/bhouston/verifyscript/issues/2530)).
 - A `for` loop with the update `j = i, i += 1` is refused, so we moved `j = i` to the end of the loop ([#2531](https://github.com/bhouston/verifyscript/issues/2531)).
 - A parameter default that reads a field of an earlier parameter is refused ([#2532](https://github.com/bhouston/verifyscript/issues/2532)).
 - For a called function without a contract, the message says only that its name cannot be found ([#2533](https://github.com/bhouston/verifyscript/issues/2533)).

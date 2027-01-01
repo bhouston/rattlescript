@@ -29,6 +29,7 @@ VerifyScript reports `Counter.increment`. `old(this.count)` is the field value o
 - **Which classes are checked.** Any class whose JSDoc has a contract tag: `@requires`, `@ensures`, `@invariant`, `@snapshot`, `@reads`, `@writes` or `@preserves`.
 - **Invariants.** The field initializers or the constructor must establish an `@invariant`. Every method may assume it on entry and must restore it on exit. See [class invariants](classes/rules.md#class-invariants).
 - **Calls.** A call to another method of the same class, such as `this.increment(step)`, runs the body of that method and checks its preconditions.
+- **Static calls.** Call a [private static method](classes/rules.md#call-a-private-static-method) through its declaring class, as in `Limits.#clamp(value)`.
 - **Aliases.** A parameter of the class type can be the receiver itself, so `copyFrom(other)` must be correct when `other === this`. A counterexample reports this case as `alias.this.other`.
 
 A class can use most [TypeScript syntax](classes/rules.md#typescript-and-class-syntax) and [optional parameters](classes/rules.md#optional-parameters).

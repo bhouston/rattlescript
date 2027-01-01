@@ -7,8 +7,8 @@ import { verify } from '../packages/core/src/verify.js';
 const dir = mkdtempSync(join(tmpdir(), 'vs-dynamic-constructor-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let id = 0;
-function check(body: string) {
-  const path = join(dir, 'array' + ++id + '.js');
+function check(body: string, ext = '.js') {
+  const path = join(dir, 'array' + ++id + ext);
   writeFileSync(path, body);
   return verify([path]);
 }
@@ -57,6 +57,38 @@ test.each([
   const report = await check(source);
   expect(report.verified).toEqual([]);
   expect(report.diagnostics[0]?.message).toMatch(/unsupported|newexpression/i);
+});
+
+test('a supplied constructor may return an opaque object or throw', async () => {
+  const make = `/** @ensures true */
+  export function make(constructor: new (value: number) => Date): Date {
+    return new constructor(0);
+  }`;
+  expect(await check(make, '.ts')).toMatchObject({ verified: ['make'], diagnostics: [], mayThrow: ['make'] });
+  expect((await check(make.replace('true', 'false'), '.ts')).diagnostics).toMatchObject([
+    { line: 1, message: 'Postcondition failed', counterexample: expect.any(Object) },
+  ]);
+  expect((await check(make.replace('true', '+result === 0'), '.ts')).verified).toEqual([]);
+  expect((await check(make.replace('true', 'constructor !== undefined'), '.ts')).verified).toEqual([]);
+  expect((await check(make.replace('@ensures', '@fresh @ensures'), '.ts')).verified).toEqual([]);
+});
+
+test('a cast of date.constructor cannot promise Date or preserve fractional milliseconds', async () => {
+  const same = `/** @ensures Object.is(+result, value) */
+  export function same(date: Date, value: number): Date {
+    return new (date.constructor as new (value: number) => Date)(value);
+  }`;
+  const report = await check(same, '.ts');
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics[0]).toMatchObject({
+    message: 'Return type invariant failed: Date',
+    counterexample: expect.any(Object),
+  });
+  expect(+new Date(0.5)).toBe(0);
+  const opaque = same
+    .replace('Object.is(+result, value)', 'result !== undefined')
+    .replace('value: number): Date', 'value: number): unknown');
+  expect((await check(opaque, '.ts')).verified).toEqual(['same']);
 });
 
 const spread = `/**

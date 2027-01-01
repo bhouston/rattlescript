@@ -143,17 +143,19 @@ test.each([
   expect(messages.join()).toContain(message);
 });
 
-test('toString of a bigint with a radix', async () => {
-  await rows([
-    '',
-    'export const subject = (n: bigint): string => n.toString(16);',
-    [
-      'result.length >= 1',
-      "result.startsWith('-') === (n < 0n)",
-      "implies(n === 255n, result === 'ff') && implies(n === -16n, result === '-10')",
-    ],
-    ['result.length <= 14', "result !== '-1'", '/^[0-9a-f]+$/.test(result)', "!result.startsWith('f')"],
-  ]);
+// Give each solver query its own test budget on busy runners.
+test.each<[string, boolean]>([
+  ['result.length >= 1', true],
+  ["result.startsWith('-') === (n < 0n)", true],
+  ["implies(n === 255n, result === 'ff') && implies(n === -16n, result === '-10')", true],
+  ['result.length <= 14', false],
+  ["result !== '-1'", false],
+  ['/^[0-9a-f]+$/.test(result)', false],
+  ["!result.startsWith('f')", false],
+])('toString of a bigint with a radix: %s', async (claim, holds) => {
+  const report = await check(clause(claim, 'export const subject = (n: bigint): string => n.toString(16);'));
+  if (holds) expect(report).toEqual(verified);
+  else expect(report.verified).toEqual([]);
 });
 
 test('parseInt of digits in another radix is a whole number', async () => {
