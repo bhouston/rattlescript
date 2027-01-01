@@ -421,7 +421,7 @@ For a function with result type `any` that always returns an empty object litera
 
 **Defaults in object patterns.** `tableProblem` checks mutation and escape of the whole table before `defaultsPattern` selects fields from `options ?? DEFAULTS`. A nested literal or imported array can coexist with scalar fields. `tableIn` refuses to read its contents because an alias can mutate them independently.
 
-**Byte inputs.** `byteInput` in `lower-views.ts` replaces a `Uint8Array` parameter by an array of numbers, if the function only does what gives the same for both. The input is `typed`, so its length can be greater than that of an ordinary array, and its elements are from 0 to 255 without a union. Any other use, such as `Array.isArray(bytes)`, keeps the library object.
+**Typed array inputs.** `viewInput` in `lower-views.ts` represents a numeric typed array parameter as an array of numbers when the function only reads the length and elements or iterates over them. It also allows passing bytes to another checked function. The input is `typed`, so its length can exceed that of an ordinary array. A concrete integer view refines the range of its elements. Both floating views allow every binary64 value, which includes every possible read from a binary32 view. Any other use, such as `Array.isArray(bytes)`, keeps the library object.
 
 **Typed array parameters.** `libraryOf` uses `viewOf` to resolve the platform declaration through a type alias before looking up the contract pack. A project interface with the same name keeps its own fields.
 
