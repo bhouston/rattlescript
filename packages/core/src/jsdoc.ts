@@ -1037,6 +1037,16 @@ export function annotate(
           owners.set(tag.getStart(), { name: name.text, end: tag.tagName.end });
       }
     }
+    // A rejected condition after the final declaration can only refer to that
+    // function. Record it for diagnostics without adding an assumption.
+    const last = source.statements.at(-1)!;
+    const lastName = ts.isFunctionDeclaration(last) ? last.name : boundArrow(last)?.name;
+    if (lastName)
+      for (const match of givenInput.slice(last.end).matchAll(/@(\w+)/g)) {
+        if (!intended(match[1]!, ['requires', 'ensures'])) continue;
+        const start = last.end + match.index;
+        owners.set(start, { name: lastName.text, end: start + match[0].length });
+      }
     const invalidContracts: NonNullable<Parsed['invalidContracts']> = [];
     const masked = givenInput.split('');
     let rejection = result;
@@ -1045,11 +1055,14 @@ export function annotate(
     for (;;) {
       const { others, ...first } = rejection;
       for (const problem of [first, ...(others ?? [])]) {
-        if (problem.file !== file || !/^(?:Expected one expression |Unknown contract tag )/.test(problem.message))
-          return result;
+        if (problem.file !== file) return result;
         const offset = source.getPositionOfLineAndCharacter(problem.line - 1, problem.column - 1);
         const owner = owners.get(offset);
-        if (!owner) return result;
+        const recoverable =
+          offset >= last.end
+            ? /^(?:Expected a contract |Unknown contract tag |Contract tag @)/
+            : /^(?:Expected one expression |Unknown contract tag )/;
+        if (!owner || !recoverable.test(problem.message)) return result;
         owners.delete(offset);
         // Preserve the tag boundary so the text cannot extend a preceding type or clause.
         masked.fill('z', offset + 1, owner.end);
