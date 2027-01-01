@@ -376,12 +376,29 @@ function hostTest(source: ts.SourceFile, error: ts.Diagnostic) {
   );
 }
 
+// JavaScript subtracts a comparison as 0 or 1. Leave other arithmetic errors to TypeScript.
+function subtractsComparison(source: ts.SourceFile, { code, start }: ts.Diagnostic) {
+  if ((code !== 2362 && code !== 2363) || start === undefined || !javascriptFile.test(source.fileName)) return false;
+  function visit(node: ts.Node): boolean {
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.MinusToken) {
+      let side = code === 2362 ? node.left : node.right;
+      if (side.getStart(source) === start) {
+        while (ts.isParenthesizedExpression(side)) side = side.expression;
+        if (ts.isBinaryExpression(side) && /^(?:[<>]=?|[!=]==)$/.test(side.operatorToken.getText())) return true;
+      }
+    }
+    return !!ts.forEachChild(node, (child) => child.pos <= start! && start! < child.end && visit(child));
+  }
+  return visit(source);
+}
+
 function typeErrors(program: ts.Program, source: ts.SourceFile) {
   return [...program.getSyntacticDiagnostics(source), ...program.getSemanticDiagnostics(source)].filter(
     (error) =>
       !(error.code === 8013 && inClause(source, error.start!)) &&
       !bareArray(source, error) &&
       !hostTest(source, error) &&
+      !subtractsComparison(source, error) &&
       !(typeName(error) && inReplacedParam(source, error.start!)),
   );
 }

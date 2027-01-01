@@ -148,6 +148,8 @@ When an ordinary record parameter exceeds the field budget, `recordShape` can re
 
 **A cast to extra fields.** For a constant alias such as `const r = reply as unknown as { url?: string }`, `extraFields` in `records.ts` adds an optional input of sort `unknown` for a field outside the parameter type. The usual check for accessors and the assumption of stable data properties apply to that field too. `recordLocal` in `lower-records.ts` binds the alias to the same inputs. A use that needs a string has to prove it, for instance with `typeof r.url === 'string'`.
 
+**Subtraction in JavaScript.** The type check allows a comparison on either side of subtraction in JavaScript files. Lowering converts the boolean to 1 or 0 before applying the ordinary numeric checks. TypeScript files retain the arithmetic diagnostics.
+
 **Template strings in records.** For a readonly input field with several scalar kinds, `scalarUnion` treats a template string as any string. This includes every matching string and can yield counterexamples outside the template. The approximation does not apply to a result or a mutable field.
 
 **Index signatures with array alternatives.** For a read-only use of a dictionary such as `Record<string, string | string[]>`, `recordField` tracks the kind of the value and includes a missing key. A test can distinguish an array without reading its elements.
