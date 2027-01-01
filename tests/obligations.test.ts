@@ -172,6 +172,8 @@ export function g(): string { return '/** @Ensures: false */'; }`,
 });
 
 test.each([
+  '//@ensures result === x',
+  '/*@ensures result === x */',
   '// @ensures result === x',
   '/* @ensures result === x */',
   '/** @requires x === x */\n/** @ensures result === x */',
@@ -210,4 +212,9 @@ test('every clause survives joining into a typed JSDoc', async () => {
     ' * @ensures result === x\n */\nexport function f(x) { return x; }';
   expect((await verify([fixture(source)])).verified).toEqual(['f']);
   expect(await messages(fixture(source.replace('result > 0', 'result < 0')))).toEqual(['2:13 Postcondition failed']);
+});
+
+test('compact clauses preserve original columns even after a second clause', async () => {
+  const code = '/*@requires true */ /*@ensures result !== x */ export function f(x:string):string {return x;}';
+  expect(await messages(fixture(code, '.ts'))).toEqual([`1:${code.indexOf('result') + 1} Postcondition failed`]);
 });

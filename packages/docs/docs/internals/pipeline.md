@@ -77,6 +77,8 @@ For top-level preconditions and postconditions, `bodyClause` in `contract-expres
 
 **Overloads.** When an implementation has no result annotation, `insertClauses` uses `unknown` for the result parameter of the postcondition marker. `ReturnType` would select the last overload. Lowering uses the result sort inferred from the body of the implementation.
 
+**Compact clauses.** For a leading `//@ensures` or `/*@requires` comment, `exportClauses` in `jsdoc.ts` makes space for the extra star in the JSDoc opener. Its reverse map removes these spaces from reported columns before mapping clauses that follow `export`.
+
 **Clauses after export.** In `jsdoc.ts`, `exportClauses` moves the export keyword past a single-line JSDoc precondition or postcondition before `function`, retaining the previous JSDoc types. The host reads the rearranged text for both shadowing checks and proofs. `remapAnnotation` restores the diagnostic columns in the moved part of the line.
 
 **Malformed function clauses.** In files of named function declarations with bodies and no trusted functions, `annotate` can isolate a malformed or misspelled precondition or postcondition. It preserves the tag boundary, rechecks the remaining text and records the original failure in `invalidContract`. `checkTypes` keeps that declaration out of proofs with `untrusted` and leaves out its callers. Recovery stops when the tag has no unambiguous owner or another annotation error remains.
