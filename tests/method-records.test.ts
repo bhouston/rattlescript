@@ -259,6 +259,28 @@ test.each([
   200_000,
 );
 
+test('a method stores a dictionary by identity without reading an entry (#2958)', async () => {
+  const source = `export class Clip {
+    private duration = 0;
+    private target: Record<string, any> = {};
+    /** @ensures target: Object.is(this.duration, duration) && this.target === target */
+    to(target: Record<string, any>, duration: number): this {
+      this.target = target;
+      this.duration = duration;
+      return this;
+    }
+  }`;
+  await expectProofPair({
+    source,
+    name: 'Clip.to',
+    property: 'Object.is(this.duration, duration) && this.target === target',
+    replacement: 'this.target !== target',
+    witness: {},
+  });
+  const read = await check(source.replace('this.duration = duration;', 'this.duration = target.duration;'));
+  expect(read.messages).toContainEqual(expect.stringContaining('elements of the type any in target.duration'));
+});
+
 test('a second field or a parameter can be the same array', async () => {
   const { verified, messages } = await check(`${head}  more: Item[] = [];
   /** @requires this.items.length > 0
@@ -449,26 +471,19 @@ export class Cart {
   200_000,
 );
 
-test('a method stores a dictionary by identity without reading an entry (#2958)', async () => {
-  const source = `export class Clip {
-    private duration = 0;
-    private target: Record<string, any> = {};
-    /** @ensures target: Object.is(this.duration, duration) && this.target === target */
-    to(target: Record<string, any>, duration: number): this {
-      this.target = target;
-      this.duration = duration;
-      return this;
-    }
-  }`;
-  await expectProofPair({
-    source,
-    name: 'Clip.to',
-    property: 'Object.is(this.duration, duration) && this.target === target',
-    replacement: 'this.target !== target',
-    witness: {},
-  });
-  const read = await check(source.replace('this.duration = duration;', 'this.duration = target.duration;'));
-  expect(read.messages).toContainEqual(expect.stringContaining('elements of the type any in target.duration'));
+test('a named export leaves one class declaration for the subclass check (#2954)', async () => {
+  const result = await check(`export class Clip { duration = 0 }
+    type Entry = { node: Clip; offset: number }
+    export class Track {
+      private entries: Entry[] = [];
+      /** @ensures implies(this.entries.length === 0, !result) */
+      has(node: Clip): boolean {
+        return this.entries.some(entry => entry.node === node);
+      }
+    }`);
+  expect(result.messages).toEqual([
+    expect.stringContaining('Cannot check whether a subclass of Clip replaces duration with an accessor'),
+  ]);
 });
 
 test('replacing a record list gives it a new length and keeps its entry length', async () => {

@@ -803,8 +803,15 @@ export function classesAsJavaScript(
     if (ts.isClassDeclaration(cls) && cls.name) kept.add(cls.name.text);
   }
   segments.push({ from: text.length, origin: source.getStart(), span: 0 });
-  // Another file imports each class by its own name.
-  if (kept.size) text += `export { ${[...kept].join(', ')} };\n`;
+  // Another file imports each class by its own name. Re-exporting a named export
+  // gives its symbol a second declaration, so classProblem cannot identify its fields.
+  const missing = new Set(kept);
+  for (const cls of classes) {
+    const flags = ts.getCombinedModifierFlags(cls);
+    if (cls.name && flags & ts.ModifierFlags.Export && !(flags & ts.ModifierFlags.Default))
+      missing.delete(cls.name.text);
+  }
+  if (missing.size) text += `export { ${[...missing].join(', ')} };\n`;
   text += context(source, program, checker, kept, importClass, classArrays, callers);
   return {
     text,
