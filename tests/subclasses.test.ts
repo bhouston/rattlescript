@@ -569,3 +569,19 @@ test('an EventTarget subclass can forward listener registration while checking i
     'Cannot override',
   );
 });
+test('a local mixin that only adds literal fields', async () => {
+  const source = `class Base { size = 1; }
+    type Constructor<T = object> = new (...args: any[]) => T;
+    const withName = <T extends Constructor>(Parent: T) =>
+      class extends Parent { title = 'a'; };
+    export class Shape extends withName(Base) {
+      width = 1;
+      /** @ensures same: Object.is(result, this.width) */
+      getWidth(): number { return this.width; }
+    }`;
+  expect(await check(source)).toEqual({ verified: ['Shape.getWidth'], messages: [] });
+  expect((await check(source.replace('return this.width;', 'return 5;'))).messages[0]).toContain('ostcondition');
+  for (const edit of ["width = 'x';", "get title() { return 'a'; }", 'title = String(1);']) {
+    expect((await check(source.replace("title = 'a';", edit))).verified).toEqual([]);
+  }
+});

@@ -8,7 +8,7 @@ import { nilOf } from './declared-sorts.js';
 import type { Diagnostic } from '@verifyscript/ir';
 import { lostStatementType } from './jsdoc-numeric.js';
 import { platformFile } from './library.js';
-import { classInvariants, isStaticMember } from './methods.js';
+import { classInvariants, fieldMixin, isStaticMember } from './methods.js';
 import { instanceClass, isPattern, literalKey, memberKey, wrapper } from './module-writes.js';
 import { resolveSymbol } from './module-scope.js';
 import { reachedCode, type FieldRead } from './reached-code.js';
@@ -94,6 +94,12 @@ function lineage(cls: ts.ClassLikeDeclaration, checker: ts.TypeChecker) {
     chain.push(at);
     const base: ts.Expression | undefined = at.heritageClauses?.find((c) => c.token === ts.SyntaxKind.ExtendsKeyword)
       ?.types[0]?.expression;
+    // The mixin only defines literal fields and cannot expose the receiver.
+    const mixin = base && ts.isClassDeclaration(at) && fieldMixin(base, at);
+    if (mixin) {
+      at = mixin.parent;
+      continue;
+    }
     // The type also finds the class behind another name, such as `const Base = class {}` or `space.Base`.
     at =
       base && !platformFile(at.getSourceFile())
