@@ -517,7 +517,14 @@ export function documentTest(lowering: Lowering, node: ts.Expression, condition:
   )
     return;
   const loc = location(node);
-  const spec = unknownField(node.getText(), 'boolean');
+  const spec = unknownField(doc === node ? 'Window.document' : 'Window.document.createElement', 'boolean');
+  // The pack declares the document. The factory is a method from TypeScript's DOM library.
+  if (doc !== node) {
+    const declarations = checker.getSymbolAtLocation(node.name)?.declarations;
+    const at = declarations?.[0];
+    if (!at || !declarations!.every(webType)) return;
+    spec.declaration = { name: spec.name, declaration: at.getText(), ...location(at) };
+  }
   spec.requires.push({ kind: 'test', test: 'defined', of: 'window', loc });
   spec.asks = ["window does not exist everywhere. Test typeof window !== 'undefined' first"];
   spec.ensures.push({ kind: 'var', name: 'result', loc });
@@ -536,7 +543,7 @@ export function pagePresence(lowering: Lowering, id: ts.Expression, differs: boo
   )
     return;
   const loc = location(id);
-  const spec = unknownField(id.text, 'boolean');
+  const spec = unknownField('Window.' + id.text, 'boolean');
   spec.throws = true;
   spec.ensures.push({
     kind: 'binary',

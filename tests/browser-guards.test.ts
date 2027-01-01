@@ -2,9 +2,9 @@ import { expect, test } from 'vitest';
 import { checker } from './adversarial-helpers.js';
 import { dom } from './platforms.js';
 import { expectProofPair } from './proof-pair.js';
-import { verify } from '../packages/core/src/verify.js';
+import { verifyWithAssumptions } from '../packages/core/src/verify.js';
 
-const check: typeof verify = (files) => verify(files, { compilerOptions: dom });
+const check: typeof verifyWithAssumptions = (files) => verifyWithAssumptions(files, { compilerOptions: dom });
 const fixture = checker('browser-guards-');
 
 test.each([
@@ -38,7 +38,7 @@ test.each([
     "return typeof globalThis !== 'undefined' && (globalThis as any).Buffer !== undefined;",
     'result || !result',
   ],
-])('test for %s', async (_, params, body, property) => {
+])('test for %s', async (kind, params, body, property) => {
   await expectProofPair(
     {
       source: `/** @ensures target: ${property} */
@@ -47,7 +47,17 @@ test.each([
       replacement: 'result',
       witness: {},
     },
-    check,
+    async (files) => {
+      const report = await check(files);
+      if (report.verified.length) {
+        const names = report.assumptions[0]!.trusted.map((entry) => entry.name);
+        if (kind === 'navigator')
+          expect(names).toEqual(expect.arrayContaining(['Window.navigator', 'Navigator.userAgent']));
+        if (kind === 'document')
+          expect(names).toEqual(expect.arrayContaining(['Window.document', 'Window.document.createElement']));
+      }
+      return report;
+    },
   );
 });
 
