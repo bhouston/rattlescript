@@ -596,7 +596,7 @@ For a function with result type `any` that always returns an empty object litera
 
 **Before `super`.** In a derived constructor, `superCall` in `subclasses.ts` permits parameter assignments, including conditional ones, before the single top-level `super(...)` statement. It checks the preceding statements and arguments for early uses of the receiver. The body runs in source order, so the base constructor sees the changed arguments and the subclass initializes its fields after that call.
 
-**Record arrays in class calls.** A standalone rest parameter uses the same columns as a single array argument. For a constructor that only stores its array, `method-lowering.ts` accepts an array literal of named parameters and passes its length. The constructor allocates a fresh heap array with that length and unknown elements.
+**Record arrays in class calls.** A standalone rest parameter uses the same columns as a single array argument. For a constructor that only stores its array, `method-lowering.ts` accepts an array literal of named parameters and passes its length. The constructor allocates a fresh heap array with that length and unknown elements. In float64 mode a constructor that assigns a dense literal of numbers to a numeric array field uses the same representation. The check excludes holes, spreads and expressions that can run code.
 
 **Map field callbacks.** `resetValues` in `method-lowering.ts` lowers a single numeric store in a `forEach` callback to a countdown from the size of the map. Each iteration selects an arbitrary object by index in a hidden field. The loop forgets the written field across aliases while preserving map membership.
 
