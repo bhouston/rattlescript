@@ -59,6 +59,8 @@ import {
   counted,
   elementPath,
   firstField,
+  fieldOf,
+  readField,
   objectKeys,
   recordPath,
   refuseUnclaimed,
@@ -803,6 +805,41 @@ export function joined(
   /** The array of a spread. The spread copies the elements that a local array has now, so it creates no alias. */
   const spreadOf = (node: ts.Expression): { sort: ArraySort; expr: Expr } => {
     const choice = plainName(node);
+    if (
+      ts.isBinaryExpression(choice) &&
+      choice.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken &&
+      ts.isIdentifier(choice.left)
+    ) {
+      const name = lowering.missing(choice.left);
+      if (name) {
+        const loc = location(choice);
+        const test = lowering.isThere(name, loc);
+        const yes = lowering.where(name, () => spreadOf(choice.left));
+        const no = spreadOf(choice.right);
+        if (yes.sort !== no.sort) fail(choice, 'Use the same element type for an array and its fallback');
+        return { sort: yes.sort, expr: { kind: 'conditional', loc, test, yes: yes.expr, else: no.expr } };
+      }
+    }
+    if (
+      ts.isPropertyAccessExpression(choice) &&
+      !choice.questionDotToken &&
+      ts.isIdentifier(choice.expression) &&
+      lowering.checker.isTupleType(lowering.checker.getTypeAtLocation(choice))
+    ) {
+      const path = recordPath(lowering, choice, scope, mode);
+      if (path && !path.array && !path.index && !path.nil && !path.claimable && typeof path.sort !== 'string') {
+        const fields = path.sort;
+        const sort = fields[0]?.sort;
+        if (
+          (sort === 'number' || sort === 'float64' || sort === 'string' || sort === 'boolean' || sort === 'bigint') &&
+          fields.every((f, i) => !f.array && f.name === String(i) && f.sort === sort)
+        ) {
+          const loc = location(choice);
+          const values = fields.map((f) => readField(lowering, fieldOf(path, f), loc));
+          return { sort: arrayOf(sort), expr: { kind: 'elements', loc, values, sort: arrayOf(sort) } };
+        }
+      }
+    }
     if (ts.isConditionalExpression(choice)) {
       const test = lowering.condition(choice.condition, scope, mode);
       const [yes, no] = [choice.whenTrue, choice.whenFalse].map((arm) => {
