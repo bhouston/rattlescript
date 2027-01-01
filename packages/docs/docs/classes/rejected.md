@@ -77,6 +77,29 @@ In a class with contracts, a method without one can store a constant in the rang
 
 TypeScript accepts `if (this.g !== null) { this.clear(); this.f = this.g; }`, although `clear` can set `this.g` to `null` again. VerifyScript rejects such a store if code that can change the field runs after its first use in the function. Copy the field to a constant, and check and store that: `const g = this.g; if (g !== null) { this.clear(); this.f = g; }`.
 
+The rule is stricter for a store in a field of type `number`. After `if (this.last !== null)`, the store `this.shown = this.last` has to follow without a call, an operator that converts a value, a read of another field or a loop in between, because each of these can run other code. A constant has no such restriction:
+
+```ts
+export class Meter {
+  private last: number | null = 0;
+  private shown: number = 0;
+
+  reset(): void {
+    this.last = null;
+  }
+
+  show(): void {
+    const last = this.last;
+    if (last !== null) this.shown = last;
+  }
+
+  /** @ensures typeof result === 'number' */
+  value(): number {
+    return this.shown;
+  }
+}
+```
+
 **Limits.**
 
 - Only a value that the function itself stores is found, and not one that it returns or passes on after such a call.
