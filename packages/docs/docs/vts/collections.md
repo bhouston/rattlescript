@@ -332,7 +332,7 @@ Write `sum - value` in the loop and the checker reports that the invariant is no
 
 ### Read a Set parameter
 
-A function can visit the values of a `Set<T>` or `ReadonlySet<T>` parameter with `for...of`, and `[...set]` stands for these values in insertion order, in code and in contracts.
+A `Set<unknown>` parameter supports `size` and iteration over opaque elements. A function can visit the values of a `Set<T>` or `ReadonlySet<T>` parameter with `for...of`, and `[...set]` stands for these values in insertion order, in code and in contracts.
 
 ```ts
 /**
@@ -383,7 +383,7 @@ Leave out the test in the loop and the checker reports a map with an entry that 
 - The rules of a [`Set` parameter](#read-a-set-parameter) apply, with `map.set(k, v)` rejected and `get` also available to a class method and in `--isolated` mode.
 - The keys differ from each other by SameValueZero, and none of them is `-0`. The values can be equal.
 - A callback can use `map.get(k)`, as in `[...a].every(([k, v]) => b.get(k) === v)`.
-- Name the key and the value where an entry is visited, or read `[...map][i][0]` and `[...map][i][1]`. An entry itself has no name, and two entries cannot be compared, because each visit makes a new array.
+- A callback can destructure an entry or read `entry[0]` and `entry[1]` on a named entry. In a loop, destructure it as `[key, value]`. Two entries cannot be compared because each visit makes a new array.
 - To name the visited entries in an invariant, loop over `for (const [i, [key, value]] of [...map].entries())`.
 - `map.keys()`, `map.values()` and `map.entries()` work in a loop and in a spread, as in `[...map.values()]`.
 
@@ -414,6 +414,8 @@ export function countOf(terms: { readonly byName: ReadonlyMap<string, Term> }, n
 - `map.values()`, returning the object of an entry, values that can be `null`, that are arrays or of a union type, `@trusted` functions, class methods and a local `new Map()` with objects are rejected.
 
 ### Return a collection or read one in a record
+
+An object parameter can expose an optional Set through a pattern, as in `function check({ starts }: File)`, or a nullable Map through a constant such as `const chunks = store.chunks`. Check that the collection exists before reading it.
 
 A synchronous top-level function can return an empty collection, a local or a parameter, and can read a collection field of a record parameter with `size`, `has` or, for a map, `get`.
 
