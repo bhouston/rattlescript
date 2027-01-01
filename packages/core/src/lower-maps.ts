@@ -14,6 +14,8 @@ export interface MapType {
   name: string;
   key?: Part;
   value?: Part;
+  /** Arrays are opaque. A method can return the presence of a lookup. */
+  list?: true;
   readonly?: true;
   /** Why the keys or the values are left out. The size and `clear` need neither of them. */
   problem?: string;
@@ -50,6 +52,7 @@ export function mapType(
   if (name.startsWith('Weak') && keys.sort !== 'object') return refuse(`The keys of a ${name} must be objects`);
   // Equal numbers of any two numeric types are one key.
   map.key = ['object', 'string', 'bigint'].includes(keys.sort) ? keys : { sort: number };
+  if (value && ts.isArrayTypeNode(value)) map.list = true;
   if (value && (!values || values.sort === 'boolean' || values.refinement || values.sort === 'float32'))
     return refuse(only('values', value));
   return { ...map, ...(values && { value: values }) };
@@ -143,7 +146,12 @@ export function mapRead(
         ? `Call ${method} of a ${map.name} only as a statement${method === 'delete' ? ', or where the statement always evaluates it first' : ''}`
         : `The method ${method} of a ${map.name} in a field is unsupported`,
     );
-  const { key, has } = hidden(map, use.slot, node);
+  return mapHas(use, node, { expr, object, sort: 'object' }, mode);
+}
+
+/** The presence of the key supplied to either has or get. */
+export function mapHas(use: MapUse, node: ts.CallExpression, { expr, object }: Typed, mode: Mode): Typed {
+  const { key, has } = hidden(object!.map!, use.slot, node);
   return { sort: 'boolean', expr: read(expr, has, operand(use, argumentsOf(node, 1)[0]!, key, mode), mode.entry) };
 }
 
@@ -152,13 +160,29 @@ interface Entry {
   value: Typed;
 }
 
-/** The result of `m.get(k)`, which is undefined for a missing key. Undefined if the values are objects. */
-export function entryValue({ present, value }: Entry): Typed | undefined {
+/** The result of `m.get(k)`, with the supplied fallback for a missing key. Undefined if the values are objects. */
+export function entryValue({ present, value }: Entry, fallback?: null): Typed | undefined {
   if (value.sort === 'object') return;
-  const sort = nullable(value.sort, { null: false, undefined: true });
+  const sort = nullable(value.sort, { null: fallback === null, undefined: fallback === undefined });
   const { loc } = present;
-  const [yes, no] = [value, nothing(undefined, loc)].map((of) => narrowTo(of, sort).expr) as [Expr, Expr];
+  const [yes, no] = [value, nothing(fallback, loc)].map((of) => narrowTo(of, sort).expr) as [Expr, Expr];
   return { sort, expr: { kind: 'conditional', test: present, yes, else: no, loc } };
+}
+
+/** The immediate first step of a fresh iterator. No iteration order is assumed. */
+export function firstMapKey(use: MapUse, node: ts.PropertyAccessExpression, map: Typed): Expr {
+  const type = map.object!.map!;
+  if (type.name !== 'Map' || type.key?.sort !== 'string')
+    return fail(node, 'Expected a Map field with string keys for keys().next().value');
+  const loc = location(node);
+  const size = read(map.expr, sizeOf(use.slot));
+  return {
+    kind: 'conditional',
+    test: operation('===', size, literal(0, loc)),
+    yes: { kind: 'literal', value: 1n, loc },
+    else: { kind: 'apply', name: '#mapKeyKind', sort: 'bigint', args: [], fresh: true, loc },
+    loc,
+  };
 }
 
 /** What `m.get(k)` reads: whether the key is there, and its value. */
