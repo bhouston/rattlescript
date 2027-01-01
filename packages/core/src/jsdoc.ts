@@ -149,6 +149,8 @@ const knownTags = [...contractTags, 'spec', 'trusted', 'fresh'];
 const directives = [...knownTags, ...permissions, 'numeric', 'structural', 'scalar', 'pure'];
 const directiveWord = new RegExp('@(?:' + directives.join('|') + ')\\b', 'i');
 
+const commentKeyword = /(?<=^(?:\/\/\s*|\/?[\s*]*))@(\w+)(?![\w-])/gm;
+
 const unknownTag = (name: string, suggestion: string) =>
   'Unknown contract tag @' + name + '. Did you mean @' + suggestion + '?';
 
@@ -162,7 +164,7 @@ export function ignoredTags(source: ts.SourceFile): { offset: number; message: s
   function comment(start: number, end: number) {
     const jsdoc = text.startsWith('/**', start);
     // Only a tag that starts its line. Commented-out JSDoc in `//` lines has a `*` first.
-    for (const match of text.slice(start, end).matchAll(/(?<=^(?:\/\/\s*|\/?[\s*]*))@(\w+)(?![\w-])/gm)) {
+    for (const match of text.slice(start, end).matchAll(commentKeyword)) {
       const name = match[1]!;
       // Userscript metadata uses @require in ordinary comments. Other near misses of
       // preconditions and postconditions must not make an unchecked clause look proved.
@@ -283,14 +285,27 @@ function shownTags(comment: string): number[] {
  */
 export function withoutExamples(source: ts.SourceFile): string | undefined {
   const { text } = source;
-  if (!/`|~~~/.test(text) || !directiveWord.test(text)) return;
+  const examples = /`|~~~/.test(text) && directiveWord.test(text);
+  const paths = text.includes('@/');
+  if (!examples && !paths) return;
+  const slashes = new Set<number>();
   const shown = new Set<number>();
   const comment = (start: number, end: number) => {
-    if (text.startsWith('/**', start)) for (const at of shownTags(text.slice(start, end - 2))) shown.add(start + at);
+    if (examples && text.startsWith('/**', start))
+      for (const at of shownTags(text.slice(start, end - 2))) shown.add(start + at);
   };
   const markup: ts.Node[] = [];
   (function visit(node: ts.Node) {
-    if (ts.isJSDoc(node)) return;
+    if (ts.isJSDoc(node)) {
+      // Keep a path on its own line separate from a preceding clause. Give the
+      // empty tag an inert name without changing a string or a type annotation.
+      if (paths)
+        for (const tag of node.tags ?? []) {
+          if (tag.tagName.text || !/^@\/[\w.-]/.test(text.slice(tag.pos, tag.pos + 3))) continue;
+          if (/(?:^\/\*\*|[\r\n\u2028\u2029])[ \t*]*$/.test(text.slice(node.pos, tag.pos))) slashes.add(tag.pos + 1);
+        }
+      return;
+    }
     if (ts.isJsxText(node)) markup.push(node);
     else if (ts.isToken(node)) {
       ts.forEachLeadingCommentRange(text, node.getFullStart(), comment);
@@ -299,8 +314,13 @@ export function withoutExamples(source: ts.SourceFile): string | undefined {
   })(source);
   // Text between two JSX tags has no comments.
   const offsets = [...shown].filter((at) => !markup.some(({ pos, end }) => pos <= at && at < end));
-  if (!offsets.length) return;
+  if (!offsets.length && !slashes.size) return;
   const chars = text.split('');
+  for (const at of slashes) {
+    chars[at] = '_';
+    // End the name here. Otherwise @/ensures would look like a misspelling.
+    chars[at + 1] = ' ';
+  }
   for (const at of offsets) chars[at] = ' ';
   return chars.join('');
 }
@@ -728,6 +748,17 @@ export function tagWarnings(source: ts.SourceFile) {
   return warnings;
 }
 
+/** Keep an ordinary comment from introducing types, trust or any other directive.
+ * A second clause must start its own line so that mentions in prose stay ambiguous. */
+function onlyClauses(text: string) {
+  if (text.includes('*/')) return false;
+  const lines = text.split(lineBreak);
+  return (
+    /^[\s*]*@(?:requires|ensures)\b/i.test(text) &&
+    lines.every((line) => !line.includes('@') || /^[\s*]*@(?:requires|ensures)\b[^@]*$/i.test(line))
+  );
+}
+
 /**
  * Join a run of preconditions and postconditions to the JSDoc that TypeScript already
  * sees. Only the last comment may supply types. Leave ambiguity to ignoredTags and
@@ -751,7 +782,7 @@ function attachedClauses(source: ts.SourceFile): string | undefined {
       if (!run.length && doc) {
         if (!/^[\s*]*@/.test(content)) break;
       } else {
-        if (!/^[\s*]*@(?:requires|ensures)\b[^@]*$/i.test(content) || content.includes('*/')) break;
+        if (!onlyClauses(content)) break;
         if (!doc && !/^\s/.test(content)) break;
       }
       run.push(range);
@@ -806,7 +837,7 @@ function typedClauses(source: ts.SourceFile): string | undefined {
       }
       const line = range.kind === ts.SyntaxKind.SingleLineCommentTrivia;
       const body = text.slice(range.pos + 2, range.end - (line ? 0 : 2));
-      if (!/^[\s*]*@(?:requires|ensures)\b[^@]*$/i.test(body) || body.includes('*/')) break;
+      if (!onlyClauses(body)) break;
       end = range.pos;
     }
   }
@@ -1026,6 +1057,17 @@ export function annotate(
       )
         continue;
       if (!ts.isFunctionDeclaration(fn) || !fn.body || !fn.name || trustedBody(fn)) return result;
+      // An ordinary comment with a misspelled clause never became JSDoc.
+      // Only consider leading trivia. A trailing comment may belong to the preceding declaration.
+      for (const range of ts.getLeadingCommentRanges(givenInput, fn.pos) ?? []) {
+        if (givenInput.startsWith('/**', range.pos)) continue;
+        const text = givenInput.slice(range.pos, range.end);
+        for (const match of text.matchAll(commentKeyword)) {
+          if (!intended(match[1]!, ['requires', 'ensures'])) continue;
+          const start = range.pos + match.index;
+          owners.set(start, { name: fn.name.text, end: start + match[0].length });
+        }
+      }
       for (const tag of ts.getJSDocTags(fn)) {
         if (intended(tag.tagName.text, ['requires', 'ensures']))
           owners.set(tag.getStart(), { name: fn.name.text, end: tag.tagName.end });
