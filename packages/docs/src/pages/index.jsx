@@ -55,29 +55,6 @@ function CopyPrompt() {
   );
 }
 
-// Studies on our forks: project, page under /docs/case-studies/ and headline bug.
-const studies = [
-  [
-    'Three.js',
-    'threejs',
-    'Storing the midpoint of a line in its own start point gave the wrong point. Sharing an object broke 50 methods.',
-  ],
-  ['lodash', 'lodash', 'lastIndexOf returned an index outside the array.'],
-  [
-    'date-fns',
-    'date-fns',
-    'A calendar day skipped by a time zone broke 23 functions, and duration formatting lost weeks.',
-  ],
-  [
-    'PixiJS',
-    'pixijs',
-    'Multiplying a matrix by itself gave a wrong matrix, and a dot in a query string changed the asset format.',
-  ],
-  ['Ramda', 'ramda', 'An object without a hasOwnProperty method made 18 functions throw.'],
-  ['D3 Array', 'd3-array', 'Missing observations made the median index point to the wrong value.'],
-  ['Day.js', 'dayjs', 'A negative duration became positive, and nine locales marked noon as morning.'],
-];
-
 // The most used projects that check contracts in their own CI, most stars first: name, repository, GitHub stars and
 // last month's npm downloads, summed over the packages published from the repository. The simple-zstd
 // package on npm belongs to another project, so zstdify leaves it out.
@@ -333,24 +310,29 @@ export default function Home() {
             We used VerifyScript to check 67 open-source projects. We found{' '}
             <strong>561 bugs affecting 847 functions and methods</strong> in 60 of them.
           </p>
-          <table className={styles.studies}>
-            <thead>
-              <tr>
-                <th scope="col">Project</th>
-                <th scope="col">Example of a bug found</th>
-              </tr>
-            </thead>
-            <tbody>
-              {studies.map(([name, slug, bug]) => (
-                <tr key={slug}>
-                  <th scope="row">
-                    <Link to={`/docs/case-studies/${slug}`}>{name}</Link>
-                  </th>
-                  <td>{bug}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <ul className={`${styles.projects} ${styles.studies}`}>
+            {siteConfig.customFields.studies.map(({ name, slug, bugs }) => (
+              <li key={slug}>
+                <Link to={`/docs/case-studies/${slug}`}>{name}</Link>
+                <span role="img" aria-label={`${bugs} ${bugs === 1 ? 'bug' : 'bugs'} found`}>
+                  <svg
+                    viewBox="0 0 24 24"
+                    width="1em"
+                    height="1em"
+                    aria-hidden="true"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                  >
+                    <rect x="6" y="7" width="12" height="14" rx="6" />
+                    <path d="M9 7V6a3 3 0 0 1 6 0v1M6 12h12m-6 0v9M3 5l4 4m10 0 4-4M2 13h4m12 0h4M3 21l4-4m10 0 4 4" />
+                  </svg>
+                  {bugs}
+                </span>
+              </li>
+            ))}
+          </ul>
           <Link to="/docs/case-studies">See all case studies</Link>
         </section>
 
