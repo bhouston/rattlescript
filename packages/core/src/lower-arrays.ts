@@ -1306,7 +1306,7 @@ export function reversedText(lowering: Lowering, node: ts.Node): ts.Expression |
   }
 }
 
-/** `xs.join(separator)` for an array of strings. */
+/** `xs.join(separator)` for an array of strings or numbers. */
 export function join(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
   if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return;
   const { expression: object, name } = node.expression;
@@ -1322,7 +1322,8 @@ export function join(lowering: Lowering, node: ts.Expression, scope: Scope, mode
   }
   const array = joinable(lowering, object, node, scope, mode, joinForm);
   if (!array) return withoutName(object, mode);
-  if (elementSort(array.sort) !== 'string') fail(node, joinForm);
+  const element = elementSort(array.sort);
+  if (element !== 'string' && element !== 'number' && element !== 'float64') fail(node, joinForm);
   const between: Expr = separator
     ? lowering.expected(separator, scope, mode, 'string')
     : { kind: 'literal', value: ',', loc };
@@ -1376,7 +1377,7 @@ function joinable(
 const listForm =
   'The text of an array needs a local or a parameter with elements that are numbers, strings, booleans or bigints. Convert other elements first, as in xs.map((x) => x.name)';
 const joinForm =
-  'join needs an array of strings without null and undefined. Convert other elements first, as in const words = xs.map((x) => String(x))';
+  'join needs an array of strings or numbers without null and undefined. Convert other elements first, as in const words = xs.map((x) => String(x))';
 
 export interface Source {
   name: string;
