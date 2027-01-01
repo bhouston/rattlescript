@@ -32,6 +32,8 @@ interface MethodSource {
 
 /** A type error that says that a value does not fit, at a place in the file without the contracts. */
 export interface Misfit {
+  /** Members of a fresh record unaffected by a missing value. */
+  unaffected?: string[];
   start: number;
   end: number;
   message: string;
@@ -141,7 +143,7 @@ export function misfitsOf(
     return { start, end, message, ...mayFit(source, start, end, checker) };
   });
   const hidden = hiddenMisfits(source, { checker, unset, passed }).map(
-    ({ store, by, message, nullable, argument, missing }): Misfit => {
+    ({ store, by, message, nullable, argument, missing, unaffected }): Misfit => {
       const change = by && `, and the code that line ${lineOf(by.getStart())} runs can change it after a check. `;
       return {
         start: store.getStart(),
@@ -150,6 +152,7 @@ export function misfitsOf(
         provable: nullable,
         ...(argument && { argument }),
         ...(missing && { missing }),
+        ...(unaffected && { unaffected }),
       };
     },
   );

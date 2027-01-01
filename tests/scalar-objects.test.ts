@@ -7,11 +7,11 @@ import { verify } from '../packages/core/src/verify.js';
 const dir = resolve(mkdtempSync('scalar-objects-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let count = 0;
-async function check(text: string) {
+async function check(text: string, contractsOnly = false) {
   const file = join(dir, `case${count++}.ts`);
   writeFileSync(file, text);
   const compilerOptions = { lib: ['lib.es2022.d.ts'], types: [], strict: true };
-  const { verified, diagnostics } = await verify([file], { compilerOptions });
+  const { verified, diagnostics } = await verify([file], { compilerOptions, contractsOnly });
   return { verified, messages: diagnostics.map((d) => d.message) };
 }
 
@@ -143,4 +143,40 @@ test.each([
   ['Options', 'const v = this.v; return v === null || v.x === undefined || v.x !== undefined;'],
 ])('uses %s in a method: %s', async (type, body) => {
   expect(await check(method(type, body))).toEqual({ verified: ['C.f'], messages: [] });
+});
+
+test.each([
+  'function call(v: Long) { return first(v); }',
+  'function call<T extends Long>(v: T) { return first(v); }',
+  'function call(v: Long) { const o: object = v; return first(o); }',
+  'function call(v: Long) { const f = first; return f(v); }',
+  'function call(v: Long) { return first(v as object); }',
+  'function call(v: Long) { return first(v); } export const witness = call("abc");',
+])('a scalar reaches an object parameter in unchecked code: %s', async (code) => {
+  const { verified, messages } = await check(isNumber + code, true);
+  expect(verified).not.toContain('first');
+  expect(messages).toContainEqual(expect.stringContaining('can pass a scalar to first'));
+});
+
+test.each([
+  'function call(v: Point) { return first(v); }',
+  'function call(v: Fixed) { return first(v); }',
+  'function call() { const v: Long = { length: 1 }; return first(v); }',
+  'function call(v: number) { return first(v); }',
+  'function call() { return first({}); }',
+])('an unchecked argument fits the parameter: %s', async (code) => {
+  const { verified, messages } = await check(isNumber + code, true);
+  expect(verified, messages.join('\n')).toContain('first');
+});
+
+test('an unchecked call stops the proof of an object parameter alone', async () => {
+  const { verified, messages } = await check(
+    `
+/** @ensures result */
+export function real(v: object): boolean { return typeof v === 'object' || typeof v === 'function'; }
+export function call(v: {length: number}) { return real(v); }`,
+    true,
+  );
+  expect(verified).not.toContain('real');
+  expect(messages).toContainEqual(expect.stringContaining('can pass a scalar to real'));
 });
