@@ -972,9 +972,21 @@ export function closed(
       node.expression.expression.getText() === 'Math' &&
       global(node.expression.expression) &&
       // Deterministic functions only: inlining repeats the call at every use.
-      (['abs', 'sign', 'min', 'max', 'floor', 'ceil', 'round', 'trunc', 'fround', 'imul', 'clz32', 'sqrt'].includes(
-        node.expression.name.text,
-      ) ||
+      ([
+        'abs',
+        'sign',
+        'min',
+        'max',
+        'floor',
+        'ceil',
+        'round',
+        'trunc',
+        'fround',
+        'imul',
+        'clz32',
+        'sqrt',
+        'log10',
+      ].includes(node.expression.name.text) ||
         constantPower(node, checker, constants) !== undefined) &&
       node.arguments.every(recurse)
     );

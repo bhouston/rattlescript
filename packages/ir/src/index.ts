@@ -56,6 +56,7 @@ export type { ContractStrength, ContractSummary, NumericAssumptions, Review, Rev
 export { resourceLimits } from './solver-limits.js';
 export { maxRepeat, overlaps, quote } from './strings.js';
 export { tags } from './terms.js';
+export { abstractMathArity } from './float64.js';
 export { trigArity } from './verified-math.js';
 // The JSDoc of these uses number types that a program without core does not have.
 export const nextState: (state: number) => number = sampling.nextState;

@@ -14,7 +14,11 @@ import { maxTime } from './dates.js';
 import { corners, hull, operations, type Binary64Range } from './binary64-range.js';
 import type { Word, WordParts } from './int32.js';
 
-export { trigArity } from './verified-math.js';
+import { trigArity } from './verified-math.js';
+
+/** The deterministic Math calls shared by executable code and contracts. */
+export const abstractMathArity = (method: string): number =>
+  method === 'hypot' ? 2 : method === 'log10' ? 1 : trigArity(method);
 
 export type IntegerTerm = { sort: 'number' | 'bigint'; z: Arith; negativeZero?: Bool; original?: FP; word?: Word };
 /**
@@ -1268,9 +1272,9 @@ export function upperInteger(path: Bool, x: FP) {
 }
 
 // Preserve identical arguments across calls without assuming that a given
-// platform rounds trigonometric functions correctly. The ES declarations
+// platform rounds Math functions correctly. The ES declarations
 // still provide domain checks and bounds at executable call sites.
-export function trig(ctx: Context, method: string, args: FP[]): FloatTerm {
+export function abstractMath(ctx: Context, method: string, args: FP[]): FloatTerm {
   const sort = ctx.Float.sort64();
   const fn =
     args.length === 1
