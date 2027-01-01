@@ -825,8 +825,9 @@ export function earlyReads(files: Iterable<ts.SourceFile>, checker: ts.TypeCheck
     const [unknown] = wide?.exposed.values() ?? [];
     if (unknown && ts.isSourceFile(node.parent)) stopped.set(idOf(node.parent.fileName, node.name?.text, ''), unknown);
     if (!early) return;
+    const affected = independentFields(chain, early.key) ? [node] : chain;
     const message = `\`${early.key}\` is read before the constructor sets it, so a field can be undefined although its type does not say so. Set \`${early.key}\` first`;
-    for (const at of chain)
+    for (const at of affected)
       if (!found.has(at) && !at.getSourceFile().isDeclarationFile) {
         found.set(at, { ...location(early.node), message });
         // An isolated check of a function has only the names of its classes.
@@ -846,6 +847,87 @@ export function earlyReads(files: Iterable<ts.SourceFile>, checker: ts.TypeCheck
     );
   };
   return { early: found, unset, member: member.of };
+}
+
+// A derived class can copy an unset field into one of its own fields without changing
+// the independent, initialized data read by its base. Check every store, not just the
+// first early read. Unknown members, overrides and escapes keep the usual rejection.
+function independentFields(chain: ts.ClassLikeDeclaration[], key: string) {
+  const [child, base] = chain;
+  if (
+    chain.length !== 2 ||
+    !base ||
+    !child ||
+    base.heritageClauses ||
+    chain.some((cls) => ts.getDecorators(cls)?.length || classInvariants(cls).length)
+  )
+    return false;
+  const literal = (e: ts.Expression) =>
+    ts.isNumericLiteral(e) ||
+    ts.isStringLiteralLike(e) ||
+    e.kind === ts.SyntaxKind.TrueKeyword ||
+    e.kind === ts.SyntaxKind.FalseKeyword;
+  const named = (e: ts.Expression, fields: Set<string>) =>
+    ts.isPropertyAccessExpression(e) && e.expression.kind === ts.SyntaxKind.ThisKeyword && fields.has(e.name.text);
+  const roots = new Set<string>();
+  const fields = new Set<string>();
+  for (const m of base.members) {
+    if (!m.name || !ts.isIdentifier(m.name) || roots.has(m.name.text) || m.modifiers?.length) return false;
+    roots.add(m.name.text);
+    if (ts.isPropertyDeclaration(m) && m.initializer && literal(m.initializer)) fields.add(m.name.text);
+    else if (!ts.isMethodDeclaration(m)) return false;
+  }
+  if (!fields.size || roots.has(key)) return false;
+  for (const m of base.members) {
+    if (!ts.isMethodDeclaration(m)) continue;
+    const line = m.body?.statements[0];
+    if (
+      !line ||
+      m.body!.statements.length !== 1 ||
+      m.parameters.length ||
+      !ts.isReturnStatement(line) ||
+      !line.expression ||
+      !(literal(line.expression) || named(line.expression, fields))
+    )
+      return false;
+  }
+  const own = new Set<string>();
+  for (const m of child.members) {
+    if (ts.isConstructorDeclaration(m)) continue;
+    if (
+      !ts.isPropertyDeclaration(m) ||
+      m.modifiers?.length ||
+      !ts.isIdentifier(m.name) ||
+      roots.has(m.name.text) ||
+      m.name.text in Object.prototype ||
+      own.has(m.name.text)
+    )
+      return false;
+    own.add(m.name.text);
+  }
+  if (!own.has(key)) return false;
+  const local = (value: ts.Expression) => literal(value) || named(value, own);
+  for (const m of child.members) {
+    if (ts.isPropertyDeclaration(m)) {
+      if (m.initializer && !local(m.initializer)) return false;
+      continue;
+    }
+    if (!ts.isConstructorDeclaration(m) || !m.body || m.parameters.length || m.modifiers?.length) return false;
+    for (const line of m.body.statements) {
+      if (!ts.isExpressionStatement(line)) return false;
+      const expr = line.expression;
+      if (ts.isCallExpression(expr) && expr.expression.kind === ts.SyntaxKind.SuperKeyword && !expr.arguments.length)
+        continue;
+      if (
+        !ts.isBinaryExpression(expr) ||
+        expr.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+        !named(expr.left, own) ||
+        !local(expr.right)
+      )
+        return false;
+    }
+  }
+  return true;
 }
 
 /** Expressions that can hold an object which was made elsewhere. The others contain such an expression. */
