@@ -422,23 +422,6 @@ class Geometry {
   copy(other) { this.index = other.index; return this; }
 }`;
 
-test('a non-array branch stores the class member of a union', async () => {
-  expect(await check(geometry)).toEqual({ verified: ['Geometry.copy'], diagnostics: [] });
-  for (const bad of [
-    geometry.replace('Array.isArray(index)', 'Array.isArray([])'),
-    geometry.replace('Array.isArray(index)', '!Array.isArray(index)'),
-    geometry.replace('this.index = index;', 'index = []; this.index = index;'),
-    geometry.replace('setIndex(index)', 'setIndex(index, Array)'),
-    geometry + ' Array.isArray = () => false;',
-    geometry + ' const test = "isArray"; Array[test] = () => false;',
-    geometry + ' Object.defineProperty(Array, "isArray", {value: () => false});',
-    geometry.replace('Array<number>|Attribute', 'Array<number>|Attribute|string'),
-    geometry.replace('this.index = index;', 'this.index = new Attribute(); this.index = index;'),
-    geometry.replace('new Attribute();', 'index;'),
-  ])
-    expect((await check(bad)).verified).toEqual([]);
-});
-
 test('a numeric dictionary entry in a base class preserves the Array.isArray guard (#3041)', async () => {
   const code = `class Dispatcher {
     constructor() {
@@ -471,6 +454,23 @@ test('a numeric dictionary entry in a base class preserves the Array.isArray gua
   ]);
   const replacement = await check(code.replace('this.counts[type] = 1;', 'this.counts[type] = () => false;'));
   expect(replacement.diagnostics).toMatchObject([{ message: expect.stringContaining('has another type') }]);
+});
+
+test('a non-array branch stores the class member of a union', async () => {
+  expect(await check(geometry)).toEqual({ verified: ['Geometry.copy'], diagnostics: [] });
+  for (const bad of [
+    geometry.replace('Array.isArray(index)', 'Array.isArray([])'),
+    geometry.replace('Array.isArray(index)', '!Array.isArray(index)'),
+    geometry.replace('this.index = index;', 'index = []; this.index = index;'),
+    geometry.replace('setIndex(index)', 'setIndex(index, Array)'),
+    geometry + ' Array.isArray = () => false;',
+    geometry + ' const test = "isArray"; Array[test] = () => false;',
+    geometry + ' Object.defineProperty(Array, "isArray", {value: () => false});',
+    geometry.replace('Array<number>|Attribute', 'Array<number>|Attribute|string'),
+    geometry.replace('this.index = index;', 'this.index = new Attribute(); this.index = index;'),
+    geometry.replace('new Attribute();', 'index;'),
+  ])
+    expect((await check(bad)).verified).toEqual([]);
 });
 
 test('a dictionary field can be reset to a fresh empty object', async () => {
@@ -506,6 +506,27 @@ test('a derived geometry sees the replacement made by its base class', async () 
   expect(tested.diagnostics).toEqual([]);
   expect(tested.verified).toContain('Derived.copy');
   expect((await check(source.replace('super.copy(source);', ''))).verified).not.toContain('Derived.copy');
+});
+
+test('a write to a class parameter calls its setter on that instance (#3055)', async () => {
+  const code = `export class Vector {
+    constructor() { this.z = 0; }
+    get width() { return this.z; }
+    set width(value) { this.z = value; }
+  }
+  export class Target {
+    constructor() { this.size = 0; }
+    /** @param {Vector} target
+     * @ensures targetValue: Object.is(target.z, this.size) */
+    getSize(target) { target.width = this.size; }
+  }`;
+  expect(await check(code)).toEqual({ verified: ['Target.getSize'], diagnostics: [] });
+  const wrong = await check(code.replace('Object.is', '!Object.is'));
+  expect(wrong.diagnostics).toMatchObject([
+    { line: 9, clause: 'targetValue', message: 'Postcondition failed', counterexample: expect.any(Object) },
+  ]);
+  const override = await check(code + '\nclass Child extends Vector { set width(value) { this.z = 0; } }');
+  expect(override.diagnostics).toMatchObject([{ message: expect.stringContaining('Vector.width is overridden') }]);
 });
 
 test('a nested void call preserves all six input coordinates unless a source aliases an earlier destination', async () => {
@@ -573,25 +594,4 @@ test('a readonly class result retains the identity of the field', async () => {
     'Expected a supported @return type',
   );
   expect((await check('/** @typedef {number} Readonly */\n' + source)).diagnostics.length).toBeGreaterThan(0);
-});
-
-test('a write to a class parameter calls its setter on that instance (#3055)', async () => {
-  const code = `export class Vector {
-    constructor() { this.z = 0; }
-    get width() { return this.z; }
-    set width(value) { this.z = value; }
-  }
-  export class Target {
-    constructor() { this.size = 0; }
-    /** @param {Vector} target
-     * @ensures targetValue: Object.is(target.z, this.size) */
-    getSize(target) { target.width = this.size; }
-  }`;
-  expect(await check(code)).toEqual({ verified: ['Target.getSize'], diagnostics: [] });
-  const wrong = await check(code.replace('Object.is', '!Object.is'));
-  expect(wrong.diagnostics).toMatchObject([
-    { line: 9, clause: 'targetValue', message: 'Postcondition failed', counterexample: expect.any(Object) },
-  ]);
-  const override = await check(code + '\nclass Child extends Vector { set width(value) { this.z = 0; } }');
-  expect(override.diagnostics).toMatchObject([{ message: expect.stringContaining('Vector.width is overridden') }]);
 });

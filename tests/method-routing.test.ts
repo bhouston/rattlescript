@@ -528,6 +528,28 @@ test('the error checks of a contract are known in a method, unless the file has 
   expect(shadowed.verified).toEqual([]);
 });
 
+test('a method independent of its receiver can coexist with a string index (#2196)', async () => {
+  const source = `export class Context {
+    [name: string]: unknown
+    /** @ensures target: result === (name === 'webgl') */
+    hasExtension(name: string): boolean { return name === 'webgl'; }
+  }`;
+  await expectProofPair({
+    source,
+    name: 'Context.hasExtension',
+    property: "result === (name === 'webgl')",
+    replacement: "result !== (name === 'webgl')",
+    witness: {},
+  });
+  for (const other of [
+    source.replace("return name === 'webgl'", 'return this[name] === true'),
+    source.replace('target: result', 'target: this[name] === result'),
+  ]) {
+    const report = await check({ 'indexed.ts': other });
+    expect(report.messages).toContainEqual(expect.stringContaining('has an index signature'));
+  }
+});
+
 test('preconditions use earlier scalar snapshots both at entry and at calls', async () => {
   const source = (v: string) =>
     js(
@@ -574,28 +596,6 @@ test('a caller cannot use the entry state it has overwritten to discharge a snap
  g() { this.n = 2; return this.f(); }`,
   );
   expect((await check(source, { isolated: true })).messages.join(' ')).toMatch(/Precondition failed/);
-});
-
-test('a method independent of its receiver can coexist with a string index (#2196)', async () => {
-  const source = `export class Context {
-    [name: string]: unknown
-    /** @ensures target: result === (name === 'webgl') */
-    hasExtension(name: string): boolean { return name === 'webgl'; }
-  }`;
-  await expectProofPair({
-    source,
-    name: 'Context.hasExtension',
-    property: "result === (name === 'webgl')",
-    replacement: "result !== (name === 'webgl')",
-    witness: {},
-  });
-  for (const other of [
-    source.replace("return name === 'webgl'", 'return this[name] === true'),
-    source.replace('target: result', 'target: this[name] === result'),
-  ]) {
-    const report = await check({ 'indexed.ts': other });
-    expect(report.messages).toContainEqual(expect.stringContaining('has an index signature'));
-  }
 });
 
 test('renaming a view in a binding pattern still checks the index', async () => {
