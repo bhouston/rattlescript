@@ -1278,7 +1278,7 @@ export function dividedInteger(path: Bool, x: FloatTerm): FloatTerm | undefined 
   const divisible = base.z.mod(d).eq(0);
   for (const fact of conjuncts(path))
     if (fact.eqIdentity(divisible))
-      return { ...floating(x.z), integer: { sort: 'number', z: base.z.div(d), negativeZero: base.negativeZero } };
+      return { ...x, integer: { sort: 'number', z: base.z.div(d), negativeZero: base.negativeZero } };
 }
 
 // A zero conjunct on the path fixes the input up to its sign.
