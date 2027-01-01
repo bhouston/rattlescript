@@ -2,6 +2,10 @@
 
 The [browser declarations](index.d.ts) are loaded when `lib` in `tsconfig.json` or `--lib` includes `dom`. Pass each platform object as a parameter. Keep the modeled fields stable for the duration of the call, including live collections, layout measurements and network state. Only use fields available in the target browser. Reading most fields of a `Window` or `Location` of another origin throws, so pass one of the same origin. Another tab can change `localStorage` at any time, so read `Storage.length` once and pass the number.
 
+A function can return [`new Response(text, { status: 404 })`](https://fetch.spec.whatwg.org/#dom-response) and check `result.status`. The default is 200. Use a literal integer from 200 to 599 and omit the body or use null for 204, 205 and 304.
+
+A local constant can hold a [detached HTML element](https://dom.spec.whatwg.org/#dom-document-createelement) created with a plain tag name and no options. Code can set `textContent`, `id`, `className` and `title` to strings. Return the element or null and compare the result directly with null.
+
 ## Fields
 
 | File                            | Specification                                                                                                                                                                          | Coverage                                                                                                                                                                                                                                                                                                                                                                                                                                                     |

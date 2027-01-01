@@ -1,5 +1,6 @@
 import { returnedRows, rowBody, rowReads } from './row-results.js';
 import { bucketBody, bucketShape, bucketReads } from './bucket-results.js';
+import { elementStatement, browserReturn } from './lower-browser-results.js';
 import { checkJsxResult, jsxFactory, returnedJsx } from './lower-jsx.js';
 import { isAssignment, withAssignments, withUpdates } from './lower-updates.js';
 import { checkArrayReads, lengthInput, methodTest, namesInput, returnsInput } from './array-reads.js';
@@ -1421,6 +1422,7 @@ const canBeNull = ({ params }: Fn, { name }: ts.ParameterDeclaration) =>
 
 function returned(lowering: Lowering, value: ts.Expression, scope: Scope, loc: Location): Stmt[] {
   const { fn } = lowering;
+  if (lowering.browserResult) return browserReturn(lowering, value, scope);
   if (lowering.scalarOrArray) {
     const arms = returnedArms(lowering, value, scope, (arm, inner) => returned(lowering, arm, inner, loc));
     if (arms) return arms;
@@ -1892,6 +1894,10 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
     return unnamed(lowering, value, scope, () => returned(lowering, value, scope, loc));
   }
   if (ts.isThrowStatement(node)) return [thrown(lowering, node, scope)];
+  if (lowering.browserResult === 'HTMLElement') {
+    const created = elementStatement(lowering, node, scope);
+    if (created) return created;
+  }
   const error = errorStatement(lowering, node, scope);
   if (error) return error;
   if (ts.isFunctionDeclaration(node) && innerDeclaration(lowering, node, scope)) return [];
@@ -2740,7 +2746,8 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
             lowering.updates.set(read, { sort: fn.sort, expr: { kind: 'var', name: result, loc: location(read) } });
           if (fn.rows) rowReads(lowering, arg.body, param, result, inner, fn.rows);
           if (fn.buckets) bucketReads(checker, arg.body, param);
-          if (signature.jsxFactory) checkJsxResult(arg.body, param, checker);
+          if (signature.jsxFactory || signature.browserResult === 'HTMLElement')
+            checkJsxResult(arg.body, param, checker, signature.browserResult);
           const resultType = checker.getTypeAtLocation(param);
           if (returnsVoid && !fn.lemma && !methods && mention(arg.body, param.name, checker))
             fail(call, 'Void functions have no result for ensures');
@@ -2750,6 +2757,7 @@ function lowerBody(signature: Signature, environment: Environment, numbers: Numb
           if (
             !methods &&
             !signature.jsxFactory &&
+            !signature.browserResult &&
             !returnsVoid &&
             !fn.fields &&
             !fn.arrayResult &&
@@ -4290,7 +4298,22 @@ export function lower(
           );
         const whole =
           sentinel || !!projection || identityResult || !!scalarOrArray || !!scalarUnion(result, undefined, true);
-        const object = plain && !whole ? objectResult(node, checker, numericPolicy) : undefined;
+        const resultLibrary =
+          plain &&
+          !external &&
+          !givesPromise(node) &&
+          !isGenerator(node) &&
+          ['Response', 'HTMLElement'].includes(checker.getNonNullableType(result).getSymbol()?.name ?? '') &&
+          libraryOf(presentType(written, checker) ?? written);
+        const browserResult =
+          resultLibrary &&
+          packOf(resultLibrary.file) === 'dom' &&
+          (resultLibrary === libs.get('Response') && !nilOf(result).null && !nilOf(result).undefined
+            ? 'Response'
+            : resultLibrary === libs.get('HTMLElement') && !nilOf(result).undefined
+              ? 'HTMLElement'
+              : undefined);
+        const object = plain && !whole && !browserResult ? objectResult(node, checker, numericPolicy) : undefined;
         // With 'results', a claim about the array changes the mode.
         const refused = float64 && !numericPolicy.mixed && !uncallable && !trusted;
         const holds = () => objectResult(node, checker, { ...numericPolicy, mixed: true }, true)?.made;
@@ -4394,21 +4417,23 @@ export function lower(
             ? filledRecord(node, checker, numericPolicy.defaultSort)
             : undefined;
         const fields =
-          identityResult || factory || uncallable
-            ? undefined
-            : object
-              ? resultFields(object)
-              : missing
-                ? [{ name: presenceOf(''), sort: missing }]
-                : (filled?.fields ??
-                  freshFields ??
-                  recordFields(
-                    identified || opaque ? undefined : inline && written,
-                    checker,
-                    numericPolicy.defaultSort,
-                    fail,
-                    trusts || freshRecord,
-                  ));
+          browserResult === 'Response'
+            ? [{ name: 'status', sort: numericPolicy.defaultSort }]
+            : identityResult || factory || uncallable || browserResult
+              ? undefined
+              : object
+                ? resultFields(object)
+                : missing
+                  ? [{ name: presenceOf(''), sort: missing }]
+                  : (filled?.fields ??
+                    freshFields ??
+                    recordFields(
+                      identified || opaque ? undefined : inline && written,
+                      checker,
+                      numericPolicy.defaultSort,
+                      fail,
+                      trusts || freshRecord,
+                    ));
         if (fields && proofOnly(node)) fail(node, 'Record results require an executable function');
         // Only the check of the body can show that a result of type `T[]` is a new array.
         const arrayResult =
@@ -4422,7 +4447,7 @@ export function lower(
         if (arrayResult && (proofOnly(node) || callback))
           fail(node, 'Array results require an executable first-order function');
         if (arrayResult && float64 && !numericPolicy.mixed) fail(node, 'Array results are unsupported in float64 mode');
-        const first = (plain || opaque) && !(whole || (fields && !missing) || arrayResult);
+        const first = !browserResult && (plain || opaque) && !(whole || (fields && !missing) || arrayResult);
         const elements = mapResult ?? (first && list ? elementsShape(list, checker, numericPolicy) : undefined);
         const recordsResult = elements
           ? { sort: elements, array: true as const }
@@ -4444,7 +4469,7 @@ export function lower(
           fail(returnTag, trusted ? literalResult : literalProblem(node, checker, numericPolicy));
         const sort = identityResult
           ? nullable(identitySort, nil)
-          : factory
+          : factory || browserResult === 'HTMLElement'
             ? nullable('boolean', { null: true, undefined: false })
             : arrayResult || recordsResult
               ? 'number'
@@ -4478,6 +4503,7 @@ export function lower(
           ...(uncallable && { uncallable }),
           ...(lookup && { indexedRead: lookup.read }),
           ...(factory && { jsxFactory: factory }),
+          ...(browserResult && { browserResult }),
           ...(scalarOrArray && { scalarOrArray }),
           ...(trusted && { trusted }),
           preconditions: 0,
