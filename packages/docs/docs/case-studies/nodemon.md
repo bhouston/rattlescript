@@ -18,6 +18,22 @@ npm run verify
 
 The check verifies 15 functions. Last checked with VerifyScript 0.0.24.
 
+## Example contract
+
+For any string, `leadingCharacter` produces a prefix of length one, or zero for empty input. Given a one-code-unit opening quote, `endsQuote` detects exactly the strings ending with that quote.
+
+```js
+/**
+ * @param {string} part
+ * @param {string} open
+ * @returns {boolean}
+ * @requires open.length === 1
+ * @ensures result === part.endsWith(open)
+ */
+```
+
+These local checks cannot establish that the tokenizer calls the closing test at the right time. The quoted-word bug came from exercising the whole parser.
+
 ## Bugs found
 
 | Bug                                                                                                                                | Affected               |
@@ -46,20 +62,6 @@ The [delay parser](https://github.com/bhouston/nodemon/blob/verifyscript-contrac
 The [watcher comparator](https://github.com/bhouston/nodemon/blob/verifyscript-contracts/lib/monitor/match.js) gives ignore rules priority. When both rules start with `!`, it returns -1 even for identical inputs. Adding `@ensures implies(a === b && r === 0, result === 0)` to `compareRules` produced `a = "!"`, `b = "!"`, `r = 0` and `result = -1`. Here `r` is the difference in path depth. We also ran the original sort callback in Node. It returned -1 for `!src` against itself and for `!src` and `!lib` in either order. This violates the comparator's ordering requirements. We did not establish that it changes which files restart nodemon.
 
 ## What the checks cover
-
-For any string, `leadingCharacter` produces a prefix of length one, or zero for empty input. Given a one-code-unit opening quote, `endsQuote` detects exactly the strings ending with that quote.
-
-```js
-/**
- * @param {string} part
- * @param {string} open
- * @returns {boolean}
- * @requires open.length === 1
- * @ensures result === part.endsWith(open)
- */
-```
-
-These local checks cannot establish that the tokenizer calls the closing test at the right time. The quoted-word bug came from exercising the whole parser.
 
 For delays between zero and one day with a scale of 1,000, `secondsToMillis` stays between zero and 86,400,000 and maps 2.5 to 2,500. For integer counts between zero and one million, [`scriptIndex`](https://github.com/bhouston/nodemon/blob/verifyscript-contracts/lib/config/command.js) places the script after all executable arguments plus the requested offset. If the position is absent or null, the offset is zero. The check does not model the subsequent array splice.
 

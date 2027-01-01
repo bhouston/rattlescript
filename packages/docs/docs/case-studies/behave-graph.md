@@ -19,6 +19,20 @@ node --test verifyscript.test.mjs
 
 The [CI checks](https://github.com/bhouston/behave-graph/pull/241) verify 5 functions and run generated inputs separately. We last checked with VerifyScript 0.0.24 and Node 26.
 
+## Example contract
+
+For finite inputs, the difference must lie strictly inside the tolerance interval. Equality at either boundary fails the test.
+
+```ts
+/**
+ * @requires Number.isFinite(a) && Number.isFinite(b)
+ * @ensures result === (-tolerance < a - b && a - b < tolerance)
+ */
+export function equalsTolerance(a: number, b: number, tolerance: number = EPSILON): boolean {
+  return Math.abs(a - b) < tolerance;
+}
+```
+
 ## Bugs found
 
 | Bug                                                                                                                                      | Affected                            |
@@ -65,20 +79,6 @@ The list parser filters tokens with `Boolean` and calls the scalar parser inside
 | Filtering tokens and parsing them inside a callback |         2 | `parseSafeFloats` | [#2243](https://github.com/bhouston/verifyscript/issues/2243), [#2413](https://github.com/bhouston/verifyscript/issues/2413) |
 | Invalid text breaks the fallback promise            |         1 | `parseSafeFloat`  | See the fallback example above                                                                                               |
 | Joining a numeric array as text                     |         1 | `toSafeString`    | [#3405](https://github.com/bhouston/verifyscript/issues/3405)                                                                |
-
-## Example contract
-
-For finite inputs, the difference must lie strictly inside the tolerance interval. Equality at either boundary fails the test.
-
-```ts
-/**
- * @requires Number.isFinite(a) && Number.isFinite(b)
- * @ensures result === (-tolerance < a - b && a - b < tolerance)
- */
-export function equalsTolerance(a: number, b: number, tolerance: number = EPSILON): boolean {
-  return Math.abs(a - b) < tolerance;
-}
-```
 
 ## Scope
 

@@ -18,6 +18,21 @@ pnpm verify
 
 The check verifies 141 functions. Last checked with VerifyScript 0.0.24.
 
+## Example contract
+
+[`unhonorable`](https://github.com/bhouston/OpenSpec/blob/verifyscript-contracts/src/utils/change-metadata.ts) prepares the reason why a marker in a file is not accepted. The reason can quote text from the file, and commands print it in the terminal. The contract says that no control character gets through, that the length stays the same, and that harmless text does not change.
+
+```ts
+/**
+ * @ensures !result.declared && result.invalidReason !== undefined
+ * @ensures result.invalidReason === undefined || !/[\u0000-\u001f\u007f]/.test(result.invalidReason) && result.invalidReason.length === reason.length
+ * @ensures /[\u0000-\u001f\u007f]/.test(reason) || result.invalidReason === reason
+ */
+function unhonorable(reason: string): MetadataMarker {
+  return { declared: false, invalidReason: reason.replace(/[\u0000-\u001f\u007f]/g, '?') };
+}
+```
+
 ## Bugs found
 
 | Bug                                                                                                                                                                                                                                                                                                        | Affected                                                                                                                |
@@ -164,21 +179,6 @@ Other limitations made us rewrite code or drop a claim:
 - The groups of a match are inconclusive in a method but verify in a function ([#2741](https://github.com/bhouston/verifyscript/issues/2741)). An optional field that is a boolean or one of several texts cannot be read in a method ([#2742](https://github.com/bhouston/verifyscript/issues/2742)).
 - An array of booleans cannot be built with `push` or `map` ([#2744](https://github.com/bhouston/verifyscript/issues/2744)).
 - `toUpperCase` of a known letter has an unknown value ([#2745](https://github.com/bhouston/verifyscript/issues/2745)).
-
-## Example contract
-
-[`unhonorable`](https://github.com/bhouston/OpenSpec/blob/verifyscript-contracts/src/utils/change-metadata.ts) prepares the reason why a marker in a file is not accepted. The reason can quote text from the file, and commands print it in the terminal. The contract says that no control character gets through, that the length stays the same, and that harmless text does not change.
-
-```ts
-/**
- * @ensures !result.declared && result.invalidReason !== undefined
- * @ensures result.invalidReason === undefined || !/[\u0000-\u001f\u007f]/.test(result.invalidReason) && result.invalidReason.length === reason.length
- * @ensures /[\u0000-\u001f\u007f]/.test(reason) || result.invalidReason === reason
- */
-function unhonorable(reason: string): MetadataMarker {
-  return { declared: false, invalidReason: reason.replace(/[\u0000-\u001f\u007f]/g, '?') };
-}
-```
 
 ## Scope
 

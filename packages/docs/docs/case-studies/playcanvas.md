@@ -18,6 +18,27 @@ npm run verify
 
 The check verifies 437 functions. Last checked with VerifyScript 0.0.24.
 
+## Example contract
+
+A texture has a chain of smaller copies, the mip levels. [`TextureUtils`](https://github.com/bhouston/engine/blob/verifyscript-contracts/src/platform/graphics/texture-utils.js) calculates the size of each one. The contract says that every level has at least one pixel and is not larger than the texture. The last clause is an example with fixed numbers.
+
+```js
+/**
+ * Calculate the dimension of a texture at a specific mip level.
+ *
+ * @param {number} dimension - Texture dimension at level 0.
+ * @param {number} mipLevel - Mip level.
+ * @returns {number} The dimension of the texture at the specified mip level.
+ * @requires Number.isInteger(dimension) && 1 <= dimension && dimension <= 65536 && Number.isInteger(mipLevel) && 0 <= mipLevel && mipLevel <= 16
+ * @ensures 1 <= result && result <= dimension
+ * @ensures implies(mipLevel === 0, result === dimension)
+ * @ensures implies(dimension === 1024 && mipLevel === 3, result === 128)
+ */
+static calcLevelDimension(dimension, mipLevel) {
+    return Math.max(dimension >> mipLevel, 1);
+}
+```
+
 ## Bugs found
 
 | Bug                                                                                                                                                                                                                                                                                       | Affected                                                                                                |
@@ -212,27 +233,6 @@ Other limitations made us rewrite code or drop a claim:
 - Five methods verify in their own file and are refused if other files are checked too, because a class there replaces a getter ([#1729](https://github.com/bhouston/verifyscript/issues/1729)) or extends `Map` ([#2303](https://github.com/bhouston/verifyscript/issues/2303)). They have no contract, because one command checks all files.
 - A result of the type `Readonly<Vec3>` is not accepted ([#2305](https://github.com/bhouston/verifyscript/issues/2305)).
 - The check of some combinations of files ends with an internal error ([#2306](https://github.com/bhouston/verifyscript/issues/2306)). The branch has no contract that causes it.
-
-## Example contract
-
-A texture has a chain of smaller copies, the mip levels. [`TextureUtils`](https://github.com/bhouston/engine/blob/verifyscript-contracts/src/platform/graphics/texture-utils.js) calculates the size of each one. The contract says that every level has at least one pixel and is not larger than the texture. The last clause is an example with fixed numbers.
-
-```js
-/**
- * Calculate the dimension of a texture at a specific mip level.
- *
- * @param {number} dimension - Texture dimension at level 0.
- * @param {number} mipLevel - Mip level.
- * @returns {number} The dimension of the texture at the specified mip level.
- * @requires Number.isInteger(dimension) && 1 <= dimension && dimension <= 65536 && Number.isInteger(mipLevel) && 0 <= mipLevel && mipLevel <= 16
- * @ensures 1 <= result && result <= dimension
- * @ensures implies(mipLevel === 0, result === dimension)
- * @ensures implies(dimension === 1024 && mipLevel === 3, result === 128)
- */
-static calcLevelDimension(dimension, mipLevel) {
-    return Math.max(dimension >> mipLevel, 1);
-}
-```
 
 ## Scope
 

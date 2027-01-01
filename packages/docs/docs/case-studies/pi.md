@@ -18,6 +18,19 @@ npm run verify
 
 The check reports 192 verified functions. One of them, `decodeForValidation`, has no contract of its own, so the total above is 191. Last checked with VerifyScript 0.0.24.
 
+## Example contract
+
+[`sliceHead`](https://github.com/bhouston/pi/blob/verifyscript-contracts/packages/coding-agent/src/core/tools/truncate.ts) shortens the output of a tool without half of an emoji at the end. The contract says that the result is the start of the text, that it is not longer than the limit, and that it leaves out at most one unit that would fit.
+
+```ts
+/**
+ * Returns at most the first `maxUnits` UTF-16 code units of `text`, without splitting a surrogate pair.
+ * @ensures head: result === text.slice(0, result.length)
+ * @ensures limit: result.length <= Math.max(0, maxUnits)
+ * @ensures most: result.length + 1 >= Math.min(text.length, maxUnits)
+ */
+```
+
 ## Bugs found
 
 | Bug                                                                                                                                                                                                                         | Affected                                                      |
@@ -188,19 +201,6 @@ Some limits only changed the code or this table:
 - A written data field with the name of a method, or with the name of a field of another class, stops the contracts of that class. The branch renames four such fields ([#2959](https://github.com/bhouston/verifyscript/issues/2959), [#2971](https://github.com/bhouston/verifyscript/issues/2971)).
 - VerifyScript crashes if a list holds texts from a type with thousands of values. The names of keys are such a type with 6,306 values. To fill the table, we gave one function outside the five folders a simpler type ([#3135](https://github.com/bhouston/verifyscript/issues/3135)).
 - A group inside a repeated group of a regular expression can have any value, so VerifyScript reports a wrong counterexample for a true claim about it ([#3134](https://github.com/bhouston/verifyscript/issues/3134)).
-
-## Example contract
-
-[`sliceHead`](https://github.com/bhouston/pi/blob/verifyscript-contracts/packages/coding-agent/src/core/tools/truncate.ts) shortens the output of a tool without half of an emoji at the end. The contract says that the result is the start of the text, that it is not longer than the limit, and that it leaves out at most one unit that would fit.
-
-```ts
-/**
- * Returns at most the first `maxUnits` UTF-16 code units of `text`, without splitting a surrogate pair.
- * @ensures head: result === text.slice(0, result.length)
- * @ensures limit: result.length <= Math.max(0, maxUnits)
- * @ensures most: result.length + 1 >= Math.min(text.length, maxUnits)
- */
-```
 
 ## Scope
 

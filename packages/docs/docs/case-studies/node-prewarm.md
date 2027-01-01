@@ -18,6 +18,16 @@ pnpm verify
 
 The check verifies 8 functions. Last checked with VerifyScript 0.0.24.
 
+## Example contract
+
+The two sides of `===` in the contract for `validPort` are booleans. The function must accept every integer from 1 through 65,535 and reject everything else, including fractional ports.
+
+```ts
+/**
+ * @ensures result === (Number.isInteger(port) && port >= 1 && port <= 65535)
+ */
+```
+
 ## Bugs found
 
 | Bug                                                                                                       | Affected  |
@@ -52,12 +62,6 @@ The event loop and the network remain outside this proof. The tests use a fake m
 ### Invalid ports and oversized timeouts
 
 **The contract.** For [`validPort`](https://github.com/bhouston/node-prewarm/blob/main/src/prewarm.ts), a valid port is an integer from 1 through 65,535. A timeout in seconds must satisfy `seconds > 0 && seconds <= 2147483.647`. That upper bound keeps the delay within a signed 32-bit millisecond timer.
-
-```ts
-/**
- * @ensures result === (Number.isInteger(port) && port >= 1 && port <= 65535)
- */
-```
 
 **The error.** With `PORT=1234oops`, the probe tried port 1234 while the child received the malformed string. The CLI also accepted `--port 1.5`. An oversized shutdown timeout could fire after just one millisecond.
 

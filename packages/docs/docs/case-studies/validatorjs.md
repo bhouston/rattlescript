@@ -18,6 +18,21 @@ npm run verify
 
 The check verifies 281 functions and leaves one contract of `isEAN` undecided in VerifyScript 0.0.24. Release 0.0.22 verifies all contracts.
 
+## Example contract
+
+The last digit of an ISBN-13 is a check digit. [`hasIsbn13Checksum`](https://github.com/bhouston/validator.js/blob/verifyscript-contracts/src/lib/isISBN.js) compares it with the other twelve digits:
+
+```js
+/**
+ * @param {readonly int[]} digits
+ * @returns {boolean}
+ * @requires digits.length === 13 && digits.every((d) => 0 <= d && d <= 9)
+ * @ensures result === (digits[12] === (10 - ((digits[0] + 3 * digits[1] + digits[2] + 3 * digits[3] + digits[4] + 3 * digits[5] + digits[6] + 3 * digits[7] + digits[8] + 3 * digits[9] + digits[10] + 3 * digits[11]) % 10)) % 10)
+ */
+```
+
+The digits count once and three times in turn, and the check digit completes the sum to a multiple of ten. The contract gives the exact answer for every ISBN with 13 digits. It does not say that the number starts with 978 or 979, because the code does not check that.
+
 ## Bugs found
 
 | Bug                                                                                                                                                                                                                                                                                                                                                                                          | Affected                            |
@@ -181,21 +196,6 @@ Other limitations made us rewrite code or drop a claim:
 - Sets with more than 128 entries are refused ([#1935](https://github.com/bhouston/verifyscript/issues/1935)).
 - Proofs about checksums that read a text character by character ([#1939](https://github.com/bhouston/verifyscript/issues/1939)) and about two replacements in a row ([#1590](https://github.com/bhouston/verifyscript/issues/1590)) stay undecided.
 - With `--isolated`, a function named `escape` is refused ([#1947](https://github.com/bhouston/verifyscript/issues/1947)).
-
-## Example contract
-
-The last digit of an ISBN-13 is a check digit. [`hasIsbn13Checksum`](https://github.com/bhouston/validator.js/blob/verifyscript-contracts/src/lib/isISBN.js) compares it with the other twelve digits:
-
-```js
-/**
- * @param {readonly int[]} digits
- * @returns {boolean}
- * @requires digits.length === 13 && digits.every((d) => 0 <= d && d <= 9)
- * @ensures result === (digits[12] === (10 - ((digits[0] + 3 * digits[1] + digits[2] + 3 * digits[3] + digits[4] + 3 * digits[5] + digits[6] + 3 * digits[7] + digits[8] + 3 * digits[9] + digits[10] + 3 * digits[11]) % 10)) % 10)
- */
-```
-
-The digits count once and three times in turn, and the check digit completes the sum to a multiple of ten. The contract gives the exact answer for every ISBN with 13 digits. It does not say that the number starts with 978 or 979, because the code does not check that.
 
 ## Scope
 

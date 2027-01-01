@@ -18,6 +18,24 @@ npm run verify
 
 The check verifies 49 functions. Last checked with VerifyScript 0.0.24.
 
+## Example contract
+
+The index for token search packs a term number and a count into 32 bits. [`packEntry`](https://github.com/bhouston/Fuse/blob/verifyscript-contracts/src/search/token/InvertedIndex.ts) does this in the three places that write an entry:
+
+```ts
+/**
+ * @requires (id | 0) === id && 0 <= id && id <= 268435455
+ * @requires (hits | 0) === hits && 0 <= hits && hits <= HITS_ESCAPE
+ * @ensures id: result >>> HITS_BITS === id
+ * @ensures hits: (result & HITS_ESCAPE) === hits
+ */
+function packEntry(id: number, hits: number): number {
+  return (id << HITS_BITS) | hits;
+}
+```
+
+Reading an entry gives back both numbers, for each term number and each count that fits. This includes large term numbers, for which the packed value is negative.
+
 ## Bugs found
 
 | Bug                                                                                                                                                                                         | Affected                    |
@@ -130,24 +148,6 @@ Other limitations made us rewrite code or drop a claim:
 - `computeScoreSingle` takes its default from a constant of its own, because `Config` is built with spreads ([#1656](https://github.com/bhouston/verifyscript/issues/1656)).
 - Methods cannot use a `$` in a name ([#1658](https://github.com/bhouston/verifyscript/issues/1658)) or `JSON.stringify` ([#1662](https://github.com/bhouston/verifyscript/issues/1662)), and one suppression comment stops all methods of a class that call the function ([#1659](https://github.com/bhouston/verifyscript/issues/1659)).
 - `2 ** n` ([#1657](https://github.com/bhouston/verifyscript/issues/1657)), powers of 1 ([#1646](https://github.com/bhouston/verifyscript/issues/1646)) and whole numbers in a loop measure ([#1645](https://github.com/bhouston/verifyscript/issues/1645)) are unsupported or undecided.
-
-## Example contract
-
-The index for token search packs a term number and a count into 32 bits. [`packEntry`](https://github.com/bhouston/Fuse/blob/verifyscript-contracts/src/search/token/InvertedIndex.ts) does this in the three places that write an entry:
-
-```ts
-/**
- * @requires (id | 0) === id && 0 <= id && id <= 268435455
- * @requires (hits | 0) === hits && 0 <= hits && hits <= HITS_ESCAPE
- * @ensures id: result >>> HITS_BITS === id
- * @ensures hits: (result & HITS_ESCAPE) === hits
- */
-function packEntry(id: number, hits: number): number {
-  return (id << HITS_BITS) | hits;
-}
-```
-
-Reading an entry gives back both numbers, for each term number and each count that fits. This includes large term numbers, for which the packed value is negative.
 
 ## Scope
 

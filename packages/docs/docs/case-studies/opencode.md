@@ -18,6 +18,19 @@ bun run verify
 
 The check verifies 217 functions. Last checked with VerifyScript 0.0.24.
 
+## Example contract
+
+[`centeredSpanStart`](https://github.com/bhouston/opencode/blob/verifyscript-contracts/packages/merman/src/core/geometry.ts) places a label in the middle of a free range of a diagram. The contract says that a label that fits stays inside the range, and that the space on both sides differs by at most one cell.
+
+```ts
+/**
+ * @requires Math.abs(span.start) <= 1000000 && Math.abs(span.end) <= 1000000 && span.start <= span.end
+ * @requires 0 <= width && width <= 1000000
+ * @ensures fits: implies(width <= span.end - span.start + 1, result >= span.start && result + width - 1 <= span.end)
+ * @ensures sameSpaceOnBothSides: (span.end - (result + width - 1)) - (result - span.start) >= 0 && (span.end - (result + width - 1)) - (result - span.start) <= 1
+ */
+```
+
 ## Bugs found
 
 | Bug                                                                                                                                                                                                                                                                                                        | Affected                                          |
@@ -154,19 +167,6 @@ The table lists all 2,035 functions that are not verified. Each counts once, und
 For example, VerifyScript does not decide that a trimmed line of a text is a part of that text ([#2596](https://github.com/bhouston/verifyscript/issues/2596)). It also does not know the length of a lowercase text ([#2366](https://github.com/bhouston/verifyscript/issues/2366)), so the contracts of the functions that detect a diagram say little.
 
 Two rules only changed the code. VerifyScript refuses `satisfies` in a return statement ([#2595](https://github.com/bhouston/verifyscript/issues/2595)). It also reports `value[1]` as an error on purpose if the text can be shorter, although JavaScript gives `undefined` there.
-
-## Example contract
-
-[`centeredSpanStart`](https://github.com/bhouston/opencode/blob/verifyscript-contracts/packages/merman/src/core/geometry.ts) places a label in the middle of a free range of a diagram. The contract says that a label that fits stays inside the range, and that the space on both sides differs by at most one cell.
-
-```ts
-/**
- * @requires Math.abs(span.start) <= 1000000 && Math.abs(span.end) <= 1000000 && span.start <= span.end
- * @requires 0 <= width && width <= 1000000
- * @ensures fits: implies(width <= span.end - span.start + 1, result >= span.start && result + width - 1 <= span.end)
- * @ensures sameSpaceOnBothSides: (span.end - (result + width - 1)) - (result - span.start) >= 0 && (span.end - (result + width - 1)) - (result - span.start) <= 1
- */
-```
 
 ## Scope
 

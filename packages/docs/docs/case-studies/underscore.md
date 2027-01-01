@@ -18,6 +18,24 @@ npm run verify
 
 The check verifies 7 functions. Last checked with VerifyScript 0.0.24.
 
+## Example contract
+
+[`isObject`](https://github.com/bhouston/underscore/blob/verifyscript-contracts/modules/isObject.js) includes functions and excludes `null`, even though JavaScript reports `typeof null` as `"object"`.
+
+```js
+/**
+ * @param {unknown} obj
+ * @returns {boolean}
+ * @ensures result === (typeof obj === "function" || (obj !== null && typeof obj === "object"))
+ */
+```
+
+[`isNull`](https://github.com/bhouston/underscore/blob/verifyscript-contracts/modules/isNull.js) recognizes exactly `null`. [`identity`](https://github.com/bhouston/underscore/blob/verifyscript-contracts/modules/identity.js) returns its input string unchanged.
+
+[`isUndefined`](https://github.com/bhouston/underscore/blob/verifyscript-contracts/modules/isUndefined.js) recognizes exactly `undefined`. [`isElement`](https://github.com/bhouston/underscore/blob/verifyscript-contracts/modules/isElement.js) takes an object with a numeric `nodeType`, `null` or `undefined`, and is true exactly if `nodeType` is 1.
+
+[`tap`](https://github.com/bhouston/underscore/blob/verifyscript-contracts/modules/tap.js) preserves its integer argument when passed a pure integer callback. [`random`](https://github.com/bhouston/underscore/blob/verifyscript-contracts/modules/random.js) stays in the inclusive interval from 0 to 1 when those endpoints are supplied. This checks a two-outcome range. It makes no claim about the distribution. The same bounds can be proved for other fixed endpoints, such as 1 and 6. For variable endpoints, the solver reaches its resource limit ([#2280](https://github.com/bhouston/verifyscript/issues/2280), [#2392](https://github.com/bhouston/verifyscript/issues/2392)).
+
 ## Bugs found
 
 | Bug                                                                                                      | Affected      |
@@ -46,24 +64,6 @@ lastIndexOf([1, 0, 0], 1, -5); // -1
 In both cases the backward search starts before the first element. [The search helper](https://github.com/bhouston/underscore/blob/verifyscript-contracts/modules/_createIndexFinder.js) computes an exclusive end of −1. Its ordinary loop skips the search. Its `NaN` path passes that end to `slice`, which interprets −1 relative to the end of the array and includes the first two elements.
 
 We reproduced both results in Node while checking boundary cases. They fall outside the verified functions.
-
-## Example contract
-
-[`isObject`](https://github.com/bhouston/underscore/blob/verifyscript-contracts/modules/isObject.js) includes functions and excludes `null`, even though JavaScript reports `typeof null` as `"object"`.
-
-```js
-/**
- * @param {unknown} obj
- * @returns {boolean}
- * @ensures result === (typeof obj === "function" || (obj !== null && typeof obj === "object"))
- */
-```
-
-[`isNull`](https://github.com/bhouston/underscore/blob/verifyscript-contracts/modules/isNull.js) recognizes exactly `null`. [`identity`](https://github.com/bhouston/underscore/blob/verifyscript-contracts/modules/identity.js) returns its input string unchanged.
-
-[`isUndefined`](https://github.com/bhouston/underscore/blob/verifyscript-contracts/modules/isUndefined.js) recognizes exactly `undefined`. [`isElement`](https://github.com/bhouston/underscore/blob/verifyscript-contracts/modules/isElement.js) takes an object with a numeric `nodeType`, `null` or `undefined`, and is true exactly if `nodeType` is 1.
-
-[`tap`](https://github.com/bhouston/underscore/blob/verifyscript-contracts/modules/tap.js) preserves its integer argument when passed a pure integer callback. [`random`](https://github.com/bhouston/underscore/blob/verifyscript-contracts/modules/random.js) stays in the inclusive interval from 0 to 1 when those endpoints are supplied. This checks a two-outcome range. It makes no claim about the distribution. The same bounds can be proved for other fixed endpoints, such as 1 and 6. For variable endpoints, the solver reaches its resource limit ([#2280](https://github.com/bhouston/verifyscript/issues/2280), [#2392](https://github.com/bhouston/verifyscript/issues/2392)).
 
 ## Why coverage stops here
 

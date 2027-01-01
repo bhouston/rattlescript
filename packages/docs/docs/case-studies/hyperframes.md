@@ -18,6 +18,23 @@ bun run verify
 
 The check reports 485 verified functions. The other 5 have no contract of their own and do not count. They are checked because verified functions call them. Last checked with VerifyScript 0.0.24.
 
+## Example contract
+
+[`wrapLoopedSourceTime`](https://github.com/bhouston/hyperframes/blob/verifyscript-contracts/packages/parsers/src/mediaTiming.ts) gives the time in a media file that loops. The contract says that a time before the end of the file stays as it is, that a file without a loop changes nothing, and that a loop never goes back before the start of the used part.
+
+```ts
+/**
+ * @requires Math.abs(target) <= 1e9 && 0 <= mediaStart && mediaStart <= 1e9 && 0 <= sourceDuration && sourceDuration <= 1e9
+ * @ensures implies(target < sourceDuration, result === target)
+ * @ensures implies(sourceDuration <= mediaStart, result === target)
+ * @ensures implies(target >= sourceDuration && sourceDuration > mediaStart, result >= mediaStart)
+ */
+export function wrapLoopedSourceTime(target: number, mediaStart: number, sourceDuration: number): number {
+  const loopLength = sourceDuration - mediaStart;
+  return loopLength > 0 && target >= sourceDuration ? mediaStart + ((target - mediaStart) % loopLength) : target;
+}
+```
+
 ## Bugs found
 
 | Bug                                                                                                                                                                                                                                                                       | Affected                                      |
@@ -168,23 +185,6 @@ The table lists all 9,085 functions that are not verified. Each counts once, und
 | Functions that call a function that is not verified                                                                                              | 412       | `deriveCodecMapKey`          | Follows from the other rows                                                                                                                                                                                                                                                                                                                                                              |
 | Functions whose claim, range of numbers or index the solver does not decide                                                                      | 74        | `conicParam`                 | [#2433](https://github.com/bhouston/verifyscript/issues/2433), [#2653](https://github.com/bhouston/verifyscript/issues/2653)                                                                                                                                                                                                                                                             |
 | Functions without a claim that says more than their code, and callbacks inside verified functions                                                | 201       | `currentSrcValue`            | Not a limitation                                                                                                                                                                                                                                                                                                                                                                         |
-
-## Example contract
-
-[`wrapLoopedSourceTime`](https://github.com/bhouston/hyperframes/blob/verifyscript-contracts/packages/parsers/src/mediaTiming.ts) gives the time in a media file that loops. The contract says that a time before the end of the file stays as it is, that a file without a loop changes nothing, and that a loop never goes back before the start of the used part.
-
-```ts
-/**
- * @requires Math.abs(target) <= 1e9 && 0 <= mediaStart && mediaStart <= 1e9 && 0 <= sourceDuration && sourceDuration <= 1e9
- * @ensures implies(target < sourceDuration, result === target)
- * @ensures implies(sourceDuration <= mediaStart, result === target)
- * @ensures implies(target >= sourceDuration && sourceDuration > mediaStart, result >= mediaStart)
- */
-export function wrapLoopedSourceTime(target: number, mediaStart: number, sourceDuration: number): number {
-  const loopLength = sourceDuration - mediaStart;
-  return loopLength > 0 && target >= sourceDuration ? mediaStart + ((target - mediaStart) % loopLength) : target;
-}
-```
 
 ## Scope
 

@@ -18,6 +18,20 @@ pnpm verify
 
 The check verifies 71 functions. Last checked with VerifyScript 0.0.24.
 
+## Example contract
+
+[`getAvailableLength`](https://github.com/bhouston/floating-ui/blob/verifyscript-contracts/packages/core/src/middleware/size.ts) tells how long an element can be along one axis. The last clause covers a centered element, which grows to both sides. It holds only without `shift`. The [bug report](#bugs-found) shows when `availableWidth` can be too large.
+
+```ts
+/**
+ * @requires !isShifted || hasShift
+ * @ensures moves: !isShifted || Object.is(result, length - startOverflow - endOverflow)
+ * @ensures growsToEnd: isShifted || isCentered || growsToStart || !(result > length - endOverflow)
+ * @ensures growsToStart: isShifted || isCentered || !growsToStart || !(result > length - startOverflow)
+ * @ensures growsBothWays: hasShift || !isCentered || Object.is(result, length - 2 * Math.max(startOverflow, endOverflow))
+ */
+```
+
 ## Bugs found
 
 | Bug                                                                                                                                                                                                                                                                                        | Affected                                                  |
@@ -158,20 +172,6 @@ Other limitations made us rewrite code or drop a claim:
 - The remainder of a number with a fraction is not supported ([#1848](https://github.com/bhouston/verifyscript/issues/1848)), so the contracts say nothing about the column of a grid item.
 - `Math.min(...values)` ([#2161](https://github.com/bhouston/verifyscript/issues/2161)), a conditional spread ([#2162](https://github.com/bhouston/verifyscript/issues/2162)) and a `flatMap` that returns an empty array for some elements ([#2163](https://github.com/bhouston/verifyscript/issues/2163)) have to become loops or statements.
 - An object type written as a mapped type, such as `{ [key in Side]: number }`, is not accepted as a parameter ([#2159](https://github.com/bhouston/verifyscript/issues/2159)).
-
-## Example contract
-
-[`getAvailableLength`](https://github.com/bhouston/floating-ui/blob/verifyscript-contracts/packages/core/src/middleware/size.ts) tells how long an element can be along one axis. The last clause covers a centered element, which grows to both sides. It holds only without `shift`, and this limit is one of the bugs above.
-
-```ts
-/**
- * @requires !isShifted || hasShift
- * @ensures moves: !isShifted || Object.is(result, length - startOverflow - endOverflow)
- * @ensures growsToEnd: isShifted || isCentered || growsToStart || !(result > length - endOverflow)
- * @ensures growsToStart: isShifted || isCentered || !growsToStart || !(result > length - startOverflow)
- * @ensures growsBothWays: hasShift || !isCentered || Object.is(result, length - 2 * Math.max(startOverflow, endOverflow))
- */
-```
 
 ## Scope
 

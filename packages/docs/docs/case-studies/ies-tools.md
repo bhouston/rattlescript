@@ -18,15 +18,9 @@ pnpm verify
 
 The check verifies 38 functions. Last checked with VerifyScript 0.0.24.
 
-## Bugs found
+## Example contract
 
-| Bug                                                                                             | Affected                        |
-| ----------------------------------------------------------------------------------------------- | ------------------------------- |
-| **Chart ticks never finish.** This happens for tiny or infinite maximums and very many decades. | `illuminanceLegend`, `logTicks` |
-
-### A logarithmic chart loops forever
-
-**The contract.** The chart input validator [`finite`](https://github.com/bhouston/ies-tools/blob/main/packages/core/src/charts.ts) returns the original finite value inside the requested interval, given ordered bounds. The chart also needs a strictly positive lower limit before taking a logarithm.
+For `finite`, the caller must supply ordered bounds. If the function returns, its result must be finite, within those bounds and equal to the input. Returning a value clipped to the nearest bound would violate the first guarantee.
 
 ```ts
 /**
@@ -37,6 +31,16 @@ The check verifies 38 functions. Last checked with VerifyScript 0.0.24.
  * @ensures result <= max
  */
 ```
+
+## Bugs found
+
+| Bug                                                                                             | Affected                        |
+| ----------------------------------------------------------------------------------------------- | ------------------------------- |
+| **Chart ticks never finish.** This happens for tiny or infinite maximums and very many decades. | `illuminanceLegend`, `logTicks` |
+
+### A logarithmic chart loops forever
+
+**The contract.** The chart input validator [`finite`](https://github.com/bhouston/ies-tools/blob/main/packages/core/src/charts.ts) returns the original finite value inside the requested interval, given ordered bounds. The chart also needs a strictly positive lower limit before taking a logarithm.
 
 **The error.** In `logTicks(Number.MIN_VALUE)`, dividing the smallest positive number by 1,000 produced zero. The first exponent was `Math.log10(0)`, or negative infinity. Adding one to it never changed it, so a finite input could hang the chart.
 

@@ -20,6 +20,16 @@ The check verifies 156 functions. Last checked with VerifyScript 0.0.24.
 
 Some of the contracts are [in the VerifyScript repository](https://github.com/bhouston/verifyscript/tree/main/studies/expansion/date-fns). The [study workflow](https://github.com/bhouston/verifyscript/tree/main/studies/expansion) checks them together with the branch.
 
+## Example contract
+
+What can `getDaysInMonth` return? This clause allows `NaN` or an integer from 1 through 31. It rules out 32 days but still accepts a one-day month.
+
+```ts
+/**
+ * @ensures range: Number.isNaN(result) || (Number.isInteger(result) && result >= 1 && result <= 31)
+ */
+```
+
 ## Bugs found
 
 | Bug                                                                                                                                                      | Affected                                                                                                                                                                                                                                                                                                                                                  |
@@ -34,12 +44,6 @@ Some of the contracts are [in the VerifyScript repository](https://github.com/bh
 ### getDaysInMonth returns 1 for a month of 30 days
 
 **The contract.** The contract on [`getDaysInMonth`](https://github.com/bhouston/date-fns/blob/rattlescript-contracts/pkgs/core/src/getDaysInMonth/index.ts) permits 1. That lower bound matters when a time zone skips the last day of a month.
-
-```ts
-/**
- * @ensures range: Number.isNaN(result) || (Number.isInteger(result) && result >= 1 && result <= 31)
- */
-```
 
 **The error.** In the time zone Asia/Manila, 30 December 1844 was followed by 1 January 1845.
 

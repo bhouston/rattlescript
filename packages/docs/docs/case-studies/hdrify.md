@@ -18,6 +18,17 @@ pnpm verify
 
 The check verifies 46 functions. The project uses VerifyScript 0.0.21. VerifyScript 0.0.24 verifies the same functions, but its check fails, because it also reports an error for the claim about all elements of a typed array in the contract of `hasPrefix`. Last checked with VerifyScript 0.0.24.
 
+## Example contract
+
+The first clause limits `wordsPerSample` to two possible answers. The second selects one word exactly when `pixelType` is 1 (HALF). Together they require two words for every other accepted pixel type.
+
+```ts
+/**
+ * @ensures result === 1 || result === 2
+ * @ensures (result === 1) === (pixelType === 1)
+ */
+```
+
 ## Bugs found
 
 | Bug                                                                                                                                                          | Affected  |
@@ -28,13 +39,6 @@ The check verifies 46 functions. The project uses VerifyScript 0.0.21. VerifyScr
 ### PIZ loses half the bytes of a UINT channel
 
 **The contract.** In an OpenEXR PIZ block, a HALF sample occupies one 16-bit word. UINT and FLOAT each occupy two. The verified `wordsPerSample` helper states this for every successful return.
-
-```ts
-/**
- * @ensures result === 1 || result === 2
- * @ensures (result === 1) === (pixelType === 1)
- */
-```
 
 **The error.** Fill an 8 by 8 UINT channel with `0x12345678`, compress it, then decompress it. Only 128 of the 256 bytes came back. The codec used the first channel's width throughout the block and treated only FLOAT as 32 bits. A separate failure occurred on a one-pixel row with HALF, UINT and FLOAT channels. The UINT row began at byte 2, where a `Uint32Array` cannot start.
 

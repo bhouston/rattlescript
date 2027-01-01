@@ -22,6 +22,19 @@ npm run check
 
 The example verifies twelve methods of `Line3`, and `npm run check` reports 903 functions and methods. Last checked with VerifyScript 0.0.24. To see a failure, replace the body of `at` or `set` in a temporary copy of the source with the upstream body [below](#bugs-found) or put the brackets back in `Matrix3.js`, then check the copy with `npm run vsc -- check --isolated --float64 path/to/Line3.js`.
 
+## Example contract
+
+A contract can refer to a value before the call with `old(...)`. This is the `x` clause of `Line3.at` on the fork. The `y` and `z` clauses match it.
+
+```js
+/**
+ * @ensures result === target
+ * @ensures Object.is( target.x, t === 0 ? old( this.start.x ) : t === 1 ? old( this.end.x ) : old( this.start.x ) + ( old( this.end.x ) - old( this.start.x ) ) * t )
+ */
+```
+
+For a segment from 1 to 5 on the x-axis, the midpoint must be 3 even when the caller stores it in `this.start`. The `old(...)` expressions preserve the original coordinates in the calculation. VerifyScript checks whether the result holds when the target is one of the endpoints.
+
 ## Bugs found
 
 | Bug                                                                                                                                                                                                         | Affected                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
@@ -54,18 +67,7 @@ const b = new Line3(new Vector3(1, 0, 0), new Vector3(5, 0, 0));
 console.log(b.at(0.5, b.start).x); // 4
 ```
 
-**The contract.** A contract can refer to a value before the call with `old(...)`. This is the `x` clause of `Line3.at` on the fork. The `y` and `z` clauses match it.
-
-```js
-/**
- * @ensures result === target
- * @ensures Object.is( target.x, t === 0 ? old( this.start.x ) : t === 1 ? old( this.end.x ) : old( this.start.x ) + ( old( this.end.x ) - old( this.start.x ) ) * t )
- */
-```
-
-In words: the answer is computed from the line as it was when the method was called. Nothing in the contract mentions sharing. VerifyScript considers whether any of the objects might be the same one.
-
-**The error.** This is the upstream body of `at`, and the `Line3.at` part of the output when it is checked under that contract. The long source line is cut.
+**The error.** This is the upstream body of `at`, and the `Line3.at` part of the output when it is checked under the [example contract](#example-contract). The long source line is cut.
 
 ```js
 return this.delta(target).multiplyScalar(t).add(this.start);

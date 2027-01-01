@@ -19,6 +19,20 @@ node --test verifyscript.test.mjs
 
 The [CI checks](https://github.com/bhouston/threeify/pull/327) verify 8 functions and run generated inputs separately. We last checked with VerifyScript 0.0.24 and Node 26.
 
+## Example contract
+
+For finite inputs, the difference must lie strictly inside the tolerance interval. Equality at either boundary fails the test.
+
+```ts
+/**
+ * @requires Number.isFinite(a) && Number.isFinite(b)
+ * @ensures result === (-tolerance < a - b && a - b < tolerance)
+ */
+export function equalsTolerance(a: number, b: number, tolerance: number = EPSILON): boolean {
+  return Math.abs(a - b) < tolerance;
+}
+```
+
 ## Bugs found
 
 | Bug                                                                                                                                      | Affected                            |
@@ -100,20 +114,6 @@ The list parser filters tokens with `Boolean` and calls the scalar parser inside
 | Bounding a floating-point remainder                 |         1 | `positiveModulo`        | [#2552](https://github.com/bhouston/verifyscript/issues/2552)                                                                |
 
 Replay returns 4 for `ceilPow2(3)` and 2 for `floorPow2(2)`. Both results are correct, so the two solver warnings do not count as bugs.
-
-## Example contract
-
-For finite inputs, the difference must lie strictly inside the tolerance interval. Equality at either boundary fails the test.
-
-```ts
-/**
- * @requires Number.isFinite(a) && Number.isFinite(b)
- * @ensures result === (-tolerance < a - b && a - b < tolerance)
- */
-export function equalsTolerance(a: number, b: number, tolerance: number = EPSILON): boolean {
-  return Math.abs(a - b) < tolerance;
-}
-```
 
 ## Scope
 

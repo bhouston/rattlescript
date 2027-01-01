@@ -18,6 +18,20 @@ npm run verify
 
 The check verifies 31 functions. Last checked with VerifyScript 0.0.22.
 
+## Example contract
+
+[`bumpV7State`](https://github.com/bhouston/uuid/blob/verifyscript-contracts/src/v7.ts) gives the next time and sequence number for a UUID in the same millisecond. The contract says that the pair always increases, which keeps v7 UUIDs in order. The sequence number starts again at 0 after 32 bits, and only then the time moves on by one millisecond.
+
+```ts
+/**
+ * @numeric int
+ * @requires 0 <= msecs && msecs < 281474976710655
+ * @requires -2147483648 <= seq && seq <= 4294967295
+ * @ensures result[0] > msecs || (result[0] === msecs && (result[1] >>> 0) > (seq >>> 0))
+ * @ensures result[0] === msecs || (result[0] === msecs + 1 && result[1] === 0)
+ */
+```
+
 ## Bugs found
 
 | Bug                                                                                                                                                                               | Affected |
@@ -70,20 +84,6 @@ More limitations affected our work:
 - A regular expression cannot come from another file ([#2216](https://github.com/bhouston/verifyscript/issues/2216)). The branch moves the pattern into `validate.ts`.
 - The length of `text.toLowerCase()` is not proven where the text consists of 16 calculated pairs of digits ([#2366](https://github.com/bhouston/verifyscript/issues/2366)). The contract of `unsafeStringify` therefore says only that the result is in lower case.
 - The result of `parseInt(digit, 16)` is unknown ([#1711](https://github.com/bhouston/verifyscript/issues/1711)), and `throw TypeError(…)` needs `new` ([#2061](https://github.com/bhouston/verifyscript/issues/2061)).
-
-## Example contract
-
-[`bumpV7State`](https://github.com/bhouston/uuid/blob/verifyscript-contracts/src/v7.ts) gives the next time and sequence number for a UUID in the same millisecond. The contract says that the pair always increases, which keeps v7 UUIDs in order. The sequence number starts again at 0 after 32 bits, and only then the time moves on by one millisecond.
-
-```ts
-/**
- * @numeric int
- * @requires 0 <= msecs && msecs < 281474976710655
- * @requires -2147483648 <= seq && seq <= 4294967295
- * @ensures result[0] > msecs || (result[0] === msecs && (result[1] >>> 0) > (seq >>> 0))
- * @ensures result[0] === msecs || (result[0] === msecs + 1 && result[1] === 0)
- */
-```
 
 ## Scope
 

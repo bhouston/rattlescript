@@ -18,6 +18,16 @@ pnpm check:core
 
 The command verifies 43 functions, counts the declarations and prints both numbers. It uses the verifier that it builds from the same checkout, and GitHub Actions runs it for each pull request.
 
+## Example contract
+
+[`trigArity`](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/verified-math.js) counts the arguments of each trigonometric function that VerifyScript models. One clause checks both directions of a rule.
+
+```js
+/** @ensures binary: (result === 2) === (method === 'atan2') */
+```
+
+Only `atan2` takes two arguments. When we deliberately made it unary, the checker returned `method = "atan2"` as a counterexample.
+
 ## Bugs found
 
 | Bug                                                                                                           | Affected    |
@@ -41,7 +51,7 @@ expect(run()).toMatchObject({
 
 ## How it was integrated
 
-The contracts cover arithmetic and reporting helpers, [contract parsing](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/verified-es.js) and [trigonometry](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/verified-math.js). The normalized clause must occur in the original text and cannot be longer. Only `atan2` takes two arguments among the modeled trigonometric functions. When we deliberately made it unary, the checker returned `method = "atan2"` as a counterexample.
+The contracts cover arithmetic and reporting helpers, [contract parsing](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/verified-es.js) and [trigonometry](https://github.com/bhouston/verifyscript/blob/main/packages/ir/src/verified-math.js). The normalized clause must occur in the original text and cannot be longer.
 
 The [runtime helper contracts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/verified-runtime.ts) check the conditions on normal return from assertions, integer bounds on capacities, the existence of an array element reaching a threshold and the two extrema of an empty array.
 

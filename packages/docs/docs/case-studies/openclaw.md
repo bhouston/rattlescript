@@ -18,6 +18,20 @@ pnpm verify:contracts
 
 The check verifies 250 functions. Last checked with VerifyScript 0.0.24.
 
+## Example contract
+
+[`avoidTrailingHighSurrogateBreak`](https://github.com/bhouston/openclaw/blob/verifyscript-contracts/packages/normalization-core/src/utf16-slice.ts) moves the end of a piece of text if it would cut an emoji in half. The contract says that the end moves by at most one, that a piece with some text does not become empty, and that the new end does not split a pair of code units. Code that splits a long text in a loop needs the second claim to end.
+
+```ts
+/**
+ * @requires 0 <= end && 0 <= start && start <= text.length && end <= text.length
+ * @ensures movesByAtMostOne: end - 1 <= result && result <= end + 1
+ * @ensures makesProgress: implies(start < end, result > start)
+ * @ensures implies(end >= text.length, result === end)
+ * @ensures doesNotSplitAPair: implies(start < result && result < text.length && text.charCodeAt(result - 1) >= 55296 && text.charCodeAt(result - 1) <= 56319, !(text.charCodeAt(result) >= 56320 && text.charCodeAt(result) <= 57343))
+ */
+```
+
 ## Bugs found
 
 | Bug                                                                                                                                                                                                                                                                                            | Affected                                                                        |
@@ -169,20 +183,6 @@ The table lists all 2,283 functions that are not verified. Each counts once, und
 | Functions that call a function that is not verified, or are inside one                                                                                                     | 167       | `truncateOptionalText`                 | Follows from the other rows                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | Functions whose claim or range of integers the solver does not decide, or with a loop without an invariant                                                                 | 32        | `sliceUtf16Safe`                       | Different claims                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | Functions without a claim that says more than their code                                                                                                                   | 9         | `htmlPreviewAttribute`                 | Not a limitation                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-
-## Example contract
-
-[`avoidTrailingHighSurrogateBreak`](https://github.com/bhouston/openclaw/blob/verifyscript-contracts/packages/normalization-core/src/utf16-slice.ts) moves the end of a piece of text if it would cut an emoji in half. The contract says that the end moves by at most one, that a piece with some text does not become empty, and that the new end does not split a pair of code units. Code that splits a long text in a loop needs the second claim to end.
-
-```ts
-/**
- * @requires 0 <= end && 0 <= start && start <= text.length && end <= text.length
- * @ensures movesByAtMostOne: end - 1 <= result && result <= end + 1
- * @ensures makesProgress: implies(start < end, result > start)
- * @ensures implies(end >= text.length, result === end)
- * @ensures doesNotSplitAPair: implies(start < result && result < text.length && text.charCodeAt(result - 1) >= 55296 && text.charCodeAt(result - 1) <= 56319, !(text.charCodeAt(result) >= 56320 && text.charCodeAt(result) <= 57343))
- */
-```
 
 ## Scope
 

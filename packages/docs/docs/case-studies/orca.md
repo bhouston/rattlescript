@@ -18,6 +18,21 @@ pnpm verify
 
 The check verifies 209 functions. Last checked with VerifyScript 0.0.24.
 
+## Example contract
+
+[`longImageTiles`](https://github.com/bhouston/orca/blob/verifyscript-contracts/src/shared/clipboard/long-image-tiles.ts) cuts a tall screenshot into tiles that an agent can read. The contract says that no tile is empty or reaches beyond the image.
+
+```ts
+/**
+ * @numeric int
+ * @requires height <= 1000000 && width <= 1000000 && maxEdge <= 1000000 && height >= -1000000 && width >= -1000000
+ * @ensures none: implies(width <= 0 || height <= 0, result.length === 0)
+ * @ensures inside: result.every((tile) => tile.y >= 0 && tile.height >= 1 && tile.y + tile.height <= height && tile.width === width && tile.x === 0)
+ */
+```
+
+A property with generated inputs adds that the tiles cover the whole image without a gap.
+
 ## Bugs found
 
 | Bug                                                                                                                                                                                                                                                             | Affected                                                      |
@@ -146,21 +161,6 @@ The table lists all 710 functions that are not verified. Each counts once, under
 | Callbacks inside verified functions, and callbacks in calculated constants                                | 14        | `parseUsageReadingSeriesKey`              | Not a limitation                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 
 VerifyScript refuses some code on purpose. An `Iterable` can be endless, so a function takes an array instead. Other files can change an exported object that is not frozen. In these cases, small examples with a rewrite verify.
-
-## Example contract
-
-[`longImageTiles`](https://github.com/bhouston/orca/blob/verifyscript-contracts/src/shared/clipboard/long-image-tiles.ts) cuts a tall screenshot into tiles that an agent can read. The contract says that no tile is empty or reaches beyond the image.
-
-```ts
-/**
- * @numeric int
- * @requires height <= 1000000 && width <= 1000000 && maxEdge <= 1000000 && height >= -1000000 && width >= -1000000
- * @ensures none: implies(width <= 0 || height <= 0, result.length === 0)
- * @ensures inside: result.every((tile) => tile.y >= 0 && tile.height >= 1 && tile.y + tile.height <= height && tile.width === width && tile.x === 0)
- */
-```
-
-A property with generated inputs adds that the tiles cover the whole image without a gap.
 
 ## Scope
 

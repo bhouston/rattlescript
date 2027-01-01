@@ -20,6 +20,14 @@ The check verifies 103 functions and reports `Rectangle.containsRect`, which ano
 
 Some of the contracts are [in the VerifyScript repository](https://github.com/bhouston/verifyscript/tree/main/studies/expansion/pixijs). The [study workflow](https://github.com/bhouston/verifyscript/tree/main/studies/expansion) checks them together with the branch.
 
+## Example contract
+
+The `containsRect` contract uses `implies` to specify one case. If either dimension of the outer rectangle is zero or negative, the method must return `false`. This clause leaves positive dimensions open.
+
+```ts
+/** @ensures empty: implies(this.width <= 0 || this.height <= 0, !result) */
+```
+
 ## Bugs found
 
 | Bug                                                                                                                                   | Affected                                  |
@@ -49,10 +57,6 @@ m.append(m); // 7, 22, 15, 46, 28, 86
 ### An empty rectangle contains another rectangle
 
 **The contract.** The [documentation for `containsRect`](https://github.com/pixijs/pixijs/blob/dev/src/maths/shapes/Rectangle.ts) says that a rectangle with zero area cannot contain anything. The fork states this as a contract on the method.
-
-```ts
-/** @ensures empty: implies(this.width <= 0 || this.height <= 0, !result) */
-```
 
 **The error.** After `math-extras` is imported, an empty rectangle contains another one.
 

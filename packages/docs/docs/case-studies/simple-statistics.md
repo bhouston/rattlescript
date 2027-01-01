@@ -18,6 +18,20 @@ pnpm verify
 
 The check verifies 75 functions. Last checked with VerifyScript 0.0.24.
 
+## Example contract
+
+[`quantileSorted`](https://github.com/bhouston/simple-statistics/blob/verifyscript-contracts/src/quantile_sorted.js) accepts only a valid probability and at least one value. It returns the ends of the sample for 0 and 1, and the value itself for a constant sample, also after interpolation.
+
+```js
+/**
+ * @requires x.length <= 1000000 && !Number.isNaN(p) && x.every((v) => Number.isFinite(v))
+ * @ensures valid: x.length > 0 && 0 <= p && p <= 1
+ * @ensures first: implies(p === 0, result === x[0])
+ * @ensures last: implies(p === 1, result === x[x.length - 1])
+ * @ensures constant: implies(x.every((v) => v === x[0]), result === x[0])
+ */
+```
+
 ## Bugs found
 
 | Bug                                                                                                                                                          | Affected                   |
@@ -129,20 +143,6 @@ Other limitations made us rewrite code or drop a claim:
 - Isolated functions cannot import a helper that has a named clause ([#1679](https://github.com/bhouston/verifyscript/issues/1679)), or use one beside a callback parameter ([#1675](https://github.com/bhouston/verifyscript/issues/1675)).
 - A `for` loop needs its own variable ([#1680](https://github.com/bhouston/verifyscript/issues/1680)), and a loop that builds rows must come first in its function ([#1683](https://github.com/bhouston/verifyscript/issues/1683)).
 - Correct code is reported as wrong, with an impossible model, for the number of rows ([#1684](https://github.com/bhouston/verifyscript/issues/1684)) and for a power of 1 ([#1646](https://github.com/bhouston/verifyscript/issues/1646)).
-
-## Example contract
-
-[`quantileSorted`](https://github.com/bhouston/simple-statistics/blob/verifyscript-contracts/src/quantile_sorted.js) accepts only a valid probability and at least one value. It returns the ends of the sample for 0 and 1, and the value itself for a constant sample, also after interpolation.
-
-```js
-/**
- * @requires x.length <= 1000000 && !Number.isNaN(p) && x.every((v) => Number.isFinite(v))
- * @ensures valid: x.length > 0 && 0 <= p && p <= 1
- * @ensures first: implies(p === 0, result === x[0])
- * @ensures last: implies(p === 1, result === x[x.length - 1])
- * @ensures constant: implies(x.every((v) => v === x[0]), result === x[0])
- */
-```
 
 ## Scope
 

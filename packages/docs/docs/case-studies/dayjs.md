@@ -18,6 +18,23 @@ npm run verify
 
 The check verifies 97 functions. Last checked with VerifyScript 0.0.24.
 
+## Example contract
+
+For a finite duration component, [`roundNumber`](https://github.com/bhouston/dayjs/blob/verifyscript-contracts/src/plugin/duration/index.js) cannot cross zero or increase the magnitude. For instance, −1.5 rounds to −1.
+
+```js
+/**
+ * @param {float64} number
+ * @returns {float64}
+ * @requires Number.isFinite(number)
+ * @ensures result >= 0 || number < 0
+ * @ensures result <= 0 || number > 0
+ * @ensures Math.abs(result) <= Math.abs(number)
+ */
+```
+
+The same sign and magnitude bounds hold for [`absFloor`](https://github.com/bhouston/dayjs/blob/verifyscript-contracts/src/utils.js). They allow zero and do not specify the exact rounded value. Other contracts check the sign test in `isNegative`, the magnitude returned by `absolute` on finite numbers and the distinction between `undefined` and other values in `isUndefined`. Calendar arithmetic remains outside these proofs.
+
 ## Bugs found
 
 | Bug                                                                                                                                                                                            | Affected                                                                                |
@@ -110,23 +127,6 @@ The table lists all 426 functions that are not verified. Some have more than one
 | A number where TypeScript expects a text, and texts in arithmetic                                                                  | 2         | `parseDate`               | [On purpose](../tsconfig.md), because the types have to be right                                                                                                                            |
 
 Of the 161 functions inside another function, 72 are methods that a plugin puts on a prototype and 17 are functions that a plugin adds to `dayjs`. VerifyScript refuses such [changes at run time](../unsupported.md#changing-built-ins-prototypes-and-methods-at-run-time) on purpose, so support for closures alone would not verify them.
-
-## Example contract
-
-For a finite duration component, [`roundNumber`](https://github.com/bhouston/dayjs/blob/verifyscript-contracts/src/plugin/duration/index.js) cannot cross zero or increase the magnitude. For instance, −1.5 rounds to −1.
-
-```js
-/**
- * @param {float64} number
- * @returns {float64}
- * @requires Number.isFinite(number)
- * @ensures result >= 0 || number < 0
- * @ensures result <= 0 || number > 0
- * @ensures Math.abs(result) <= Math.abs(number)
- */
-```
-
-The same sign and magnitude bounds hold for [`absFloor`](https://github.com/bhouston/dayjs/blob/verifyscript-contracts/src/utils.js). They allow zero and do not specify the exact rounded value. Other contracts check the sign test in `isNegative`, the magnitude returned by `absolute` on finite numbers and the distinction between `undefined` and other values in `isUndefined`. Calendar arithmetic remains outside these proofs.
 
 ## Locale and duration coverage
 

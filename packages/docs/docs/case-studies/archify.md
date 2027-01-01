@@ -18,6 +18,19 @@ pnpm verify
 
 The check verifies 128 functions. Last checked with VerifyScript 0.0.24.
 
+## Example contract
+
+[`portHasCornerClearance`](https://github.com/bhouston/archify/blob/verifyscript-contracts/archify/renderers/shared/geometry.mjs) decides whether a connector may touch a card at a point, which must not be too close to a corner. The contract says that an accepted point always lies between the ends of the side.
+
+```js
+/**
+ * @requires rect.height >= 0 && rect.width >= 0
+ * @ensures sides: implies(side !== 'left' && side !== 'right' && side !== 'top' && side !== 'bottom', !result)
+ * @ensures vertical: implies(result && (side === 'left' || side === 'right'), rect.y <= point[1] && point[1] <= rect.y + rect.height)
+ * @ensures horizontal: implies(result && (side === 'top' || side === 'bottom'), rect.x <= point[0] && point[0] <= rect.x + rect.width)
+ */
+```
+
 ## Bugs found
 
 | Bug                                                                                                                                                                                                                                                                                                                                                                                       | Affected                                                                                       |
@@ -124,19 +137,6 @@ Other limitations made us rewrite code or drop a claim:
 - `Number(part)` in the callback of `map` is refused, although it is accepted elsewhere ([#2413](https://github.com/bhouston/verifyscript/issues/2413)).
 - After four replacements in a text, the claim that no `<` is left is undecided ([#1590](https://github.com/bhouston/verifyscript/issues/1590)). The contract of `escapeHtml` covers only the apostrophe.
 - `Math.round(value * 100) / 100` is not known to equal a whole `value` ([#2524](https://github.com/bhouston/verifyscript/issues/2524)). The contracts for rounded coordinates state only the sign.
-
-## Example contract
-
-[`portHasCornerClearance`](https://github.com/bhouston/archify/blob/verifyscript-contracts/archify/renderers/shared/geometry.mjs) decides whether a connector may touch a card at a point, which must not be too close to a corner. The contract says that an accepted point always lies between the ends of the side.
-
-```js
-/**
- * @requires rect.height >= 0 && rect.width >= 0
- * @ensures sides: implies(side !== 'left' && side !== 'right' && side !== 'top' && side !== 'bottom', !result)
- * @ensures vertical: implies(result && (side === 'left' || side === 'right'), rect.y <= point[1] && point[1] <= rect.y + rect.height)
- * @ensures horizontal: implies(result && (side === 'top' || side === 'bottom'), rect.x <= point[0] && point[0] <= rect.x + rect.width)
- */
-```
 
 ## Scope
 

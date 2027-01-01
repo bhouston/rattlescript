@@ -18,6 +18,16 @@ pnpm verify
 
 The check verifies 7 functions. Last checked with VerifyScript 0.0.24.
 
+## Example contract
+
+If the caller omits the initial reconnect delay, the client should wait one second or the configured maximum, whichever is shorter. Supplying an explicit delay makes the first part of the `||` true, so this clause applies only to the default.
+
+```ts
+/**
+ * @ensures initial !== undefined || result.initialDelayMs === Math.min(DEFAULT_RECONNECT_INITIAL_DELAY_MS, result.maxDelayMs)
+ */
+```
+
 ## Bugs found
 
 | Bug                                                                                                                                                              | Affected           |
@@ -53,12 +63,6 @@ The [stream reader](https://github.com/bhouston/axios-eventsource/blob/main/pack
 ### A 100 ms maximum becomes one second
 
 **The contract.** When the caller supplies a valid maximum and omits the initial delay, the maximum should survive configuration unchanged. The first delay should be the shorter of one second and the maximum.
-
-```ts
-/**
- * @ensures initial !== undefined || result.initialDelayMs === Math.min(DEFAULT_RECONNECT_INITIAL_DELAY_MS, result.maxDelayMs)
- */
-```
 
 **The error.** With `reconnect: { maxDelayMs: 100 }`, the default initial delay of 1,000 ms raised the effective maximum to 1,000 ms. Both numbers still satisfied the guarantee that the initial delay was at most the maximum. That guarantee alone allowed the bug.
 

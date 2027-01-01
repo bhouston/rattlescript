@@ -18,11 +18,7 @@ pnpm verify
 
 The check verifies 26 functions. Last checked with VerifyScript 0.0.24.
 
-## Bugs found
-
-We found no bugs. A separate runtime check evaluated all the default easing exports at zero and one. Each returned the expected endpoint.
-
-## What the contracts establish
+## Example contract
 
 The [quadratic](https://github.com/bhouston/d3-ease/blob/verifyscript-contracts/src/quad.js) and [cubic](https://github.com/bhouston/d3-ease/blob/verifyscript-contracts/src/cubic.js) functions start at zero and end at one. Their midpoints distinguish the curves.
 
@@ -43,6 +39,12 @@ The contract for `cubicIn` specifies the range and the three exact values.
  * @ensures t !== 0.5 || result === 0.125
  */
 ```
+
+## Bugs found
+
+We found no bugs. A separate runtime check evaluated all the default easing exports at zero and one. Each returned the expected endpoint.
+
+## What the contracts establish
 
 The incoming and outgoing quadratic and cubic functions and both combined curves preserve the endpoints. The linear function preserves the input, including signed zero. The [bounce](https://github.com/bhouston/d3-ease/blob/verifyscript-contracts/src/bounce.js) and [circular](https://github.com/bhouston/d3-ease/blob/verifyscript-contracts/src/circle.js) families also preserve both endpoints. Circular proofs assume nonnegative square-root arguments. The sine and cosine calls require finite arguments. The sinusoidal checks cover both endpoints of `sinIn` and the start of `sinOut` and `sinInOut`.
 

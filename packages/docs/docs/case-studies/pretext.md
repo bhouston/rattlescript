@@ -18,6 +18,19 @@ bun run verify
 
 The check verifies 68 functions. Last checked with VerifyScript 0.0.24.
 
+## Example contract
+
+[`findPreparedLineStart`](https://github.com/bhouston/pretext/blob/verifyscript-contracts/src/line-break.ts) finds the piece of text that the next line starts with. The contract says that a line never starts with a space or a soft hyphen that takes no room there, and that a line keeps its place if it can start where the last one ended.
+
+```ts
+/**
+ * @requires 0 <= start && start < segmentCount && segmentCount <= segmentFlags.length
+ * @ensures inText: result === -1 || start <= result && result < segmentCount
+ * @ensures renderable: implies(result >= 0, segmentFlags[result] < DROPPED && segmentFlags[result] % 16 !== SPACE && segmentFlags[result] % 16 !== SOFT_HYPHEN || segmentFlags[result] % 16 === HARD_BREAK)
+ * @ensures content: implies(segmentFlags[start] < DROPPED && segmentFlags[start] % 16 !== SPACE && segmentFlags[start] % 16 !== SOFT_HYPHEN && segmentFlags[start] % 16 !== HARD_BREAK, result === start)
+ */
+```
+
 ## Bugs found
 
 | Bug                                                                                                                                                                                                                                                                           | Affected                                              |
@@ -69,19 +82,6 @@ Other limitations made us rewrite code or drop a claim:
 - `2 ** -17` is not supported, so the branch writes `1 / 131072`.
 - `i++` as a value inside a condition has to become a separate statement.
 - The type declarations of Bun change the standard library, which VerifyScript [rejects on purpose](../tsconfig.md#declarations-that-are-rejected). The check uses a `tsconfig` file without them.
-
-## Example contract
-
-[`findPreparedLineStart`](https://github.com/bhouston/pretext/blob/verifyscript-contracts/src/line-break.ts) finds the piece of text that the next line starts with. The contract says that a line never starts with a space or a soft hyphen that takes no room there, and that a line keeps its place if it can start where the last one ended.
-
-```ts
-/**
- * @requires 0 <= start && start < segmentCount && segmentCount <= segmentFlags.length
- * @ensures inText: result === -1 || start <= result && result < segmentCount
- * @ensures renderable: implies(result >= 0, segmentFlags[result] < DROPPED && segmentFlags[result] % 16 !== SPACE && segmentFlags[result] % 16 !== SOFT_HYPHEN || segmentFlags[result] % 16 === HARD_BREAK)
- * @ensures content: implies(segmentFlags[start] < DROPPED && segmentFlags[start] % 16 !== SPACE && segmentFlags[start] % 16 !== SOFT_HYPHEN && segmentFlags[start] % 16 !== HARD_BREAK, result === start)
- */
-```
 
 ## Scope
 

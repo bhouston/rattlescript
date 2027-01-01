@@ -18,6 +18,26 @@ pnpm verify
 
 The check verifies 393 functions. Last checked with VerifyScript 0.0.24.
 
+## Example contract
+
+A time zone offset has a sign, hours and minutes. [`signedOffset`](https://github.com/bhouston/moment/blob/verifyscript-contracts/src/lib/units/offset.js) turns them into minutes:
+
+```js
+/**
+ * @param {string} sign
+ * @param {int} hours
+ * @param {int} minutes
+ * @returns {number | null}
+ * @requires (sign === '+' || sign === '-') && 0 <= hours && hours <= 99 && 0 <= minutes && minutes <= 99
+ * @ensures real: result === null || (-720 <= result && result <= 840)
+ * @ensures minutes: implies(minutes > 59, result === null)
+ * @ensures east: implies(sign === '+' && minutes <= 59 && 60 * hours + minutes <= 840, result === 60 * hours + minutes)
+ * @ensures west: implies(sign === '-' && minutes <= 59 && 60 * hours + minutes <= 720, result === -(60 * hours + minutes))
+ */
+```
+
+Time zones range from 12 hours behind UTC to 14 hours ahead. The contract accepts every offset in this range and rejects all others, and it rejects 60 minutes or more. The code for RFC 2822 dates does not have this check, and the same limits fail there.
+
 ## Bugs found
 
 | Bug                                                                                                                                                               | Affected                                                                           |
@@ -167,26 +187,6 @@ Other limitations made us rewrite code or drop a claim:
 - In isolated functions, imported constants declared with `var` ([#1649](https://github.com/bhouston/verifyscript/issues/1649)), default imports ([#1673](https://github.com/bhouston/verifyscript/issues/1673)), named clauses in imported helpers ([#1679](https://github.com/bhouston/verifyscript/issues/1679)), and a `switch` in a function that calls an imported helper ([#1726](https://github.com/bhouston/verifyscript/issues/1726)).
 - A record in a local that is read with a calculated key ([#1744](https://github.com/bhouston/verifyscript/issues/1744)). These tables are constants of the module on the branch.
 - Proofs without a result about `~~` ([#1748](https://github.com/bhouston/verifyscript/issues/1748)), the exact division `(x - x % 100) / 100` ([#1749](https://github.com/bhouston/verifyscript/issues/1749)), the last digit of `String(x)` ([#1750](https://github.com/bhouston/verifyscript/issues/1750)), and longer tables of texts ([#1751](https://github.com/bhouston/verifyscript/issues/1751), [#1752](https://github.com/bhouston/verifyscript/issues/1752)).
-
-## Example contract
-
-A time zone offset has a sign, hours and minutes. [`signedOffset`](https://github.com/bhouston/moment/blob/verifyscript-contracts/src/lib/units/offset.js) turns them into minutes:
-
-```js
-/**
- * @param {string} sign
- * @param {int} hours
- * @param {int} minutes
- * @returns {number | null}
- * @requires (sign === '+' || sign === '-') && 0 <= hours && hours <= 99 && 0 <= minutes && minutes <= 99
- * @ensures real: result === null || (-720 <= result && result <= 840)
- * @ensures minutes: implies(minutes > 59, result === null)
- * @ensures east: implies(sign === '+' && minutes <= 59 && 60 * hours + minutes <= 840, result === 60 * hours + minutes)
- * @ensures west: implies(sign === '-' && minutes <= 59 && 60 * hours + minutes <= 720, result === -(60 * hours + minutes))
- */
-```
-
-Time zones range from 12 hours behind UTC to 14 hours ahead. The contract accepts every offset in this range and rejects all others, and it rejects 60 minutes or more. The code for RFC 2822 dates does not have this check, and the same limits fail there.
 
 ## Scope
 

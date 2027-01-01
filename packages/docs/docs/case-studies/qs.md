@@ -18,6 +18,26 @@ npm run verify
 
 The check verifies 30 functions. Last checked with VerifyScript 0.0.24.
 
+## Example contract
+
+qs supports brackets inside a key, as in `a[b[c]]`. [`findClosingBracket`](https://github.com/bhouston/qs/blob/verifyscript-contracts/lib/parse.js) finds the bracket that closes a group:
+
+```js
+/**
+ * @param {string} key
+ * @param {int} open
+ * @returns {int}
+ * @requires 0 <= open && open < key.length
+ * @ensures range: result === -1 || (open < result && result < key.length)
+ * @ensures bracket: result === -1 || key.charCodeAt(result) === 93
+ * @ensures direct: implies(open + 1 < key.length && key.charCodeAt(open + 1) === 93, result === open + 1)
+ * @ensures unclosed: implies(forall(open + 1, key.length, (i) => key.charCodeAt(i) !== 93), result === -1)
+ * @ensures flat: implies(result > 0 && forall(open + 1, result, (i) => key.charCodeAt(i) !== 91), forall(open + 1, result, (i) => key.charCodeAt(i) !== 93))
+ */
+```
+
+The result is `-1` or the position of a `]` after `open`. A bracket that closes at once is found, and a group without any `]` is never closed. If the group has no nested brackets, the result is the first `]`. The contract does not describe how nested brackets are balanced.
+
 ## Bugs found
 
 | Bug                                                                                                                                                              | Affected |
@@ -113,26 +133,6 @@ Other limitations made us rewrite code or drop a claim:
 - `String.fromCharCode` ([#1579](https://github.com/bhouston/verifyscript/issues/1579)) and `Object.keys` on an array ([#1588](https://github.com/bhouston/verifyscript/issues/1588)).
 - In isolated functions, module constants declared with `var` ([#1493](https://github.com/bhouston/verifyscript/issues/1493)), a `$` in a comment ([#1492](https://github.com/bhouston/verifyscript/issues/1492)) and some loop measures ([#1592](https://github.com/bhouston/verifyscript/issues/1592)).
 - Proofs without a result about `indexOf` ([#1589](https://github.com/bhouston/verifyscript/issues/1589)), two replacements in a row ([#1590](https://github.com/bhouston/verifyscript/issues/1590)) and a counter below a limit ([#1591](https://github.com/bhouston/verifyscript/issues/1591)).
-
-## Example contract
-
-qs supports brackets inside a key, as in `a[b[c]]`. [`findClosingBracket`](https://github.com/bhouston/qs/blob/verifyscript-contracts/lib/parse.js) finds the bracket that closes a group:
-
-```js
-/**
- * @param {string} key
- * @param {int} open
- * @returns {int}
- * @requires 0 <= open && open < key.length
- * @ensures range: result === -1 || (open < result && result < key.length)
- * @ensures bracket: result === -1 || key.charCodeAt(result) === 93
- * @ensures direct: implies(open + 1 < key.length && key.charCodeAt(open + 1) === 93, result === open + 1)
- * @ensures unclosed: implies(forall(open + 1, key.length, (i) => key.charCodeAt(i) !== 93), result === -1)
- * @ensures flat: implies(result > 0 && forall(open + 1, result, (i) => key.charCodeAt(i) !== 91), forall(open + 1, result, (i) => key.charCodeAt(i) !== 93))
- */
-```
-
-The result is `-1` or the position of a `]` after `open`. A bracket that closes at once is found, and a group without any `]` is never closed. If the group has no nested brackets, the result is the first `]`. The contract does not describe how nested brackets are balanced.
 
 ## Scope
 

@@ -18,6 +18,23 @@ npm run verify
 
 The check verifies 72 functions. Last checked with VerifyScript 0.0.24.
 
+## Example contract
+
+[`_nth`](https://github.com/bhouston/ramda/blob/verifyscript-contracts/source/internal/_nth.js) counts negative offsets from the end. For a read-only array of integers the contract accepts exactly the offsets that select an element.
+
+```js
+/**
+ * @param {int} offset
+ * @param {readonly int[]} list
+ * @returns {int}
+ * @requires -list.length <= offset && offset < list.length
+ * @ensures implies(offset < 0, result === list[list.length + offset])
+ * @ensures implies(offset >= 0, result === list[offset])
+ */
+```
+
+The [`_objectIs` fallback](https://github.com/bhouston/ramda/blob/verifyscript-contracts/source/internal/_objectIs.js) agrees with `Object.is` on binary64 numbers, including `NaN` and signed zero. [`_identity`](https://github.com/bhouston/ramda/blob/verifyscript-contracts/source/internal/_identity.js) preserves strings. The checks exclude the currying wrappers, dispatch to user methods and calls outside these input types.
+
 ## Bugs found
 
 | Bug                                                                                                                          | Affected                                                                                                                                                                              |
@@ -53,23 +70,6 @@ reduce((sum, n) => sum + n, 0, values); // TypeError
 The [reduction dispatcher](https://github.com/bhouston/ramda/blob/verifyscript-contracts/source/internal/_createReduce.js) checks whether the input looks like an array before using its iterator. [`_isArrayLike`](https://github.com/bhouston/ramda/blob/verifyscript-contracts/source/internal/_isArrayLike.js) calls `x.hasOwnProperty(0)` directly. The object has a length, an indexed value and an iterator, but inherits no such method. Summing its values should give 42.
 
 Both findings came from running boundary cases during the study. The [remainder helper](https://github.com/bhouston/ramda/blob/verifyscript-contracts/source/mathMod.js) has a narrower proof. For a safe integer dividend and a positive modulus at most 4,503,599,627,370,495, the result is nonnegative and strictly below the modulus. At this bound even the intermediate addition stays within the safe integer range.
-
-## Example contract
-
-[`_nth`](https://github.com/bhouston/ramda/blob/verifyscript-contracts/source/internal/_nth.js) counts negative offsets from the end. For a read-only array of integers the contract accepts exactly the offsets that select an element.
-
-```js
-/**
- * @param {int} offset
- * @param {readonly int[]} list
- * @returns {int}
- * @requires -list.length <= offset && offset < list.length
- * @ensures implies(offset < 0, result === list[list.length + offset])
- * @ensures implies(offset >= 0, result === list[offset])
- */
-```
-
-The [`_objectIs` fallback](https://github.com/bhouston/ramda/blob/verifyscript-contracts/source/internal/_objectIs.js) agrees with `Object.is` on binary64 numbers, including `NaN` and signed zero. [`_identity`](https://github.com/bhouston/ramda/blob/verifyscript-contracts/source/internal/_identity.js) preserves strings. The checks exclude the currying wrappers, dispatch to user methods and calls outside these input types.
 
 ## What else the contracts cover
 

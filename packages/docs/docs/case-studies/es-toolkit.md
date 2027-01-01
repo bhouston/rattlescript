@@ -22,6 +22,18 @@ Some of the contracts are [in the VerifyScript repository](https://github.com/bh
 
 The denominator is the [saved inventory](https://github.com/bhouston/verifyscript/blob/main/studies/projects/es-toolkit.json) of 641 entries plus the empty functions `noop` and `asyncNoop`, which it [excludes](https://github.com/bhouston/verifyscript/blob/main/studies/projects/README.md#all-of-es-toolkit). A full project run with these additional contracts verifies 192 functions with zero diagnostics, including 14 private helpers outside the inventory.
 
+## Example contract
+
+[`every`](https://github.com/bhouston/es-toolkit/blob/rattlescript-contracts/src/set/every.ts)
+
+```ts
+/**
+ * @ensures result === [...set].every((value) => doesMatch(value, value, set))
+ */
+```
+
+For a pure predicate, checking every value in a set must give the same answer as checking its entries in an array. The callback receives the value twice because a set uses its values as keys.
+
 ## Bugs found
 
 | Bug                                                                                                | Affected                               |
@@ -54,18 +66,6 @@ items['9007199254740993']; // 'target'
 **The error.** `mean([1e308, 1e308])` and `median([1e308, 1e308])` both return `Infinity`, and so do `meanBy` and `medianBy` with `x => x`. Adding the values overflows before division by two. The contracts on the four functions cover an empty array, and the one on `median` also an array with one number.
 
 **The correct behavior.** The mean of two equal finite numbers is that number. With `1e307` the four functions all return the expected value.
-
-## Example contract
-
-[`every`](https://github.com/bhouston/es-toolkit/blob/rattlescript-contracts/src/set/every.ts)
-
-```ts
-/**
- * @ensures result === [...set].every((value) => doesMatch(value, value, set))
- */
-```
-
-For a pure predicate, checking every value in a set must give the same answer as checking its entries in an array. The callback receives the value twice because a set uses its values as keys.
 
 ## Number conversion and comparison
 

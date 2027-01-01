@@ -20,6 +20,18 @@ The check verifies 201 functions. It also reports one error for the class `Recha
 
 The contract of one more function, `makeDomainFinite`, is [in the VerifyScript repository](https://github.com/bhouston/verifyscript/tree/main/studies/expansion/recharts). The [study workflow](https://github.com/bhouston/verifyscript/tree/main/studies/expansion) checks it together with the branch, which gives the 202 verified functions.
 
+## Example contract
+
+[`selectMargin`](https://github.com/bhouston/recharts/blob/rattlescript-contracts/src/state/selectors/containerSelectors.ts)
+
+```ts
+/**
+ * @ensures same: Object.is(result.top, state.layout.margin.top) && Object.is(result.right, state.layout.margin.right) && Object.is(result.bottom, state.layout.margin.bottom) && Object.is(result.left, state.layout.margin.left)
+ */
+```
+
+The selector must preserve each margin independently. If the left margin is 12 and the right is 8, swapping them violates the contract.
+
 ## Bugs found
 
 | Bug                                                                                      | Affected      |
@@ -58,18 +70,6 @@ getViewportWidth(windowAtEnd) >= MIN_VIEWPORT_WIDTH; // false
 ```
 
 The endpoints are `0.9999` and `1`. The difference falls just below the minimum in binary64 arithmetic. The [existing tests](https://github.com/bhouston/recharts/blob/rattlescript-contracts/test/util/zoom/viewport.spec.ts) compare widths approximately, so this small difference passes them. The package does not export the zoom helpers, so we do not count this as a bug.
-
-## Example contract
-
-[`selectMargin`](https://github.com/bhouston/recharts/blob/rattlescript-contracts/src/state/selectors/containerSelectors.ts)
-
-```ts
-/**
- * @ensures same: Object.is(result.top, state.layout.margin.top) && Object.is(result.right, state.layout.margin.right) && Object.is(result.bottom, state.layout.margin.bottom) && Object.is(result.left, state.layout.margin.left)
- */
-```
-
-The selector must preserve each margin independently. If the left margin is 12 and the right is 8, swapping them violates the contract.
 
 ## How it was integrated
 

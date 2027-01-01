@@ -18,6 +18,23 @@ npm run verify
 
 The check verifies 52 functions. Last checked with VerifyScript 0.0.24.
 
+## Example contract
+
+[`findLastSecondBefore`](https://github.com/bhouston/cron-parser/blob/verifyscript-contracts/src/utils/calendar.ts) finds the moment of a clock change with a binary search. The contract says that the result lies in the range and that the change happens in the second after it.
+
+```ts
+/**
+ * @numeric int
+ * @pure isLater
+ * @requires earlier < later
+ * @requires earlier >= -8640000000000 && later <= 8640000000000
+ * @requires !isLater(earlier) && isLater(later)
+ * @ensures range: result >= earlier && result < later
+ * @ensures before: !isLater(result)
+ * @ensures after: result === -1 || isLater(result + 1)
+ */
+```
+
 ## Bugs found
 
 | Bug                                                                                                                                                                                                                                   | Affected                     |
@@ -100,23 +117,6 @@ The table lists all 182 functions that are not verified. Each counts once, under
 | Methods that call an imported function                                    | 4         | `CronField.findNearestValue` | [#1663](https://github.com/bhouston/verifyscript/issues/1663)                                                                |
 
 Four more limitations changed our work. The check stops with an internal error if a part of a split text goes directly into a checked function ([#2274](https://github.com/bhouston/verifyscript/issues/2274)). Casts in the form `<Type>value` are not supported ([#2279](https://github.com/bhouston/verifyscript/issues/2279)). A private field with the initial value `false` needs a declared type. The proof that a hashed value stays between two variable bounds is inconclusive, so the contract covers its distance from the lower bound ([#2280](https://github.com/bhouston/verifyscript/issues/2280)).
-
-## Example contract
-
-[`findLastSecondBefore`](https://github.com/bhouston/cron-parser/blob/verifyscript-contracts/src/utils/calendar.ts) finds the moment of a clock change with a binary search. The contract says that the result lies in the range and that the change happens in the second after it.
-
-```ts
-/**
- * @numeric int
- * @pure isLater
- * @requires earlier < later
- * @requires earlier >= -8640000000000 && later <= 8640000000000
- * @requires !isLater(earlier) && isLater(later)
- * @ensures range: result >= earlier && result < later
- * @ensures before: !isLater(result)
- * @ensures after: result === -1 || isLater(result + 1)
- */
-```
 
 ## Scope
 

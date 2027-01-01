@@ -18,6 +18,24 @@ npm run verify
 
 The check verifies 89 functions and reports 2 diagnostics because of [#2402](https://github.com/bhouston/verifyscript/issues/2402) in VerifyScript 0.0.24. Release 0.0.22 verifies 91 functions without diagnostics.
 
+## Example contract
+
+[`turnsTo`](https://github.com/bhouston/anime/blob/verifyscript-contracts/src/timer/timer.js) decides in which direction an animation plays after a turn. The contract says that the direction changes if the animation plays once or does not alternate. The `@requires` clause excludes endless loops because [some never reverse](#endless-alternating-animations-do-not-reverse).
+
+```js
+/**
+ * The direction after a turn, an even number of alternate iterations ends in the direction it started in
+ * @param  {boolean} reversed
+ * @param  {boolean} alternate
+ * @param  {number} count
+ * @param  {number} duration
+ * @return {boolean}
+ * @requires duration >= 1 && Number.isInteger(count) && 1 <= count && count <= 1e9
+ * @ensures single: implies(count === 1, result !== reversed)
+ * @ensures plain: implies(!alternate, result !== reversed)
+ */
+```
+
 ## Bugs found
 
 | Bug                                                                                                                                                                                                                                  | Affected                                                                                        |
@@ -190,24 +208,6 @@ Other limitations made us rewrite code or drop a claim:
 - A unary plus on a text became `Number(text)` ([#1846](https://github.com/bhouston/verifyscript/issues/1846)).
 - Regular expressions in constants moved into the function ([#1493](https://github.com/bhouston/verifyscript/issues/1493)).
 - Proofs are undecided for the range of `Math.floor` of a product, so the contract of `spreadDraw` states only the results for two examples, not that every result stays in the range ([#1710](https://github.com/bhouston/verifyscript/issues/1710)).
-
-## Example contract
-
-[`turnsTo`](https://github.com/bhouston/anime/blob/verifyscript-contracts/src/timer/timer.js) decides in which direction an animation plays after a turn. The contract says that the direction changes if the animation plays once or does not alternate. The `@requires` clause leaves out endless loops, because of the bug above.
-
-```js
-/**
- * The direction after a turn, an even number of alternate iterations ends in the direction it started in
- * @param  {boolean} reversed
- * @param  {boolean} alternate
- * @param  {number} count
- * @param  {number} duration
- * @return {boolean}
- * @requires duration >= 1 && Number.isInteger(count) && 1 <= count && count <= 1e9
- * @ensures single: implies(count === 1, result !== reversed)
- * @ensures plain: implies(!alternate, result !== reversed)
- */
-```
 
 ## Scope
 

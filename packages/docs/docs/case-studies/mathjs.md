@@ -18,6 +18,33 @@ npm run verify
 
 The check verifies 160 functions. Last checked with VerifyScript 0.0.24.
 
+## Example contract
+
+[`floor`](https://github.com/bhouston/mathjs/blob/verifyscript-contracts/src/function/arithmetic/floor.js) returns the next whole number if the value is within a tolerance of it. The contract says that the result is one of the two candidates, and that a whole number stays the same.
+
+```js
+/**
+ * Choose the floor of x, or the rounded value of x when only that one is
+ * nearly equal to x
+ * @param {number} x
+ * @param {number} f        The floor of x
+ * @param {number} r        The rounded value of x
+ * @param {number} relTol
+ * @param {number} absTol
+ * @returns {number}
+ * @requires relTol > 0 && absTol >= 0 && !Number.isNaN(f) && !Number.isNaN(r)
+ * @ensures one: result === f || result === r
+ * @ensures exact: implies(x === f, result === f)
+ */
+function selectFloor(x, f, r, relTol, absTol) {
+  if (f === r) return f;
+  if (nearlyEqual(x, r, relTol, absTol) && !nearlyEqual(x, f, relTol, absTol)) {
+    return r;
+  }
+  return f;
+}
+```
+
 ## Bugs found
 
 | Bug                                                                                                                                                                                            | Affected                                                    |
@@ -184,33 +211,6 @@ Other limitations made us rewrite code or drop a claim:
 - A loop variable must be declared in the loop ([#1680](https://github.com/bhouston/verifyscript/issues/1680)), an array must grow by `push` and not by an index ([#1994](https://github.com/bhouston/verifyscript/issues/1994)), and an element of a copied array cannot change ([#1997](https://github.com/bhouston/verifyscript/issues/1997)).
 - With `--isolated`, a backslash in a comment ([#1492](https://github.com/bhouston/verifyscript/issues/1492)) and a function named `escape` ([#1947](https://github.com/bhouston/verifyscript/issues/1947)) are refused. So are some imported helpers that verify in their own file, such as helpers that are recursive or have a parameter with a union type.
 - A contract with a name, such as `@ensures zero: …`, is refused in a function that another checked file imports ([#1679](https://github.com/bhouston/verifyscript/issues/1679)).
-
-## Example contract
-
-[`floor`](https://github.com/bhouston/mathjs/blob/verifyscript-contracts/src/function/arithmetic/floor.js) returns the next whole number if the value is within a tolerance of it. The contract says that the result is one of the two candidates, and that a whole number stays the same.
-
-```js
-/**
- * Choose the floor of x, or the rounded value of x when only that one is
- * nearly equal to x
- * @param {number} x
- * @param {number} f        The floor of x
- * @param {number} r        The rounded value of x
- * @param {number} relTol
- * @param {number} absTol
- * @returns {number}
- * @requires relTol > 0 && absTol >= 0 && !Number.isNaN(f) && !Number.isNaN(r)
- * @ensures one: result === f || result === r
- * @ensures exact: implies(x === f, result === f)
- */
-function selectFloor(x, f, r, relTol, absTol) {
-  if (f === r) return f;
-  if (nearlyEqual(x, r, relTol, absTol) && !nearlyEqual(x, f, relTol, absTol)) {
-    return r;
-  }
-  return f;
-}
-```
 
 ## Scope
 

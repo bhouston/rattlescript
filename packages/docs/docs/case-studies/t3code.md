@@ -18,6 +18,20 @@ pnpm verify
 
 The check verifies the contracts of 254 functions. Its count of 260 includes 6 functions without a claim. Last checked with VerifyScript 0.0.24.
 
+## Example contract
+
+[`countBelow`](https://github.com/bhouston/t3code/blob/verifyscript-contracts/packages/shared/src/markdownScriptPunctuationAutolinks.ts) finds a place in a sorted list with a binary search. The contract says that every number before the result is below the value, and that no number from there on is.
+
+```ts
+/**
+ * How many of the ascending numbers are below `value`.
+ * @requires sorted.length <= 1073741823
+ * @requires sorted.every((x, i) => sorted.every((y, j) => implies(i < j, x <= y)))
+ * @ensures allBeforeAreBelow: sorted.every((x, i) => implies(i < result, x < value))
+ * @ensures allFromThereAreNot: sorted.every((x, i) => implies(i >= result, !(x < value)))
+ */
+```
+
 ## Bugs found
 
 | Bug                                                                                                                          | Affected         |
@@ -92,20 +106,6 @@ The table lists all 3,931 functions that are not verified. Each counts once, und
 The row for page elements includes 30 functions in plain JavaScript that run inside a page, which the check does not read.
 
 VerifyScript cannot verify `formatDuration`, because it does not know the text of a number with decimals ([#2433](https://github.com/bhouston/verifyscript/issues/2433)). It also reports a counterexample for some true claims about a group of a match, such as the claim that `[^/]+` holds no slash in `/^\/home\/([^/]+)/` ([#3203](https://github.com/bhouston/verifyscript/issues/3203)). With `$` at the end of the pattern, it verifies the claim.
-
-## Example contract
-
-[`countBelow`](https://github.com/bhouston/t3code/blob/verifyscript-contracts/packages/shared/src/markdownScriptPunctuationAutolinks.ts) finds a place in a sorted list with a binary search. The contract says that every number before the result is below the value, and that no number from there on is.
-
-```ts
-/**
- * How many of the ascending numbers are below `value`.
- * @requires sorted.length <= 1073741823
- * @requires sorted.every((x, i) => sorted.every((y, j) => implies(i < j, x <= y)))
- * @ensures allBeforeAreBelow: sorted.every((x, i) => implies(i < result, x < value))
- * @ensures allFromThereAreNot: sorted.every((x, i) => implies(i >= result, !(x < value)))
- */
-```
 
 ## Scope
 

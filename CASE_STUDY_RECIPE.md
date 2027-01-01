@@ -225,6 +225,10 @@ pnpm verify
 
 The check verifies <N> functions. Last checked with VerifyScript <version>.
 
+## Example contract
+
+<Show one short contract and explain what it guarantees with a concrete input.>
+
 ## Bugs found
 
 | Bug                                                   | Affected       |
@@ -252,8 +256,6 @@ The check verifies <N> functions. Last checked with VerifyScript <version>.
 | Limitation              | Functions | Example | Issue  |
 | ----------------------- | --------- | ------- | ------ |
 | <What it cannot do yet> | <number>  | `name`  | <link> |
-
-## Example contract
 
 ## Scope
 ````

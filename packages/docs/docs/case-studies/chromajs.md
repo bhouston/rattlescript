@@ -18,6 +18,18 @@ pnpm verify
 
 The check verifies 62 functions. Last checked with VerifyScript 0.0.24.
 
+## Example contract
+
+[`hsvToRgb`](https://github.com/bhouston/chroma.js/blob/verifyscript-contracts/src/io/hsv/hsv2rgb.js) names the brightest and the darkest channel in each of the six sectors of the color wheel. The brightest one is the value of the color. These are two of its six clauses:
+
+```js
+/**
+ * @requires 0 <= h && h < 360 && 0 <= s && s <= 1 && 0 <= v && v <= 1
+ * @ensures sector0: implies(Math.floor(h / 60) === 0, result.length === 3 && Object.is(result[0], v * 255) && Object.is(result[2], v * 255 * (1 - s)))
+ * @ensures sector1: implies(Math.floor(h / 60) === 1, result.length === 3 && Object.is(result[1], v * 255) && Object.is(result[2], v * 255 * (1 - s)))
+ */
+```
+
 ## Bugs found
 
 | Bug                                                                                                                                                             | Affected                                  |
@@ -86,18 +98,6 @@ Other limitations made us rewrite code or drop a claim:
 - Destructuring is refused for functions and constants of `Math` ([#1705](https://github.com/bhouston/verifyscript/issues/1705)), for the array that a function returns ([#1706](https://github.com/bhouston/verifyscript/issues/1706)) and for exchanging two variables ([#1707](https://github.com/bhouston/verifyscript/issues/1707)).
 - Nested constants ([#1704](https://github.com/bhouston/verifyscript/issues/1704)), a contract on an exported arrow function without a name ([#1717](https://github.com/bhouston/verifyscript/issues/1717)), a loop that counts up or down ([#1709](https://github.com/bhouston/verifyscript/issues/1709)) and an old `// @requires` note ([#1718](https://github.com/bhouston/verifyscript/issues/1718)) are refused.
 - Correct claims about `Math.floor` of a product ([#1710](https://github.com/bhouston/verifyscript/issues/1710)), `Math.pow` of 1 ([#1646](https://github.com/bhouston/verifyscript/issues/1646)) and `parseInt` with base 16 ([#1711](https://github.com/bhouston/verifyscript/issues/1711)) fail with a model that cannot happen. Claims about `Math.cos` ([#1713](https://github.com/bhouston/verifyscript/issues/1713)), rounded array indexes ([#1714](https://github.com/bhouston/verifyscript/issues/1714)) and the ends of a curve ([#1715](https://github.com/bhouston/verifyscript/issues/1715)) stay undecided.
-
-## Example contract
-
-[`hsvToRgb`](https://github.com/bhouston/chroma.js/blob/verifyscript-contracts/src/io/hsv/hsv2rgb.js) names the brightest and the darkest channel in each of the six sectors of the color wheel. The brightest one is the value of the color. These are two of its six clauses:
-
-```js
-/**
- * @requires 0 <= h && h < 360 && 0 <= s && s <= 1 && 0 <= v && v <= 1
- * @ensures sector0: implies(Math.floor(h / 60) === 0, result.length === 3 && Object.is(result[0], v * 255) && Object.is(result[2], v * 255 * (1 - s)))
- * @ensures sector1: implies(Math.floor(h / 60) === 1, result.length === 3 && Object.is(result[1], v * 255) && Object.is(result[2], v * 255 * (1 - s)))
- */
-```
 
 ## Scope
 

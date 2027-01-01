@@ -18,6 +18,24 @@ pnpm verify
 
 The check verifies 97 functions. Last checked with VerifyScript 0.0.24.
 
+## Example contract
+
+[`weekStartDay`](https://github.com/bhouston/deepseek-harness/blob/verifyscript-contracts/packages/util/time/src/rrule.ts) finds the first day of a week for repeating schedules. Days count from January 1, 1970, a Thursday. The contract says that the result is at most six days earlier and falls on the chosen weekday, also for days before 1970. Exactly one day meets both conditions.
+
+```ts
+/**
+ * Return the epoch day of the week start at or before an epoch day; epoch day 0 is a Thursday.
+ * @numeric int
+ * @requires Math.abs(day) <= 100_000_000
+ * @requires 0 <= weekStart && weekStart <= 6
+ * @ensures day - 6 <= result && result <= day
+ * @ensures (((result + 3) % 7) + 7) % 7 === weekStart
+ */
+function weekStartDay(day: number, weekStart: number): number {
+  return day - ((((day + 3 - weekStart) % 7) + 7) % 7);
+}
+```
+
 ## Bugs found
 
 | Bug                                                                                                                                                                                                                                                                              | Affected                              |
@@ -161,24 +179,6 @@ Other limitations made us rewrite code or drop a claim:
 - The separator of `node:path` cannot be read ([#2545](https://github.com/bhouston/verifyscript/issues/2545)). The branch passes it to the helpers as a parameter.
 - The flag `u` of a regular expression is not supported ([#2415](https://github.com/bhouston/verifyscript/issues/2415)). The branch leaves it out of patterns that mean the same without it, and lists the characters of `\p{White_Space}`.
 - A Set cannot be spread into an array ([#2462](https://github.com/bhouston/verifyscript/issues/2462)), and `encodeURIComponent` is refused in the callback of `map` ([#2523](https://github.com/bhouston/verifyscript/issues/2523)). The branch encodes the parts of a path in a loop.
-
-## Example contract
-
-[`weekStartDay`](https://github.com/bhouston/deepseek-harness/blob/verifyscript-contracts/packages/util/time/src/rrule.ts) finds the first day of a week for repeating schedules. Days count from January 1, 1970, a Thursday. The contract says that the result is at most six days earlier and falls on the chosen weekday, also for days before 1970. Exactly one day meets both conditions.
-
-```ts
-/**
- * Return the epoch day of the week start at or before an epoch day; epoch day 0 is a Thursday.
- * @numeric int
- * @requires Math.abs(day) <= 100_000_000
- * @requires 0 <= weekStart && weekStart <= 6
- * @ensures day - 6 <= result && result <= day
- * @ensures (((result + 3) % 7) + 7) % 7 === weekStart
- */
-function weekStartDay(day: number, weekStart: number): number {
-  return day - ((((day + 3 - weekStart) % 7) + 7) % 7);
-}
-```
 
 ## Scope
 

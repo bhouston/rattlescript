@@ -18,6 +18,19 @@ pnpm verify
 
 The check verifies 27 functions. Last checked with VerifyScript 0.0.24.
 
+## Example contract
+
+For numeric inputs, [ascending](https://github.com/bhouston/d3-array/blob/verifyscript-contracts/src/ascending.js) and [descending](https://github.com/bhouston/d3-array/blob/verifyscript-contracts/src/descending.js) return the corresponding order and give `NaN` exactly when an operand is `NaN`. The contract for ascending order includes the following clauses.
+
+```js
+/**
+ * @ensures (result === -1) === (a < b)
+ * @ensures (result === 1) === (a > b)
+ * @ensures (result === 0) === (a === b)
+ * @ensures Number.isNaN(result) === (Number.isNaN(a) || Number.isNaN(b))
+ */
+```
+
 ## Bugs found
 
 | Bug                                                                                                            | Affected                       |
@@ -40,17 +53,6 @@ values[index]; // 3
 `quantile` filters missing values before computing the rank. `quantileIndex` computes the rank from all five positions. It selects rank 2 instead of rank 1. This runtime check exercises the selection algorithm outside the proofs below.
 
 ## What the contracts establish
-
-For numeric inputs, [ascending](https://github.com/bhouston/d3-array/blob/verifyscript-contracts/src/ascending.js) and [descending](https://github.com/bhouston/d3-array/blob/verifyscript-contracts/src/descending.js) return the corresponding order and give `NaN` exactly when an operand is `NaN`. The contract for ascending order includes the following clauses.
-
-```js
-/**
- * @ensures (result === -1) === (a < b)
- * @ensures (result === 1) === (a > b)
- * @ensures (result === 0) === (a === b)
- * @ensures Number.isNaN(result) === (Number.isNaN(a) || Number.isNaN(b))
- */
-```
 
 The [number converter](https://github.com/bhouston/d3-array/blob/verifyscript-contracts/src/number.js) maps `null` to `NaN` and preserves numbers, including signed zero. The [identity function](https://github.com/bhouston/d3-array/blob/verifyscript-contracts/src/identity.js) preserves its input under `Object.is`. These checks leave the generator that filters missing values and the comparator passed to quickselect outside the proof.
 

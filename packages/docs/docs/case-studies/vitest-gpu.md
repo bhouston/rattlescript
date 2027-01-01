@@ -18,6 +18,22 @@ pnpm verify
 
 The check verifies 6 functions. Last checked with VerifyScript 0.0.24.
 
+## Example contract
+
+[`rowLayout`](https://github.com/bhouston/vitest-gpu/blob/main/packages/vitest-environment-webgpu-node/src/canvas.ts)
+
+```ts
+/**
+ * @requires width >= 1 && width <= 4294967295
+ * @ensures result.packed === width * 4
+ * @ensures result.padded % 256 === 0
+ * @ensures result.padded >= result.packed && result.padded - result.packed <= 252
+ * @ensures (result.padded === result.packed) === (width % 64 === 0)
+ */
+```
+
+A 65-pixel row needs 260 bytes. WebGPU requires a multiple of 256, so the smallest permitted stride is 512 bytes. The contract rules out both 256 and 768.
+
 ## Why coverage stops here
 
 Of the methods of `HeadlessCanvas` and `HeadlessCanvasContext` that are not verified, 14 have two blockers in common. Both classes declare [parameter properties](../unsupported.md#parameter-properties), which VerifyScript does not support by design. The DOM and WebGPU declarations also disagree about the type of `maxStorageBuffersInVertexStage` and similar fields.
@@ -40,22 +56,6 @@ The table lists all 18 functions that are not verified. Some have more than one 
 | An object without a written type as the result. It holds local functions                     | 1         | `domShims`                                | [#2434](https://github.com/bhouston/verifyscript/issues/2434), [#491](https://github.com/bhouston/verifyscript/issues/491)                                                                                                                                 |
 | A list of objects with a key that is a text or a symbol, `Reflect`, and property descriptors | 1         | `restore`                                 | [By design](../unsupported.md#proxy-and-reflect) for `Reflect`, [#2922](https://github.com/bhouston/verifyscript/issues/2922), [#2976](https://github.com/bhouston/verifyscript/issues/2976)                                                               |
 | A method of an object that is the default export                                             | 1         | `setup`                                   | [#2826](https://github.com/bhouston/verifyscript/issues/2826)                                                                                                                                                                                              |
-
-## Example contract
-
-[`rowLayout`](https://github.com/bhouston/vitest-gpu/blob/main/packages/vitest-environment-webgpu-node/src/canvas.ts)
-
-```ts
-/**
- * @requires width >= 1 && width <= 4294967295
- * @ensures result.packed === width * 4
- * @ensures result.padded % 256 === 0
- * @ensures result.padded >= result.packed && result.padded - result.packed <= 252
- * @ensures (result.padded === result.packed) === (width % 64 === 0)
- */
-```
-
-A 65-pixel row needs 260 bytes. WebGPU requires a multiple of 256, so the smallest permitted stride is 512 bytes. The contract rules out both 256 and 768.
 
 ## How it was integrated
 

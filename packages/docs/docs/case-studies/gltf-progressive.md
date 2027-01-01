@@ -18,6 +18,22 @@ npm run verify
 
 The check verifies 36 functions. Last checked with VerifyScript 0.0.24.
 
+## Example contract
+
+[`selectTextureLevel`](https://github.com/bhouston/gltf-progressive/blob/verifyscript-contracts/src/lods.manager.ts) chooses the texture for the size of an object on the screen. The result has more pixels than the object needs, and the next smaller texture does not. With the data saver, a texture of 2,048 pixels or more is never chosen.
+
+```ts
+/**
+ * @ensures inRange: -1 <= result && result < heights.length
+ * @ensures found: implies(!saveData && !isMobile && heights.length > 0, result >= 0)
+ * @ensures saveData: implies(saveData && result >= 0, !(heights[result] >= 2048))
+ * @ensures sharp: implies(result > 0, heights[result] > pixelSize)
+ * @ensures smallest: implies(!saveData && !isMobile && result >= 0 && result + 1 < heights.length, !(heights[result + 1] > pixelSize))
+ */
+```
+
+The result -1 stands for the case in which the original sets no level.
+
 ## Bugs found
 
 | Bug                                                                                                                                                                                                                                                               | Affected                                                                  |
@@ -159,22 +175,6 @@ Other limitations made us rewrite code or drop a claim:
 - `vsc test` skips every contract that uses `implies` ([#2450](https://github.com/bhouston/verifyscript/issues/2450)). The branch has a small test that tries the contracts with the generated inputs of VerifyScript.
 - `Math.pow(0.25, levels)` has no known value ([#1657](https://github.com/bhouston/verifyscript/issues/1657)), so the contract for the memory of a texture states the value only for one level.
 - A function with overloads and no declared result type stops all files that import it, or that it imports ([#2010](https://github.com/bhouston/verifyscript/issues/2010)).
-
-## Example contract
-
-[`selectTextureLevel`](https://github.com/bhouston/gltf-progressive/blob/verifyscript-contracts/src/lods.manager.ts) chooses the texture for the size of an object on the screen. The result has more pixels than the object needs, and the next smaller texture does not. With the data saver, a texture of 2,048 pixels or more is never chosen.
-
-```ts
-/**
- * @ensures inRange: -1 <= result && result < heights.length
- * @ensures found: implies(!saveData && !isMobile && heights.length > 0, result >= 0)
- * @ensures saveData: implies(saveData && result >= 0, !(heights[result] >= 2048))
- * @ensures sharp: implies(result > 0, heights[result] > pixelSize)
- * @ensures smallest: implies(!saveData && !isMobile && result >= 0 && result + 1 < heights.length, !(heights[result + 1] > pixelSize))
- */
-```
-
-The result -1 stands for the case in which the original sets no level.
 
 ## Scope
 
