@@ -1,6 +1,7 @@
 import ts from 'typescript';
 import { mapShape, parameterSort, scalarSort, type Policy } from './declared-sorts.js';
 import {
+  elementSort,
   isArray,
   isGeneric,
   isCollection,
@@ -13,6 +14,7 @@ import {
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import type { Scope } from './loop-inference.js';
 import { pureParameters } from './module-writes.js';
+import { runs, someValue } from './lower-matches.js';
 import { parameterName, type Lowering, type Mode } from './lowering.js';
 import type { Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
@@ -20,7 +22,13 @@ import { commentType } from './syntax.js';
 
 /** The declaration of the type of a parameter that is a function, as in `test: (x: number) => boolean`. */
 function functionDeclaration(param: ts.ParameterDeclaration, checker: ts.TypeChecker) {
-  const type = checker.getTypeAtLocation(param);
+  const given = checker.getTypeAtLocation(param);
+  const nullable =
+    given.isUnion() &&
+    given.types.length === 2 &&
+    given.types.some((t) => t.flags & ts.TypeFlags.Null) &&
+    pureParameters(param.parent).includes(param.name.getText());
+  const type = nullable ? checker.getNonNullableType(given) : given;
   // A type parameter keeps its meaning, and `.vts` has rules of its own for the callbacks of this package.
   if (
     type.flags & ts.TypeFlags.TypeParameter ||
@@ -55,7 +63,7 @@ function functionDeclaration(param: ts.ParameterDeclaration, checker: ts.TypeChe
     declaration && ts.findAncestor(declaration, (n) => !!(n as { typeParameters?: unknown }).typeParameters);
   if (!declaration || ts.isJSDocSignature(declaration) || (owner && owner !== param.parent))
     fail(param, 'Write the type of a function parameter itself, as in test: (x: number) => boolean');
-  return { signature: signature!, declaration };
+  return { signature: signature!, declaration, nullable };
 }
 
 /** Tells the types of Maps apart. */
@@ -88,10 +96,19 @@ export function functionType(
   // trailing arguments, even if their types would otherwise be supported.
   let count = declaration.parameters.length;
   while (declaration.parameters[count - 1]?.questionToken) count--;
+  const rest = !!declaration.parameters.at(-1)?.dotDotDotToken;
+  if (rest && declaration.parameters.some((p) => p.questionToken))
+    fail(param, 'A rest callback cannot have optional parameters');
   const params = declaration.parameters.slice(0, count).map((p, index) => {
     // `function(number): boolean` in a comment has no names.
-    if ((p as { name?: ts.Node }).name) parameterName(p);
+    if ((p as { name?: ts.Node }).name) parameterName(p, !!p.dotDotDotToken);
     else if (p.dotDotDotToken) fail(p, 'Only simple required parameters are supported');
+    if (p.dotDotDotToken) {
+      const sort = parameterSort(p, checker, policy, true);
+      if (!isArray(sort) || !['number', 'float64', 'bigint', 'string', 'boolean'].includes(elementSort(sort)))
+        return fail(p, 'A rest callback requires scalar array elements');
+      return sort;
+    }
     plain(p.type, p);
     const map = mapShape(p.type ?? commentType(p), checker, policy);
     if (map) return mapSort(map);
@@ -114,7 +131,12 @@ export function functionType(
       return refuse(p, sort);
     return sort;
   });
-  const input = { params, ...(Object.keys(alternatives).length && { alternatives }) };
+  const input = {
+    params,
+    ...(rest && { rest: true as const }),
+    ...(found.nullable && { nullable: true as const }),
+    ...(Object.keys(alternatives).length && { alternatives }),
+  };
   const result = checker.getReturnTypeOfSignature(signature);
   if (result.flags & ts.TypeFlags.Void) return { ...input, sort: 'boolean', void: true };
   const note = declaration.type;
@@ -148,12 +170,34 @@ export function functionType(
   return { ...input, sort };
 }
 
-/** The name of the parameter that a call calls, if it is one of the function that is checked. */
-export function calledParameter({ checker, declaration, fn }: Lowering, node: ts.CallExpression): string | undefined {
-  const param = checker.getSymbolAtLocation(node.expression)?.valueDeclaration;
+/** The name of an expression that is a parameter with a function, if it is one of the function that is checked. */
+function functionName({ checker, declaration, fn }: Lowering, node: ts.Expression): string | undefined {
+  const param = checker.getSymbolAtLocation(node)?.valueDeclaration;
   if (!param || !ts.isParameter(param) || param.parent !== declaration) return;
   const name = param.name.getText();
   return fn.functions?.[name] && name;
+}
+export const calledParameter = (lowering: Lowering, node: ts.CallExpression) => functionName(lowering, node.expression);
+
+/** Refuse a function where a value has to be. Promises and streams use function entries too. */
+export function refuseFunction(lowering: Lowering, node: ts.Identifier) {
+  const name = functionName(lowering, node);
+  const entry = name === undefined ? undefined : lowering.fn.functions![name]!;
+  if (entry && !entry.promise && !entry.asyncIterable)
+    fail(
+      node,
+      `${name} is a function. It can only be called, passed to a checked function, tested with typeof or converted with String(${name})`,
+    );
+}
+
+/** `String(f)` for a parameter that is a function. The text is unknown, and a function can have a conversion that throws. */
+export function functionText(lowering: Lowering, node: ts.Expression, mode: Mode): Expr | undefined {
+  const name = functionName(lowering, node);
+  const entry = name === undefined ? undefined : lowering.fn.functions![name]!;
+  if (!entry || entry.promise || entry.asyncIterable) return;
+  if (!runs(lowering, mode))
+    return fail(node, `The text of ${name} can only be used in code that runs, outside callbacks`);
+  return someValue('String', 'string', location(node), { throws: true });
 }
 
 /** A call of a parameter that is a function. */
@@ -171,11 +215,19 @@ export function parameterCall(
   const type = fn.functions![name]!;
   if ((index === undefined) !== (type.second === undefined)) fail(node, 'Read item 0 or 1 of a pure callback pair');
   if (type.void && !statement) fail(node, 'Void functions cannot be used as values');
-  if (node.questionDotToken || node.arguments.length !== type.params.length || node.arguments.some(ts.isSpreadElement))
+  const fixed = type.params.length - Number(!!type.rest);
+  if (type.rest && (node.questionDotToken || node.arguments.length < fixed || node.arguments.some(ts.isSpreadElement)))
+    fail(node, 'Pass each argument of a rest callback separately, including its required prefix');
+  if (
+    !type.rest &&
+    (node.questionDotToken || node.arguments.length !== type.params.length || node.arguments.some(ts.isSpreadElement))
+  )
     fail(node, `Pass exactly the ${type.params.length} required arguments of ${name} and omit optional arguments`);
-  const arrays: string[] = [];
+  // Pure callbacks can distinguish argument counts, even when the rest is empty.
+  const arrays: string[] = type.rest ? ['rest ' + (node.arguments.length - fixed)] : [];
   const args = node.arguments.flatMap((arg, i): Expr[] => {
-    const sort = type.params[i]!;
+    const sort = type.params[Math.min(i, fixed)]!;
+    if (type.rest && i >= fixed && isArray(sort)) return [lowering.expected(arg, scope, mode, elementSort(sort))];
     const choices = type.alternatives?.[i];
     if (choices) {
       const value = lowering.expression(arg, scope, mode);
@@ -201,8 +253,22 @@ export function parameterCall(
   // Each array that it gets makes it another function, because nothing changes a parameter.
   if (index === 1) arrays.push('item 1');
   const sort = index === 1 ? type.second! : type.sort;
+  const loc = location(node);
+  const expr: Expr = { kind: 'apply', loc, name: [name, ...arrays].join(', '), sort, args };
+  if (!type.nullable) return { sort, expr };
+  const value: Expr = { kind: 'var', name, loc };
   return {
     sort,
-    expr: { kind: 'apply', loc: location(node), name: [name, ...arrays].join(', '), sort, args },
+    expr: {
+      kind: 'binding',
+      name: lowering.freshCallbackBinding(),
+      value,
+      body: expr,
+      loc,
+      check: {
+        expr: { kind: 'test', test: 'typeof', of: 'function', operand: value, loc },
+        message: 'The callback may be null',
+      },
+    },
   };
 }

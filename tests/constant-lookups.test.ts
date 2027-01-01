@@ -807,6 +807,37 @@ export function alias(): string { return mimes.a!; }`,
   },
 );
 
+const formats = `const formats = {
+  d(count: number): string { return count === 1 ? 'day' : 'days'; },
+  h(count: number): string { return count === 1 ? 'hour' : 'hours'; },
+};
+/** @ensures target: implies(!empty && unit === 'd' && count === 1, result === 'day') */
+export function describe(unit: 'd' | 'h', count: number, empty: boolean): string {
+  return empty ? '' : formats[unit](count);
+}`;
+
+test('a variable key selects a method of a constant object', async () => {
+  await expectProofPair({
+    source: formats,
+    name: 'describe',
+    property: "implies(!empty && unit === 'd' && count === 1, result === 'day')",
+    replacement: "implies(!empty && unit === 'd' && count === 1, result === 'hour')",
+    witness: { unit: '"d"', count: '1', empty: 'false', $result: '"day"' },
+  });
+});
+
+test.each(['this.h(count)', 'arguments[0]', 'formats.d(count)'])('a table method cannot use %s', async (body) => {
+  const report = await check(formats.replace("count === 1 ? 'day' : 'days'", body));
+  expect(report.verified).toEqual([]);
+  expect(report.messages.join()).toMatch(/unknown|method|cannot call itself/);
+});
+
+test('a table method must still be the one the literal created', async () => {
+  const report = await check(formats + "\nformats.d = () => 'other';");
+  expect(report.verified).toEqual([]);
+  expect(report.messages.join()).toContain('can change it');
+});
+
 test('a constant object keeps a null field', async () => {
   await expectProofPair({
     source: `interface Metrics { flux: number | null; reason: string }

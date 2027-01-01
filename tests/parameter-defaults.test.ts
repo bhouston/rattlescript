@@ -431,3 +431,49 @@ export function mode(options = {}) { return options.final ? 'final' : 'initial';
   );
   expect((await verify([path], { isolated: true })).verified).toEqual(['mode']);
 });
+
+const recordDefaults = `const FILTER = Object.freeze({minimum:3});
+/** @param {number} x
+ * @param {{ readonly minimum:number }} [filter]
+ * @returns {boolean}
+ * @ensures result === (x >= filter.minimum) */
+export function passes(x,filter=FILTER) { return x >= filter.minimum; }
+/** @param {{ readonly south:number, readonly north:number }} box
+ * @param {number} [lat]
+ * @returns {number}
+ * @ensures Object.is(result,lat) */
+export function middle(box, lat=(box.south+box.north)/2) {return lat;}`;
+
+test.each([true, false])('frozen defaults and fields of earlier parameters, isolated %s', async (isolated) => {
+  const path = join(dir, 'record' + isolated + '.js');
+  writeFileSync(path, recordDefaults);
+  expect(await verify([path], { isolated })).toEqual({ verified: ['passes', 'middle'], diagnostics: [] });
+});
+
+test('omitting record defaults uses the frozen value and the actual earlier fields', async () => {
+  const path = join(dir, 'record-calls.js');
+  const source =
+    recordDefaults +
+    `
+/** @returns {boolean}
+ * @ensures target: result */
+export function probe(){return !passes(2) && passes(3) && middle({north:6,south:2}) === 4;}`;
+  writeFileSync(path, source);
+  expect(await verify([path])).toEqual({ verified: ['passes', 'middle', 'probe'], diagnostics: [] });
+  writeFileSync(path, source.replace('target: result', 'target: !result'));
+  expect((await verify([path])).diagnostics).toMatchObject([
+    { line: 13, clause: 'target', message: 'Postcondition failed', counterexample: { $result: 'true' } },
+  ]);
+});
+
+test('an earlier field with a call cannot be evaluated again for a default', async () => {
+  const source = `/** @ensures result >= 0 */
+  function g():number { return 1; }
+  /** @ensures Object.is(result,n) */
+  function f(box:{n:number}, n=box.n):number { return n; }
+  /** @ensures true */
+  export function probe():number { return f({n:g()}); }`;
+  const report = await check(source);
+  expect(report.verified).not.toContain('probe');
+  expect(report.messages).toMatch(/default of n reads box/);
+});

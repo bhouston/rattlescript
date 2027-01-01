@@ -154,6 +154,18 @@ export function truth(
   if (zero === undefined) return { loc, kind: 'unary', op: '!!', operand: expr };
   return { loc, kind: 'binary', op: '!==', left: expr, right: { loc, kind: 'literal', value: zero } };
 }
+/** ToNumber of a boolean evaluates the operand once and always gives a positive zero or one. */
+function digit({ expr }: Typed): Expr {
+  const { loc } = expr;
+  return {
+    loc,
+    kind: 'conditional',
+    test: expr,
+    yes: { kind: 'literal', value: 1, loc },
+    else: { kind: 'literal', value: 0, loc },
+  };
+}
+
 // Keep scalar operators and sort checks identical in source and pack predicates.
 export function scalar(
   node: ts.Expression,
@@ -208,6 +220,7 @@ export function scalar(
       if (!numeric(sort)) fail(node, wordOperands);
       return word({ loc, kind: 'unary', op, operand }, float64 && !mixed);
     }
+    if (op === '+' && sort === 'boolean') return word(digit({ sort, expr: operand }), float64 && !mixed);
     // `+text` is `Number(text)`.
     if (op === '+' && sort === 'string')
       return { sort: 'float64', expr: { kind: 'coerce', loc, to: 'float64', operand, text: true } };
@@ -451,15 +464,19 @@ export function binary(
   loc: Location,
   operator: string,
   leftNode: ts.Expression,
-  a: Typed,
+  first: Typed,
   rightNode: ts.Expression,
-  b: Typed,
+  second: Typed,
   float64: boolean,
   mixed: boolean,
   fail: (node: ts.Node, message: string) => never,
   exactDivision = false,
   requires?: Expr[],
 ): Typed {
+  const operand = (value: Typed) =>
+    operator === '-' && value.sort === 'boolean' ? word(digit(value), float64 && !mixed) : value;
+  const a = operand(first);
+  const b = operand(second);
   if (/^[<>]=?$/.test(operator) && (a.sort === 'unknown' || b.sort === 'unknown')) {
     // A typeof precondition can already have selected a conversion for one name.
     // Keep its proof obligation when comparing it with an unrefined operand.
@@ -547,17 +564,8 @@ export function binary(
     if (!numeric(b.sort)) fail(rightNode, wordOperands);
     return word({ loc, kind: 'binary', op, left: a.expr, right: b.expr }, float64 && !mixed);
   }
-  if (/^[<>]=?$/.test(op) && a.sort === 'boolean' && b.sort === 'boolean') {
-    // true counts as 1 and false as 0. JavaScript evaluates both sides, so this is no && or ||.
-    const digit = ({ expr }: Typed): Expr => ({
-      loc: expr.loc,
-      kind: 'conditional',
-      test: expr,
-      yes: { kind: 'literal', value: 1, loc: expr.loc },
-      else: { kind: 'literal', value: 0, loc: expr.loc },
-    });
+  if (/^[<>]=?$/.test(op) && a.sort === 'boolean' && b.sort === 'boolean')
     return { sort: 'boolean', expr: { loc, kind: 'binary', op, left: digit(a), right: digit(b) } };
-  }
   if (op === '+' && (a.sort === 'string') !== (b.sort === 'string')) {
     const left = toText(a, leftNode, fail);
     return { sort: 'string', expr: { loc, kind: 'binary', op, left, right: toText(b, rightNode, fail) } };
