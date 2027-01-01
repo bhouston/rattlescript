@@ -584,7 +584,7 @@ The solver does not connect a suffix with the slice of the same length. For a st
 4. If only the order of the float64 values is left, an integer for each value: its place in that order. The values of a model are then tried on the original query.
 5. For a query that is only about float64 values and bits, a new solver translates the whole query once. This attempt gets the same step limit as the main query. For example, bounding a duration multiplied by a scale can take over eight million steps in isolation. If the easier form of item 3 has only float64 values, bits and calls of unknown functions, such as `x ** 2`, an unknown value replaces each call. That form gets a smaller limit and can only establish a proof.
 
-If an unknown function such as `Math.atan2` gets a square root, the easier forms come before the first 30,000 steps, because the circuits can use all the memory of Z3 without taking many steps.
+For a square root passed to an unknown function in a previous assumption, `Answering` saves an empty solver state and then adds back the assumptions for each goal. Saving the assumptions themselves can already expand the circuit of the root. If an unknown function such as `Math.atan2` gets a square root, the easier forms come before the first 30,000 steps, because the circuits can use all the memory of Z3 without taking many steps.
 
 Only then does the main query get all its steps, in a solver that has seen none of these forms. Like the rest of the encoding, the rules in `restate.ts` are trusted. Its tests compare each rule with the values that Z3 calculates for the original formula. `--require-certificates` does not use them.
 
@@ -601,6 +601,7 @@ For an integer bound `k` with `|k| < 2^52`, `roundedComparison` in `float64.ts` 
 - when the result is NaN
 - its sign, also for a product that underflows to 0
 - bounds that follow because rounding is monotone. A factor of size at most 1 does not increase the size of the other factor, and `x / y` is at most 1 if the size of `x` is at most that of `y`.
+- For `x * (1 / d)` where `Math.abs(x) <= d` and `2^-511 <= d <= 2^511`, the reciprocal is a normal number. Its relative rounding error is at most 2^-53. After the product rounds, the magnitude stays within the next binary64 number above 1.
 - Adding zero preserves the other operand apart from a possible change in the sign of zero. A sum or difference is at most twice the larger magnitude. In the order of binary64 values, doubling adds at most 2^52 to the position of the magnitude. These bounds keep the partial sums and corrections in a compensated sum of unit squares finite.
 - `Math.sqrt(x * x + y * y)` is at least the size of `x` if the sum is at least the rounded `x * x` and that size is at least 2^-511. The square of a smaller number can underflow, and then the root can be below `x`. For a sum or difference with one operand of magnitude at least 2^-458, `squareFactorGap` rules out a nonzero result below 2^-511 in magnitude. Even the gap immediately below 2^-458 is that large.
 

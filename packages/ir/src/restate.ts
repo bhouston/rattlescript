@@ -10,7 +10,14 @@ import {
 } from 'z3-solver';
 import { corners, hull, operations, type Binary64Range } from './binary64-range.js';
 import * as fp from './float64.js';
-import { isNumber, rootOfSquare, roundingFacts, squareFactorGap, type Operation } from './rounding-facts.js';
+import {
+  isNumber,
+  rootOfSquare,
+  roundingFacts,
+  scaledByReciprocal,
+  squareFactorGap,
+  type Operation,
+} from './rounding-facts.js';
 import { safe } from './terms.js';
 
 // Z3 turns a float64 into bits and an operation on it into a circuit. The rules here say the same in terms that it
@@ -701,6 +708,13 @@ export function ordered(ctx: Context, formulas: Bool[], abstract = false): Order
       const op = arithmetic.get(kindOf(t)!)!;
       const [x, y] = [visit(t.arg(1)) as Arith, visit(t.arg(op === 'sqrt' ? 1 : 2)) as Arith];
       result.push(...roundingFacts(op, z, x, y));
+      if (op === '*') {
+        for (const i of [1, 2]) {
+          const reciprocal = t.arg(i);
+          if (kindOf(reciprocal) === Op.Z3_OP_FPA_DIV && nearest(reciprocal) && literal(reciprocal.arg(1)) === 1)
+            result.push(scaledByReciprocal(z, i === 1 ? y : x, visit(reciprocal.arg(2)) as Arith));
+        }
+      }
       if (op === 'sqrt')
         for (const square of squaresIn(t.arg(1))) {
           const base = square.arg(1);
