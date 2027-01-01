@@ -46,6 +46,8 @@ clamp.js:7:22  Postcondition failed [inRange]
 
 ## 1. Rewrite contracts as calls
 
+Before the type and proof passes, `contractSpelling` joins adjacent comments containing a single `@requires` or `@ensures` each to the final JSDoc of a top-level function or bound arrow. Only that final JSDoc can supply type tags. A standalone line or block comment with one such clause also works. The rewrite preserves line and column positions and leaves ambiguous markers for diagnostics.
+
 `annotate` in [jsdoc.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/jsdoc.ts) finds the contract tags and inserts equivalent marker calls at the start of the function body. Reformatted for reading, TypeScript gets this text:
 
 ```js
