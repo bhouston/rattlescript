@@ -1333,7 +1333,7 @@ function created(
   if (parse) return parse;
   if (!ts.isCallExpression(call)) return;
   const target = lowering.signatureOf(call.expression);
-  const { recordResult: result, object: one, trusted } = target?.fn ?? {};
+  const { recordResult: result = lowering.methods?.linkedRecords?.(call), object: one, trusted } = target?.fn ?? {};
   if (result || one) {
     const { expr } = lowering.expression(call, scope, executable, { bind: name });
     made.push({ kind: 'const', name, expr, loc: location(call) });

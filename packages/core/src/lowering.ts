@@ -222,6 +222,8 @@ export function parameterName(param: ts.ParameterDeclaration, defaults = false) 
 
 /** The forms that only a method has, because they use objects. The others are lowered as in a function. */
 export interface ObjectForms {
+  /** A verified module function that returns a fresh array of records. */
+  linkedRecords?(call: ts.CallExpression): Fn['recordResult'];
   /** The parameters and locals that are references, by IR name. */
   known: Map<string, ObjectType>;
   result?: ObjectType;

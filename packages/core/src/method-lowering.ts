@@ -3736,6 +3736,7 @@ function lowerWith(
       scope: Scope,
       mode: Mode,
       isStatement: boolean,
+      bind?: string,
     ): Typed | undefined {
       if (!isLinked(node)) return;
       const { expression: callee, arguments: given } = node;
@@ -3743,6 +3744,7 @@ function lowerWith(
       if (!found) return;
       if (typeof found === 'string') return fail(node, found);
       const { fn, returnsVoid } = found.target;
+      if (fn.recordResult && !bind) fail(node, 'Bind a record list result directly to a const');
       if (returnsVoid && !isStatement) fail(node, 'Void functions cannot be used as values');
       const inputs = found.parameters.map((param) => param.name.getText());
       if (given.length > inputs.length || given.some(ts.isSpreadElement)) fail(node, 'Wrong argument count');
@@ -3808,7 +3810,10 @@ function lowerWith(
       // The contract of a function with `@trusted` does not say what it reads.
       if (found.needed.some((each) => each.trusted)) accesses.push({ kind: 'read', key: 'any field' });
       own.add(callee);
-      return { sort: sortOf(fn.sort), expr: { kind: 'call', name: fn.name, args, loc, ...(types && { types }) } };
+      return {
+        sort: sortOf(fn.sort),
+        expr: { kind: 'call', name: fn.name, args, loc, ...(types && { types }), ...(fn.recordResult && { bind }) },
+      };
     }
 
     /** The callee is a method of an object, a class, or a top-level function. */
@@ -3819,6 +3824,7 @@ function lowerWith(
       mode: Mode,
       isStatement = false,
       setter?: ts.SetAccessorDeclaration,
+      bind?: string,
     ): Typed {
       const callee = (ts.isBinaryExpression(node) ? node.left : node.expression) as
         | ts.PropertyAccessExpression
@@ -3842,7 +3848,7 @@ function lowerWith(
       for (let at: ts.Node = node; !ts.isStatement(at); at = at.parent)
         if (ts.isBinaryExpression(at.parent) && at.parent.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken)
           fail(node, 'Method calls in the operand of ?? are unsupported here');
-      const linked = linkedCall(lowering, node, scope, mode, isStatement);
+      const linked = linkedCall(lowering, node, scope, mode, isStatement, bind);
       if (linked) return linked;
       const created = ts.isNewExpression(node) ? made(node) : undefined;
       // `super(...)` runs the constructor of the base class on this object. It is lowered as for an object of that class.
@@ -4341,7 +4347,7 @@ function lowerWith(
       if (ts.isCallExpression(node) || ts.isNewExpression(node))
         return (!lowering.proofContext(mode) && ts.isCallExpression(node) && isHelper(node)) ||
           refers(lowering, node, scope, mode)
-          ? call(lowering, node, scope, mode, use.statement)
+          ? call(lowering, node, scope, mode, use.statement, undefined, use.bind)
           : undefined;
       if (ts.isPropertyAccessExpression(node) && node.expression.kind === ts.SyntaxKind.SuperKeyword)
         fail(node, `Reading ${node.getText()} is unsupported. Move the code to a method, which super can call`);
@@ -5357,6 +5363,11 @@ function lowerWith(
     }
 
     const forms: ObjectForms = {
+      linkedRecords(call) {
+        if (!isLinked(call)) return;
+        const linked = sources.linked?.(file.fileName, call.expression.text);
+        if (linked && typeof linked !== 'string') return linked.target.fn.recordResult;
+      },
       known: objects,
       ...(missing && !scalarResult
         ? { result: { missing } }
