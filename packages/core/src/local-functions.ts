@@ -41,6 +41,7 @@ import {
   noteCall,
   declared,
   declares,
+  localAlias,
   early,
   isFunctionValue,
   named,
@@ -438,8 +439,31 @@ function moved(e: Expr, loc: Expr['loc'], node: ts.Node): Expr {
   return { ...mapChildren(e, (child) => moved(child, loc, node)), loc };
 }
 
+/** The projection keeps a local arrow in the same top-level function as its calls. */
+function isolatedArrow(lowering: Lowering, fn: Inner) {
+  const owner = lowering.declaration;
+  const declaration = fn.parent;
+  if (
+    !ts.isVariableDeclaration(declaration) ||
+    declaration.initializer !== fn ||
+    !ts.isVariableDeclarationList(declaration.parent)
+  )
+    return false;
+  const statement = declaration.parent.parent;
+  return (
+    !lowering.methods &&
+    ts.isFunctionDeclaration(owner) &&
+    ts.isSourceFile(owner.parent) &&
+    ts.isArrowFunction(fn) &&
+    !ts.isBlock(fn.body) &&
+    !ts.isArrayLiteralExpression(strip(fn.body)) &&
+    ts.isVariableStatement(statement) &&
+    statement.parent === owner.body
+  );
+}
+
 function checkCall(lowering: Lowering, node: ts.CallExpression, fn: Inner, values?: Typed[]) {
-  if (lowering.projected)
+  if (lowering.projected && !isolatedArrow(lowering, fn))
     fail(node, 'A function inside a method or inside a function checked with --isolated is unsupported');
   checkHead(fn, !!values);
   const count = fn.parameters.length;
@@ -517,6 +541,8 @@ export function inline(
     !!ts.forEachChild(at, calls);
   if (!single(fn) || (values && calls(fn.body!))) return expand(lowering, node, fn, scope, mode, use, values);
   const value = bodyOf(fn, undefined, !!values);
+  if (lowering.projected)
+    onlyComputes(lowering, value, scope, new Set(fn.parameters.map((p) => lowering.irName(parameterName(p)))));
   // JavaScript evaluates every argument before the body, in the scope of the call.
   const given =
     values ??
@@ -797,9 +823,9 @@ export function localFunction(
  * a call takes other bodies than an array method does.
  */
 export function innerDeclaration(lowering: Lowering, d: ts.VariableDeclaration | ts.FunctionDeclaration, scope: Scope) {
-  const fn = declares(d);
+  const fn = declares(d) ?? localAlias(lowering, d);
   if (!fn) return false;
-  if (lowering.projected)
+  if (lowering.projected && !isolatedArrow(lowering, fn))
     fail(d, 'A function inside a method or inside a function checked with --isolated is unsupported');
   if (ts.isVariableDeclaration(d)) {
     if (d.type) fail(d.type, 'Put the types on the parameters and the result of the function, and none on its name');
