@@ -422,6 +422,40 @@ class Geometry {
   copy(other) { this.index = other.index; return this; }
 }`;
 
+test('a numeric dictionary entry in a base class preserves the Array.isArray guard (#3041)', async () => {
+  const code = `class Dispatcher {
+    constructor() {
+      /** @type {Object<string, float64>} */
+      this.counts = {};
+    }
+    /** @param {string} type */
+    start(type) { this.counts[type] = 1; }
+  }
+  class Attribute { constructor() { this.size = 0; } }
+  class Geometry extends Dispatcher {
+    constructor() {
+      super();
+      /** @type {?Attribute} */
+      this.index = null;
+    }
+    /** @param {Array<float64>|Attribute} index */
+    setIndex(index) {
+      if (Array.isArray(index)) this.index = null;
+      else this.index = index;
+    }
+    /** @return {?Attribute}
+     * @ensures target: result === this.index */
+    getIndex() { return this.index; }
+  }`;
+  expect(await check(code)).toEqual({ verified: ['Geometry.getIndex'], diagnostics: [] });
+  const bad = await check(code.replace('result === this.index', 'result !== this.index'));
+  expect(bad.diagnostics).toMatchObject([
+    { message: 'Postcondition failed', line: 22, clause: 'target', counterexample: expect.any(Object) },
+  ]);
+  const replacement = await check(code.replace('this.counts[type] = 1;', 'this.counts[type] = () => false;'));
+  expect(replacement.diagnostics).toMatchObject([{ message: expect.stringContaining('has another type') }]);
+});
+
 test('a non-array branch stores the class member of a union', async () => {
   expect(await check(geometry)).toEqual({ verified: ['Geometry.copy'], diagnostics: [] });
   for (const bad of [
@@ -437,6 +471,34 @@ test('a non-array branch stores the class member of a union', async () => {
     geometry.replace('new Attribute();', 'index;'),
   ])
     expect((await check(bad)).verified).toEqual([]);
+});
+
+test('writing a class instance under a string key after resetting the dictionary', async () => {
+  const source =
+    geometry.slice(0, geometry.indexOf('/** @param {Geometry} other')) +
+    `
+ /** @param {string} name
+  * @param {Attribute} attr
+  * @requires name !== '__proto__'
+  * @ensures result === this
+  * @ensures this.attributes[name] === attr */
+ init(name,attr){
+   this.attributes = {};
+   this.attributes[name] = attr;
+   return this;
+ }
+ }`;
+  expect(await check(source)).toMatchObject({ verified: ['Geometry.init'], diagnostics: [] });
+  for (const other of [
+    source.replace('this.attributes[name] === attr', 'this.attributes[name] !== attr'),
+    source.replace('this.attributes[name] === attr', "this.attributes['other'] === attr"),
+    source.replace(" * @requires name !== '__proto__'", ''),
+    source.replace('this.attributes = {};\n   this.attributes[name]', 'this.attributes[name]'),
+    source.replace('this.attributes[name] = attr;', ''),
+    source.replace('this.attributes[name] = attr;', "this.attributes['other'] = attr;"),
+    source.replace('this.attributes[name] === attr', 'old(this.attributes[name]) === attr'),
+  ])
+    expect((await check(other)).verified, other).toEqual([]);
 });
 
 test('a dictionary field can be reset to a fresh empty object', async () => {
@@ -472,6 +534,27 @@ test('a derived geometry sees the replacement made by its base class', async () 
   expect(tested.diagnostics).toEqual([]);
   expect(tested.verified).toContain('Derived.copy');
   expect((await check(source.replace('super.copy(source);', ''))).verified).not.toContain('Derived.copy');
+});
+
+test('a write to a class parameter calls its setter on that instance (#3055)', async () => {
+  const code = `export class Vector {
+    constructor() { this.z = 0; }
+    get width() { return this.z; }
+    set width(value) { this.z = value; }
+  }
+  export class Target {
+    constructor() { this.size = 0; }
+    /** @param {Vector} target
+     * @ensures targetValue: Object.is(target.z, this.size) */
+    getSize(target) { target.width = this.size; }
+  }`;
+  expect(await check(code)).toEqual({ verified: ['Target.getSize'], diagnostics: [] });
+  const wrong = await check(code.replace('Object.is', '!Object.is'));
+  expect(wrong.diagnostics).toMatchObject([
+    { line: 9, clause: 'targetValue', message: 'Postcondition failed', counterexample: expect.any(Object) },
+  ]);
+  const override = await check(code + '\nclass Child extends Vector { set width(value) { this.z = 0; } }');
+  expect(override.diagnostics).toMatchObject([{ message: expect.stringContaining('Vector.width is overridden') }]);
 });
 
 test('a nested void call preserves all six input coordinates unless a source aliases an earlier destination', async () => {
@@ -539,4 +622,35 @@ test('a readonly class result retains the identity of the field', async () => {
     'Expected a supported @return type',
   );
   expect((await check('/** @typedef {number} Readonly */\n' + source)).diagnostics.length).toBeGreaterThan(0);
+});
+
+test('a geometry can copy a dictionary by the enumerated string key', async () => {
+  const copy = geometry.replace('* @ensures this.index === other.index', '').replace(
+    'this.index = other.index;',
+    `
+ this.attributes={};
+ for(const name in other.attributes) {
+ this.attributes[name]=other.attributes[name];
+ }
+ `,
+  );
+  expect(await check(copy)).toMatchObject({
+    verified: ['Geometry.copy'],
+    diagnostics: [],
+    mayThrow: ['Geometry.copy'],
+  });
+  const clone = copy.replace(
+    'this.attributes[name]=other.attributes[name];',
+    'const a=other.attributes[name]; this.attributes[name]=a.clone();',
+  );
+  expect((await check(clone)).verified).toEqual(['Geometry.copy']);
+  for (const other of [
+    copy.replace('result === this', 'result !== this'),
+    copy.replace('this.attributes[name]', "this.attributes['different']"),
+    copy.replace('this.attributes[name]', "if(name==='skip')continue;this.attributes[name]"),
+    copy.replace('this.attributes={};', ''),
+    copy.replace('result === this', 'this.attributes.x === other.attributes.x'),
+    clone.replace('result === this', 'this.index === old(this.index)'),
+  ])
+    expect((await check(other)).verified, other).toEqual([]);
 });

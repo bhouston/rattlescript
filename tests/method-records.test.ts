@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import ts from 'typescript';
 import { afterAll, expect, test } from 'vitest';
+import { expectProofPair } from './proof-pair.js';
 import { verify } from '../packages/core/src/verify.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'verifyscript-method-records-'));
@@ -14,6 +15,33 @@ async function check(text: string, name = 'ts', isolated = false) {
   const { verified, diagnostics } = await verify([path], { isolated });
   return { verified, messages: diagnostics.map(({ message, line }) => `${line}: ${message}`) };
 }
+
+test('an isolated method reads the length of Array<Object> without assuming an element type', async () => {
+  const source = `export class Pool {
+  constructor() { this.size = 0; }
+  /** @param {Array<Object>} items
+   * @ensures count: this.size === items.length */
+  measure(items) { this.size = items.length; }
+}`;
+  const path = join(dir, 'pool.js');
+  const run = (text: string) => {
+    writeFileSync(path, text);
+    return verify([path], { isolated: true, numericMode: 'float64' });
+  };
+  expect(await run(source)).toMatchObject({ verified: ['Pool.measure'], diagnostics: [] });
+  expect((await run(source.replace('===', '!=='))).diagnostics).toMatchObject([
+    {
+      clause: 'count',
+      line: 4,
+      message: 'Postcondition failed',
+      counterexample: expect.any(Object),
+    },
+  ]);
+  for (const usage of ['items[0]', 'items.length = 0']) {
+    const rejected = await run(source.replace('this.size = items.length;', usage + ';'));
+    expect(rejected.diagnostics[0]?.message).toMatch(/Object is a built-in object/);
+  }
+});
 
 const head = `export interface Item { id: number; readonly price: number; readonly name?: string; readonly max: number | null }
 export class Cart {
@@ -257,6 +285,28 @@ test.each([
   },
   200_000,
 );
+
+test('a method stores a dictionary by identity without reading an entry (#2958)', async () => {
+  const source = `export class Clip {
+    private duration = 0;
+    private target: Record<string, any> = {};
+    /** @ensures target: Object.is(this.duration, duration) && this.target === target */
+    to(target: Record<string, any>, duration: number): this {
+      this.target = target;
+      this.duration = duration;
+      return this;
+    }
+  }`;
+  await expectProofPair({
+    source,
+    name: 'Clip.to',
+    property: 'Object.is(this.duration, duration) && this.target === target',
+    replacement: 'this.target !== target',
+    witness: {},
+  });
+  const read = await check(source.replace('this.duration = duration;', 'this.duration = target.duration;'));
+  expect(read.messages).toContainEqual(expect.stringContaining('elements of the type any in target.duration'));
+});
 
 test('a second field or a parameter can be the same array', async () => {
   const { verified, messages } = await check(`${head}  more: Item[] = [];
@@ -504,6 +554,33 @@ export class Cart {
   },
   200_000,
 );
+
+test('an own property guard excludes inherited dictionary values', async () => {
+  const source = `export class Labels {
+ private offsets:Record<string,number>={start:0}
+ /** @ensures Object.hasOwn(this.offsets,name) ? Object.is(result,this.offsets[name]) : result===undefined */
+ getLabel(name:string):number|undefined {
+   return Object.hasOwn(this.offsets,name) ? this.offsets[name] : undefined
+ }
+ }`;
+  expect(await check(source)).toEqual({ verified: ['Labels.getLabel'], messages: [] });
+  expect(await check(source.replace('private offsets', '#offsets').replaceAll('.offsets', '.#offsets'))).toEqual({
+    verified: ['Labels.getLabel'],
+    messages: [],
+  });
+  for (const invalid of [
+    source.replace(' : undefined', ' : 0'),
+    source.replace('? this.offsets[name]', '? 7'),
+    source.replace('return Object.hasOwn', 'return !Object.hasOwn'),
+    source.replace('return Object.hasOwn(this.offsets,name)', "return name==='toString'"),
+    source.replace('Object.is(result,this.offsets[name])', 'result===this.offsets[name]'),
+    source.replace('private offsets', 'offsets'),
+    source.replace('private offsets', 'other(){return this.offsets} private offsets'),
+    source.replace('start:0', 'get start(){return 0}'),
+    source.replace('Record<string,number>', 'Record<string,any>'),
+  ])
+    expect((await check(invalid)).verified, invalid).toEqual([]);
+});
 
 test('a named export leaves one class declaration for the subclass check (#2954)', async () => {
   const result = await check(`export class Clip { duration = 0 }

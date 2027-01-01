@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
+import { expectProofPair } from './proof-pair.js';
 import { type Options, verifyWithAssumptions, verifyWithTests } from '../packages/core/src/verify.js';
 
 const directory = mkdtempSync(join(tmpdir(), 'verifyscript-routing-'));
@@ -162,6 +163,24 @@ export class C {
   });
   expect(await check(loop('this.x >= 0'))).toMatchObject({ verified: ['C.add'], messages: [], direct: ['C.add'] });
   expect(await check(loop('this.x > 0'))).toMatchObject({ verified: [], messages: ['Postcondition failed'] });
+});
+
+test('an arrow reads a class parameter through its getter', async () => {
+  const source = `export class Box {
+  size = 'small'
+  /** @ensures result === this.size */
+  get label(): string { return this.size }
+}
+/** @ensures result === (box.size === 'small') */
+export const isSmall = (box: Box): boolean => box.label === 'small'
+`;
+  const run = (s: string) => check({ 'box.ts': s });
+  const good = await run(source);
+  expect(good.messages).toEqual([]);
+  expect(good.verified).toContain('isSmall');
+  expect((await run(source.replace('box.label ===', 'box.label !=='))).messages).toContain('Postcondition failed');
+  const changed = await run(source + "\nexport class Big extends Box { get label(): string { return 'big'; } }");
+  expect(changed.verified).not.toContain('isSmall');
 });
 
 test('lists the fields that the annotations of a loop read, because they run', async () => {
@@ -525,6 +544,28 @@ test('the error checks of a contract are known in a method, unless the file has 
     'c.ts': own + 'function withinAbsolute(a: number, b: number, c: number) { return true; }',
   });
   expect(shadowed.verified).toEqual([]);
+});
+
+test('a method independent of its receiver can coexist with a string index (#2196)', async () => {
+  const source = `export class Context {
+    [name: string]: unknown
+    /** @ensures target: result === (name === 'webgl') */
+    hasExtension(name: string): boolean { return name === 'webgl'; }
+  }`;
+  await expectProofPair({
+    source,
+    name: 'Context.hasExtension',
+    property: "result === (name === 'webgl')",
+    replacement: "result !== (name === 'webgl')",
+    witness: {},
+  });
+  for (const other of [
+    source.replace("return name === 'webgl'", 'return this[name] === true'),
+    source.replace('target: result', 'target: this[name] === result'),
+  ]) {
+    const report = await check({ 'indexed.ts': other });
+    expect(report.messages).toContainEqual(expect.stringContaining('has an index signature'));
+  }
 });
 
 test('preconditions use earlier scalar snapshots both at entry and at calls', async () => {

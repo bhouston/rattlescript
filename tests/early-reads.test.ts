@@ -3513,6 +3513,111 @@ export class C extends B {
   });
 });
 
+test('a shared helper stays tractable after a constructor stores this in a list', async () => {
+  const each = (line: (i: number) => string) => Array.from({ length: 120 }, (_, i) => line(i)).join('\n');
+  const helpers = `const open: C[] = [];
+    function begin() { ${each((i) => `step${i}();`)} }
+    function total() { let n=0; ${each((i) => `n += part${i}();`)} return n; }
+    ${each(
+      (i) => `function part${i}(){return ${i};}
+      function step${i}(){const add=()=>${i}; return add()+total();}`,
+    )}`;
+  const body = 'open.push(this); begin(); this.y = a; this.x = a;';
+  const folder = join(directory, String(++count));
+  mkdirSync(folder);
+  const main = join(folder, 'main.ts');
+  writeFileSync(
+    join(folder, 'session.ts'),
+    helpers +
+      `export class C {
+    x: number;
+    y: number;
+    constructor(a:number) { ${body} }
+  }`,
+  );
+  writeFileSync(
+    main,
+    `import type { C } from './session.js';
+    export type Owner = {session: C};
+    /** @ensures result === (n > 0) */
+    export function positive(n:number):boolean {return n > 0;}`,
+  );
+  const ok = await verify([main]);
+  expect(ok.diagnostics).toEqual([]);
+  expect(ok.verified).toContain('positive');
+});
+
+test('a direct call to a local arrow still detects a read from the list', async () => {
+  const before = `const open: C[] = [];
+    function step() { const add = () => open[0]!.y; return add(); }`;
+  const wrong = await check(typed('open.push(this); step(); this.y = a; this.x = a;', '', before), { ext: 'ts' });
+  expect(wrong.verified).not.toContain('C.read');
+  expect(wrong.diagnostics[0]?.message).toMatch(/read before/);
+});
+
+test('exhaustive switches on a readonly constructor discriminant assign a field', async () => {
+  const source = `type Strategy = { readonly kind: 'head'; readonly max: number } | { readonly kind: 'tail'; readonly max: number };
+
+export class Keeper {
+  private readonly head: number;
+
+  constructor(strategy: Strategy) {
+    switch (strategy.kind) {
+      case 'head':
+        this.head = strategy.max;
+        break;
+      case 'tail':
+        this.head = 0;
+        break;
+    }
+  }
+
+  /** @ensures implies(total <= 0 && this.head >= 0, result === 0) */
+  shown(total: number): number {
+    return Math.max(0, Math.min(total, this.head));
+  }
+}
+`;
+  const run = (s: string) => check(s, { ext: 'ts' });
+  const right = await run(source);
+  expect(right.diagnostics).toEqual([]);
+  expect(right.verified).toContain('Keeper.shown');
+  const bad = await run(source.replace('result === 0', 'result === 1'));
+  expect(bad.diagnostics[0]?.message).toMatch(/Postcondition failed/);
+  const missed = await run(source.replace("case 'tail':", "case 'tail': break;"));
+  expect(missed.verified).not.toContain('Keeper.shown');
+  const extra = await run(source.replace('type Strategy = ', "type Strategy = {readonly kind: 'other'} | "));
+  expect(extra.verified).not.toContain('Keeper.shown');
+  const cast = await run(source + "\nfunction make() {return new Keeper({kind:'other'} as any);}");
+  expect(cast.verified).not.toContain('Keeper.shown');
+});
+
+test('Object.assign copies required fields from private numeric defaults', async () => {
+  const source = `const defaults = { minScale: 0.5 };
+    export class Shape {
+      declare minScale: number;
+      constructor() { Object.assign(this, defaults); }
+      /** @ensures same: Object.is(result, this.minScale) */
+      getMinScale(): number { return this.minScale; }
+    }`;
+  const run = (s: string) => check(s, { ext: 'ts' });
+  const right = await run(source);
+  expect(right.diagnostics).toEqual([]);
+  expect(right.verified).toContain('Shape.getMinScale');
+  const wrong = await run(source.replace('Object.is', '!Object.is'));
+  expect(wrong.diagnostics[0]?.message).toMatch(/Postcondition failed/);
+  for (const text of [
+    source.replace('const defaults', 'export const defaults'),
+    source.replace('export class', 'function clear() { Reflect.deleteProperty(defaults,"minScale"); } export class'),
+  ]) {
+    const bad = await run(text);
+    expect(bad.verified).not.toContain('Shape.getMinScale');
+    expect(bad.diagnostics[0]?.message).toMatch(
+      text.includes('deleteProperty') ? /can change it or pass it on/ : /can be undefined/,
+    );
+  }
+});
+
 describe.each([false, true])('outside receivers, isolated: %s', (isolated) => {
   test('a caller can supply a getter after its list gets the new object', async () => {
     const source = js(

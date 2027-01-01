@@ -47,6 +47,18 @@ export function booleanOrLiterals(type: ts.TypeNode | undefined): string | undef
   return (booleans.size === 2 ? ['boolean', ...listed] : [...listed, ...booleans]).join('|');
 }
 
+/** The two scalar kinds of a number-or-text method input. */
+export function numberOrString(type: ts.TypeNode | undefined) {
+  if (
+    type &&
+    ts.isUnionTypeNode(type) &&
+    type.types.length === 2 &&
+    type.types.some((t) => t.kind === ts.SyntaxKind.NumberKeyword) &&
+    type.types.some((t) => t.kind === ts.SyntaxKind.StringKeyword)
+  )
+    return 'number|string';
+}
+
 export function isStringType(type: ts.TypeNode | undefined) {
   return type?.kind === ts.SyntaxKind.StringKeyword || !!literalUnion(type);
 }

@@ -216,6 +216,42 @@ test('a Set copy of the values in a static registry has an unknown array length'
   }
 });
 
+test('an entry write in an opaque static registry cannot replace the method (#2908)', async () => {
+  const source = `export class Space {
+    /** @type {Record<string, Space>} */
+    static registry = {};
+    /** @param {string} id */
+    constructor(id) { this.id = id; }
+    /** @param {string} id
+     * @param {Space} space
+     * @returns {string}
+     * @ensures target: result === id */
+    static register(id, space) {
+      this.registry[id] = space;
+      return id;
+    }
+  }`;
+  const path = join(dir, 'registry.js');
+  const run = async (code: string) => {
+    writeFileSync(path, code);
+    return verify([path]);
+  };
+  const ok = await run(source);
+  expect(ok.verified).toEqual(['Space.register']);
+  expect(ok.diagnostics).toEqual([]);
+  const wrong = await run(source.replace('result === id', 'result !== id'));
+  expect(wrong.diagnostics).toMatchObject([
+    { message: 'Postcondition failed', line: 9, clause: 'target', counterexample: expect.any(Object) },
+  ]);
+  for (const other of [
+    source.replace('registry = {};', 'registry = Space;'),
+    source.replace('this.registry[id]', 'Space[id]'),
+    source + '\nSpace.registry = Space;',
+    source + '\nclass Other extends Space { static registry = Space; }',
+  ])
+    expect((await run(other)).verified).not.toContain('Space.register');
+});
+
 test('a static method and an instance method of one name have independent proofs', async () => {
   const source = `export class Headers {
     size = 0;
