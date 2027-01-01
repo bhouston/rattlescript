@@ -188,7 +188,7 @@ const featureDocs = {
   'Export checks at runtime': '/docs/jsdoc#check-calls-at-run-time',
   'Editor errors': '/docs/editor',
   'Proof for all permitted inputs': '/docs/verification#what-a-passing-check-means',
-  'Floating-point rounding': '/docs/comparisons/fast-check',
+  'Floating-point rounding': '/docs/numbers#choose-a-rounding-method',
   'NaN and Infinity': '/docs/numbers#check-floating-point-code',
   'Contents of split() results': '/docs/strings#split-a-constant-into-a-lookup-table',
   'Loop termination': '/docs/loop-invariants#write-an-invariant-and-a-measure',
@@ -221,6 +221,7 @@ const featureDocs = {
 
 const issue = (number, label) => [`${label} #${number}`, `https://github.com/bhouston/verifyscript/issues/${number}`];
 const openIssues = {
+  'Library contracts': [issue(2551, 'Accuracy of inverse trigonometric functions')],
   'null and undefined': [issue(2698, 'Optional dictionaries with arbitrary keys')],
   'Generic functions': [issue(2767, 'Mapped results and overlapping fields')],
   Classes: [issue(3110, 'Sharing partially initialized instances')],
