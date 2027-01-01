@@ -324,6 +324,8 @@ export function declaredFunction(symbol: ts.Symbol | undefined, functions: Map<t
 
 /** A record parameter or a part of one. In an array of records, `index` says which element it belongs to. */
 export interface RecordPath {
+  /** A private object literal whose scalar fields are mutable locals. */
+  localFields?: true;
   /** A fresh literal result for which only membership tests are available. */
   literalKeys?: string[];
   name: string;

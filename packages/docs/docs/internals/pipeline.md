@@ -326,6 +326,8 @@ For a `let` pattern on a fixed-length tuple, `recordLocal` in `lower-records.ts`
 
 For `let item = first` with a record parameter, `createdLocal` in `record-results.ts` gives the local its own single-element array. `moveLocal` replaces the stored fields on reassignment. A `const` bound to the earlier value keeps its original fields. Functions that can write through an object parameter still require a `const` alias.
 
+For a fresh `const` object literal with scalar fields, `privateLiteral` checks that the only uses are direct field accesses and a possible final return. If a field changes, `createdLocal` copies the initial values into separate mutable locals. `localFieldStore` checks each assignment against the field sort. Loop analysis can then forget a written field while retaining the others.
+
 For a local `const out = Array(n)` followed by a filling `for` loop, `mutableLocal` checks the capacity and starts with an empty initialized prefix. Until the end of the loop only indexed uses are allowed. Indexed stores can extend that prefix by one, and reads must stay within it. `forLoop` checks that its final length equals the saved capacity.
 
 A synchronous, nonrecursive function that changes an object can return a record parameter directly. `object-writes.ts` compares the result shape with the parameter, including optional fields, and returns its heap reference. A write through the returned reference is visible through the original argument.
