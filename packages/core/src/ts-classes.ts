@@ -6,7 +6,7 @@ import { intersectionFields, jsdocFields } from './records.js';
 import { arrayType, scalarIn } from './declared-sorts.js';
 import { knownNumericType, numericAnnotationName } from './jsdoc-numeric.js';
 import { hasContractTag, trustedBody } from './contract-expression.js';
-import { contractClass, isStaticMember, otherClass, plainClass } from './methods.js';
+import { contractClass, fieldMixin, isStaticMember, otherClass, plainClass } from './methods.js';
 import { memberKey, moduleWrites, returnsOnly, storing } from './module-writes.js';
 import { boundArrow, resolveSymbol, importsOne } from './module-scope.js';
 import { mayDerive } from './patches.js';
@@ -642,8 +642,15 @@ export function classesAsJavaScript(
     const scalar = scalarIn(checker.getTypeAtLocation(twin), checker);
     if (scalar) document(cls, ['@scalar ' + scalar]);
     for (const [i, clause] of (cls.heritageClauses ?? []).entries())
-      if (clause.token === ts.SyntaxKind.ExtendsKeyword) typeSyntax(clause, twin.heritageClauses![i]!);
-      else remove(clause);
+      if (clause.token === ts.SyntaxKind.ExtendsKeyword) {
+        const base = clause.types[0]!.expression;
+        const mixin = fieldMixin(base, cls);
+        if (!mixin) typeSyntax(clause, twin.heritageClauses![i]!);
+        else {
+          edits.push({ start: base.getStart(), end: base.end, text: mixin.name });
+          edits.push({ start: cls.members.pos, end: cls.members.pos, text: mixin.fields });
+        }
+      } else remove(clause);
     for (const member of cls.members) {
       if (ts.isMethodDeclaration(member) && !member.body && numericGetters(cls)) {
         remove(member);

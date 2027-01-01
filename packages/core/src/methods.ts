@@ -267,6 +267,74 @@ export const inert = (node: ts.Node) =>
 export const plainClass = (node: ts.Node): node is ts.ClassDeclaration =>
   ts.isClassDeclaration(node) && !uncheckedPart(node);
 
+// A local mixin with only literal fields has no constructor effects besides defining those
+// fields, immediately before the subclass fields. Preserve that order in the projection.
+export function fieldMixin(base: ts.Expression, child: ts.ClassDeclaration) {
+  if (
+    !ts.isCallExpression(base) ||
+    base.questionDotToken ||
+    !ts.isIdentifier(base.expression) ||
+    base.arguments.length !== 1 ||
+    !ts.isIdentifier(base.arguments[0]!) ||
+    child.members.some(ts.isConstructorDeclaration)
+  )
+    return;
+  const arg = base.arguments[0]!;
+  const parent = bindingOf(arg)?.parent;
+  const arrow = constantValue(base.expression);
+  if (
+    !parent ||
+    !plainClass(parent) ||
+    parent.parent !== child.parent ||
+    parent.heritageClauses ||
+    parent.end > child.pos ||
+    moduleWrites(child.getSourceFile()).bindings.has(arg.text) ||
+    !ts.isArrowFunction(arrow) ||
+    arrow.modifiers ||
+    arrow.parameters.length !== 1 ||
+    !ts.isClassExpression(arrow.body) ||
+    arrow.body.name ||
+    arrow.body.modifiers ||
+    arrow.end > child.pos
+  )
+    return;
+  const param = arrow.parameters[0]!;
+  const clause = arrow.body.heritageClauses?.[0];
+  const extended = clause?.types[0]?.expression;
+  if (
+    !ts.isIdentifier(param.name) ||
+    param.dotDotDotToken ||
+    param.initializer ||
+    clause?.token !== ts.SyntaxKind.ExtendsKeyword ||
+    !extended ||
+    !ts.isIdentifier(extended) ||
+    extended.text !== param.name.text
+  )
+    return;
+  const seen = new Set([...parent.members, ...child.members].map((m) => m.name && memberKey(m.name)));
+  let fields = '';
+  for (const m of arrow.body.members) {
+    if (
+      !ts.isPropertyDeclaration(m) ||
+      !ts.isIdentifier(m.name) ||
+      m.modifiers ||
+      !m.initializer ||
+      seen.has(m.name.text) ||
+      ['__proto__', 'constructor'].includes(m.name.text) ||
+      !(
+        ts.isStringLiteralLike(m.initializer) ||
+        ts.isNumericLiteral(m.initializer) ||
+        m.initializer.kind === ts.SyntaxKind.TrueKeyword ||
+        m.initializer.kind === ts.SyntaxKind.FalseKeyword
+      )
+    )
+      return;
+    seen.add(m.name.text);
+    fields += m.name.getText() + ' = ' + m.initializer.getText() + ';\n';
+  }
+  return { name: arg.getText(), fields, parent, arrow };
+}
+
 /** What the default check does not support in a class, in words that follow "because it". */
 export function uncheckedPart(cls: ts.ClassDeclaration) {
   if (ts.getDecorators(cls)) return 'has a decorator';
