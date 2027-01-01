@@ -994,11 +994,11 @@ function plainField(field: ClassField, id: ts.Node, checker: ts.TypeChecker, pol
   return type;
 }
 
-/** A field of a class without a declared type. It has the one that TypeScript infers. */
+/** A field of a class or pattern without a declared type. It has the one that TypeScript infers. */
 function inferredField(
   id: ts.Identifier,
   given: ts.Type,
-  { optional }: Member,
+  { optional }: Pick<Member, 'optional'>,
   checker: ts.TypeChecker,
   policy: Policy,
   defaulted: boolean,
@@ -1517,7 +1517,13 @@ export function patternShape(
   // A mapped type can change the type of a field, so a nested pattern never falls back to the declared type.
   const found = parent ? membersIn(parent, checker) : type && members(type, checker);
   if (type && !found) refuseObjects(checker.getTypeFromTypeNode(type), pattern);
-  if (!found)
+  const infer =
+    !type &&
+    !parent &&
+    ts.isParameter(pattern.parent) &&
+    pattern.elements.length > 0 &&
+    pattern.elements.every((e) => !!e.initializer);
+  if (!found && !infer)
     return unsupported(
       pattern,
       'A destructured parameter needs an inline object type, an interface or a type alias of one',
@@ -1534,6 +1540,15 @@ export function patternShape(
     const key = propertyKey(element);
     if (keys.has(key)) unsupported(element, `The pattern reads ${key} twice. Bind it once`);
     keys.add(key);
+    if (initializer && key in Object.prototype)
+      unsupported(element, `Every object has a member ${key}, so its default is never used`);
+    if (!found) {
+      if (!ts.isIdentifier(name)) return unsupported(name, 'Give each scalar field its own name and default');
+      const wrong = shapeStore(checker.getTypeAtLocation(pattern), key, checker);
+      if (wrong) return unsupported(element, wrong);
+      const field = inferredField(name, checker.getTypeAtLocation(name), { optional: true }, checker, policy, true);
+      return [{ ...field, name: key }];
+    }
     const own = found.list.find(({ node }) => {
       const id = keyName(node);
       return id && ts.isIdentifier(id) && id.text === key;
@@ -1567,9 +1582,6 @@ export function patternShape(
     if (field.array && !uses.some((use) => use !== name && valueSymbol(use, checker) === symbol)) return [];
     if (initializer && (field.array || typeof field.sort !== 'string'))
       unsupported(initializer, 'Only number, bigint, boolean and string fields can have a default');
-    // An argument without the field would inherit it.
-    if (initializer && key in Object.prototype)
-      unsupported(element, `Every object has a member ${key}, so its default is never used`);
     return [field];
   });
 }
@@ -1612,7 +1624,7 @@ export function objectLiteralDefault({ name, initializer }: ts.ParameterDeclarat
 /** Empty binding patterns can repeat. Keep their record shapes and unnamed field inputs separate. */
 export function parameterKey(param: ts.ParameterDeclaration): string {
   const text = param.name.getText();
-  if (!ts.isObjectBindingPattern(param.name)) return text;
+  if (ts.isIdentifier(param.name)) return text;
   const list = param.parent.parameters;
   const index = list.indexOf(param);
   return list.slice(0, index).some((p) => p.name.getText() === text) ? text + '#' + index : text;
@@ -1623,12 +1635,15 @@ export function parameterKey(param: ts.ParameterDeclaration): string {
  * a package function has, takes its path.
  */
 export function patternInputs(
-  pattern: ts.ObjectBindingPattern,
+  pattern: ts.BindingPattern,
   shape: Shape,
   path = pattern.getText(),
 ): ReturnType<typeof leaves> {
   return shape.flatMap((field) => {
-    const name = pattern.elements.find((element) => propertyKey(element) === field.name)?.name;
+    const element = ts.isArrayBindingPattern(pattern)
+      ? pattern.elements.at(Number(field.name))
+      : pattern.elements.find((item) => propertyKey(item) === field.name);
+    const name = element && ts.isBindingElement(element) ? element.name : undefined;
     const inner = path + '.' + field.name;
     if (name && ts.isObjectBindingPattern(name)) return patternInputs(name, field.sort as Shape, inner);
     const id = name ? name.getText() : inner;

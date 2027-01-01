@@ -71,6 +71,22 @@ export function smallest(values: readonly number[]): number {
 - An argument after the spread cannot call a function. If the spread calls one, as in `...xs.map(f)`, only a literal number can follow it. In a contract, say what holds for all elements instead, as above.
 - A JavaScript engine may throw a `RangeError` for a very long argument list. If that can happen, use a loop.
 
+## Test an array iterator
+
+For an array parameter with the standard iterator, `typeof values[Symbol.iterator] === 'function'` holds. Use a local constant to check whether the iterator has reached the end.
+
+```ts
+/** @ensures result === (values.length === 0) */
+export function isEmpty(values: readonly number[]): boolean {
+  const iterator = values[Symbol.iterator]();
+  return iterator.next().done === true;
+}
+```
+
+Each `next()` consumes one element if any remain. Read `.done` directly on the result, where the call runs exactly once. You cannot pass the iterator on, use it in a nested function or read `.value`. To visit all the elements, use `for...of`.
+
+To reverse a copy without changing the input, return `Array.from(values).reverse()` without a mapper. The copy has the same length and its element at `i` is `values[values.length - 1 - i]`.
+
 ## Collect match lengths
 
 `Array.from` can take a fresh string match iterator and an inline arrow that reads the length of each whole match. Use a global regular expression literal that cannot match the empty string. For example, each run of `a` contributes one length in source order.
