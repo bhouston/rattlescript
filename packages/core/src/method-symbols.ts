@@ -110,6 +110,9 @@ export class MethodSymbols {
     if (!known?.symbol.declarations?.length) return bindingsOf(id);
     const values: ts.Identifier[] = [];
     for (const declaration of known.symbol.declarations) {
+      // A named export shares the symbol of its local class. It creates no
+      // second binding, including in the JavaScript projection of a TS class.
+      if (ts.isExportSpecifier(declaration)) continue;
       // A static assignment C.x = value adds a declaration of C in JavaScript, but does not bind C.
       if (ts.isIdentifier(declaration)) return bindingsOf(id);
       const name = ts.getNameOfDeclaration(declaration);
@@ -118,7 +121,7 @@ export class MethodSymbols {
       if (!original || original.text !== id.text) return bindingsOf(id);
       values.push(original);
     }
-    return values;
+    return values.length ? values : bindingsOf(id);
   }
 
   binding(id: ts.Identifier) {

@@ -15,13 +15,18 @@ class Item extends Base {
   read(x: string): number;
   read(x: number): string;
   read(x: string | number) { return x; }
-}`;
+}
+const item = new Item();
+export { Item };`;
     writeFileSync(path, text);
     const program = ts.createProgram([path], { noLib: true, noResolve: true });
     const symbols = new MethodSymbols(() => program);
     const file = ts.createSourceFile(path, text, ts.ScriptTarget.ES2022, true);
     const item = symbols.local(file, 'Item', ts.isClassDeclaration)!;
     expect(item).toBe(file.statements[1]);
+    const statement = file.statements[2] as ts.VariableStatement;
+    const created = statement.declarationList.declarations[0]!.initializer as ts.NewExpression;
+    expect(symbols.binding(created.expression as ts.Identifier)).toBe(item.name);
     expect(symbols.members(item, 'id')).toEqual([]);
     const base = symbols.local(file, 'Base', ts.isClassDeclaration)!;
     const getter = symbols.signatures(base, 'id')![0]!;
