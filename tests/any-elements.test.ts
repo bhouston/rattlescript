@@ -172,3 +172,22 @@ test.each([
   expect(verified).toEqual(valid ? ['P.ok'] : []);
   if (!valid) expect(diagnostics.map(({ message }) => message).join()).toContain('elements of the type any in xs[0]');
 });
+
+test.each([
+  ['const tmp = { x: value }; const alias = tmp;', true],
+  ['const tmp = { x: value }; const first = tmp, alias = first;', true],
+  ['const tmp = p; const alias = tmp;', false],
+  ['const tmp = p; const alias: { x: any } = tmp;', false],
+  ['const tmp = { x: value }; const alias = value ? tmp : p;', false],
+] as const)('an any store distinguishes a fresh object from the class instance: %s', async (setup, safe) => {
+  const result = await check(
+    claim +
+      `export function change(p: P, value: any) {
+    ${setup}
+    alias.x = value;
+    return alias;
+  }`,
+  );
+  expect(result.verified.includes('P.ok')).toBe(safe);
+  if (!safe) expect(result.diagnostics[0]?.message).toMatch(/Field x .*has type any/);
+});

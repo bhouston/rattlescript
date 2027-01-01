@@ -2874,7 +2874,9 @@ export function wrongStores(
           replaces(store.node) &&
           !javascriptFile.test(source.fileName) &&
           isAny(value) &&
-          isAny(unwrap(value))
+          isAny(unwrap(value)) &&
+          // A chain of constants starting at an object literal cannot name an instance of this class.
+          outside.holds(store.object)
         )
           return `Field ${key} is given a value of another type ${whereOf(value)}: ${value.getText()} has type any. Read it once into a constant and check that it has type ${checker.typeToString(wanted)} before storing it`;
         continue;
