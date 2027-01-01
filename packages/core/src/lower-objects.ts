@@ -13,7 +13,7 @@ import {
   sortParts,
 } from '@verifyscript/ir';
 import { nilOf } from './declared-sorts.js';
-import { type Library, packFile, platformFile, platformGlobal, timerFunctions } from './library.js';
+import { type Library, packFile, packOf, platformFile, platformGlobal, timerFunctions } from './library.js';
 import type { Scope } from './loop-inference.js';
 import { executable, type Lowering, type Mode } from './lowering.js';
 import { unwrap } from './module-writes.js';
@@ -344,22 +344,33 @@ const identifier = '-?[A-Za-z_][\\w-]*';
 const compound = `(?=[^\\s,])(?:${identifier}|\\*)?(?:[.#]${identifier}|\\[${identifier}(?:[~^$*]?="[^"\\\\\\n\\r\\f]*")?\\])*`;
 const plainSelector = new RegExp(`^${compound}(?:\\s*,\\s*${compound})*$`);
 
-/** The input for whether an object matches a selector. */
-export function matchInput({ fn }: Lowering, path: string, selector: string): string {
-  const name = `${path}.matches(${JSON.stringify(selector)})`;
+/** A literal selector or membership query is stable until the page changes. */
+export function matchInput({ fn }: Lowering, path: string, selector: string, method = 'matches'): string {
+  const name = `${path}.${method}(${JSON.stringify(selector)})`;
   if (!fn.params.some((p) => p.name === name)) fn.params.push({ name, sort: 'boolean' });
   return name;
 }
 
 /** `element.matches('button')`, which stays the same until something changes the page, like a field of the element. */
 export function selectorMatch(lowering: Lowering, node: ts.Expression): Typed | undefined {
-  if (!webMethod(node, 'matches', lowering.checker)) return;
+  const has = webMethod(node, 'has', lowering.checker);
+  if (!has && !webMethod(node, 'matches', lowering.checker)) return;
   const [selector] = node.arguments;
   const path = objectPath(lowering, node.expression.expression);
-  if (!path || !selector || !ts.isStringLiteralLike(selector) || !plainSelector.test(selector.text)) return;
+  if (!path || !selector || !ts.isStringLiteralLike(selector) || node.arguments.length !== 1) return;
+  if (has) {
+    const object = lowering.objects.get(path)!;
+    if (
+      packOf(object.file) !== 'dom' ||
+      !['Headers', 'FormData', 'URLSearchParams'].some((type) => object === lowering.libs.get(type))
+    )
+      return;
+    if (object === lowering.libs.get('Headers') && !/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(selector.text))
+      fail(selector, 'Headers.has needs a valid HTTP field name');
+  } else if (!plainSelector.test(selector.text)) return;
   // Any method of an object of a package can change the page, so `packageCall` gives each call a value of its own.
   if (lowering.objects.get(path)?.unknown) return;
-  const name = matchInput(lowering, path, selector.text);
+  const name = matchInput(lowering, path, selector.text, has ? 'has' : 'matches');
   return { sort: 'boolean', expr: input(lowering, location(node), name, guardOf(lowering, path)) };
 }
 
