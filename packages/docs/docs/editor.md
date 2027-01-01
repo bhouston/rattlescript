@@ -1,6 +1,6 @@
 # See failures in your editor
 
-The VerifyScript plugin for the TypeScript language service underlines failed contracts in `.ts` and `.js` files as you type. It uses the same checks as `vsc check`.
+The VerifyScript plugin for the TypeScript language service underlines failed contracts in `.ts` and `.js` files as you type. It runs the same checks as `vsc check`.
 
 ## Set it up
 
@@ -63,12 +63,12 @@ Change `-1n` to `0n`. The error disappears shortly after you stop typing. The pl
 
 The plugin gives the results of [`vsc check abs.ts`](tsconfig.md#which-files-are-checked) for each open file that has a contract, with the same `tsconfig.json`.
 
-| Severity | Meaning                                                                                                                                                                                                                                                     |
-| -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Error    | A failure with a [counterexample or solver model](diagnostics.md#read-a-model), a type error under strict settings, or any problem in a declaration with a contract or outside of functions                                                                 |
-| Warning  | A problem without a model in a function that has no contract, such as an unsupported form. Also a problem in an imported file, which can keep functions in this one from being checked, and a check that could not run. These are on the first line of code |
+| Severity | Meaning                                                                                                                                                                                                 |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Error    | A failure with a [counterexample or solver model](diagnostics.md#read-a-model), a type error under strict settings, or any problem in a declaration with a contract or outside of functions             |
+| Warning  | A problem without a model in a function that has no contract, such as an unsupported form. Also a problem in an imported file and a check that could not run, which are shown on the first line of code |
 
-`vsc check` fails for warnings too. An edit removes the results of the whole project until they are computed again.
+`vsc check` fails for warnings too.
 
 ## Match the options of your command
 
@@ -102,6 +102,6 @@ Check these in order.
 ## Limits
 
 - `.vts` files are not shown. Use `vsc check --watch` for them.
-- The check runs in a process of its own for each open project, and never runs your code. The process can use 1 GB of memory. The editor stays responsive during a slow proof, and the next edit cancels it.
+- The check runs in a process of its own and never runs your code. The editor stays responsive during a slow proof, and the next edit cancels it.
 - A check of one file stops after five minutes. Run `vsc check` for such a file.
 - If the process fails three times in a row, the plugin stops until you restart the TypeScript server.

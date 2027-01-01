@@ -1,9 +1,9 @@
 ---
-title: Verifying lodash with VerifyScript
+title: Formal Verification of lodash
 sidebar_label: lodash
 ---
 
-# Verifying lodash with VerifyScript
+# Formal Verification of lodash
 
 [lodash](https://github.com/lodash/lodash) provides JavaScript utilities for arrays, objects and strings. We verified contracts on **113 of 479 functions** (23.6%), not counting 11 trusted helpers, and found one bug: `_.lastIndexOf([1, 2], undefined)` returns 2, which is no index of the array.
 
@@ -19,6 +19,24 @@ npm run verify
 The check verifies 113 functions. Last checked with VerifyScript 0.0.24.
 
 Some of the contracts are [in the VerifyScript repository](https://github.com/bhouston/verifyscript/tree/main/studies/expansion/lodash). The [study workflow](https://github.com/bhouston/verifyscript/tree/main/studies/expansion) checks them together with the branch.
+
+## Example contract
+
+The helper `strictLastIndexOf` searches backward from a valid index. The last clause explains what makes a match the last one. Every position after the result through `fromIndex` must hold a different value. If the result is −1, that check starts at index zero.
+
+```js
+/**
+ * @param {readonly unknown[]} array
+ * @param {unknown} value
+ * @param {int} fromIndex
+ * @returns {int}
+ * @requires 0 <= fromIndex && fromIndex < array.length
+ * @ensures -1 <= result && result <= fromIndex
+ * @ensures result === -1 || array[result] === value
+ * @ensures forall(result + 1, fromIndex + 1, (i) => array[i] !== value)
+ */
+function strictLastIndexOf(array, value, fromIndex) {
+```
 
 ## Bugs found
 
@@ -36,21 +54,7 @@ _.lastIndexOf([1, undefined, 2], undefined); // 3, but the right index is 1
 _.lastIndexOf([1, 2], undefined, 1); // -1, which is right
 ```
 
-**The contract.** The function searches with the helper `strictLastIndexOf`, whose contract on the fork requires a start position inside the array:
-
-```js
-/**
- * @param {readonly unknown[]} array
- * @param {unknown} value
- * @param {int} fromIndex
- * @returns {int}
- * @requires 0 <= fromIndex && fromIndex < array.length
- * @ensures -1 <= result && result <= fromIndex
- * @ensures result === -1 || array[result] === value
- * @ensures forall(result + 1, fromIndex + 1, (i) => array[i] !== value)
- */
-function strictLastIndexOf(array, value, fromIndex) {
-```
+**The contract.** The function searches with the helper `strictLastIndexOf`, whose contract on the fork requires a start position [inside the array](#example-contract).
 
 For `lastIndexOf` itself, this contract says only that the result is -1 or an index of the array, with the start position optional as lodash documents it:
 

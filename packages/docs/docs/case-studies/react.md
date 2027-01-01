@@ -1,9 +1,9 @@
 ---
-title: Verifying React with VerifyScript
+title: Formal Verification of React
 sidebar_label: React
 ---
 
-# Verifying React with VerifyScript
+# Formal Verification of React
 
 [React](https://github.com/react/react) is a library for user interfaces. We verified contracts on **293 of 5,778 functions and methods** and found that React does not warn about a `<caption>` or `<col>` outside a table although hydration then fails, that an error in a hidden `<Activity>` is not retried, and that an `eslint-disable` comment can stop React Compiler for a component above it.
 
@@ -17,6 +17,24 @@ yarn verify
 ```
 
 The check verifies 293 functions. Last checked with VerifyScript 0.0.24.
+
+## Example contract
+
+React keeps pending work in the bits of a number, its lanes. [`getHighestPriorityLane`](https://github.com/bhouston/react/blob/verifyscript-contracts/packages/react-reconciler/src/ReactFiberLane.js) returns the lowest bit. The contract says that the result is a single bit, that it is one of the lanes, that no lower lane exists, and that the result is 0 only without lanes.
+
+```js
+/**
+ * @param {int} lanes
+ * @returns {int}
+ * @ensures (result & (result - 1)) === 0
+ * @ensures (lanes & result) === result
+ * @ensures (lanes & (result - 1)) === 0
+ * @ensures (result === 0) === ((lanes | 0) === 0)
+ */
+export function getHighestPriorityLane(lanes /*: Lanes */) /*: Lane */ {
+  return lanes & -lanes;
+}
+```
 
 ## Bugs found
 
@@ -203,24 +221,6 @@ Other limitations made us rewrite code or drop a claim:
 - Patterns with alternatives, such as `/\r\n|\n|\r/`, are unsupported in `split` ([#2266](https://github.com/bhouston/verifyscript/issues/2266)).
 - The study checks the compiler's files separately. A file with Flow syntax can stop a method check when imports connect it to the class.
 - A contract with a name is refused in a function that another checked file imports ([#1679](https://github.com/bhouston/verifyscript/issues/1679)).
-
-## Example contract
-
-React keeps pending work in the bits of a number, its lanes. [`getHighestPriorityLane`](https://github.com/bhouston/react/blob/verifyscript-contracts/packages/react-reconciler/src/ReactFiberLane.js) returns the lowest bit. The contract says that the result is a single bit, that it is one of the lanes, that no lower lane exists, and that the result is 0 only without lanes.
-
-```js
-/**
- * @param {int} lanes
- * @returns {int}
- * @ensures (result & (result - 1)) === 0
- * @ensures (lanes & result) === result
- * @ensures (lanes & (result - 1)) === 0
- * @ensures (result === 0) === ((lanes | 0) === 0)
- */
-export function getHighestPriorityLane(lanes /*: Lanes */) /*: Lane */ {
-  return lanes & -lanes;
-}
-```
 
 ## Scope
 

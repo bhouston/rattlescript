@@ -21,11 +21,11 @@ function twice(step: IncreasingBigInt, n: bigint): bigint
 }
 ```
 
-Pass a named function such as `increment` or `addTen` as the first argument. VerifyScript checks growth on every bigint input and points to the argument if that proof fails, so an identity function fails with a counterexample. The proof of `twice` cannot assume a fixed step size, even with `--inline-calls`.
+Pass a named function such as `increment` or `addTen` as the first argument. VerifyScript checks growth on every bigint input and points to the argument if that proof fails, so an identity function fails with a counterexample. The proof of `twice` cannot assume a fixed step size.
 
 **Limits.**
 
-- The callback body is one return expression using the bigint parameter, bigint literals, parentheses, and `+`, `-` or `*`. Optional `ensures` clauses are allowed. Preconditions, captures, writes, calls, recursion and throws are unsupported.
+- The callback body is one return expression using the bigint parameter, bigint literals, and `+`, `-` or `*`. Preconditions, captures, writes, calls, recursion and throws are unsupported.
 - The receiving function is private, takes one callback as its first parameter and is invoked directly in executable code. The concrete callback is declared in the same module.
 - In TypeScript, use `import type { IncreasingBigInt } from '@verifyscript/core'`. The type alone checks only the function signature, so run VerifyScript to check the contract.
 
@@ -65,13 +65,13 @@ export function demo(): bigint {
 vsc check twice.ts
 ```
 
-The proof of `twice` uses the guarantee of the first call to show the second has a valid input. Replacing `>=` with `===` in the contract of `twice` fails because a step can be larger.
+The proof of `twice` uses the guarantee of the first call to show that the second has a valid input.
 
 At each call to `twice`, the checker proves the supplied function keeps the guarantee across the whole domain of `Step`. Adding `/** @requires k > 0n */` to `addTen` fails at the argument even though `demo` passes one, because the type promises that zero is also accepted.
 
 **Limits.**
 
-- The alias is local and unary, from `bigint` to `bigint`, with at least one `@ensures`. Parameter names may differ.
+- The alias is declared in the same file and takes one `bigint` and returns one, with at least one `@ensures`.
 - Clauses can use bigint arithmetic, comparisons and boolean tests on the input and the result. Division, remainder, calls and captures are unsupported.
 - The limits on callback bodies and receivers [above](#verify-a-callback-once-for-all-valid-implementations) apply. Call the receiver inside a named top-level function in the same module. A project check includes those callers even when they have no contract.
 - The annotations add no runtime wrapper.

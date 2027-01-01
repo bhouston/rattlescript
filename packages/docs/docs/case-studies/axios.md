@@ -1,9 +1,9 @@
 ---
-title: Verifying Axios with VerifyScript
+title: Formal Verification of Axios
 sidebar_label: Axios
 ---
 
-# Verifying Axios with VerifyScript
+# Formal Verification of Axios
 
 [Axios](https://github.com/axios/axios) is an HTTP client for browsers and Node.js. We verified contracts on **43 of 599 functions and methods**.
 
@@ -17,10 +17,6 @@ npm run verify
 ```
 
 The check verifies 43 functions. Last checked with VerifyScript 0.0.24.
-
-## Bugs found
-
-We found no bugs in the checked behavior. An empty input to `stripBOM` prompted a verifier diagnostic because `charCodeAt(0)` yields `NaN`. Running the helper with that input returns the empty string unchanged. The comparison against the byte order mark simply fails.
 
 ## Example contract
 
@@ -39,6 +35,10 @@ We found no bugs in the checked behavior. An empty input to `stripBOM` prompted 
 The same file defines `endsWith`. Given an integer end position between zero and the string length inclusive, an empty suffix always matches. A successful match requires enough space before that position for the suffix. These bounds leave the actual characters of nonempty matches unchecked.
 
 The `isBoolean` and `isObject` contracts check primitive boolean detection and the exclusion of `null` from objects.
+
+## Bugs found
+
+We found no bugs in the checked behavior. An empty input to `stripBOM` prompted a verifier diagnostic because `charCodeAt(0)` yields `NaN`. Running the helper with that input returns the empty string unchanged. The comparison against the byte order mark simply fails.
 
 ## Data URLs and byte counts
 

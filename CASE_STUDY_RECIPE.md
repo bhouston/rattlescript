@@ -206,11 +206,11 @@ Write `$VS_DOCS/packages/docs/docs/case-studies/<slug>.md` with this structure:
 
 ````markdown
 ---
-title: Verifying <Project> with VerifyScript
+title: Formal Verification of <Project>
 sidebar_label: <Project>
 ---
 
-# Verifying <Project> with VerifyScript
+# Formal Verification of <Project>
 
 [<Project>](https://github.com/<owner>/<repo>) <what it does>. We verified contracts on **<N> of <total> functions and methods** and found that <the main bugs, in plain words>.
 
@@ -224,6 +224,10 @@ pnpm verify
 ```
 
 The check verifies <N> functions. Last checked with VerifyScript <version>.
+
+## Example contract
+
+<Show one short contract and explain what it guarantees with a concrete input.>
 
 ## Bugs found
 
@@ -252,8 +256,6 @@ The check verifies <N> functions. Last checked with VerifyScript <version>.
 | Limitation              | Functions | Example | Issue  |
 | ----------------------- | --------- | ------- | ------ |
 | <What it cannot do yet> | <number>  | `name`  | <link> |
-
-## Example contract
 
 ## Scope
 ````

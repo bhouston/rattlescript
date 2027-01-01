@@ -6,11 +6,11 @@ description: Code patterns that stop a proof, and how to write the same thing so
 
 # Patterns that do not verify
 
-VerifyScript refuses a proof if other code may break it. Some common patterns hide from the check what they store, even if they work in your program. This page shows how to write them so that the check can follow.
+VerifyScript refuses a proof if other code may break it. Each pattern below hides from the check what it stores, and each has a rewrite that the check can follow.
 
-A proof about a field needs every store to that field to fit its type. So the error often appears in a function that is correct, and its message names the line of the store. **Change the code at the line that the message names.** One store can stop many functions.
+The error often appears in a function that is correct, because a proof about a field needs every store to that field to fit its type. The message names the line of the store. **Change the code at that line.** One store can stop many functions.
 
-The results below are those of `vsc check` in a project. It proves the functions with a contract and looks for stores in all the others. If you name a file, as in `vsc check size.ts`, it also tries to prove the functions without a contract.
+The results below are those of `vsc check` in a project, which proves the functions with a contract and looks for stores in all the others. If you name a file, as in `vsc check size.ts`, it also tries to prove the functions without a contract.
 
 ## A generic copy with a changed key
 

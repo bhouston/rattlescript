@@ -1,9 +1,9 @@
 ---
-title: Verifying humanize-units with VerifyScript
+title: Formal Verification of humanize-units
 sidebar_label: humanize-units
 ---
 
-# Verifying humanize-units with VerifyScript
+# Formal Verification of humanize-units
 
 [humanize-units](https://github.com/bhouston/humanize-units) formats numbers with a unit chosen from a table of thresholds, so 1,500 with kilometres at 1,000 and metres at 1 becomes `1.5km`. We verified contracts on **2 of 5 functions**, `selectUnit` and `scaleValue`, and found that conversions lost signs, used linear scales for areas and volumes, and put two prefixes on kilograms.
 
@@ -17,6 +17,20 @@ pnpm verify
 ```
 
 The check verifies 2 functions. Last checked with VerifyScript 0.0.24.
+
+## Example contract
+
+Three clauses of `selectUnit` check the entries of the table and the selection rule.
+
+```text
+ * @ensures units.every(unit => Number.isFinite(unit.value) && unit.value >= 0)
+ * @ensures result.value === (units.find(unit => Math.abs(value) >= unit.value)?.value ?? units[units.length - 1].value)
+ * @ensures result.unit === (units.find(unit => Math.abs(value) >= unit.value)?.unit ?? units[units.length - 1].unit)
+```
+
+On a normal return, every scale is valid and the returned scale and label match the first entry whose threshold fits, or the last entry when none fits. Changing `find` to `findLast` in the implementation makes the scale check fail. For example, for a value of 50 and thresholds of 100, 10 and 1, both 10 and 1 fit, and the correct scale is 10.
+
+The `scaleValue` contract checks that a zero threshold leaves the value unchanged and a positive threshold divides it by the scale. Replacing the fallback divisor 1 with 2 fails for a value of 1 and a scale of 0.
 
 ## Bugs found
 
@@ -99,20 +113,6 @@ The table lists all 3 functions that are not verified. Some have more than one b
 
 - **The contracts:** [PR #74](https://github.com/bhouston/humanize-units/pull/74) has the first contract and the CI check, and [PR #82](https://github.com/bhouston/humanize-units/pull/82) has the `scaleValue` contract and the full selection rule.
 - **The fixes:** [PR #76](https://github.com/bhouston/humanize-units/pull/76) validates thresholds, strengthens the contract and tests negative values, both infinities, `NaN` and zero. [PR #84](https://github.com/bhouston/humanize-units/pull/84) and [PR #81](https://github.com/bhouston/humanize-units/pull/81) correct the tables.
-
-## Example contract
-
-Three clauses of `selectUnit` check the entries of the table and the selection rule.
-
-```text
- * @ensures units.every(unit => Number.isFinite(unit.value) && unit.value >= 0)
- * @ensures result.value === (units.find(unit => Math.abs(value) >= unit.value)?.value ?? units[units.length - 1].value)
- * @ensures result.unit === (units.find(unit => Math.abs(value) >= unit.value)?.unit ?? units[units.length - 1].unit)
-```
-
-On a normal return, every scale is valid and the returned scale and label match the first entry whose threshold fits, or the last entry when none fits. Changing `find` to `findLast` in the implementation makes the scale check fail. For example, for a value of 50 and thresholds of 100, 10 and 1, both 10 and 1 fit, and the correct scale is 10.
-
-The `scaleValue` contract checks that a zero threshold leaves the value unchanged and a positive threshold divides it by the scale. Replacing the fallback divisor 1 with 2 fails for a value of 1 and a scale of 0.
 
 ## How it was integrated
 

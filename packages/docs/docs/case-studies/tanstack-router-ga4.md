@@ -1,9 +1,9 @@
 ---
-title: Verifying tanstack-router-ga4 with VerifyScript
+title: Formal Verification of tanstack-router-ga4
 sidebar_label: tanstack-router-ga4
 ---
 
-# Verifying tanstack-router-ga4 with VerifyScript
+# Formal Verification of tanstack-router-ga4
 
 [tanstack-router-ga4](https://github.com/bhouston/tanstack-router-ga4) connects TanStack Router to Google Analytics 4 and sends a page view when a visitor navigates to a different pathname. We verified contracts on **5 of 11 functions** and found that page views could reach a previous analytics stream.
 
@@ -17,6 +17,26 @@ pnpm verify
 ```
 
 The check verifies 5 functions. Last checked with VerifyScript 0.0.24.
+
+## Example contract
+
+The loader detector `isGtagLoader` accepts the exact script URL, a query or a fragment. This clause covers every fragment, including the empty one.
+
+```ts
+/**
+ * @ensures !src.startsWith(loader + '#') || result
+ */
+```
+
+Three temporary changes to the implementation each fail the contracts:
+
+| Change                                  | Result                               |
+| --------------------------------------- | ------------------------------------ |
+| Stop recognizing fragments              | Failed for `/gtag/js#`               |
+| Append `A` to the measurement ID        | Failed for ID `-`, which became `-A` |
+| Accept every URL with the loader prefix | Failed for `/gtag/jsA`               |
+
+The ID check requires the exact URL for nonempty IDs made of ASCII letters, digits, underscores and hyphens. For other IDs, the contract rules out raw `&`, `#` and `+` characters on a normal return. A mocked component test also checks that a literal plus becomes `%2B`.
 
 ## Bugs found
 
@@ -53,26 +73,6 @@ The table lists all 6 functions that are not verified. Some have more than one b
 | React components, which return JSX with components and properties                           | 3         | `GoogleAnalytics`    | [By design](../supported/files.md#jsx)                                                                          |
 | Hooks, which call functions of React without a contract. One returns an object of functions | 2         | `useGoogleAnalytics` | [By design](../contracts.md#contracts-of-packages), [#491](https://github.com/bhouston/verifyscript/issues/491) |
 | A type of `Window` to which the router adds a member that is named by a constant            | 1         | `getGtag`            | [#2950](https://github.com/bhouston/verifyscript/issues/2950)                                                   |
-
-## Example contract
-
-The loader detector `isGtagLoader` accepts the exact script URL, a query or a fragment. This clause covers every fragment, including the empty one.
-
-```ts
-/**
- * @ensures !src.startsWith(loader + '#') || result
- */
-```
-
-Three temporary changes to the implementation each fail the contracts:
-
-| Change                                  | Result                               |
-| --------------------------------------- | ------------------------------------ |
-| Stop recognizing fragments              | Failed for `/gtag/js#`               |
-| Append `A` to the measurement ID        | Failed for ID `-`, which became `-A` |
-| Accept every URL with the loader prefix | Failed for `/gtag/jsA`               |
-
-The ID check requires the exact URL for nonempty IDs made of ASCII letters, digits, underscores and hyphens. For other IDs, the contract rules out raw `&`, `#` and `+` characters on a normal return. A mocked component test also checks that a literal plus becomes `%2B`.
 
 ## How it was integrated
 

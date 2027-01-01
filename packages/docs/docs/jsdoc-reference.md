@@ -5,22 +5,7 @@ description: Look up VerifyScript JSDoc tags by purpose, with syntax, placement 
 
 # JSDoc Reference
 
-Use `@requires` for what callers must provide and `@ensures` for what a function promises on a normal return. Write each clause on its own line in a `/** ... */` comment immediately above the code it describes.
-
-```js
-/**
- * @param {readonly int[]} items
- * @param {int} index
- * @returns {int}
- * @requires 0 <= index && index < items.length
- * @ensures selected: result === items[index]
- */
-export function lookup(items, index) {
-  return items[index];
-}
-```
-
-Save this as `lookup.js` and run `vsc lookup.js`. The name `selected` identifies the guarantee in diagnostics. In TypeScript, put the types in the signature and keep the same contract tags. See the [JSDoc guide](jsdoc.md) for a walkthrough.
+Write each tag on its own line in a `/** ... */` comment immediately above the code it describes. In TypeScript, put the types in the signature and use the same contract tags. The [JSDoc guide](jsdoc.md) has a working example for each task.
 
 ## Functions and methods
 
@@ -34,25 +19,7 @@ Save this as `lookup.js` and run `vsc lookup.js`. The name `selected` identifies
 | `@fresh`                   | Top-level function returning a `Date`             | Each [returned date](supported/dates.md#return-a-new-date) must be newly allocated and held only by the caller. Returning a date supplied by the caller violates this guarantee.            |
 | `@trusted`                 | Top-level function with `@requires` or `@ensures` | [Assume the contract](contracts.md#trust-a-function-of-your-own) without checking the implementation. A false guarantee can invalidate proofs of callers.                                   |
 
-You can also put `@requires` and `@ensures` on a [TypeScript callback type](vts/callbacks.md#define-your-own-callback-contract-in-typescript). For example, this contract lets the caller rely on a strict increase without specifying its size.
-
-```ts
-/** @ensures result > x */
-type Step = (x: bigint) => bigint;
-
-/** @ensures result >= start + 2n */
-function twice(step: Step, start: bigint): bigint {
-  return step(step(start));
-}
-
-function increment(x: bigint): bigint {
-  return x + 1n;
-}
-
-export function advance(start: bigint): bigint {
-  return twice(increment, start);
-}
-```
+You can also put `@requires` and `@ensures` on a [TypeScript callback type](vts/callbacks.md#define-your-own-callback-contract-in-typescript).
 
 ## Loops and proof steps
 
@@ -65,29 +32,6 @@ export function advance(start: bigint): bigint {
 | `@assert i < n`               | Before a statement or a block’s closing brace                             | [Prove the condition at that point](jsdoc.md#loop-invariants-and-assertions). Later statements can use the fact.                                                        |
 | `@lemma`                      | On a top-level function declaration                                       | Declare a [reusable proof](jsdoc.md#state-and-use-a-lemma). Its preconditions describe when the fact applies.                                                           |
 | `@lemma ordered(xs, i, j)`    | Before a statement or a block’s closing brace                             | Check the lemma’s preconditions for those arguments and use its guarantees at that point.                                                                               |
-
-In this loop, `i` can equal `n` when the loop ends. The stricter assertion holds inside the loop because the guard has already succeeded.
-
-```js
-/**
- * @param {int} n
- * @returns {int}
- * @requires 0 <= n && n <= 1000
- * @ensures result === n
- */
-export function countTo(n) {
-  let i = 0;
-  /**
-   * @invariant 0 <= i && i <= n
-   * @decreases n - i
-   */
-  while (i < n) {
-    /** @assert i < n */
-    i++;
-  }
-  return i;
-}
-```
 
 ## Classes and fields
 
@@ -120,7 +64,7 @@ Check this JavaScript example with `vsc --isolated point.js`. For callbacks that
 
 ### Private module constants
 
-These tags go on a private `const` declaration outside the class. Check that callers cannot retain or modify the object in ways the contract excludes.
+These tags go on a private `const` declaration outside the class.
 
 | Tag         | Example declaration                                      | Meaning                                                                                                                                                                                             |
 | ----------- | -------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -170,15 +114,24 @@ These common [JSDoc type tags](https://www.typescriptlang.org/docs/handbook/jsdo
 | `@property {number} x`                      | Declare a field in the comment of a `@typedef {object} Point`.             |
 | `@import { int } from '@verifyscript/core'` | Import a type without a runtime dependency on the module.                  |
 
-Inside a clause, `result` names the return value and `old(this.x)` refers to a field on entry. A parameter with a `number`, `bigint`, `boolean` or `string` always means its value at the call, even if the body assigns it, so `x` and `old(x)` are the same in `@ensures`. Use [`implies`](jsdoc.md#state-a-conditional-guarantee) for conditional guarantees and [`forall` or `exists`](jsdoc.md#prove-an-array-access-is-in-bounds) for a range of indexes. These expressions go inside a tag.
+A parameter documented as optional, such as `@param {number} [b]`, is `undefined` when the caller omits it, or takes its constant default. A type can include [`null` or `undefined`](supported/values.md#values-that-can-be-null-or-undefined), as in `{int | null}`, and `{unknown}`, `{any}` or `{*}` takes [any value](supported/values.md#values-of-any-type).
 
-To compare a field or element with its value on entry, put the read inside `old`, as in `old(o.n)` or `old(b[0])`. VerifyScript refuses `old(o).n`, `old(b)[0]` and `old(this).n` because a reference to the whole object or array does not save its contents. If a field holds an object, `old(o.child)` gives the reference the field held on entry. Then `old(o.child).n` reads that object's **current** field, and `old(o.child.n)` reads its **entry** value.
+Inside a clause, these expressions are available:
 
-You may see `@structural` in generated code. VerifyScript adds it internally when translating TypeScript object shapes for the class checker. In source, declare the interface or object type directly.
+- `result` names the return value.
+- [`implies(condition, consequence)`](jsdoc.md#state-a-conditional-guarantee) states a conditional guarantee.
+- [`forall` and `exists`](jsdoc.md#prove-an-array-access-is-in-bounds) cover a range of indexes, and `every` and `some` cover an array.
+- `old(this.x)` reads a field as it was on entry. Put the whole read inside `old`, as in `old(o.n)` or `old(b[0])`. VerifyScript refuses `old(o).n`, `old(b)[0]` and `old(this).n`, because a reference to an object or array does not save its contents.
+- [`uintRange`](classes/recipes.md#check-bounded-integer-layout-calculations), the [array functions](classes/recipes.md#prove-dense-array-reductions) such as `noNaN`, the [error predicates](numbers-advanced.md#error-guarantees-on-methods) such as `withinAbsolute` and the [string operations](strings.md).
+
+A parameter with a `number`, `bigint`, `boolean` or `string` always means its value at the call, even if the body assigns it, so `x` and `old(x)` are the same in `@ensures`. If a field holds an object, `old(o.child).n` reads that object's **current** field, and `old(o.child.n)` reads its **entry** value.
+
+A contract cannot call the functions of your program, except a [specification](jsdoc.md#name-a-property-with-a-specification). VerifyScript reads `implies`, `old`, `forall` and its other contract functions by name, so it rejects a contract that uses such a name when the file, a parameter or a global declaration also binds it. An import of that name from `@verifyscript/core` is allowed.
 
 ## Tag syntax
 
-- Write one contract expression per tag. An expression can span several lines.
+- Write one contract expression per tag. An expression can continue on later lines if it starts on the tag's line. A string, template or regular expression literal stays on one line.
+- TypeScript reads an `@` after a space as the start of a tag, also in a literal. Write that one as `\x40`, as in `' \x40home'`.
 - Write tags in lowercase and follow them with a space, as in `@ensures result > 0`. A capital letter or a colon directly after the tag produces a warning.
 - A named clause has a colon after its name, as in `@ensures positive: result > 0`. A failure then prints [`Postcondition failed [positive]`](diagnostics.md#name-individual-guarantees).
 - A likely misspelling at the start of a JSDoc line, such as `@ensure`, `@Requires` or `@invariants`, is an error. Unrelated custom tags remain available.

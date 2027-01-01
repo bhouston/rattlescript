@@ -1,9 +1,9 @@
 ---
-title: Verifying fastify-file-router with VerifyScript
+title: Formal Verification of fastify-file-router
 sidebar_label: fastify-file-router
 ---
 
-# Verifying fastify-file-router with VerifyScript
+# Formal Verification of fastify-file-router
 
 [fastify-file-router](https://github.com/bhouston/fastify-file-router) registers Fastify routes from files and directories, so a file’s location determines the URL of its handler. We verified contracts on **9 of 30 functions** and found that the router could serve excluded files and change a file name.
 
@@ -18,6 +18,16 @@ pnpm verify
 
 The check verifies 9 functions. Last checked with VerifyScript 0.0.24.
 
+## Example contract
+
+For `buildUrl("/api/", "health")`, all three conditions before the final `||` are false. The result must therefore be the two strings joined directly, `"/api/health"`.
+
+```ts
+/**
+ * @ensures !mount.startsWith('/') || !mount.endsWith('/') || routePath.startsWith('/') || result === mount + routePath
+ */
+```
+
 ## Bugs found
 
 | Bug                                                                                              | Affected            |
@@ -28,12 +38,6 @@ The check verifies 9 functions. Last checked with VerifyScript 0.0.24.
 ### Excluded files are served and a file name is changed
 
 **The contract.** The study's contract is on the function that joins paths. If a mount starts and ends with a slash and the route has no leading slash, [`buildUrl`](https://github.com/bhouston/fastify-file-router/blob/main/packages/fastify-file-router/src/routeRegistration.ts) must return `mount + routePath`.
-
-```ts
-/**
- * @ensures !mount.startsWith('/') || !mount.endsWith('/') || routePath.startsWith('/') || result === mount + routePath
- */
-```
 
 **The error.** A global exclusion pattern could let the second of two matching routes through. A filename containing the literal text `__LITERAL_DOT__` changed because the parser used that text as a temporary marker.
 

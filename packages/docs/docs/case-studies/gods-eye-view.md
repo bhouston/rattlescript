@@ -1,9 +1,9 @@
 ---
-title: Verifying God's Eye View with VerifyScript
+title: Formal Verification of God's Eye View
 sidebar_label: God's Eye View
 ---
 
-# Verifying God's Eye View with VerifyScript
+# Formal Verification of God's Eye View
 
 [God's Eye View](https://github.com/bilawalsidhu/gods-eye-view) is a web application that shows live public data feeds on a 3D globe. We studied only the parts with the most calculation and parsing. We verified contracts on **138 of 835 functions and methods** in these parts, and found that two mismatched position messages can give a latitude of 145°, and that a train without a delay report can stay active after its arrival at the last stop.
 
@@ -25,6 +25,38 @@ npm run verify
 ```
 
 The check verifies 138 functions. Last checked with VerifyScript 0.0.24.
+
+## Example contract
+
+A search in the [rail timetable](https://github.com/bhouston/gods-eye-view/blob/verifyscript-contracts/src/data/railSchedule.js) finds the runs that can be active at a time. The start times are sorted. The contract says that the run before the result starts at or before this time, and that the run at the result starts later.
+
+```js
+/**
+ * First index whose start is greater than `ms`.
+ * @param {readonly number[]} starts
+ * @param {number} ms
+ * @returns {int}
+ * @requires starts.length <= 1000000000
+ * @ensures 0 <= result && result <= starts.length
+ * @ensures result === 0 || starts[result - 1] <= ms
+ * @ensures result === starts.length || !(starts[result] <= ms)
+ */
+function upperBound(starts, ms) {
+  let lo = 0;
+  let hi = starts.length;
+  /**
+   * @invariant 0 <= lo && lo <= hi && hi <= starts.length
+   * @invariant lo === 0 || starts[lo - 1] <= ms
+   * @invariant hi === starts.length || !(starts[hi] <= ms)
+   */
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (starts[mid] <= ms) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+```
 
 ## Bugs found
 
@@ -117,38 +149,6 @@ Other limitations made us rewrite code or drop a claim:
 - A parameter default that reads a field of an earlier parameter is refused ([#2532](https://github.com/bhouston/verifyscript/issues/2532)).
 - For a called function without a contract, the message says only that its name cannot be found ([#2533](https://github.com/bhouston/verifyscript/issues/2533)).
 - An imported arrow function cannot be called, so we declared the vector functions with `function` ([#2215](https://github.com/bhouston/verifyscript/issues/2215)).
-
-## Example contract
-
-A search in the [rail timetable](https://github.com/bhouston/gods-eye-view/blob/verifyscript-contracts/src/data/railSchedule.js) finds the runs that can be active at a time. The start times are sorted. The contract says that the run before the result starts at or before this time, and that the run at the result starts later.
-
-```js
-/**
- * First index whose start is greater than `ms`.
- * @param {readonly number[]} starts
- * @param {number} ms
- * @returns {int}
- * @requires starts.length <= 1000000000
- * @ensures 0 <= result && result <= starts.length
- * @ensures result === 0 || starts[result - 1] <= ms
- * @ensures result === starts.length || !(starts[result] <= ms)
- */
-function upperBound(starts, ms) {
-  let lo = 0;
-  let hi = starts.length;
-  /**
-   * @invariant 0 <= lo && lo <= hi && hi <= starts.length
-   * @invariant lo === 0 || starts[lo - 1] <= ms
-   * @invariant hi === starts.length || !(starts[hi] <= ms)
-   */
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    if (starts[mid] <= ms) lo = mid + 1;
-    else hi = mid;
-  }
-  return lo;
-}
-```
 
 ## Scope
 

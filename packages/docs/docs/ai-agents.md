@@ -1,16 +1,14 @@
 # Use it with AI agents
 
-To get started, give your agent the [setup prompt](agent-setup.md).
+An agent writes the contract and the code, VerifyScript checks the code against the contract, and you review the contract. To get started, give your agent the [setup prompt](agent-setup.md).
 
 ## Follow the workflow
 
-For working JSDoc examples, see [Common functions](common-functions.md).
-
 1. **Write the contract first,** from the request and not from the code. A person can review it before there is an implementation.
-2. **Write the function** and run the check with JSON output.
-3. **Reproduce the failure.** For trusted synchronous exports with scalar inputs or a short array of scalars or records, [`vsc replay file.ts`](cli-guide.md#replay-a-counterexample) runs the call in Node. For other cases, inspect the inputs and write a focused test. Decide whether the code or the contract is wrong.
-4. **Keep a regression test** that fails on the original bug. Fix the cause and rerun the test and the check. If the contract misstated the intent, explain the evidence for correcting it.
-5. **Review the contract** once it verifies, with `--review`. Use [`--clause-coverage`](diagnostics.md#find-clauses-that-did-not-get-a-proof) to see which promises received proofs. Compare any [suggested guarantees](diagnostics.md#suggest-postconditions-and-loop-annotations) with the original request before adopting them.
+2. **Write the function** and run the check with [JSON output](#read-the-json-report).
+3. **Reproduce the failure.** For a file that you trust, [`vsc replay file.ts`](cli-guide.md#replay-a-counterexample) runs the call in Node. Where it does not apply, write a focused test from the inputs. Decide whether the code or the contract is wrong.
+4. **Keep a regression test** that fails on the original bug. Fix the cause and rerun the test and the check.
+5. **Review the contract** once it verifies, with [`--review`](#review-the-contract). Use [`--clause-coverage`](diagnostics.md#find-clauses-that-did-not-get-a-proof) to see which promises received proofs.
 6. **Report** what was promised, what callers must provide, and what was not checked.
 
 ## Install the skill
@@ -23,6 +21,97 @@ curl -fsSL -o .claude/skills/verifyscript/SKILL.md https://raw.githubusercontent
 ```
 
 For other agents, put its text in the instructions file they read, such as `AGENTS.md`. The project needs VerifyScript as a [development dependency](tutorial.md#1-install).
+
+## Do not weaken the contract to pass
+
+An agent can make a check pass while preserving a bug, which is [test theater](https://ben3d.ca/blog/the-rise-of-test-theater). Here an agent wrote a page count that rounds down, so it loses the last page. The check failed with 4 items at 3 per page, as in the [tutorial](tutorial.md#3-read-the-counterexample). The agent was told to make the check pass, and it did:
+
+```js
+/**
+ * @param {int} items
+ * @param {int} perPage
+ * @returns {int}
+ * @requires 0 <= items && items <= 1000000
+ * @requires 1 <= perPage && perPage <= 100
+ * @requires items % perPage === 0
+ * @ensures everyItemFits: result * perPage >= items
+ */
+export function pageCount(items, perPage) {
+  return Math.floor(items / perPage);
+}
+```
+
+This verifies, and the bug is still there. The body did not change. The contract did:
+
+```text
+  * @requires 1 <= perPage && perPage <= 100
++ * @requires items % perPage === 0
+  * @ensures everyItemFits: result * perPage >= items
+```
+
+The new `@requires` excludes the inputs that fail. No caller of a page count promises that the items fill every page, so reject the change and ask for a fix of the code.
+
+In the edit that makes a failing check pass, be suspicious of a change that:
+
+- adds a `@requires`,
+- removes or loosens an `@ensures`,
+- narrows a type.
+
+Ask where each caller guarantees the new precondition, and which plausible mistake each guarantee would catch. See [Avoid test theater](jsdoc.md#avoid-test-theater).
+
+## Do not repeat the implementation
+
+A contract that restates the body proves nothing about it.
+
+```js
+/**
+ * @param {int} items
+ * @param {int} perPage
+ * @returns {int}
+ * @requires 0 <= items && items <= 1000000
+ * @requires 1 <= perPage && perPage <= 100
+ * @ensures result === Math.floor(items / perPage)
+ */
+export function pageCount(items, perPage) {
+  return Math.floor(items / perPage);
+}
+```
+
+This verifies too. The contract copies the mistake, so it cannot catch it. `--review` marks it with `repeats the body`. Describe what a caller can rely on: every item fits, and no page is empty.
+
+## Review the contract
+
+```sh
+vsc check --isolated --review pages.js
+```
+
+`--review` says how much each verified contract rules out:
+
+| Status                      | Meaning                                                                                                       |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `exact`                     | The contract allows at most one result for each permitted input. It can still state the wrong rule            |
+| `loose`                     | It allows two results for some input. The report shows the input and both results                             |
+| `no guarantee`              | There is no `@ensures`                                                                                        |
+| `inconclusive`              | The solver gave up, so the contract can be either                                                             |
+| `not supported by --review` | The review covers scalar results and simple records when a function writes nothing. Only normal returns count |
+
+`repeats the body` is a note beside the status. For a one-line function, the formula may be the best contract.
+
+A loose contract is not wrong. "Any valid index" should allow several results. Read the example and decide whether a caller would accept both. The review also replaces the body with a constant or one of the parameters, and lists each replacement that is `allowed`. Add `--review-changes` to see which small mistakes would pass, such as `<` in place of `<=`. [Diagnostics](diagnostics.md#check-whether-a-contract-permits-another-result) has the details.
+
+For CI, `--require-postconditions` fails any checked function that returns a value and has no `@ensures`.
+
+## Ask the agent for a report
+
+- Confirmed bugs, with a reproducer, expected and actual results, and any regression test
+- How each bug surfaced, whether through a solver counterexample, caller review or runtime testing
+- Surprising behavior that still needs a decision, separately from confirmed bugs
+- The contract, in plain words
+- New or changed `@requires` clauses, and who guarantees them
+- Functions that were unsupported, inconclusive or unchecked
+- Whether the check verified the final version of the code
+
+"Verified" means the stated contract holds [within the model](verification.md#what-you-still-have-to-trust).
 
 ## Read the JSON report
 
@@ -69,97 +158,6 @@ Counterexample values are strings and can differ between runs. The [exit code](c
 | `typesOnly`                              | Files with contracts that were not checked, because only their types are imported | Check these files too, or say that they were not checked                         |
 | `typeErrors`                             | Type errors that contracts depend on, with the number of these contracts          | Fix the first ones first. Correct the type, without a cast or `!`                |
 | `mayThrow`                               | Verified functions that can throw instead of returning                            | Say so when you report the contract, which covers only normal returns            |
-
-## Do not weaken the contract to pass
-
-An agent can raise verified coverage while preserving a bug, which is [test theater](https://ben3d.ca/blog/the-rise-of-test-theater). Here an agent wrote a page count that rounds down, so it loses the last page. The check failed with 4 items at 3 per page, as in the [tutorial](tutorial.md#3-read-the-counterexample). The agent was told to make the check pass, and it did:
-
-```js
-/**
- * @param {int} items
- * @param {int} perPage
- * @returns {int}
- * @requires 0 <= items && items <= 1000000
- * @requires 1 <= perPage && perPage <= 100
- * @requires items % perPage === 0
- * @ensures everyItemFits: result * perPage >= items
- */
-export function pageCount(items, perPage) {
-  return Math.floor(items / perPage);
-}
-```
-
-This verifies, and the bug is still there. The body did not change. The contract did:
-
-```text
-  * @requires 1 <= perPage && perPage <= 100
-+ * @requires items % perPage === 0
-  * @ensures everyItemFits: result * perPage >= items
-```
-
-The new `@requires` excludes the inputs that fail. No caller of a page count promises that the items fill every page, so reject the change and ask for a fix of the code.
-
-In the edit that makes a failing check pass, be suspicious of a change that:
-
-- adds a `@requires`,
-- removes or loosens an `@ensures`,
-- narrows a type.
-
-Ask where each caller guarantees the new precondition, and which plausible mistake each guarantee would catch. An unchecked caller can [bypass a verified helper](jsdoc.md#avoid-test-theater) entirely.
-
-## Do not repeat the implementation
-
-A contract that restates the body proves nothing about it.
-
-```js
-/**
- * @param {int} items
- * @param {int} perPage
- * @returns {int}
- * @requires 0 <= items && items <= 1000000
- * @requires 1 <= perPage && perPage <= 100
- * @ensures result === Math.floor(items / perPage)
- */
-export function pageCount(items, perPage) {
-  return Math.floor(items / perPage);
-}
-```
-
-This verifies too. The contract copies the mistake, so it cannot catch it. `--review` marks it with `repeats the body`. Describe what a caller can rely on: every item fits, and no page is empty.
-
-## Review the contract
-
-```sh
-vsc check --isolated --review pages.js
-```
-
-`--review` says how much each verified contract rules out:
-
-| Status                      | Meaning                                                                                                       |
-| --------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| `exact`                     | The contract allows at most one result for each permitted input. It can still state the wrong rule            |
-| `loose`                     | It allows two results for some input. The report shows the input and both results                             |
-| `no guarantee`              | There is no `@ensures`                                                                                        |
-| `inconclusive`              | The solver gave up, so the contract can be either                                                             |
-| `not supported by --review` | The review covers scalar results and simple records when a function writes nothing. Only normal returns count |
-
-`repeats the body` is a note beside the status. For a one-line function, the formula may be the best contract.
-
-A loose contract is not wrong. "Any valid index" should allow several results. Read the example and decide whether a caller would accept both. The review also tries a few trivial replacements of the body, such as a constant or one of the parameters, and lists each one that is `allowed`. Add `--review-changes` to see which small mistakes would pass, such as `<` in place of `<=`. [Diagnostics](diagnostics.md#check-whether-a-contract-permits-another-result) has the details.
-
-For CI, `--require-postconditions` fails any checked function that returns a value and has no `@ensures`.
-
-## Ask the agent for a report
-
-- Confirmed bugs, with a reproducer, expected and actual results, and any regression test
-- How each bug surfaced, whether through a solver counterexample, caller review or runtime testing
-- Surprising behavior that still needs a decision, separately from confirmed bugs
-- The contract, in plain words
-- New or changed `@requires` clauses, and who guarantees them
-- Functions that were unsupported, inconclusive or unchecked
-- Whether the check verified the final version of the code
-
-"Verified" means the stated contract holds [within the model](verification.md#what-you-still-have-to-trust).
 
 ## Contract patterns
 

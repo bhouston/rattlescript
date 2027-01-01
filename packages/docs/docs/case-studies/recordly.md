@@ -1,9 +1,9 @@
 ---
-title: Verifying Recordly with VerifyScript
+title: Formal Verification of Recordly
 sidebar_label: Recordly
 ---
 
-# Verifying Recordly with VerifyScript
+# Formal Verification of Recordly
 
 [Recordly](https://github.com/webadderallorg/Recordly) records the screen and turns the recording into a video with zooms, captions and cursor effects. We verified contracts on **205 of 2,827 functions and methods** in its export, preview, timeline, caption and cursor code and found that Chinese captions get spaces between their words, that the timeline shows wrong times when zoomed in, and that a GIF that should play once plays twice.
 
@@ -17,6 +17,29 @@ npm run verify
 ```
 
 The check verifies 205 functions. Last checked with VerifyScript 0.0.24.
+
+## Example contract
+
+[`clampMediaTimeToDuration`](https://github.com/bhouston/Recordly/blob/verifyscript-contracts/src/lib/mediaTiming.ts) keeps a time inside a video or an audio track. The preview and the export use it for the webcam, the background video and the sound. The contract says that the result is never negative or after the end, that a time inside the track stays the same, and what happens if the duration is unknown.
+
+```ts
+/**
+ * @requires !Number.isNaN(targetTime)
+ * @ensures notNegative: result >= 0
+ * @ensures beforeStart: implies(targetTime <= 0, result === 0)
+ * @ensures withinDuration: implies(duration !== undefined && duration !== null && Number.isFinite(duration) && duration >= 0, result <= duration)
+ * @ensures keepsInside: implies(targetTime > 0 && duration !== undefined && duration !== null && Number.isFinite(duration) && targetTime <= duration, result === targetTime)
+ * @ensures unknownDuration: implies(targetTime > 0 && (duration === undefined || duration === null || !Number.isFinite(duration)), result === targetTime)
+ */
+export function clampMediaTimeToDuration(targetTime: number, duration?: number | null): number {
+  const safeTargetTime = Math.max(0, targetTime);
+  if (!Number.isFinite(duration) || duration === null || duration === undefined) {
+    return safeTargetTime;
+  }
+
+  return Math.max(0, Math.min(safeTargetTime, Math.max(0, duration)));
+}
+```
 
 ## Bugs found
 
@@ -132,29 +155,6 @@ The table lists all 2,622 functions that are not verified. Some have more than o
 A function that calls a blocked function is in the row of that function. The type declarations of Electron and pixi.js contain errors that `tsc` skips and VerifyScript reports, which is why whole classes are in the second row.
 
 VerifyScript also stops at an import of an SVG image or a web worker ([#3145](https://github.com/bhouston/verifyscript/issues/3145), [#3146](https://github.com/bhouston/verifyscript/issues/3146)). The branch gives these imports stand-ins, so they block no function there.
-
-## Example contract
-
-[`clampMediaTimeToDuration`](https://github.com/bhouston/Recordly/blob/verifyscript-contracts/src/lib/mediaTiming.ts) keeps a time inside a video or an audio track. The preview and the export use it for the webcam, the background video and the sound. The contract says that the result is never negative or after the end, that a time inside the track stays the same, and what happens if the duration is unknown.
-
-```ts
-/**
- * @requires !Number.isNaN(targetTime)
- * @ensures notNegative: result >= 0
- * @ensures beforeStart: implies(targetTime <= 0, result === 0)
- * @ensures withinDuration: implies(duration !== undefined && duration !== null && Number.isFinite(duration) && duration >= 0, result <= duration)
- * @ensures keepsInside: implies(targetTime > 0 && duration !== undefined && duration !== null && Number.isFinite(duration) && targetTime <= duration, result === targetTime)
- * @ensures unknownDuration: implies(targetTime > 0 && (duration === undefined || duration === null || !Number.isFinite(duration)), result === targetTime)
- */
-export function clampMediaTimeToDuration(targetTime: number, duration?: number | null): number {
-  const safeTargetTime = Math.max(0, targetTime);
-  if (!Number.isFinite(duration) || duration === null || duration === undefined) {
-    return safeTargetTime;
-  }
-
-  return Math.max(0, Math.min(safeTargetTime, Math.max(0, duration)));
-}
-```
 
 ## Scope
 

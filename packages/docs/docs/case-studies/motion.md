@@ -1,9 +1,9 @@
 ---
-title: Verifying Motion with VerifyScript
+title: Formal Verification of Motion
 sidebar_label: Motion
 ---
 
-# Verifying Motion with VerifyScript
+# Formal Verification of Motion
 
 [Motion](https://github.com/motiondivision/motion), formerly Framer Motion, animates web pages, with springs, gestures, scroll effects and layout animations for React and plain JavaScript. We verified contracts on **115 of 2,447 functions and methods** and found that the easings `circIn` and `circOut` are swapped for `opacity` and other values that the browser animates, that a drop shadow with an `rgba()` color does not fade out, and that a repeated sequence with two elements plays the second one wrong.
 
@@ -17,6 +17,19 @@ yarn verify
 ```
 
 The check verifies 115 functions. Last checked with VerifyScript 0.0.22.
+
+## Example contract
+
+[`setAxisDelta`](https://github.com/bhouston/motion/blob/verifyscript-contracts/packages/motion-dom/src/projection/geometry/delta-calc.ts) calculates how to move and scale an element so that it covers its old place, which is the start of a layout animation. The contract says that the scale is never `NaN`, also for an element without a size, and that changes too small to see become no change.
+
+```ts
+/**
+ * @ensures notANumber: !Number.isNaN(delta.scale)
+ * @ensures scaleSnaps: delta.scale === 1 || delta.scale < 1 - 0.0001 || delta.scale > 1 + 0.0001
+ * @ensures translateSnaps: delta.translate === 0 || Math.abs(delta.translate) > 0.01
+ * @ensures keepsOrigin: Object.is(delta.origin, origin)
+ */
+```
 
 ## Bugs found
 
@@ -160,19 +173,6 @@ Other limitations made us rewrite code or drop a claim:
 - A chained assignment such as `red = green = blue = lightness` has to become separate statements ([#2409](https://github.com/bhouston/verifyscript/issues/2409)).
 - `parseFloat` is not supported in the callback of an array method ([#2413](https://github.com/bhouston/verifyscript/issues/2413)).
 - An upper limit for a product is undecided, so the contracts of colors and mixed numbers state the exact values at the ends, and not the whole range.
-
-## Example contract
-
-[`setAxisDelta`](https://github.com/bhouston/motion/blob/verifyscript-contracts/packages/motion-dom/src/projection/geometry/delta-calc.ts) calculates how to move and scale an element so that it covers its old place, which is the start of a layout animation. The contract says that the scale is never `NaN`, also for an element without a size, and that changes too small to see become no change.
-
-```ts
-/**
- * @ensures notANumber: !Number.isNaN(delta.scale)
- * @ensures scaleSnaps: delta.scale === 1 || delta.scale < 1 - 0.0001 || delta.scale > 1 + 0.0001
- * @ensures translateSnaps: delta.translate === 0 || Math.abs(delta.translate) > 0.01
- * @ensures keepsOrigin: Object.is(delta.origin, origin)
- */
-```
 
 ## Scope
 

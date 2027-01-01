@@ -1,9 +1,9 @@
 ---
-title: Verifying clidoc with VerifyScript
+title: Formal Verification of clidoc
 sidebar_label: clidoc
 ---
 
-# Verifying clidoc with VerifyScript
+# Formal Verification of clidoc
 
 [clidoc](https://github.com/bhouston/clidoc) generates command-line reference documentation for Docusaurus from the same command definitions that produce `--help`. We verified contracts on **15 of 49 functions** and found no bugs.
 
@@ -18,10 +18,6 @@ pnpm verify
 
 The check verifies 15 functions. Last checked with VerifyScript 0.0.24.
 
-## Bugs found
-
-We found no bugs.
-
 ## Example contract
 
 [`renderFlagUsage`](https://github.com/bhouston/clidoc/blob/main/packages/core/src/document.ts)
@@ -34,6 +30,10 @@ We found no bugs.
 ```
 
 The usage text must contain the long flag name. A required flag starts with `--`, so a required `verbose` flag cannot appear inside optional brackets.
+
+## Bugs found
+
+We found no bugs.
 
 ## How it was integrated
 
