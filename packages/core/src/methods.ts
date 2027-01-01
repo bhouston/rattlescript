@@ -5,6 +5,7 @@ import type { MethodSources, Misfit } from './method-source.js';
 import type { ViewName } from './lower-views.js';
 import {
   changesInstanceof,
+  freshWrapper,
   derivedClasses,
   instanceofChanged,
   returnedBefore,
@@ -1599,7 +1600,7 @@ export class Methods {
       const name = cls.name?.text ?? 'class';
       if (ts.getDecorators(cls)) throw new Error('Decorated class ' + name + ' is unsupported in isolated mode');
       const constructor = cls.members.find(ts.isConstructorDeclaration);
-      if (constructor?.body && !returnsInstance(cls, constructor)) {
+      if (constructor?.body && !returnsInstance(cls, constructor) && !(cls === givenCls && freshWrapper(cls))) {
         if (!returnsGiven(cls))
           throw new Error('The constructor of ' + name + ' returns a value, so its instances are unknown');
         if (changesInstanceof(this.program())) throw new Error(instanceofChanged(name));

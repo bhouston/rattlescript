@@ -112,6 +112,7 @@ import {
   baseOf,
   classesIn,
   derivedClasses,
+  freshWrapper,
   mayDerive,
   unseenBase,
   mayReplace,
@@ -3969,6 +3970,20 @@ export function lower(
       // The methods of a class do not matter to a function that reads its fields.
       for (const part of cls ? classFieldTypes(d, checker) : all) checkNames(part, seen);
     };
+    if (ts.isNewExpression(node.parent) && node.parent.expression === node) {
+      const cls = checker.getSymbolAtLocation(node)?.valueDeclaration;
+      if (cls && ts.isClassDeclaration(cls) && cls.parent === node.getSourceFile()) {
+        const key = freshWrapper(cls);
+        if (
+          key &&
+          [...sources, ...loaded, ...elsewhere].every((file) => {
+            const writes = foreignWrites(file);
+            return !writes.changesPrototype && !writes.accessors.has(key) && !writes.redefined.has(key);
+          })
+        )
+          return;
+      }
+    }
     const error = inheritedError(node, checker);
     if (error && files.has(error.getSourceFile())) {
       // Changing the class's prototype can replace the constructor that super calls.
