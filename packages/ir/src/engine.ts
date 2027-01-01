@@ -7639,6 +7639,8 @@ async function solveAlone(
         for (const { name, loc, called } of fn.passes ?? []) {
           const target = groups.get(name)?.find((other) => other.name === name);
           if (!target) throw new Unsupported(loc, 'Unverified callee ' + declaredName(name));
+          if (target.standaloneEffect)
+            throw new Unsupported(loc, `A function that ${target.standaloneEffect} cannot be a callback`);
           if (called && target.requires.length) throw new Unsupported(loc, needsProof(declaredName(name)));
         }
         for (const [name, loc] of calls.get(fn)!) {
@@ -7647,6 +7649,8 @@ async function solveAlone(
           if (fn.relies?.includes(name) && target !== members && !(target && verified.has(target))) continue groups;
           if (!target)
             throw new Unsupported(loc, (unsupported?.has(name) ? 'Unverified callee ' : 'Unknown function ') + name);
+          const effect = target.find((callee) => callee.name === name)?.standaloneEffect;
+          if (effect) throw new Unsupported(loc, `A function that ${effect} must be checked on its own`);
           if (target === members) {
             if (members.some(({ relies, recursive }) => relies && !recursive))
               throw new Unsupported(

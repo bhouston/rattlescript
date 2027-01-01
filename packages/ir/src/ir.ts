@@ -942,6 +942,8 @@ export interface Fn {
   noReturn?: true;
   // Declared by a library or marked with `@trusted`. Calls assume its contract, and its body is never checked.
   trusted?: boolean;
+  /** An effect that a caller cannot account for, such as a setter on a Date parameter. */
+  standaloneEffect?: string;
   /** Marked with `@fresh`: each call makes the object that it returns, and nothing else holds it. */
   fresh?: true;
   loc: Location;
