@@ -873,3 +873,28 @@ test.each([
 export function subject(s: string): boolean { return T.has(s); }`);
   expect(result.messages.join(' ')).toMatch(expected);
 });
+test.each([
+  `/**
+ * @param {'m' | 'h'} key
+ * @param {boolean} isFuture
+ * @returns {string}
+ * @ensures result !== ''
+ */
+export function subject(key, isFuture) {
+  const format = { m: ['ühe minuti', 'üks minut'], h: ['ühe tunni', 'tund aega'] };
+  return isFuture ? format[key][0] : format[key][1];
+}`,
+  `/**
+ * @param {int} n
+ * @returns {string}
+ * @requires 0 <= n && n <= 2
+ * @ensures result !== ''
+ */
+export function subject(n) {
+  const words = { m: 'minuutti', numbers: 'nolla_yksi_kaksi'.split('_') };
+  return words.numbers[n];
+}`,
+])('literal rows in a local table %#', async (code) => {
+  expect(await check(code, { extension: 'js' })).toEqual({ verified: ['subject'], messages: [] });
+  expect((await check(code.replace('!==', '==='), { extension: 'js' })).messages).toContain('Postcondition failed');
+});
