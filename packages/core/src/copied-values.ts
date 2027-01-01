@@ -797,6 +797,114 @@ export function copiedValues(
     return found;
   };
 
+  const isAnyType = (type: ts.Type | undefined) => !!type && !!(type.flags & ts.TypeFlags.Any);
+  /** Whether a type says nothing about its elements, as `any[]`, `Record<string, any>` and `Map<string, any>` do. */
+  const hasAnyElements = (type: ts.Type): boolean =>
+    partsOf(checker.getNonNullableType(type)).some((part) => {
+      if (isAnyType(part)) return false;
+      if (isAnyType(part.getNumberIndexType()) || isAnyType(part.getStringIndexType())) return true;
+      const { symbol } = part;
+      const isOther = !symbol || symbol.name === 'Promise' || !declaredInPlatform(symbol);
+      return !isOther && checker.getTypeArguments(part as ts.TypeReference).some(isAnyType);
+    });
+  /** Whether a path of members, or an element before it, leads through elements of the type any. */
+  const readsAnyElement = (type: ts.Type, path: readonly string[], isElement: boolean): boolean => {
+    if (isElement && hasAnyElements(type)) return true;
+    const [name, ...rest] = path;
+    if (name === undefined) return false;
+    return partsOf(checker.getNonNullableType(type)).some((part) => {
+      const member = checker.getPropertyOfType(part, name);
+      if (member) {
+        const own = checker.getTypeOfSymbol(member);
+        return (checker.isTupleType(part) && isAnyType(own)) || readsAnyElement(own, rest, false);
+      }
+      return isAnyType(part.getStringIndexType()) || (!isAnyType(part) && hasAnyElements(part));
+    });
+  };
+  /** Whether a declaration without a type names an element of a list, a Map or a record that says nothing about it. */
+  const namesAnyElement = (d: ts.Declaration): boolean => {
+    if (ts.isBindingElement(d)) {
+      const key = ts.isObjectBindingPattern(d.parent) && !d.dotDotDotToken ? (d.propertyName ?? d.name) : undefined;
+      const name = key && memberKey(key as ts.PropertyName);
+      return readsAnyElement(checker.getTypeAtLocation(d.parent), name === undefined ? [] : [name], !key);
+    }
+    if (ts.isVariableDeclaration(d)) {
+      const loop = d.parent.parent;
+      return ts.isForOfStatement(loop) && hasAnyElements(checker.getTypeAtLocation(loop.expression));
+    }
+    // `xs.forEach((x) => ...)`
+    const call = ts.isParameter(d) && !d.type && !ts.getJSDocType(d) ? outer(d.parent) : undefined;
+    return !!call && ts.isCallExpression(call) && readsPlatform(call);
+  };
+  const outer = (node: ts.Node): ts.Node => (wrapper(node.parent) ? outer(node.parent) : node.parent);
+  /** Whether an expression makes a list with the type any[] that holds only what the code there gives it, as `new Array(n).fill(0)`. */
+  const isFresh = (node: ts.Node): boolean => {
+    if (ts.isNewExpression(node)) return true;
+    if (ts.isArrayLiteralExpression(node)) return !node.elements.length;
+    if (!ts.isCallExpression(node) || !calledBy(node).library) return false;
+    const callee = unwrap(node.expression);
+    if (ts.isIdentifier(callee)) return callee.text === 'Array';
+    return ts.isPropertyAccessExpression(callee) && callee.name.text === 'fill' && isFresh(unwrap(callee.expression));
+  };
+  /** Whether a call runs a built-in method of an object with such elements, as `xs.pop()` and `map.get(key)` do. */
+  const readsPlatform = (call: ts.CallExpression) =>
+    !!calledBy(call).library && receiverOf(call).some((node) => hasAnyElements(checker.getTypeAtLocation(node)));
+  /** The reads without such an element. */
+  const typed = new Set<string>();
+  /**
+   * The read of an element of the type any that gives a value, on any way from it to the value. TypeScript lets such an
+   * element go to a place of each type. A test of a variable gives it another type at the next use, and ends the search.
+   */
+  const uncheckedElement = (value: ts.Expression, from: readonly string[] = [], isElement = false) => {
+    const reads: { read: Read; isElement: boolean }[] = [{ read: [value, from], isElement }];
+    const visited = new Set<string>();
+    for (const { read, isElement } of reads) {
+      const [given, path] = read;
+      const node = ts.isExpression(given) ? unwrap(given) : given;
+      const id = [idOf(node), ...path, isElement].join();
+      if (visited.has(id) || typed.has(id) || path.length > maxMemberDepth) continue;
+      visited.add(id);
+      const type = checker.getTypeAtLocation(node);
+      const d = ts.isIdentifier(node) ? declarationOf(node, checker) : undefined;
+      // A use with another type than an `any` or `unknown` variable comes after a test.
+      const open = ts.TypeFlags.Any | ts.TypeFlags.Unknown;
+      if (d && !(type.flags & open) && checker.getTypeAtLocation(d).flags & open) continue;
+      // A cast says what the value is. The check trusts it, as in every other store.
+      const shown = checker.getTypeAtLocation(given);
+      if (
+        node !== given &&
+        (type.flags & open ? !(shown.flags & open) : hasAnyElements(type) && !hasAnyElements(shown))
+      )
+        continue;
+      if (!isFresh(node) && readsAnyElement(type, path, isElement)) return node;
+      if (isAnyType(type)) {
+        if (d && namesAnyElement(d)) return node;
+        if (ts.isCallExpression(node) && readsPlatform(node)) return node;
+        const key = isAccess(node) ? keyOfAccess(node) : undefined;
+        if (isAccess(node) && readsAnyElement(checker.getTypeAtLocation(node.expression), key ? [key] : [], !key))
+          return node;
+      }
+      // What a built-in function makes of a list has the type that TypeScript finds from the functions in the call.
+      const isMade = ts.isCallExpression(node) && !!calledBy(node).library;
+      const next =
+        isFresh(node) && isMade
+          ? [...receiverOf(node), ...node.arguments].map((one): Read => [one, path])
+          : isMade
+            ? node.arguments
+                .flatMap((arg) => functionsOf(spreadOf(arg)).flatMap(returned))
+                .map((one): Read => [one, path])
+            : sourcesOf(node, path, (one, path): Read[] => [[one, path]]);
+      for (const one of next) {
+        // `xs[i]` reads an element of `xs`, and every other way keeps what is read.
+        const isRead = isAccess(node) && one[0] === node.expression && one[1].length === path.length;
+        reads.push({ read: one, isElement: isRead || (isElement && one[1].length === path.length) });
+      }
+    }
+    for (const id of visited) typed.add(id);
+  };
+  const keyOfAccess = (node: ts.PropertyAccessExpression | ts.ElementAccessExpression) =>
+    ts.isPropertyAccessExpression(node) ? node.name.text : literalKey(node.argumentExpression);
+
   const copied = (
     wrong: WrongField,
     /** Whether a class has a field of a name that some code gives a value of another type, also in an object in it. */
@@ -896,5 +1004,5 @@ export function copiedValues(
       for (const id of visited) clean.add(id);
     };
   };
-  return { copied, originsOf };
+  return { copied, originsOf, uncheckedElement, hasAnyElements };
 }
