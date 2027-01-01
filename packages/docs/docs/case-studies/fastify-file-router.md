@@ -1,9 +1,9 @@
 ---
-title: Verifying fastify-file-router with VerifyScript
+title: Formal Verification of fastify-file-router
 sidebar_label: fastify-file-router
 ---
 
-# Verifying fastify-file-router with VerifyScript
+# Formal Verification of fastify-file-router
 
 [fastify-file-router](https://github.com/bhouston/fastify-file-router) registers Fastify routes from files and directories, so a file’s location determines the URL of its handler. We verified contracts on **9 of 30 functions** and found that the router could serve excluded files and change a file name.
 

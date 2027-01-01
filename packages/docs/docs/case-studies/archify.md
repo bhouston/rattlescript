@@ -1,9 +1,9 @@
 ---
-title: Verifying Archify with VerifyScript
+title: Formal Verification of Archify
 sidebar_label: Archify
 ---
 
-# Verifying Archify with VerifyScript
+# Formal Verification of Archify
 
 [Archify](https://github.com/tt-a1i/archify) lets AI agents draw architecture, workflow, sequence and other diagrams from JSON, and checks the layout of each diagram. We verified contracts on **128 of 1,778 functions and methods** and found that a label on a connector with two points sits near the start instead of the middle, so that a valid diagram is rejected, that a rounding error reports a diagram of the requested text size as too small, and that an output file with a reserved Windows name is accepted.
 

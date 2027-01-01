@@ -1,9 +1,9 @@
 ---
-title: Verifying Day.js with VerifyScript
+title: Formal Verification of Day.js
 sidebar_label: Day.js
 ---
 
-# Verifying Day.js with VerifyScript
+# Formal Verification of Day.js
 
 [Day.js](https://github.com/iamkun/dayjs) implements date, time and duration operations. We verified contracts on **97 of 523 functions and methods**.
 

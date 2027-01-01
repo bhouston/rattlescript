@@ -1,9 +1,9 @@
 ---
-title: Verifying gltf-progressive with VerifyScript
+title: Formal Verification of gltf-progressive
 sidebar_label: gltf-progressive
 ---
 
-# Verifying gltf-progressive with VerifyScript
+# Formal Verification of gltf-progressive
 
 [gltf-progressive](https://github.com/needle-tools/gltf-progressive) loads the meshes and textures of a glTF file in three.js at the level of detail (LOD) that the view needs. We verified contracts on **36 of 194 functions and methods** and found that textures lose their UV channel and rotation when a sharper version loads, that a mesh can keep its most detailed version when it is far away, and that LOD files with a path as in the project's documentation are requested from the wrong folder.
 

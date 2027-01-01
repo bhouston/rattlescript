@@ -1,9 +1,9 @@
 ---
-title: Verifying Threeify with VerifyScript
+title: Formal Verification of Threeify
 sidebar_label: Threeify
 ---
 
-# Verifying Threeify with VerifyScript
+# Formal Verification of Threeify
 
 [Threeify](https://github.com/bhouston/threeify) provides TypeScript math and rendering tools for 3D graphics. We verified contracts on **8 of 16 functions and methods** in the scalar math and number formatting code. A single small number can turn into two values when the library reads its own output.
 

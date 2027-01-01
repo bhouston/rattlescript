@@ -1,9 +1,9 @@
 ---
-title: Verifying DeepSeek Harness with VerifyScript
+title: Formal Verification of DeepSeek Harness
 sidebar_label: DeepSeek Harness
 ---
 
-# Verifying DeepSeek Harness with VerifyScript
+# Formal Verification of DeepSeek Harness
 
 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) runs AI agents that edit files, search code and work on a schedule, with a web interface and a desktop application. We verified contracts on **97 of 1,265 functions and methods** in its packages for schedules, files and utilities, and found that an edit removes the byte order mark of a file, that one file name that is not valid UTF-8 makes a whole search fail, and that a dragged file named `Report v1.2` becomes `Report v1.pdf`.
 

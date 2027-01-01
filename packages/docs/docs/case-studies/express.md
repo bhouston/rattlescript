@@ -1,9 +1,9 @@
 ---
-title: Verifying Express with VerifyScript
+title: Formal Verification of Express
 sidebar_label: Express
 ---
 
-# Verifying Express with VerifyScript
+# Formal Verification of Express
 
 [Express](https://github.com/expressjs/express) routes HTTP requests. We extracted fifteen decisions from its requests, responses, view engines and utilities. We verified **15 of 124 functions and methods** on the study branch.
 

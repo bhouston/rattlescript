@@ -1,9 +1,9 @@
 ---
-title: Verifying tween.js with VerifyScript
+title: Formal Verification of tween.js
 sidebar_label: tween.js
 ---
 
-# Verifying tween.js with VerifyScript
+# Formal Verification of tween.js
 
 [tween.js](https://github.com/tweenjs/tween.js) animates values along curves. We verified **45 of 191 functions and methods**, including easing formulas, interpolation and clock accessors.
 

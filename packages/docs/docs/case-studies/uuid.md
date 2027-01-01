@@ -1,9 +1,9 @@
 ---
-title: Verifying uuid with VerifyScript
+title: Formal Verification of uuid
 sidebar_label: uuid
 ---
 
-# Verifying uuid with VerifyScript
+# Formal Verification of uuid
 
 [uuid](https://github.com/uuidjs/uuid) creates, parses and validates UUIDs. We verified contracts on **31 of 58 functions and methods** and found that the browser version of `v3` gives wrong UUIDs for names of 256 MiB and more.
 

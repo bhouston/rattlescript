@@ -1,9 +1,9 @@
 ---
-title: Verifying validator.js with VerifyScript
+title: Formal Verification of validator.js
 sidebar_label: validator.js
 ---
 
-# Verifying validator.js with VerifyScript
+# Formal Verification of validator.js
 
 [validator.js](https://github.com/validatorjs/validator.js) checks and cleans up text, such as email addresses, card numbers, tax numbers and dates. We verified contracts on **280 of 379 functions and methods** and found that `isCreditCard` accepts `5108`, and that the rules for many countries reject valid numbers or accept invalid ones.
 

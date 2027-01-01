@@ -1,9 +1,9 @@
 ---
-title: Verifying Luxon with VerifyScript
+title: Formal Verification of Luxon
 sidebar_label: Luxon
 ---
 
-# Verifying Luxon with VerifyScript
+# Formal Verification of Luxon
 
 [Luxon](https://github.com/moment/luxon) is a library for dates, times, durations and time zones in JavaScript. We verified contracts on **74 of 586 functions and methods** and found that `DateTime.utc` changes the options of its caller, that relative times lose a hundredth, and that normalized durations can mix signs.
 

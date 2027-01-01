@@ -1,9 +1,9 @@
 ---
-title: Verifying vitest-gpu with VerifyScript
+title: Formal Verification of vitest-gpu
 sidebar_label: vitest-gpu
 ---
 
-# Verifying vitest-gpu with VerifyScript
+# Formal Verification of vitest-gpu
 
 [vitest-gpu](https://github.com/bhouston/vitest-gpu) runs WebGL and WebGPU tests in Node.js with Vitest and can compare rendered pixels with a reference image. We verified contracts on **6 of 24 functions and accessors** and found no bugs.
 

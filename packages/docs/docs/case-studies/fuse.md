@@ -1,9 +1,9 @@
 ---
-title: Verifying Fuse.js with VerifyScript
+title: Formal Verification of Fuse.js
 sidebar_label: Fuse.js
 ---
 
-# Verifying Fuse.js with VerifyScript
+# Formal Verification of Fuse.js
 
 [Fuse.js](https://github.com/krisk/Fuse) is a fuzzy search library for lists of texts and objects. We verified contracts on **49 of 261 functions and methods** and found that highlighted ranges are shifted after characters such as `İ` and `ß`, and that some invalid weights and operators are not recognized.
 

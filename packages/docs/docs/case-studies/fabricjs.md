@@ -1,9 +1,9 @@
 ---
-title: Verifying Fabric.js with VerifyScript
+title: Formal Verification of Fabric.js
 sidebar_label: Fabric.js
 ---
 
-# Verifying Fabric.js with VerifyScript
+# Formal Verification of Fabric.js
 
 [Fabric.js](https://github.com/fabricjs/fabric.js) draws shapes, text and images on an HTML canvas and lets people move, scale and edit them. We verified contracts on **184 of 2,064 functions and methods** and found 41 bugs. For example, an animation with a duration of 0 ends at `NaN`, a rotated canvas leaves out visible objects, and a filter for resizing shows only a part of the image.
 

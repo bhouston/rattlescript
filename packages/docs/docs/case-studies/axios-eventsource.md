@@ -1,9 +1,9 @@
 ---
-title: Verifying axios-eventsource with VerifyScript
+title: Formal Verification of axios-eventsource
 sidebar_label: axios-eventsource
 ---
 
-# Verifying axios-eventsource with VerifyScript
+# Formal Verification of axios-eventsource
 
 [axios-eventsource](https://github.com/bhouston/axios-eventsource) reconnects an HTTP client when a stream of server-sent events ends, tracking the last event ID and the wait before each reconnect. We verified contracts on **7 of 30 functions** and found that reconnect delays, event IDs, abort listeners and authentication were mishandled.
 

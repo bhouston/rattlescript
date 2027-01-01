@@ -1,9 +1,9 @@
 ---
-title: Verifying decimal.js with VerifyScript
+title: Formal Verification of decimal.js
 sidebar_label: decimal.js
 ---
 
-# Verifying decimal.js with VerifyScript
+# Formal Verification of decimal.js
 
 [decimal.js](https://github.com/MikeMcl/decimal.js) is a library for decimal numbers of any precision, with square roots, logarithms and trigonometric functions. We verified contracts on **41 of 210 functions and methods** and found no bugs.
 

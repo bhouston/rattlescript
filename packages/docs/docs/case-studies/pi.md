@@ -1,9 +1,9 @@
 ---
-title: Verifying pi with VerifyScript
+title: Formal Verification of pi
 sidebar_label: pi
 ---
 
-# Verifying pi with VerifyScript
+# Formal Verification of pi
 
 [pi](https://github.com/earendil-works/pi) is an AI coding agent for the terminal. We verified contracts on **191 of 2,004 functions and methods** in five of its folders and found that the edit tool refuses text that is unique in a file, that panels of equal weight get very different sizes, and that inline formulas join a number and a fraction.
 

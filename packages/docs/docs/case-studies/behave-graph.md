@@ -1,9 +1,9 @@
 ---
-title: Verifying Behave-Graph with VerifyScript
+title: Formal Verification of Behave-Graph
 sidebar_label: Behave-Graph
 ---
 
-# Verifying Behave-Graph with VerifyScript
+# Formal Verification of Behave-Graph
 
 [Behave-Graph](https://github.com/bhouston/behave-graph) runs behavior graphs in TypeScript. We verified contracts on **5 of 9 functions and methods** in the scalar math and number formatting code. A single small number can turn into two values when the library reads its own output.
 

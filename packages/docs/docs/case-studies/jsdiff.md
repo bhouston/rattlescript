@@ -1,9 +1,9 @@
 ---
-title: Verifying jsdiff with VerifyScript
+title: Formal Verification of jsdiff
 sidebar_label: jsdiff
 ---
 
-# Verifying jsdiff with VerifyScript
+# Formal Verification of jsdiff
 
 [jsdiff](https://github.com/kpdecker/jsdiff), published on npm as `diff`, compares texts and creates, parses and applies patches. We verified contracts on **54 of 176 functions and methods** and found that patch emails with Windows line endings do not parse, that a patch can add a stray carriage return to a file, and that the option `oneChangePerToken` changes the context of a patch.
 

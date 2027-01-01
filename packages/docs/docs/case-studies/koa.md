@@ -1,9 +1,9 @@
 ---
-title: Verifying Koa with VerifyScript
+title: Formal Verification of Koa
 sidebar_label: Koa
 ---
 
-# Verifying Koa with VerifyScript
+# Formal Verification of Koa
 
 [Koa](https://github.com/koajs/koa) provides HTTP request and response objects. We checked how it selects a protocol behind a proxy, formats a query and extracts a media type. We verified **13 of 174 functions and methods** on the study branch.
 

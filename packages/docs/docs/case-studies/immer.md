@@ -1,9 +1,9 @@
 ---
-title: Verifying Immer with VerifyScript
+title: Formal Verification of Immer
 sidebar_label: Immer
 ---
 
-# Verifying Immer with VerifyScript
+# Formal Verification of Immer
 
 [Immer](https://github.com/immerjs/immer) creates immutable updates from operations on a draft. We verified contracts on **13 of 197 functions and methods** and found that `slice` with a fraction gives empty elements if a plugin is enabled.
 

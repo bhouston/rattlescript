@@ -1,9 +1,9 @@
 ---
-title: Verifying date-fns with VerifyScript
+title: Formal Verification of date-fns
 sidebar_label: date-fns
 ---
 
-# Verifying date-fns with VerifyScript
+# Formal Verification of date-fns
 
 [date-fns](https://github.com/date-fns/date-fns) is a collection of JavaScript functions for working with dates, such as adding a month or finding the end of a quarter. We verified contracts on **147 of 360 functions and methods** and found that a skipped calendar day breaks 23 functions, that `parseISO` accepts invalid times, offsets and weeks, and that `formatISODuration` drops weeks.
 

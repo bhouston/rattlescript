@@ -1,9 +1,9 @@
 ---
-title: Verifying ies-tools with VerifyScript
+title: Formal Verification of ies-tools
 sidebar_label: ies-tools
 ---
 
-# Verifying ies-tools with VerifyScript
+# Formal Verification of ies-tools
 
 [ies-tools](https://github.com/bhouston/ies-tools) converts and charts IES photometric files, which describe how much light a fixture emits in different directions. We verified contracts on **38 of 102 functions** and found that a logarithmic chart could loop forever.
 

@@ -1,9 +1,9 @@
 ---
-title: Verifying HyperFrames with VerifyScript
+title: Formal Verification of HyperFrames
 sidebar_label: HyperFrames
 ---
 
-# Verifying HyperFrames with VerifyScript
+# Formal Verification of HyperFrames
 
 [HyperFrames](https://github.com/heygen-com/hyperframes) renders videos from HTML pages. We verified contracts on **480 of 9,565 functions and methods** in two of its folders and found that some animations that fade in are read as never visible, that a check of the timing misses repeated tweens, and that a bent volume curve can get louder than its own points.
 

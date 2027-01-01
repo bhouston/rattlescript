@@ -1,9 +1,9 @@
 ---
-title: Verifying yargs-file-commands with VerifyScript
+title: Formal Verification of yargs-file-commands
 sidebar_label: yargs-file-commands
 ---
 
-# Verifying yargs-file-commands with VerifyScript
+# Formal Verification of yargs-file-commands
 
 [yargs-file-commands](https://github.com/bhouston/yargs-file-commands) builds a yargs command-line interface from a directory of files, where files define commands and subdirectories group them. We verified contracts on **5 of 25 functions** and found that hidden files and test fixtures became commands and that array exports lost their handlers.
 

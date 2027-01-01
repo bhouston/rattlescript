@@ -1,9 +1,9 @@
 ---
-title: Verifying clidoc with VerifyScript
+title: Formal Verification of clidoc
 sidebar_label: clidoc
 ---
 
-# Verifying clidoc with VerifyScript
+# Formal Verification of clidoc
 
 [clidoc](https://github.com/bhouston/clidoc) generates command-line reference documentation for Docusaurus from the same command definitions that produce `--help`. We verified contracts on **15 of 49 functions** and found no bugs.
 

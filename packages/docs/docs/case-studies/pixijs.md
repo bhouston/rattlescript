@@ -1,9 +1,9 @@
 ---
-title: Verifying PixiJS with VerifyScript
+title: Formal Verification of PixiJS
 sidebar_label: PixiJS
 ---
 
-# Verifying PixiJS with VerifyScript
+# Formal Verification of PixiJS
 
 [PixiJS](https://github.com/pixijs/pixijs) is a 2D rendering library for the web that uses shapes such as rectangles to describe the space objects occupy. We verified contracts on **105 of 2,763 functions and methods** and found that a matrix multiplied by itself comes out wrong and that a dot in a query string can make the resolver choose the wrong file.
 

@@ -1,9 +1,9 @@
 ---
-title: Verifying node-semver with VerifyScript
+title: Formal Verification of node-semver
 sidebar_label: node-semver
 ---
 
-# Verifying node-semver with VerifyScript
+# Formal Verification of node-semver
 
 [node-semver](https://github.com/npm/node-semver) parses and compares package versions. We checked character classification, ordering, range bounds and release labels. We verified **19 of 141 functions and methods** on the study branch.
 

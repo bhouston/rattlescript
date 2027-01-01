@@ -1,9 +1,9 @@
 ---
-title: Verifying Moment.js with VerifyScript
+title: Formal Verification of Moment.js
 sidebar_label: Moment.js
 ---
 
-# Verifying Moment.js with VerifyScript
+# Formal Verification of Moment.js
 
 [Moment.js](https://github.com/moment/moment) parses, validates, changes and displays dates in more than 100 languages. We verified contracts on **393 of 869 functions and methods** and found that Turkish, Turkmen and Azerbaijani show the 40th day as `NaN`, 24 locales reject 24-hour times with a day period, and several languages use the wrong ending for numbers above 100.
 

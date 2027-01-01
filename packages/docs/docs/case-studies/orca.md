@@ -1,9 +1,9 @@
 ---
-title: Verifying Orca with VerifyScript
+title: Formal Verification of Orca
 sidebar_label: Orca
 ---
 
-# Verifying Orca with VerifyScript
+# Formal Verification of Orca
 
 [Orca](https://github.com/stablyai/orca) is a desktop app that runs several coding agents side by side, each in its own Git worktree. We verified contracts on **209 of 919 functions and methods** in nine of its folders and found 4 bugs. For example, an untracked folder that is a Git repository of its own gets no status in the File Explorer.
 

@@ -1,9 +1,9 @@
 ---
-title: Verifying humanize-units with VerifyScript
+title: Formal Verification of humanize-units
 sidebar_label: humanize-units
 ---
 
-# Verifying humanize-units with VerifyScript
+# Formal Verification of humanize-units
 
 [humanize-units](https://github.com/bhouston/humanize-units) formats numbers with a unit chosen from a table of thresholds, so 1,500 with kilometres at 1,000 and metres at 1 becomes `1.5km`. We verified contracts on **2 of 5 functions**, `selectUnit` and `scaleValue`, and found that conversions lost signs, used linear scales for areas and volumes, and put two prefixes on kilograms.
 

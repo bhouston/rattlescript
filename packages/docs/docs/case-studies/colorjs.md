@@ -1,9 +1,9 @@
 ---
-title: Verifying Color.js with VerifyScript
+title: Formal Verification of Color.js
 sidebar_label: Color.js
 ---
 
-# Verifying Color.js with VerifyScript
+# Formal Verification of Color.js
 
 [Color.js](https://github.com/color-js/color.js) converts, interpolates and serializes colors. We verified **28 of 388 functions and methods** across the [numeric utilities](https://github.com/bhouston/color.js/blob/verifyscript-contracts/src/util.js), color spaces and contrast functions.
 

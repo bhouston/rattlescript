@@ -1,9 +1,9 @@
 ---
-title: Verifying Turf with VerifyScript
+title: Formal Verification of Turf
 sidebar_label: Turf
 ---
 
-# Verifying Turf with VerifyScript
+# Formal Verification of Turf
 
 [Turf](https://github.com/Turfjs/turf) is a library for spatial analysis of GeoJSON data, with one package for each operation. We verified contracts on **66 of 773 functions and methods** and found that mean directions to the west and south are wrong, that reducers skip items, and that a second search for the nearest point returns the distance of the first one.
 

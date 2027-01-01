@@ -1,9 +1,9 @@
 ---
-title: Verifying T3 Code with VerifyScript
+title: Formal Verification of T3 Code
 sidebar_label: T3 Code
 ---
 
-# Verifying T3 Code with VerifyScript
+# Formal Verification of T3 Code
 
 [T3 Code](https://github.com/pingdotgg/t3code) is a graphical interface for AI coding agents, such as Codex and Claude Code. We verified contracts on **254 of 4,185 functions and methods** in its shared package and found that a duration of almost one second shows `1000ms`.
 

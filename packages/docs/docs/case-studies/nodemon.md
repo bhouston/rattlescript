@@ -1,9 +1,9 @@
 ---
-title: Verifying nodemon with VerifyScript
+title: Formal Verification of nodemon
 sidebar_label: nodemon
 ---
 
-# Verifying nodemon with VerifyScript
+# Formal Verification of nodemon
 
 [nodemon](https://github.com/remy/nodemon) restarts programs when files change. We extracted fourteen helpers from argument parsing, extension selection, watcher rules and process launch. We also checked the function that compares the types of two settings. We verified **15 of 200 functions and methods** on the study branch.
 

@@ -1,9 +1,9 @@
 ---
-title: Verifying Underscore with VerifyScript
+title: Formal Verification of Underscore
 sidebar_label: Underscore
 ---
 
-# Verifying Underscore with VerifyScript
+# Formal Verification of Underscore
 
 [Underscore](https://github.com/jashkenas/underscore) provides collection operations and utility functions. We verified contracts on **7 of 193 functions and methods**.
 

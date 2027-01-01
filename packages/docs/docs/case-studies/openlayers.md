@@ -1,9 +1,9 @@
 ---
-title: Verifying OpenLayers with VerifyScript
+title: Formal Verification of OpenLayers
 sidebar_label: OpenLayers
 ---
 
-# Verifying OpenLayers with VerifyScript
+# Formal Verification of OpenLayers
 
 [OpenLayers](https://github.com/openlayers/openlayers) shows interactive maps on web pages and reads many geographic file formats. We verified contracts on **406 of 4,186 functions and methods** and found eleven bugs. For example, the interior point of a polygon can lie outside it, simplifying a polygon with heights can give only `NaN`, and the distance to a circle is measured to its center.
 

@@ -1,9 +1,9 @@
 ---
-title: Verifying VerifyScript with VerifyScript
+title: Formal Verification of VerifyScript
 sidebar_label: VerifyScript
 ---
 
-# Verifying VerifyScript with VerifyScript
+# Formal Verification of VerifyScript
 
 [VerifyScript](https://github.com/bhouston/verifyscript) checks JavaScript and TypeScript functions against contracts and reports how much of a project those contracts cover. We verified contracts on **43 of 2,462 declarations** in its intermediate language, core and CLI packages and found that moving one function into a file of its own raised the reported coverage from 50% to 100%.
 

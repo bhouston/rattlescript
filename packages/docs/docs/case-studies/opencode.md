@@ -1,9 +1,9 @@
 ---
-title: Verifying OpenCode with VerifyScript
+title: Formal Verification of OpenCode
 sidebar_label: OpenCode
 ---
 
-# Verifying OpenCode with VerifyScript
+# Formal Verification of OpenCode
 
 [OpenCode](https://github.com/anomalyco/opencode) is an AI coding agent for the terminal. We verified contracts on **217 of 2,252 functions and methods** in five of its folders and found that inline formulas lose the parentheses of a fraction, that patches change the line endings of Windows files, and that some languages select the wrong translation.
 

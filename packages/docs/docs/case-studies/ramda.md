@@ -1,9 +1,9 @@
 ---
-title: Verifying Ramda with VerifyScript
+title: Formal Verification of Ramda
 sidebar_label: Ramda
 ---
 
-# Verifying Ramda with VerifyScript
+# Formal Verification of Ramda
 
 [Ramda](https://github.com/ramda/ramda) provides curried functions for working with collections and values. We verified contracts on **72 of 606 functions and methods**.
 

@@ -1,9 +1,9 @@
 ---
-title: Verifying tanstack-router-ga4 with VerifyScript
+title: Formal Verification of tanstack-router-ga4
 sidebar_label: tanstack-router-ga4
 ---
 
-# Verifying tanstack-router-ga4 with VerifyScript
+# Formal Verification of tanstack-router-ga4
 
 [tanstack-router-ga4](https://github.com/bhouston/tanstack-router-ga4) connects TanStack Router to Google Analytics 4 and sends a page view when a visitor navigates to a different pathname. We verified contracts on **5 of 11 functions** and found that page views could reach a previous analytics stream.
 

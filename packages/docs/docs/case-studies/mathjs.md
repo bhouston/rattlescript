@@ -1,9 +1,9 @@
 ---
-title: Verifying Math.js with VerifyScript
+title: Formal Verification of Math.js
 sidebar_label: Math.js
 ---
 
-# Verifying Math.js with VerifyScript
+# Formal Verification of Math.js
 
 [Math.js](https://github.com/josdejong/mathjs) is a math library with an expression parser, matrices, units, complex numbers and big numbers. We verified contracts on **160 of 3,293 functions and methods** and found that `toString` can drop parentheses that change the value of an expression, that `isPrime(2.5)` is true, and that `setDifference` fails for an empty second array.
 

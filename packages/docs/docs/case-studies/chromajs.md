@@ -1,9 +1,9 @@
 ---
-title: Verifying chroma.js with VerifyScript
+title: Formal Verification of chroma.js
 sidebar_label: chroma.js
 ---
 
-# Verifying chroma.js with VerifyScript
+# Formal Verification of chroma.js
 
 [chroma.js](https://github.com/gka/chroma.js) converts, mixes and scales colors. We verified contracts on **62 of 294 functions and methods** and found that mixing two ordinary colors in `hsv` or `hcg` can throw an error.
 

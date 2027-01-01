@@ -1,9 +1,9 @@
 ---
-title: Verifying React with VerifyScript
+title: Formal Verification of React
 sidebar_label: React
 ---
 
-# Verifying React with VerifyScript
+# Formal Verification of React
 
 [React](https://github.com/react/react) is a library for user interfaces. We verified contracts on **293 of 5,778 functions and methods** and found that React does not warn about a `<caption>` or `<col>` outside a table although hydration then fails, that an error in a hidden `<Activity>` is not retried, and that an `eslint-disable` comment can stop React Compiler for a component above it.
 

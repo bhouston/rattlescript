@@ -1,9 +1,9 @@
 ---
-title: Verifying Matter.js with VerifyScript
+title: Formal Verification of Matter.js
 sidebar_label: Matter.js
 ---
 
-# Verifying Matter.js with VerifyScript
+# Formal Verification of Matter.js
 
 [Matter.js](https://github.com/liabru/matter-js) is a 2D physics engine for the web. We verified contracts on **76 of 359 functions and methods** and found that moving a composite leaves its nested composites behind, that a body with a time scale of 0 gets the position `NaN`, and that nine more inputs give wrong results.
 

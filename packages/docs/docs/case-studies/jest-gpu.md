@@ -1,9 +1,9 @@
 ---
-title: Verifying jest-gpu with VerifyScript
+title: Formal Verification of jest-gpu
 sidebar_label: jest-gpu
 ---
 
-# Verifying jest-gpu with VerifyScript
+# Formal Verification of jest-gpu
 
 [jest-gpu](https://github.com/bhouston/jest-gpu) provides Jest environments for testing WebGL and WebGPU in Node.js, so tests can read pixels from a canvas without a browser window. We verified contracts on **6 of 24 functions and accessors** and found that a failed unmapping leaked a staging buffer.
 

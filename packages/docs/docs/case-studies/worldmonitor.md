@@ -1,9 +1,9 @@
 ---
-title: Verifying World Monitor with VerifyScript
+title: Formal Verification of World Monitor
 sidebar_label: World Monitor
 ---
 
-# Verifying World Monitor with VerifyScript
+# Formal Verification of World Monitor
 
 [World Monitor](https://github.com/koala73/worldmonitor) is a dashboard that shows news, markets and infrastructure on a live map. We verified contracts on **314 of 3,581 functions and methods** in its shared code and utilities. We found 10 bugs. For example, in a brief with several bold words, the bold and the plain text change places.
 

@@ -1,9 +1,9 @@
 ---
-title: Verifying Recharts with VerifyScript
+title: Formal Verification of Recharts
 sidebar_label: Recharts
 ---
 
-# Verifying Recharts with VerifyScript
+# Formal Verification of Recharts
 
 [Recharts](https://github.com/recharts/recharts) lets React developers build charts from components, with layout helpers that turn chart data into screen coordinates. We verified contracts on **202 of 1,167 functions and methods** and found that interpolation can miss its endpoint.
 

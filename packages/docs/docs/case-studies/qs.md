@@ -1,9 +1,9 @@
 ---
-title: Verifying qs with VerifyScript
+title: Formal Verification of qs
 sidebar_label: qs
 ---
 
-# Verifying qs with VerifyScript
+# Formal Verification of qs
 
 [qs](https://github.com/ljharb/qs) parses and creates query strings with nested objects and arrays. We verified contracts on **30 of 104 functions and methods** and found that `qs.parse` loses parameters when a limit or an array index is very large.
 

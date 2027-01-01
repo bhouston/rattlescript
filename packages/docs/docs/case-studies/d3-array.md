@@ -1,9 +1,9 @@
 ---
-title: Verifying D3 Array with VerifyScript
+title: Formal Verification of D3 Array
 sidebar_label: D3 Array
 ---
 
-# Verifying D3 Array with VerifyScript
+# Formal Verification of D3 Array
 
 [D3 Array](https://github.com/d3/d3-array) provides the comparison and statistics functions exported by D3. We verified **27 of 151 functions and methods**.
 

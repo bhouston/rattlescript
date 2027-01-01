@@ -1,9 +1,9 @@
 ---
-title: Verifying D3 Ease with VerifyScript
+title: Formal Verification of D3 Ease
 sidebar_label: D3 Ease
 ---
 
-# Verifying D3 Ease with VerifyScript
+# Formal Verification of D3 Ease
 
 [D3 Ease](https://github.com/d3/d3-ease) maps elapsed time to animation progress. We verified **26 of 50 functions and methods**.
 

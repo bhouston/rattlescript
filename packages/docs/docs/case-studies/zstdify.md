@@ -1,9 +1,9 @@
 ---
-title: Verifying zstdify with VerifyScript
+title: Formal Verification of zstdify
 sidebar_label: zstdify
 ---
 
-# Verifying zstdify with VerifyScript
+# Formal Verification of zstdify
 
 [zstdify](https://github.com/bhouston/zstdify) compresses and decompresses data with Zstandard in JavaScript and can train a dictionary from examples. We verified contracts on **11 of 172 functions** and found that a 64-byte dictionary limit returned 256 bytes.
 

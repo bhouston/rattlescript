@@ -1,9 +1,9 @@
 ---
-title: Verifying Recordly with VerifyScript
+title: Formal Verification of Recordly
 sidebar_label: Recordly
 ---
 
-# Verifying Recordly with VerifyScript
+# Formal Verification of Recordly
 
 [Recordly](https://github.com/webadderallorg/Recordly) records the screen and turns the recording into a video with zooms, captions and cursor effects. We verified contracts on **205 of 2,827 functions and methods** in its export, preview, timeline, caption and cursor code and found that Chinese captions get spaces between their words, that the timeline shows wrong times when zoomed in, and that a GIF that should play once plays twice.
 

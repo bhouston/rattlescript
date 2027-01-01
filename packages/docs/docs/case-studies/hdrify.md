@@ -1,9 +1,9 @@
 ---
-title: Verifying HDRify with VerifyScript
+title: Formal Verification of HDRify
 sidebar_label: HDRify
 ---
 
-# Verifying HDRify with VerifyScript
+# Formal Verification of HDRify
 
 [HDRify](https://github.com/bhouston/hdrify) reads, writes and converts high dynamic range images such as OpenEXR and Radiance HDR in JavaScript. We verified contracts on **46 of 580 functions** and found that the PIZ codec lost half the bytes of a UINT channel.
 

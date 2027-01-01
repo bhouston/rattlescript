@@ -1,9 +1,9 @@
 ---
-title: Verifying Astryx with VerifyScript
+title: Formal Verification of Astryx
 sidebar_label: Astryx
 ---
 
-# Verifying Astryx with VerifyScript
+# Formal Verification of Astryx
 
 [Astryx](https://github.com/meta/astryx) is a design system with React components, charts and a Markdown renderer. We verified contracts on **188 of 2,470 functions and methods** in the code for charts, dates, tables, Markdown and similar calculations. We found 11 bugs. For example, while a Markdown text streams in, everything after `a[0]` disappears from the line, and a list item that starts with `*` shows an extra star at its end.
 

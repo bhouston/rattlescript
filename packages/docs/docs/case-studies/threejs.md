@@ -1,9 +1,9 @@
 ---
-title: Verifying Three.js with VerifyScript
+title: Formal Verification of Three.js
 sidebar_label: Three.js
 ---
 
-# Verifying Three.js with VerifyScript
+# Formal Verification of Three.js
 
 [Three.js](https://github.com/mrdoob/three.js) is a JavaScript library for rendering 3D scenes in a browser. Its math classes often let callers reuse an object to store the result. We verified contracts on **903 of 3,909 eligible declarations** (23.1%), including 381 of the 541 functions and methods in `src/math` (70.4%), and found 50 methods that give a wrong result when an object is used twice in one call.
 

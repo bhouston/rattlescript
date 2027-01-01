@@ -1,9 +1,9 @@
 ---
-title: Verifying Chart.js with VerifyScript
+title: Formal Verification of Chart.js
 sidebar_label: Chart.js
 ---
 
-# Verifying Chart.js with VerifyScript
+# Formal Verification of Chart.js
 
 [Chart.js](https://github.com/chartjs/Chart.js) draws charts on a canvas. We verified contracts on **187 of 1,507 functions and methods** and found that hidden slices move to other data, that the hover mode `index` misses points on a reversed axis, and that areas in horizontal charts fill to the wrong side.
 

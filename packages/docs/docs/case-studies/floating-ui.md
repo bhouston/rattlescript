@@ -1,9 +1,9 @@
 ---
-title: Verifying Floating UI with VerifyScript
+title: Formal Verification of Floating UI
 sidebar_label: Floating UI
 ---
 
-# Verifying Floating UI with VerifyScript
+# Formal Verification of Floating UI
 
 [Floating UI](https://github.com/floating-ui/floating-ui) positions tooltips, menus and other floating elements, and handles their keyboard and pointer events in React. We verified contracts on **71 of 783 functions and methods** and found that typing in a list never reaches a second item with the same label, that the up arrow in a grid can select a disabled item, and that `limitShift` can move an element that already fits.
 

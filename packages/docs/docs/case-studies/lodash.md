@@ -1,9 +1,9 @@
 ---
-title: Verifying lodash with VerifyScript
+title: Formal Verification of lodash
 sidebar_label: lodash
 ---
 
-# Verifying lodash with VerifyScript
+# Formal Verification of lodash
 
 [lodash](https://github.com/lodash/lodash) provides JavaScript utilities for arrays, objects and strings. We verified contracts on **113 of 479 functions** (23.6%), not counting 11 trusted helpers, and found one bug: `_.lastIndexOf([1, 2], undefined)` returns 2, which is no index of the array.
 

@@ -1,9 +1,9 @@
 ---
-title: Verifying Formal JavaScript with VerifyScript
+title: Formal Verification of Formal JavaScript
 sidebar_label: Formal JavaScript
 ---
 
-# Verifying Formal JavaScript with VerifyScript
+# Formal Verification of Formal JavaScript
 
 [Formal JavaScript](https://github.com/aidenybai/formaljs) is an open index of formally verified JavaScript, with a website and a script that checks its models. We verified contracts on **22 of 176 functions and methods** and found that the script can accept a Lean proof that rests on its own axiom, that it rejects a TLA+ proof whose module list spans two lines, and that the search of the website can put the project that the reader named last.
 

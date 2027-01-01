@@ -1,9 +1,9 @@
 ---
-title: Verifying OpenSpec with VerifyScript
+title: Formal Verification of OpenSpec
 sidebar_label: OpenSpec
 ---
 
-# Verifying OpenSpec with VerifyScript
+# Formal Verification of OpenSpec
 
 [OpenSpec](https://github.com/Fission-AI/OpenSpec) keeps the specifications of a program as Markdown files, and coding agents propose changes to them. We verified contracts on **141 of 646 functions and methods** in the parsing, validation and generation code. We found 6 bugs. For example, `openspec archive` reports success for a change but keeps a requirement that the change removes.
 

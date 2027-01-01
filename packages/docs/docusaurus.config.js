@@ -115,7 +115,7 @@ module.exports = {
           items: [
             { to: '/docs', label: 'Get started', activeBaseRegex: '/docs/?$' },
             // The regex matches nothing, so this entry is not highlighted along with Get started.
-            { to: '/docs/cli-guide#find-the-command-you-need', label: 'Find a command', activeBaseRegex: '(?!)' },
+            { to: '/docs#find-the-command-you-need', label: 'Find a command', activeBaseRegex: '(?!)' },
             { to: '/docs/common-functions', label: 'Common functions' },
             { to: '/docs/jsdoc', label: 'JSDoc' },
             { to: '/docs/diagnostics', label: 'Diagnostics' },

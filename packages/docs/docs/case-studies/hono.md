@@ -1,9 +1,9 @@
 ---
-title: Verifying Hono with VerifyScript
+title: Formal Verification of Hono
 sidebar_label: Hono
 ---
 
-# Verifying Hono with VerifyScript
+# Formal Verification of Hono
 
 [Hono](https://github.com/honojs/hono) is a web framework built on standard JavaScript APIs such as `Request` and `Response`. We verified contracts on **44 of 1,135 functions and methods**.
 

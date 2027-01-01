@@ -1,9 +1,9 @@
 ---
-title: Verifying node-prewarm with VerifyScript
+title: Formal Verification of node-prewarm
 sidebar_label: node-prewarm
 ---
 
-# Verifying node-prewarm with VerifyScript
+# Formal Verification of node-prewarm
 
 [node-prewarm](https://github.com/bhouston/node-prewarm) warms up Node’s compile cache by starting an application, waiting for it to accept connections and shutting it down. We verified contracts on **8 of 19 functions** and found that the probe could use the wrong port or hang past the listen timeout.
 

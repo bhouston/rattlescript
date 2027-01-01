@@ -1,9 +1,9 @@
 ---
-title: Verifying Understand-Anything with VerifyScript
+title: Formal Verification of Understand-Anything
 sidebar_label: Understand-Anything
 ---
 
-# Verifying Understand-Anything with VerifyScript
+# Formal Verification of Understand-Anything
 
 [Understand-Anything](https://github.com/KnowifyLab/Understand-Anything) turns a codebase into a graph of its files, functions and concepts, and shows it in a dashboard. We verified contracts on **109 of 1,122 functions and methods** in the core package, the helpers of the dashboard and the source of the plugin. We found 51 bugs. For example, steps of two flows that have the same name become one step in the graph.
 

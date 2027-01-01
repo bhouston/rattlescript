@@ -1,9 +1,9 @@
 ---
-title: Verifying Fastify with VerifyScript
+title: Formal Verification of Fastify
 sidebar_label: Fastify
 ---
 
-# Verifying Fastify with VerifyScript
+# Formal Verification of Fastify
 
 [Fastify](https://github.com/fastify/fastify) builds HTTP routes from plugins. We checked how it joins route prefixes, selects a forwarded header value and detects a closed HTTP/2 stream. We verified **20 of 533 functions and methods** on the study branch.
 

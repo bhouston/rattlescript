@@ -1,9 +1,9 @@
 ---
-title: Verifying Leaflet with VerifyScript
+title: Formal Verification of Leaflet
 sidebar_label: Leaflet
 ---
 
-# Verifying Leaflet with VerifyScript
+# Formal Verification of Leaflet
 
 [Leaflet](https://github.com/Leaflet/Leaflet) is a library for interactive maps. We verified contracts on **67 of 946 functions and methods** and found that moving the map with a duration of 0 still animates it, and that three unusual inputs give wrong results.
 

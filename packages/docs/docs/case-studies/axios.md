@@ -1,9 +1,9 @@
 ---
-title: Verifying Axios with VerifyScript
+title: Formal Verification of Axios
 sidebar_label: Axios
 ---
 
-# Verifying Axios with VerifyScript
+# Formal Verification of Axios
 
 [Axios](https://github.com/axios/axios) is an HTTP client for browsers and Node.js. We verified contracts on **43 of 599 functions and methods**.
 

@@ -1,9 +1,9 @@
 ---
-title: Verifying TradingAgents with VerifyScript
+title: Formal Verification of TradingAgents
 sidebar_label: TradingAgents
 ---
 
-# Verifying TradingAgents with VerifyScript
+# Formal Verification of TradingAgents
 
 [TradingAgents](https://github.com/TauricResearch/TradingAgents) lets AI agents research a stock and calculate returns, risk and indicators from its prices. We verified contracts on **136 of 3,156 functions and methods** and found that it cannot combine a currency pair and a stock in dollars, that Bollinger bands show a position for prices that do not move, and that a citation such as `[e7-e7]` makes the program hang.
 

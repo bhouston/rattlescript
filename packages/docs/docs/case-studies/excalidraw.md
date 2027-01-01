@@ -1,9 +1,9 @@
 ---
-title: Verifying Excalidraw with VerifyScript
+title: Formal Verification of Excalidraw
 sidebar_label: Excalidraw
 ---
 
-# Verifying Excalidraw with VerifyScript
+# Formal Verification of Excalidraw
 
 [Excalidraw](https://github.com/excalidraw/excalidraw) is a whiteboard for drawings with a hand-drawn look, as an app and as a React component. We verified contracts on **259 of 6,685 functions and methods** and found that the resize cursor disappears over some rotated elements, that a cell without digits puts `NaN` into a chart, and that two different objects can count as equal.
 

@@ -1,9 +1,9 @@
 ---
-title: Verifying Anime.js with VerifyScript
+title: Formal Verification of Anime.js
 sidebar_label: Anime.js
 ---
 
-# Verifying Anime.js with VerifyScript
+# Formal Verification of Anime.js
 
 [Anime.js](https://github.com/juliangarnier/anime) is a JavaScript animation library. We verified contracts on **91 of 806 functions and methods** and found that random numbers can leave their range, that `reverse()` does not turn many endless animations around, that a documented loop value ends an animation at once, and nine other bugs.
 

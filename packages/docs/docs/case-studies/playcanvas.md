@@ -1,9 +1,9 @@
 ---
-title: Verifying PlayCanvas with VerifyScript
+title: Formal Verification of PlayCanvas
 sidebar_label: PlayCanvas
 ---
 
-# Verifying PlayCanvas with VerifyScript
+# Formal Verification of PlayCanvas
 
 [PlayCanvas](https://github.com/playcanvas/engine) is a 3D engine for the web with rendering, animation, physics, sound and input. We verified contracts on **437 of 10,452 functions and methods** and found that an animation can miss its exit time and loop forever, that a character can freeze if its speed is above the last point of a blend tree, and that the exporters can write a texture without rows.
 

@@ -1,9 +1,9 @@
 ---
-title: Verifying React Three Fiber with VerifyScript
+title: Formal Verification of React Three Fiber
 sidebar_label: React Three Fiber
 ---
 
-# Verifying React Three Fiber with VerifyScript
+# Formal Verification of React Three Fiber
 
 [React Three Fiber](https://github.com/pmndrs/react-three-fiber) is a React renderer for three.js. We verified contracts on **32 of 514 functions and methods** and found that the size of the viewport ignores the zoom of a perspective camera, that removing a prop of a light sets it to 0 instead of its default, and that an object with a pointer capture can get each event twice.
 

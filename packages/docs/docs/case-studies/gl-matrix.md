@@ -1,9 +1,9 @@
 ---
-title: Verifying glMatrix with VerifyScript
+title: Formal Verification of glMatrix
 sidebar_label: glMatrix
 ---
 
-# Verifying glMatrix with VerifyScript
+# Formal Verification of glMatrix
 
 [glMatrix](https://github.com/toji/gl-matrix) supplies vector and matrix arithmetic for graphics. We verified **237 of 306 functions and methods**.
 

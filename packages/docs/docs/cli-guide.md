@@ -18,20 +18,6 @@ Start with `vsc check` to verify contracts. Select a command below for its optio
 
 [Install VerifyScript](tutorial.md#1-install) as a development dependency first. The docs show each command as you write it in a `package.json` script. To run one directly in a terminal, put `npx` in front, as in `npx vsc replay file.ts`.
 
-## Find the command you need
-
-| I want to…                                | Start with                                      | Then read                                                                            |
-| ----------------------------------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------ |
-| Check annotated functions in a mixed file | `vsc check --isolated file.js`                  | [What isolated mode skips](supported.md#default-and-isolated-mode)                   |
-| Check a TypeScript file                   | `vsc check file.ts`                             | [JSDoc on TypeScript](jsdoc.md#check-a-typescript-function)                          |
-| Check a project                           | `vsc check`                                     | [Which files are checked](tsconfig.md#which-files-are-checked)                       |
-| Understand a failure                      | A `Counterexample` lists inputs you can run     | [Diagnostics](diagnostics.md)                                                        |
-| Reproduce a failure in trusted code       | `vsc replay file.ts`                            | [Replay outcomes](#replay-a-counterexample)                                          |
-| Find a guarantee or loop invariant        | `vsc suggest --ensures --loops file.ts`         | [Review the suggestions](diagnostics.md#suggest-postconditions-and-loop-annotations) |
-| See which promises got a proof            | `vsc check --clause-coverage file.ts`           | [Clause coverage](diagnostics.md#find-clauses-that-did-not-get-a-proof)              |
-| Keep a failing example as a test          | `vsc check --gen-tests pages.test.mjs pages.js` | [Tutorial, step 4](tutorial.md#4-keep-it-as-a-regression-test)                       |
-| See if a contract allows wrong results    | `vsc check --review file.ts`                    | [Review a contract](ai-agents.md#review-the-contract)                                |
-
 ## Set project defaults
 
 Put shared options in [`verify.config.ts` or `verify.config.js`](config.md) and run `vsc`. Command-line options override those defaults. The CLI runs the config file and its imports as code. Use `--no-config` to skip it.

@@ -1,9 +1,9 @@
 ---
-title: Verifying fflate with VerifyScript
+title: Formal Verification of fflate
 sidebar_label: fflate
 ---
 
-# Verifying fflate with VerifyScript
+# Formal Verification of fflate
 
 [fflate](https://github.com/101arrowz/fflate) compresses and decompresses GZIP, Zlib, DEFLATE and ZIP data. We verified contracts on **47 of 232 functions and methods** and found that some file names make a GZIP file unreadable, and that dates from 2044 on come back 128 years too early.
 

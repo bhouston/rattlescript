@@ -1,9 +1,9 @@
 ---
-title: Verifying OpenClaw with VerifyScript
+title: Formal Verification of OpenClaw
 sidebar_label: OpenClaw
 ---
 
-# Verifying OpenClaw with VerifyScript
+# Formal Verification of OpenClaw
 
 [OpenClaw](https://github.com/openclaw/openclaw) is a personal AI assistant that answers in many chat apps. We verified contracts on **250 of 2,533 functions and methods** for its schedules, session costs and shared helpers and found that a cache hit rate of 57% is shown as 56.99%, and that streamed answers lose words or keep text that the finished answer removes.
 
