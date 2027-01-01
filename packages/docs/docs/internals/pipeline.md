@@ -562,6 +562,8 @@ For a function with result type `any` that always returns an empty object litera
 
 **Named helpers in an object.** `helperObject` follows a shorthand field such as `{ isString }` to a module function or a constant arrow. A private object must occur only as the receiver of a direct call to one of those functions. An object shared through an export needs `Object.freeze` because an importer could replace a property. `checkNames` records the target so the regular call lowering checks preconditions and uses the function's guarantees.
 
+**Anchored regular expressions.** For a single start-anchored branch without multiline mode, `anchoredCharacter` checks whether its first required unit is a single ASCII character. If so, `matchTest` gives the solver the implication from a successful match to that prefix, even when several repetitions make the exact capture lengths hard to compute.
+
 **Search loops.** For a private array of arrows or labelled patterns, `iterationTable` checks all uses of the table and the bound functions or patterns. For up to 16 entries, `searchTable` expands the conditional returns in source order. Each arrow call uses `inline` and each test uses the regular expression of its row.
 
 **Records in tuple results.** `pairShape` passes the record type at a result index to `recordShape`. Its fields and optional presence flag use the same projections as a nested record in an object result.
