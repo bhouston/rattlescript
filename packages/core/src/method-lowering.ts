@@ -8,6 +8,7 @@ import { returnType } from './accessors.js';
 import { written as isWritten } from './array-reads.js';
 import { checkEntryValue } from './entry-value.js';
 import { builtIn } from './extensions.js';
+import { isScalar } from './local-functions.js';
 import { switchStatement } from './lower-switch.js';
 import { componentSwitch } from './component-switch.js';
 import {
@@ -1703,6 +1704,7 @@ function lowerWith(
     if (frame.reads.every(direct) && frame.writes.every(direct)) return frame;
   }
 
+  let selfCall: ts.Node | undefined;
   function lowerCallable(
     type: ClassRef,
     method: Callable,
@@ -1778,7 +1780,24 @@ function lowerWith(
       ...(ts.isMethodDeclaration(method) && !isAsync(method) ? [] : ['preserves']),
     ];
     // A helper function can have a measure of its own, which is checked where the function is.
-    const unknown = ['invariant', 'numeric', 'assert', ...(isMethod ? ['decreases'] : []), ...permissions];
+    const measured =
+      method === root &&
+      !base &&
+      !expanded &&
+      isMethod &&
+      ts.isMethodDeclaration(method) &&
+      !isAsync(method) &&
+      !trusted &&
+      ts.getJSDocTags(method).some((t) => t.tagName.text === 'decreases') &&
+      some(
+        method.body!,
+        (n) =>
+          ts.isCallExpression(n) &&
+          ts.isPropertyAccessExpression(n.expression) &&
+          n.expression.expression.kind === ts.SyntaxKind.ThisKeyword &&
+          n.expression.name.text === method.name.getText(),
+      );
+    const unknown = ['invariant', 'numeric', 'assert', ...(isMethod && !measured ? ['decreases'] : []), ...permissions];
     for (const { tagName } of ts.getJSDocTags(method))
       if (unknown.includes(tagName.text)) fail(method, '@' + tagName.text + ' is unsupported here');
     // An array of plain objects that the method only reads is an array of each field, as in a function.
@@ -4097,7 +4116,16 @@ function lowerWith(
         own.add(callee);
         return { sort, expr: { kind: 'call', name, args, loc } };
       }
-      if (target === root && !base) fail(node, 'Recursive method call');
+      if (target === root && !base) {
+        if (
+          !measured ||
+          mode.inContract ||
+          !ts.isPropertyAccessExpression(callee) ||
+          callee.expression.kind !== ts.SyntaxKind.ThisKeyword
+        )
+          fail(node, 'Recursive method call');
+        selfCall = node;
+      }
       if (ts.isFunctionDeclaration(root) && active.has(target)) fail(node, 'Recursive function call');
       if (isAsync(target)) refuseUnawaited(lowering, node as ts.CallExpression);
       // Only its contract says what a method does that an object of a subclass can have another one for.
@@ -4146,6 +4174,7 @@ function lowerWith(
         node.arguments.every((arg) => frameInput(arg) || ts.isLiteralExpression(arg)) &&
         frameLeaf(target, cls);
       const part = frame ? { overrides, frame } : overrides.length ? { overrides } : undefined;
+      if (target === root && !base && part) fail(node, 'Recursive method dispatch is unsupported');
       const before = lowered.find((body) => body.method === target && same(body.part, part));
       // Each class can declare the fields of an inherited method in its own way.
       if (before && ts.isMethodDeclaration(target) && !methods.sameType(before.type, cls))
@@ -4304,7 +4333,8 @@ function lowerWith(
         const from = param && paths.get(param);
         return from && [from, ...rest].join('.');
       };
-      accesses.push(...accessed.get(body)!.map((access) => ({ ...access, root: moved(access.root) })));
+      // A direct call on this has the same field paths as the body we are checking.
+      if (body !== fn) accesses.push(...accessed.get(body)!.map((access) => ({ ...access, root: moved(access.root) })));
       // A precondition that a field holds a view is a type, which nothing proves.
       for (const view of entry.views.views) {
         const path = moved(view);
@@ -4324,7 +4354,7 @@ function lowerWith(
         expr: {
           kind: 'call',
           loc: location(node),
-          name: body.name,
+          name: target === root && !base ? proofKey(root) + ' (body)' : body.name,
           args: [...(receiver ? [receiver.expr] : []), ...actuals],
         },
         ...(body.sort === 'object' && {
@@ -6122,6 +6152,30 @@ function lowerWith(
     if (path === fresh) continue;
     else if (path && !path.startsWith('#')) accesses.add(path, key, kind);
     else accesses.unsupported();
+  const functions = bodies.map(({ fn }) => fn);
+  if (selfCall) {
+    if (
+      !checked.decreases ||
+      bodies.length !== 1 ||
+      !isScalar(checked.sort) ||
+      checked.fields ||
+      checked.arrayResult ||
+      checked.recordResult ||
+      checked.records ||
+      checked.functions ||
+      checked.params.slice(1).some((p) => !isScalar(p.sort))
+    )
+      fail(selfCall, 'A recursive method needs a measure, scalar arguments and a scalar result');
+    // Connect the induction hypothesis to this proof. The engine forgets writes
+    // in the copied body and checks the rank before using its postconditions.
+    functions.push({
+      ...checked,
+      name: proofKey(root) + ' (body)',
+      expanded: true,
+      recursive: true,
+      relies: [proofKey(root)],
+    });
+  }
   const texts = lowered.map(({ method }) => {
     let text = method.getFullText();
     // The name of a class in the type of a parameter or result means that class, also if a library has the name.
@@ -6146,11 +6200,11 @@ function lowerWith(
         : [],
     ),
     texts: [...texts, ...[...elementTypes].map((type) => `/** @type {${type}} */`)],
-    functions: bodies.map(({ fn }) => fn),
+    functions,
     ...(graphicsInputs.size && { graphics: graphicsInputs }),
     contractHelpers,
     linkedFunctions,
-    callees: [...bodies.map(({ method }) => method), ...expandedGetters],
+    callees: [...bodies.map(({ method }) => method), ...(selfCall ? [root] : []), ...expandedGetters],
     returnsVoid: ts.isConstructorDeclaration(root) || isVoid(root),
     accesses,
   };

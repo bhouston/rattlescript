@@ -40,6 +40,7 @@ import {
   executable,
   generated,
   localLists,
+  narrowTo,
   loopTest,
   marker,
   type Lowering,
@@ -49,8 +50,9 @@ import { compoundOperator, numeric } from './scalar.js';
 import { isNative } from './syntax.js';
 import { fail, location } from './unsupported.js';
 
-export function measure(lowering: Lowering, arg: ts.Expression, scope: Scope): Expr {
+export function measure(lowering: Lowering, arg: ts.Expression, scope: Scope, method = false): Expr {
   const value = lowering.expression(arg, scope, contract);
+  if (method && value.sort === 'float64') return narrowTo(value, 'number').expr;
   if (value.sort === 'float64' || value.sort === 'float32')
     fail(arg, 'Use a bigint termination measure in float64 mode');
   if (value.sort === 'boolean') fail(arg, 'Expected numeric decreases measure');
