@@ -1631,8 +1631,10 @@ test.each([
 });
 
 test('an unused inherited call does not connect an isolated setter to an early read on a sibling', async () => {
+  // Use receiver state so a checked call depends on the base. A literal-only
+  // base is independent even if the caller uses the return value.
   const source = `class Events {
-    dispatch() { return 1; }
+    dispatch() { return this.copy; }
   }
   class Early extends Events {
     constructor() { super(); this.copy = this.late; this.late = 1; }
@@ -1663,6 +1665,10 @@ test('an unused inherited call does not connect an isolated setter to an early r
     ),
   );
   expect(read.verified.toSorted()).toEqual(['Group.read', 'Group.setName']);
+  const literal = await run(
+    source.replace('return this.copy;', 'return 1;').replace('this.name = name;', 'this.dispatch(); this.name = name;'),
+  );
+  expect(literal.verified).toEqual(['Group.setName']);
   const wrong = await run(source.replace('this.name === name', 'this.name !== name'));
   expect(wrong.diagnostics.map((d) => d.message)).toContain('Postcondition failed');
   for (const bad of [
