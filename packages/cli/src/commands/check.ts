@@ -71,6 +71,11 @@ export const command = defineCommand({
         conflicts: 'isolated',
         describe: 'Assume all consumers of exported readonly sets and maps use static imports in this project',
       },
+      'inverse-trig-implementation': {
+        type: 'string',
+        requiresArg: true,
+        describe: 'Trust the named runtime to approximate first-quadrant sin, cos and their inverses within 2^-40',
+      },
       'closed-regex-imports': {
         type: 'boolean',
         conflicts: 'isolated',
@@ -194,6 +199,7 @@ export const command = defineCommand({
     options.strictStores = args.strictStores;
     options.closedRegexImports = args.closedRegexImports;
     options.closedCollectionImports = args.closedCollectionImports;
+    options.inverseTrigImplementation = args.inverseTrigImplementation;
     // A strict policy about contracts is a policy about the functions without one.
     options.contractsOnly = !args.files.length && !args.all && !args.isolated && !args.requirePostconditions;
     options.warnNumberTypes = args.warnNumberTypes;
