@@ -2,6 +2,7 @@ import { basename, resolve } from 'node:path';
 import ts from 'typescript';
 import { builtIn, javascriptFile } from './extensions.js';
 import { onlyStored } from './checked-values.js';
+import { contractTag } from './contract-expression.js';
 import { hidesNil } from './class-fields.js';
 import type { UnsetField } from './early-reads.js';
 import { copiedValues, givenTo, type Given } from './copied-values.js';
@@ -18,6 +19,7 @@ import {
   reassigned,
   replaces,
   type FieldChange,
+  type TypedPlace,
 } from './field-types.js';
 import { knownNumericType } from './jsdoc-numeric.js';
 import { misfitsOf } from './method-source.js';
@@ -1468,6 +1470,14 @@ export function wrongStores(
           ...pathsOf(checker.getTypeOfSymbol(member), depth - 1).map((path) => [member.name, ...path]),
         ]);
     });
+  /** Why a value that TypeScript accepts for a member can have another type. */
+  const hiddenValue = (node: ts.Node, value: ts.Expression, target: ts.Type, path: ReadPath) => {
+    const [hidden] = path.length ? [] : hiddenIn(node, value, target, { checker, unset, passed: passed() });
+    if (!hidden) return pickedMismatch(value, target, path)?.message;
+    return hidden.by
+      ? `${hidden.message}, and the code ${whereOf(hidden.by)} can change it after a check. Copy it to a constant and check that`
+      : hidden.message;
+  };
   /** The stores of a value that does not fit by `Object.assign`, `Reflect.set` and the like, with the problem. */
   const reflectedStores = (source: ts.SourceFile, key: string, target: ts.Type, path: ReadPath = []) => {
     const found: { node: ts.Node; object: ts.Expression; message: string; dynamic?: boolean }[] = [];
@@ -1487,10 +1497,8 @@ export function wrongStores(
       if (!call || (reflected(place.node.parent.parent) === 'assign' && unusedPrototype(object))) continue;
       if (value) {
         add(place.node, object, checker.getTypeAtLocation(value));
-        const [hidden] = hiddenIn(place.node, value, target, { checker, unset, passed: passed() });
-        const problem = (path.length ? undefined : hidden?.message) ?? pickedMismatch(value, target, path)?.message;
-        const copy = problem ?? copyIn(place.node, path);
-        if (copy) found.push({ node: place.node, object, message: copy });
+        const problem = hiddenValue(place.node, value, target, path) ?? copyIn(place.node, path);
+        if (problem) found.push({ node: place.node, object, message: problem });
       } else if (ts.isGetAccessor(place.node)) add(place.node, object, checker.getTypeAtLocation(place.node));
     }
     for (const call of reflections(source)) {
@@ -1979,25 +1987,60 @@ export function wrongStores(
     for (const source of [...files, ...apart]) visitAll(source, visit);
     return found.get(literal) ?? [];
   };
-  /** Members whose casts can give a parameter an incorrect value even without a later assignment. */
-  let castMembers: Map<string, ts.PropertyAssignment[]> | undefined;
-  const assertedMembers = (key: string) => {
-    if (!castMembers) {
-      castMembers = new Map();
+  /** The members that object literals give their new objects. No assignment follows, so each one is a store itself. */
+  let literalMembers: Map<string, (ts.PropertyAssignment | ts.ShorthandPropertyAssignment)[]> | undefined;
+  const membersNamed = (key: string) => {
+    if (!literalMembers) {
+      literalMembers = new Map();
       for (const source of [...files, ...apart])
         visitAll(source, (node) => {
-          if (!ts.isPropertyAssignment(node) || !ts.isObjectLiteralExpression(node.parent)) return;
-          let value = node.initializer;
-          while (ts.isParenthesizedExpression(value) && !castType(value)) value = value.expression;
-          if (!ts.isAssertionExpression(value) && !castType(value)) return;
-          const name = memberKey(node.name);
+          if (!ts.isPropertyAssignment(node) && !ts.isShorthandPropertyAssignment(node)) return;
+          const name = isPattern(node.parent) ? undefined : memberKey(node.name);
           if (name === undefined) return;
-          const list = castMembers!.get(name) ?? [];
+          const list = literalMembers!.get(name) ?? [];
           list.push(node);
-          castMembers!.set(name, list);
+          literalMembers!.set(name, list);
         });
     }
-    return castMembers.get(key) ?? [];
+    return literalMembers.get(key) ?? [];
+  };
+  /** Whether the check of a function with a contract covers the members of a literal, which is not in an inner function. */
+  const provesMembers = (field: ts.Node) => {
+    const source = field.getSourceFile();
+    const code = ts.findAncestor(field, ts.isFunctionLike);
+    if (!code || !ts.isFunctionDeclaration(code) || code.parent !== source || isApart.has(source)) return false;
+    const comment = source.text.slice(code.pos, code.getStart());
+    return contractTag.test(comment) && !/@trusted\b/.test(comment);
+  };
+  /** The type of the place that gets a new object, or its own type if the place says nothing. */
+  const typeOfLiteral = (literal: ts.ObjectLiteralExpression) => {
+    const place = checker.getContextualType(literal);
+    const open = ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.Instantiable;
+    return place && !(place.flags & open) ? place : checker.getTypeAtLocation(literal);
+  };
+  /** The members of literals whose values `follow` still has to trace, and all that it knows. */
+  const untraced: ts.ObjectLiteralElementLike[] = [];
+  const tracedMembers = new Set<ts.Node>();
+  /** Why a member of a new object can have another type than the code that reads it expects. */
+  const literalProblem = (
+    field: ReturnType<typeof membersNamed>[number],
+    target: ts.Type,
+    path: ReadPath,
+    generic: boolean,
+  ) => {
+    const value = placeValue({ node: field, object: field.parent })!;
+    // The type of a generic reader says nothing about the value, and the check of a function proves the values in it.
+    if (generic || provesMembers(field)) return pickedMismatch(value, target, path)?.message;
+    const problem =
+      mismatchAt(checker.getTypeAtLocation(value), target, path)?.message ??
+      hiddenValue(field, value, target, path) ??
+      (path.length ? undefined : uncheckedMember(value, target)?.message);
+    if (problem) return problem;
+    if (!tracedMembers.has(field)) {
+      tracedMembers.add(field);
+      untraced.push(field);
+    }
+    return copyIn(field, path);
   };
   /** New objects that can lose a member even though no code writes directly to that member. */
   const spreads = (source: ts.SourceFile) => {
@@ -2188,12 +2231,11 @@ export function wrongStores(
         if (problem)
           return `Field ${key} of the object returned through any ${at(expression)} has another type. ${problem.message}`;
       }
-    if (asked && target) {
-      for (const field of assertedMembers(key)) {
-        const type = checker.getContextualType(field.parent) ?? checker.getTypeAtLocation(field.parent);
-        if (!mayFitType(type, owner, true)) continue;
-        const problem = pickedMismatch(field.initializer, target, from);
-        if (problem) return `Field ${key} is given a value of another type ${at(field)}: ${problem.message}`;
+    if (literal && target) {
+      for (const field of membersNamed(key)) {
+        if (!mayFitType(typeOfLiteral(field.parent), owner, true)) continue;
+        const problem = literalProblem(field, target, from ?? [], generic);
+        if (problem) return `Field ${key} is given a value of another type ${at(field)}: ${problem}`;
       }
       // At a return of a new scalar literal no other code has had
       // the opportunity to change its fields. Lowering checks each value.
@@ -2526,7 +2568,7 @@ export function wrongStores(
         return object ? [[store.node, object] as const] : [];
       }),
     );
-    const stores = changes.flatMap((store): Traced[] => {
+    const trace = (store: FieldChange | TypedPlace): Traced[] => {
       const { node } = changedElement(store);
       const value = placeValue({ node, object: store.object });
       if (value && objects.has(store.node)) return [{ store: store.node, value, from: [], member: '' }];
@@ -2546,7 +2588,8 @@ export function wrongStores(
         store: store.node,
         ...one,
       }));
-    });
+    };
+    const stores = changes.flatMap(trace);
     const { copied } = flows();
     const fields = new Map<string, ts.Symbol[]>();
     for (const cls of sources.flatMap(({ statements }) => statements.filter(ts.isClassDeclaration))) {
@@ -2640,6 +2683,10 @@ export function wrongStores(
             isNew = true;
           }
         }
+        for (const node of untraced.splice(0)) {
+          isNew = true;
+          stores.push(...trace({ node, object: node.parent as ts.Expression }));
+        }
         const added = asked;
         asked = [];
         for (const { store, member, from } of added) {
@@ -2690,7 +2737,7 @@ export function wrongStores(
       subject = checker.getTypeAtLocation(parameter);
     } else subject = given;
     let found = judge(subject, key, isStatic, undefined, undefined, undefined, false, checking, explicitResult);
-    while (asked.length) {
+    while (asked.length || untraced.length) {
       run();
       found = judge(subject, key, isStatic, undefined, undefined, undefined, false, checking, explicitResult);
     }
