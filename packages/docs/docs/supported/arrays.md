@@ -117,7 +117,7 @@ export function suffix(n: number): string {
 
 **Limits.**
 
-- Negative and fractional indices give `undefined`.
+- Negative and fractional indices give `undefined`. A top-level function whose result type allows `undefined` can return this read directly or as one arm of a conditional.
 - `||` also takes the fallback for an element that is `''`, `0`, `NaN` or `0n`.
 - `flags[i] || other` with boolean elements is a test, so the index must be in bounds. Write `flags[i] ?? false` if the element can be missing.
 - The fallback is checked like any other expression, so its own reads need a valid index. In `xs[i] || xs[j] || other`, only `other` does.
