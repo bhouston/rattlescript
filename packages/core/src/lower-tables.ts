@@ -1,4 +1,5 @@
 import ts from 'typescript';
+import { written } from './array-reads.js';
 import { builtIn } from './extensions.js';
 import { arrowIn, privateRows, tableOf, unwrap, type Table } from './constant-tables.js';
 import { bindDefault, namedFields } from './generic-fields.js';
@@ -6,7 +7,7 @@ import { nullable, sortParts, type Expr, type Shape, type Sort, type Stmt, isPai
 import { inline } from './local-functions.js';
 import type { Scope } from './loop-inference.js';
 import { sameValueZero } from './value-search.js';
-import { boundField, fieldOf, hasObject, readField, recordPath } from './lower-records.js';
+import { bindPath, onlyReadsLength, boundField, fieldOf, hasObject, readField, recordPath } from './lower-records.js';
 import { convert, executable, once, plainName, type Lowering, type Mode } from './lowering.js';
 import {
   namedConstant,
@@ -14,10 +15,11 @@ import {
   importedArray,
   isModuleValue,
   moduleValue,
+  valueSymbol,
   resolveSymbol,
 } from './module-scope.js';
 import { propertyKey as fieldKey } from './records.js';
-import { common, numeric, type Typed } from './scalar.js';
+import { common, either, numeric, type Typed } from './scalar.js';
 import { checked } from './tagged-unions.js';
 import { fail, location } from './unsupported.js';
 import { commentType } from './syntax.js';
@@ -47,11 +49,79 @@ function misuse(node: ts.Expression, { kind }: Table): never {
 /** What a read gives for a field with a regular expression. */
 type PatternValue = (literal: ts.RegularExpressionLiteral) => Typed;
 
+const locals = new WeakMap<Lowering, Map<ts.Symbol, Table>>();
+const localTable = (lowering: Lowering, at: ts.Expression) =>
+  ts.isIdentifier(at) ? locals.get(lowering)?.get(valueSymbol(at, lowering.checker)!) : undefined;
+
+/** Literal rows of a local const whose only uses read individual cells. */
+export function localRows(lowering: Lowering, d: ts.VariableDeclaration): Stmt[] | undefined {
+  if (
+    !d.initializer ||
+    !ts.isObjectLiteralExpression(d.initializer) ||
+    !ts.isIdentifier(d.name) ||
+    !(d.parent.flags & ts.NodeFlags.Const) ||
+    d.type ||
+    commentType(d)
+  )
+    return;
+  const table = tableOf(d);
+  if (!table || typeof table === 'string' || table.kind !== 'object') return;
+  let rows = false;
+  for (const { value } of table.entries) {
+    if (ts.isStringLiteralLike(value) || ts.isNumericLiteral(value)) continue;
+    if (!ts.isArrayLiteralExpression(value) && !ts.isCallExpression(value)) return;
+    if (
+      ts.isCallExpression(value) &&
+      (!ts.isPropertyAccessExpression(value.expression) ||
+        value.expression.name.text !== 'split' ||
+        !ts.isStringLiteralLike(value.expression.expression))
+    )
+      return;
+    const row = tableOf({ initializer: value });
+    if (
+      !row ||
+      typeof row === 'string' ||
+      row.kind !== 'array' ||
+      !row.entries.every((e) => ts.isStringLiteralLike(e.value) || ts.isNumericLiteral(e.value))
+    )
+      return;
+    rows = true;
+  }
+  const symbol = lowering.checker.getSymbolAtLocation(d.name);
+  if (!rows || !symbol) return;
+  const escapes = (node: ts.Node): boolean => {
+    if (ts.isIdentifier(node) && node !== d.name && valueSymbol(node, lowering.checker) === symbol) {
+      const row = node.parent;
+      if (
+        !(ts.isElementAccessExpression(row) || ts.isPropertyAccessExpression(row)) ||
+        row.expression !== node ||
+        row.questionDotToken
+      )
+        return true;
+      const cell = row.parent;
+      if (!ts.isElementAccessExpression(cell) || cell.expression !== row || cell.questionDotToken || written(cell))
+        return true;
+    }
+    return !!ts.forEachChild(node, escapes);
+  };
+  if (escapes(lowering.declaration)) return;
+  const known = locals.get(lowering) ?? new Map<ts.Symbol, Table>();
+  known.set(symbol, table);
+  locals.set(lowering, known);
+  return [];
+}
+
 /** The table that an expression names, with a way to lower its values. */
 function tableIn(lowering: Lowering, given: ts.Expression, mode: Mode, pattern?: PatternValue) {
   const { checker, constants } = lowering;
   const at = unwrap(given);
-  let table = constantTable(at, checker, constants);
+  let table = localTable(lowering, at) ?? constantTable(at, checker, constants);
+  if (!table && ts.isPropertyAccessExpression(at)) {
+    const local = localTable(lowering, at.expression);
+    const entry = local?.entries.findLast((e) => e.name === at.name.text);
+    const row = entry && tableOf({ initializer: entry.value });
+    if (row && typeof row === 'object' && row.kind === 'array') table = row;
+  }
   if (!table && (ts.isPropertyAccessExpression(at) || ts.isElementAccessExpression(at))) {
     const outer = constantTable(at.expression, checker, constants);
     const entry = ts.isPropertyAccessExpression(at)
@@ -111,9 +181,14 @@ export function tableRead(
   const argumentOf = (at: ts.Expression) => lowering.expression(unwrap(at), scope, mode);
 
   /** The last entry with a key is the one that counts. */
-  const lookup = ({ entries, value }: Found, missing: Typed, matches: (entry: Table['entries'][number]) => Expr) => {
+  const lookup = (
+    { kind, entries, value }: Found,
+    missing: Typed,
+    matches: (entry: Table['entries'][number]) => Expr,
+  ) => {
     const values = entries.map((entry) => [entry, value(entry.value, entry.part)] as const);
-    const sort = values.reduce<Sort>((all, [{ value: at }, one]) => common(all, one.sort, at, fail), missing.sort);
+    const combine = kind === 'array' ? either : common;
+    const sort = values.reduce<Sort>((all, [{ value: at }, one]) => combine(all, one.sort, at, fail), missing.sort);
     return {
       sort,
       expr: values.reduce<Expr>(
@@ -236,9 +311,8 @@ export function tableRead(
     const outer = tableIn(lowering, rows.expression, mode);
     const index = Number(node.argumentExpression.text);
     if (
-      declaration &&
       outer?.kind === 'object' &&
-      privateRows(declaration) &&
+      (localTable(lowering, rows.expression) || (declaration && privateRows(declaration))) &&
       outer.entries.length &&
       outer.entries.every(
         (e) =>
@@ -255,6 +329,21 @@ export function tableRead(
       }));
       const key = propertyKey(rows.argumentExpression);
       return once(lowering, key, (used) => {
+        if (localTable(lowering, rows.expression)) {
+          const select = (entry: Table['entries'][number]) => isName(entry.name!, [rows.argumentExpression, used]);
+          const [first, ...rest] = entries;
+          const column = lookup({ ...outer, entries: rest }, outer.value(first!.value), select);
+          return {
+            sort: column.sort,
+            expr: checked(
+              lowering.freshCallbackBinding(),
+              column.expr,
+              any(entries.map(select)),
+              'The table may have no row for this key',
+              loc,
+            ),
+          };
+        }
         const column = lookup({ ...outer, entries }, missing, ({ name }) =>
           isName(name!, [rows.argumentExpression, used]),
         );
@@ -347,6 +436,55 @@ export function defaultsPattern(lowering: Lowering, d: ts.VariableDeclaration, s
     )
       return fail(element, namedFields);
     const part = fieldOf(path, boundField(path, path.sort as Shape, element, lowering.checker));
+    if (part.array && onlyReadsLength(element.name, d.parent.parent.parent, lowering.checker)) {
+      // A mutable default array may have changed since initialization.
+      // Its current length is a uint32, regardless of which array was selected.
+      const initial = element.initializer;
+      const key = fieldKey(element);
+      const entry = table.entries.findLast((e) => e.name === key);
+      if (
+        !initial ||
+        !ts.isPropertyAccessExpression(initial) ||
+        initial.questionDotToken ||
+        initial.name.text !== key ||
+        !ts.isIdentifier(initial.expression) ||
+        !ts.isIdentifier(choice.right) ||
+        lowering.checker.getSymbolAtLocation(initial.expression) !==
+          lowering.checker.getSymbolAtLocation(choice.right) ||
+        !entry ||
+        !ts.isArrayLiteralExpression(entry.value) ||
+        !lowering.checker.isArrayType(lowering.checker.getTypeAtLocation(element.name))
+      )
+        fail(element, 'Use the same literal array field of the default table');
+      const loc = location(element);
+      const name = lowering.freshCallbackBinding();
+      bindPath(lowering, element.name, { name, sort: [{ name: 'length', sort: 'number' }] }, scope);
+      scope.set(name + '.length', 'number');
+      const result: Expr = { kind: 'var', name: 'result', loc };
+      const bound = (op: string, n: number): Expr => ({
+        kind: 'binary',
+        op,
+        left: result,
+        right: { kind: 'literal', value: n, loc },
+        loc,
+      });
+      const expr: Expr = {
+        kind: 'external',
+        receiver: '',
+        args: [],
+        loc,
+        spec: {
+          name: '',
+          fields: new Set(),
+          params: [],
+          float64: true,
+          sort: 'number',
+          requires: [],
+          ensures: [bound('>=', 0), bound('<=', 4294967295)],
+        },
+      };
+      return { kind: 'const', name: name + '.length', expr, loc };
+    }
     if (typeof part.sort !== 'string' || part.array)
       return fail(element, 'Only a number, bigint, boolean or string can be read from one of two objects');
     const loc = location(element);

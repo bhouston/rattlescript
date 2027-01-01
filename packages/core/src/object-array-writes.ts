@@ -99,13 +99,13 @@ export function readArray(
 }
 
 /** The method of an array that a call names, if a function can call it on an array parameter to change the array. */
-export function arrayChange(node: ts.Node): 'push' | 'reverse' | 'splice' | undefined {
+export function arrayChange(node: ts.Node): 'pop' | 'push' | 'reverse' | 'splice' | undefined {
   if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return;
   const name = node.expression.name.text;
-  return name === 'push' || name === 'reverse' || name === 'splice' ? name : undefined;
+  return name === 'pop' || name === 'push' || name === 'reverse' || name === 'splice' ? name : undefined;
 }
 
-/** `xs.reverse()` or `xs.splice(start, count, ...items)` as a statement. */
+/** `xs.pop()`, `xs.reverse()` or `xs.splice(start, count, ...items)` as a statement. */
 export function moveElements(
   lowering: Lowering,
   scope: Scope,
@@ -128,6 +128,13 @@ export function moveElements(
   const move = (from: Expr, offset: Expr, reversed?: true) =>
     statements.push({ kind: 'write', object: array, field: item, moved: { from, offset, reversed }, loc });
   const choose = (test: Expr, yes: Expr, no: Expr): Expr => ({ kind: 'conditional', test, yes, else: no, loc });
+  if (arrayChange(call) === 'pop') {
+    if (call.arguments.length) fail(call, 'Call pop without arguments');
+    const length = size(array);
+    const value = choose(op('>', length, zero), op('-', length, number(1, array)), zero);
+    statements.push({ kind: 'write', object: array, field: 'length', value, loc });
+    return statements;
+  }
   if (arrayChange(call) === 'reverse') {
     move(zero, op('-', size(array), number(1, array)), true);
     return statements;
@@ -208,12 +215,12 @@ export function writeArray(
   scope: Scope,
   object: Expr,
   sort: Sort,
-  right: ts.Expression,
+  right: readonly ts.Expression[],
   at?: ts.Expression,
   append = false,
   records?: Shape,
 ): Stmt[] {
-  const loc = location(right);
+  const loc = object.loc;
   const before: Stmt[] = [];
   const save = (expr: Expr): Expr => {
     const name = lowering.freshCallbackBinding();
@@ -222,18 +229,30 @@ export function writeArray(
   };
   const array = save(object);
   const key = at && save(lowering.expected(at, scope, {}, 'number'));
-  const value = records
-    ? recordLiteral(lowering, scope, records, right, before)
-    : save(lowering.expected(right, scope, {}, sort));
+  const values = right.map((arg) => {
+    if (ts.isSpreadElement(arg)) fail(arg, 'Give push each element as an argument of its own');
+    return records
+      ? recordLiteral(lowering, scope, records, arg, before)
+      : save(lowering.expected(arg, scope, {}, sort));
+  });
+  if (!values.length) return before;
   const length = save(size(array));
-  const next = op('+', length, number(1, length));
+  const next = op('+', length, number(values.length, length));
   // In xs[xs.length] = rhs the key is computed before rhs, unlike push.
   if (append && key)
     before.push({ kind: 'assert', expr: op('===', key, length), refinement: 'unchanged array length', loc });
   const overwrite = !append && key;
   const test = overwrite ? inside(overwrite, length) : op('<=', next, number(0xffffffff, length));
-  before.push({ kind: 'assert', expr: test, refinement: overwrite ? 'array index in bounds' : 'uint32', loc });
-  before.push({ kind: 'write', object: array, field: item, index: key ?? length, value, loc });
+  const refinement = overwrite
+    ? 'array index in bounds'
+    : append
+      ? 'uint32. To append at the length, prove that the array length is less than 4294967295'
+      : 'uint32';
+  before.push({ kind: 'assert', expr: test, refinement, loc });
+  values.forEach((value, i) => {
+    const index = key ?? (i ? op('+', length, number(i, length)) : length);
+    before.push({ kind: 'write', object: array, field: item, index, value, loc });
+  });
   if (!overwrite) before.push({ kind: 'write', object: array, field: 'length', value: next, loc });
   return before;
 }

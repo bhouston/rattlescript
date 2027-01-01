@@ -31,6 +31,7 @@ import {
   iteratedText,
   arrayValue,
   isArrayFrom,
+  reversedText,
   dropsMissing,
   isChoice,
   isNewArray,
@@ -1508,6 +1509,8 @@ export function unnamed(lowering: Lowering, given: ts.Expression, scope: Scope, 
     }
     if (ts.isConditionalExpression(node)) return visit(node.condition);
     if (ts.isBinaryExpression(node) && /^(?:&&|\|\||\?\?)$/.test(node.operatorToken.getText())) return visit(node.left);
+    const reversed = reversedText(lowering, node);
+    if (reversed) return visit(reversed);
     const read = (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) && !counted(node);
     if (read && makesArray(lowering, node.expression) && nameArray(node.expression))
       return ts.isElementAccessExpression(node) ? visit(node.argumentExpression) : undefined;
@@ -2180,7 +2183,7 @@ function isResult(node: ts.Identifier, checker: ts.TypeChecker): boolean {
   );
 }
 
-/** For `result === xs` or `result !== xs` in a postcondition: whether the function returns this parameter itself. */
+/** Strict identity of two array parameters, or of the result and a parameter in a postcondition. */
 export function returnsArray(
   lowering: Lowering,
   node: ts.BinaryExpression,
@@ -2189,29 +2192,28 @@ export function returnsArray(
 ): Typed | undefined {
   const { checker, declaration, fn } = lowering;
   const [left, right] = [strip(node.left), strip(node.right)];
+  if (node.operatorToken.getText().length < 3 || !ts.isIdentifier(left) || !ts.isIdentifier(right)) return;
+  const sides = [left, right];
+  if (!sides.every((side) => !lowering.isSet(side) && isArray(scope.get(lowering.nameOf(side))))) return;
+  const inputs = sides.filter((side) => !isResult(side, checker));
   if (
-    !mode.inContract ||
-    node.operatorToken.getText().length < 3 ||
-    !fn.arrayResult ||
-    fn.missing ||
-    fn.trusted ||
-    fn.promise
+    inputs.length !== 2 &&
+    (!mode.inContract || inputs.length !== 1 || !fn.arrayResult || fn.missing || fn.trusted || fn.promise)
   )
     return;
-  if (!ts.isIdentifier(left) || !ts.isIdentifier(right)) return;
-  const input = isResult(left, checker) ? right : isResult(right, checker) ? left : undefined;
-  const parameter = input && checker.getSymbolAtLocation(input)?.valueDeclaration;
-  if (
-    !parameter ||
-    !ts.isParameter(parameter) ||
-    parameter.parent !== declaration ||
-    parameter.initializer ||
-    parameter.dotDotDotToken ||
-    changedParameter(parameter) ||
-    lowering.missing(input) ||
-    ![left, right].every((side) => !lowering.isSet(side) && isArray(scope.get(lowering.nameOf(side))))
-  )
-    return;
+  for (const input of inputs) {
+    const parameter = checker.getSymbolAtLocation(input)?.valueDeclaration;
+    if (
+      !parameter ||
+      !ts.isParameter(parameter) ||
+      parameter.parent !== declaration ||
+      parameter.initializer ||
+      parameter.dotDotDotToken ||
+      changedParameter(parameter) ||
+      lowering.missing(input)
+    )
+      return;
+  }
   const loc = location(node);
   const [a, b] = [left, right].map((side): Expr => ({ kind: 'array', name: lowering.irName(side), loc }));
   return { sort: 'boolean', expr: { kind: 'binary', op: '===', left: a!, right: b!, loc } };

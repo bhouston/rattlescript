@@ -19,6 +19,7 @@ import { builtIn } from './extensions.js';
 import { promiseAll, refuseStarted, startedMap } from './lower-await.js';
 import type { ArrayMethod, ArraySort, Expr, Fn, Scalar, Sort, Stmt } from '@verifyscript/ir';
 import {
+  identities,
   instantiateSort,
   arrayOf,
   children,
@@ -66,6 +67,7 @@ import {
   fieldOf,
   readField,
   objectKeys,
+  rowSort,
   recordPath,
   refuseUnclaimed,
   there,
@@ -557,6 +559,7 @@ export function iterate(
       node,
       'Call shift as a statement, or where the statement always evaluates it first, as in const first = parts.shift()',
     );
+  if (method === 'pop' && mutable.has(name)) fail(node, 'Call pop as a statement on a mutable local array');
   if (method === 'push')
     fail(node, mutable.has(name) ? 'Call push only as a statement; its result is unsupported' : aliasing('push'));
   if (!['every', 'some', 'find', 'findIndex', 'findLast', 'findLastIndex', 'map', 'flatMap', 'filter'].includes(method))
@@ -779,6 +782,9 @@ export function reduce(
     arrow.parameters.length > 3
   )
     return fail(node, 'Expected reduce((acc, x) => e, init) or reduce((acc, x, i) => e, init) with an inline arrow');
+  // Without the position, induction over every element is independent of the traversal order.
+  const right = ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'reduceRight';
+  if (right && arrow.parameters.length !== 2) fail(arrow, 'Use a reduceRight callback without an index');
   let init = lowering.expression(initial, scope, mode);
   if (floating) init = { sort: 'float64', expr: convert(init, 'float64', initial) };
   if (isNullable(init.sort)) fail(initial, 'The accumulator of reduce cannot be null or undefined');
@@ -823,6 +829,15 @@ export function reduce(
     return reduce(lowering, node, scope, mode, name, sort, records, true);
   const next = convert(result, init.sort, arrow.body);
   const checked = check({ sort: init.sort, expr: next });
+  if (
+    right &&
+    ts.isNumericLiteral(initial) &&
+    Number.isInteger(Number(initial.text)) &&
+    ts.isBinaryExpression(arrow.body) &&
+    ['|', '&', '^', '<<', '>>', '>>>'].includes(arrow.body.operatorToken.getText())
+  ) {
+    invariants.push({ kind: 'math', method: 'isInteger', args: [{ kind: 'var', name: acc, loc }], loc });
+  }
   // For a contract sum, define the exact left fold at the array length.
   // Loop inference can replace that length with the number of visited items.
   const body = (typed.check?.(checked) ?? checked).expr;
@@ -1069,6 +1084,45 @@ export function count(lowering: Lowering, node: ts.Expression, scope: Scope, mod
   return { sort: 'number', expr: { kind: 'count', array, loc: location(node) } };
 }
 
+export function reversedText(lowering: Lowering, node: ts.Node): ts.Expression | undefined {
+  if (
+    !ts.isCallExpression(node) ||
+    !ts.isPropertyAccessExpression(node.expression) ||
+    node.expression.name.text !== 'join' ||
+    ts.isOptionalChain(node) ||
+    node.arguments.length !== 1
+  )
+    return;
+  const object = node.expression.expression;
+  const [separator] = node.arguments;
+  // Iterating a string groups surrogate pairs. Reversing this fresh
+  // array and joining without a separator is one operation on code points.
+  if (
+    separator &&
+    ts.isStringLiteralLike(separator) &&
+    separator.text === '' &&
+    ts.isCallExpression(object) &&
+    !ts.isOptionalChain(object) &&
+    !object.arguments.length &&
+    ts.isPropertyAccessExpression(object.expression) &&
+    object.expression.name.text === 'reverse' &&
+    isArrayFrom(object.expression.expression, lowering.checker) &&
+    builtIn(lowering.checker.getResolvedSignature(object)?.declaration) &&
+    builtIn(lowering.checker.getResolvedSignature(node)?.declaration)
+  ) {
+    const from = object.expression.expression;
+    const [input] = from.arguments;
+    if (
+      input &&
+      from.arguments.length === 1 &&
+      !ts.isSpreadElement(input) &&
+      stringType(lowering.checker.getTypeAtLocation(input))
+    ) {
+      return input;
+    }
+  }
+}
+
 /** `xs.join(separator)` for an array of strings. */
 export function join(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
   if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return;
@@ -1078,6 +1132,11 @@ export function join(lowering: Lowering, node: ts.Expression, scope: Scope, mode
   if (ts.isOptionalChain(node) || node.typeArguments || extra || (separator && ts.isSpreadElement(separator)))
     fail(node, 'Expected join(separator) with at most one argument');
   const loc = location(node);
+  const input = reversedText(lowering, node);
+  if (input) {
+    const text = lowering.expected(input, scope, mode, 'string');
+    return { sort: 'string', expr: { kind: 'string', method: 'reverseCodePoints', args: [text], loc } };
+  }
   const array = joinable(lowering, object, node, scope, mode, joinForm);
   if (!array) return withoutName(object, mode);
   if (elementSort(array.sort) !== 'string') fail(node, joinForm);
@@ -1428,6 +1487,36 @@ export function arrayValue(
     ['map', 'flatMap', 'filter', 'slice', 'sort', 'toSorted'].includes(node.expression.name.text)
   ) {
     const method = node.expression.name.text;
+    const row = plainName(node.expression.expression);
+    if (
+      method === 'slice' &&
+      !node.arguments.length &&
+      !node.typeArguments &&
+      ts.isElementAccessExpression(row) &&
+      !ts.isOptionalChain(row) &&
+      ts.isIdentifier(row.expression)
+    ) {
+      const rows = recordPath(lowering, row.expression, scope, mode);
+      const cell = rows?.array && rowSort(rows.sort);
+      if (rows && cell && !rows.nil && !rows.when && !rows.index) {
+        const index = lowering.expected(row.argumentExpression, scope, mode, 'number');
+        if (index.kind !== 'literal' && !(index.kind === 'var' && !index.guard))
+          fail(row.argumentExpression, 'Bind the row index to a constant before copying a row');
+        const sort = arrayOf(cell);
+        const at = (name: string): Expr => ({ kind: 'index', name, index, loc });
+        if (target && target !== sort) fail(node, 'The copy must keep the row element type');
+        return {
+          sort,
+          expr: {
+            kind: 'rowCopy',
+            loc,
+            sort,
+            length: at(rows.name + '[].length'),
+            identity: at(identities(rows.name)),
+          },
+        };
+      }
+    }
     const owner = node.expression.expression;
     if (method === 'map' && ts.isIdentifier(owner) && target && (target === 'number[]' || target === 'float64[]')) {
       const column = projectedColumn(owner);
@@ -1573,9 +1662,18 @@ export function isNewArray(lowering: Lowering, expr: Expr): boolean {
     case 'external':
       return isArray(expr.spec.sort as Sort);
     default:
-      return ['elements', 'join', 'slice', 'matchLengths', 'matches', 'parts', 'keys', 'pick', 'sorted'].includes(
-        expr.kind,
-      );
+      return [
+        'rowCopy',
+        'elements',
+        'join',
+        'slice',
+        'matchLengths',
+        'matches',
+        'parts',
+        'keys',
+        'pick',
+        'sorted',
+      ].includes(expr.kind);
   }
 }
 
@@ -1796,6 +1894,19 @@ export function push(lowering: Lowering, call: ts.CallExpression, scope: Scope):
   if (callee.name.text !== 'push') {
     const change = shift(lowering, call, scope);
     if (change) return change.rest;
+    if (callee.name.text === 'pop' && mutable.has(name) && !ts.isOptionalChain(call) && !call.arguments.length) {
+      const loc = location(call);
+      const length: Expr = { kind: 'length', name, loc };
+      const zero: Expr = { kind: 'literal', value: 0, loc };
+      const next: Expr = {
+        kind: 'conditional',
+        loc,
+        test: { kind: 'binary', op: '>', left: length, right: zero, loc },
+        yes: { kind: 'binary', op: '-', left: length, right: { kind: 'literal', value: 1, loc }, loc },
+        else: zero,
+      };
+      return [{ kind: 'assign', name, expr: { kind: 'truncate', name, length: next, loc }, loc }];
+    }
     if (callee.name.text === 'sort' && mutable.has(name) && !ts.isOptionalChain(call)) {
       const expr = sortedNumbers(lowering, call as Parameters<typeof sortedNumbers>[1], name, scope);
       return [{ loc: location(call), kind: 'assign', name, expr }];
@@ -1803,7 +1914,7 @@ export function push(lowering: Lowering, call: ts.CallExpression, scope: Scope):
     if (isArray(scope.get(name)))
       fail(
         call,
-        `Unsupported array method ${callee.name.text}. Only push, sort with a comparator, or shift on the array of a split, can change a local array`,
+        `Unsupported array method ${callee.name.text}. Only push, pop, sort with a comparator, or shift on the array of a split, can change a local array`,
       );
     return;
   }

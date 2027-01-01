@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
+import { expectProofPair } from './proof-pair.js';
 import { verify } from '../packages/core/src/verify.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'verifyscript-members-'));
@@ -70,4 +71,37 @@ test('the probe must reference the platform namespace', async () => {
   const report = await check(example1735.replace('hasRelative() {', 'hasRelative() { const Intl=null;'), true);
   expect(report.verified).toEqual([]);
   expect(report.diagnostics.length).toBeGreaterThan(0);
+});
+
+test.each(['NumberFormat', 'DateTimeFormat'])('Intl.%s returns text on normal completion', async (type) => {
+  const format = `new Intl.${type}(locale).format(value)`;
+  const expression = type === 'NumberFormat' ? `Number.isFinite(value) ? ${format} : ''` : format;
+  const property =
+    type === 'NumberFormat' ? "implies(!Number.isFinite(value), result === '')" : "typeof result === 'string'";
+  await expectProofPair({
+    source: `/** @ensures target: ${property} */
+export function subject(value: number, locale: string): string { return ${expression}; }`,
+    property,
+    replacement: "result === 'fixed'",
+    witness: {},
+  });
+  const source = `/** @ensures true */
+export function format(value: number, locale: string): string { return ${format}; }`;
+  const options = await check(source.replace('(locale)', '(locale, {})'), false, 'ts');
+  expect(options.diagnostics[0]?.message).toContain('Expected new Intl.');
+  const shadow = await check(
+    source.replace('format(value:', 'format(Intl: typeof globalThis.Intl, value:'),
+    false,
+    'ts',
+  );
+  expect(shadow.verified).toEqual([]);
+});
+
+test('a formatting error can reach a catch', async () => {
+  const source = `/** @ensures result */
+export function format(locale: string): boolean {
+  try { const text = new Intl.NumberFormat(locale).format(0); return typeof text === 'string'; }
+  catch { return false; }
+}`;
+  expect((await check(source, false, 'ts')).diagnostics[0]?.message).toBe('Postcondition failed');
 });

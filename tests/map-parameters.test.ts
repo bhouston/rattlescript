@@ -177,7 +177,7 @@ test.each([
     'const a = [...map].slice(); const b = [...map].slice(); return Number(a[0] === b[0]);',
     'An entry of a Map has no name',
   ],
-  ['map: ReadonlyMap<{ a: number }, string>', 'return 0;', 'Object keys are unsupported'],
+  ['map: ReadonlyMap<number[], string>', 'return 0;', 'Object keys are unsupported'],
   ['map: ReadonlyMap<string, number[]>', 'return 0;', 'must be bigint, number, boolean or string'],
   ['map?: ReadonlyMap<string, number>', "return map?.get('a')!;", 'Expected map.get(key)'],
 ])('refuses %s with %s', async (parameter, body, message) => {
