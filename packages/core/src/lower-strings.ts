@@ -1318,7 +1318,11 @@ export function text(
  * for the language of the host. Both have to be constants, because others can throw a RangeError.
  */
 function localeOf(lowering: Lowering, node: ts.Node, locale?: ts.Expression, given?: ts.Expression) {
-  const missing = (arg?: ts.Expression) => !arg || (ts.isIdentifier(arg) && arg.text === 'undefined');
+  const missing = (arg?: ts.Expression) =>
+    !arg ||
+    (ts.isIdentifier(arg) &&
+      arg.text === 'undefined' &&
+      !lowering.checker.getSymbolAtLocation(arg)?.declarations?.length);
   const tag = missing(locale) ? undefined : written(lowering, locale);
   if (tag === undefined && !missing(locale))
     return fail(locale!, 'Expected a language as a string literal, such as "en", or undefined');

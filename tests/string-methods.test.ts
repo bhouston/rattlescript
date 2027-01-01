@@ -143,6 +143,16 @@ test.each([
   expect(report.messages.join('\n')).toContain(message);
 });
 
+test('a language parameter named undefined is still an argument', async () => {
+  const report = await check(`
+/** @ensures result === s.toLocaleUpperCase() */
+export function upper(s: string, undefined: string): string { return s.toLocaleUpperCase(undefined); }
+/** @ensures result === a.localeCompare(b) */
+export function compare(a: string, b: string, undefined: string): number { return a.localeCompare(b, undefined); }`);
+  expect(report.verified).toEqual([]);
+  expect(report.messages).toEqual(Array(2).fill('Expected a language as a string literal, such as "en", or undefined'));
+});
+
 test('localeCompare is a consistent order of a language and its options', async () => {
   const report = await check(`
 /** @ensures implies(a === b, result === 0) && Number.isInteger(result)
