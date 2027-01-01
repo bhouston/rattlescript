@@ -57,7 +57,7 @@ import {
 } from './untrusted.js';
 import { classStandIns, standInForClass, sourceProgram } from './class-types.js';
 import { earlyReads, type UnsetField } from './early-reads.js';
-import { usedClasses, type Overrider, type StaticScope } from './patches.js';
+import { derives, usedClasses, type Overrider, type StaticScope } from './patches.js';
 import { location } from './unsupported.js';
 import type { Policy } from './declared-sorts.js';
 import type { Diagnostic, Location, Shape } from '@verifyscript/ir';
@@ -252,6 +252,59 @@ function selectPacks(ambient: string[], config: Settings, files: string[]) {
 }
 type Packs = ReturnType<typeof selectPacks>;
 
+function independentCall(user: ts.ClassDeclaration, base: ts.ClassDeclaration, at: ts.Node, checker: ts.TypeChecker) {
+  if (
+    !ts.isPropertyAccessExpression(at) ||
+    at.expression.kind !== ts.SyntaxKind.ThisKeyword ||
+    !ts.isCallExpression(at.parent) ||
+    at.parent.expression !== at ||
+    !ts.isExpressionStatement(at.parent.parent) ||
+    base.heritageClauses ||
+    base.members.some((m) => !ts.isMethodDeclaration(m)) ||
+    !derives(user, base, checker)
+  )
+    return false;
+  const block = at.parent.parent.parent;
+  if (!ts.isBlock(block)) return false;
+  const method = block.parent;
+  if (!ts.isMethodDeclaration(method) || method.parent !== user || hasContractTag(method)) return false;
+  // Only direct stores of an argument followed by return this, without a helper call.
+  const checked = user.members.filter(hasContractTag);
+  return (
+    checked.length > 0 &&
+    checked.every((member) => {
+      if (
+        !ts.isMethodDeclaration(member) ||
+        !member.body ||
+        member.parameters.length !== 1 ||
+        !ts.isIdentifier(member.parameters[0]!.name) ||
+        member.parameters[0]!.initializer ||
+        member.body.statements.length !== 2
+      )
+        return false;
+      const [store, ret] = member.body.statements;
+      if (
+        !store ||
+        !ret ||
+        !ts.isExpressionStatement(store) ||
+        !ts.isReturnStatement(ret) ||
+        ret.expression?.kind !== ts.SyntaxKind.ThisKeyword
+      )
+        return false;
+      const assignment = store.expression;
+      return (
+        ts.isBinaryExpression(assignment) &&
+        assignment.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+        ts.isPropertyAccessExpression(assignment.left) &&
+        assignment.left.expression.kind === ts.SyntaxKind.ThisKeyword &&
+        !checker.getSymbolAtLocation(assignment.left.name)?.declarations?.some(ts.isAccessor) &&
+        ts.isIdentifier(assignment.right) &&
+        assignment.right.text === member.parameters[0]!.name.text
+      );
+    })
+  );
+}
+
 /** The scripts behind imports such as `./c.js?x`, which are not in the program. They can change what the files rely on. */
 function missingScripts(program: ts.Program, known: readonly string[]) {
   const found = new Set<string>();
@@ -352,8 +405,14 @@ function rewriteProgram(
     const { early } = (walked ??= earlyReads(files, checker));
     return written.getSourceFile(path)!.statements.flatMap((node) => {
       if (!ts.isClassDeclaration(node) || !node.name || !hasContractTag(node) || !early.size) return [];
-      const used = [node, ...usedClasses(node, checker, files).members.map((m) => m.cls)].find((c) => early.has(c));
-      if (used) return [{ node, problem: early.get(used)! }];
+      if (early.has(node)) return [{ node, problem: early.get(node)! }];
+      const used = usedClasses(node, checker, files).members.find(({ cls, at }) => {
+        if (!early.has(cls)) return false;
+        // A method-only root has no initialization of its own. An early read on a sibling
+        // cannot supply this receiver to a discarded call outside the checked setters.
+        return !independentCall(node, cls, at, checker);
+      });
+      if (used) return [{ node, problem: early.get(used.cls)! }];
       // A constructor can call a function such as `make = a => new B(a).y` in another file.
       // The isolated method checker has no body for it, so look before making the projection.
       const seen = new Set<ts.Node>();
