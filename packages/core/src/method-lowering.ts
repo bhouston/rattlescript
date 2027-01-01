@@ -1000,7 +1000,7 @@ function lowerWith(
     }
     const array = arrayType(annotation, checker);
     if (!array) {
-      const declared = param ? objectKey(node) : declaredType(node);
+      const declared = objectKey(node);
       const problem = some(node, ts.isImportTypeNode)
         ? 'Types of other files are unsupported here. Write the type out, or import a class with `@import`'
         : undefined;
