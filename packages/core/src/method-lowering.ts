@@ -3246,7 +3246,7 @@ function lowerWith(
       const type = object.object?.type;
       const getter = type && methods.accessor(type, node.name.text, true);
       const domain = type && !getter ? nullableDomain(methods.fieldTypeNode(type, node.name.text)) : undefined;
-      if (domain?.numeric || domain?.boolean) {
+      if (domain?.numeric || domain?.boolean || domain?.text) {
         const read = nullableField(object, node.name.text, node, mode);
         if (read?.declared) {
           const sort = nullableSort(read.declared.sort, read.domain);
