@@ -66,7 +66,7 @@ import {
   unsupportedCall,
   visitedPath,
 } from './lower-records.js';
-import { mappedMatchLengths, splitArray } from './lower-strings.js';
+import { mappedMatchLengths, splitArray, stringType } from './lower-strings.js';
 import { numeric, untested, type Typed } from './scalar.js';
 import { canBe, checked } from './tagged-unions.js';
 import { typedParameter, typedResult, typeOf } from './typed-callbacks.js';
@@ -932,6 +932,45 @@ export function count(lowering: Lowering, node: ts.Expression, scope: Scope, mod
   return { sort: 'number', expr: { kind: 'count', array, loc: location(node) } };
 }
 
+export function reversedText(lowering: Lowering, node: ts.Node): ts.Expression | undefined {
+  if (
+    !ts.isCallExpression(node) ||
+    !ts.isPropertyAccessExpression(node.expression) ||
+    node.expression.name.text !== 'join' ||
+    ts.isOptionalChain(node) ||
+    node.arguments.length !== 1
+  )
+    return;
+  const object = node.expression.expression;
+  const [separator] = node.arguments;
+  // Iterating a string groups surrogate pairs. Reversing this fresh
+  // array and joining without a separator is one operation on code points.
+  if (
+    separator &&
+    ts.isStringLiteralLike(separator) &&
+    separator.text === '' &&
+    ts.isCallExpression(object) &&
+    !ts.isOptionalChain(object) &&
+    !object.arguments.length &&
+    ts.isPropertyAccessExpression(object.expression) &&
+    object.expression.name.text === 'reverse' &&
+    isArrayFrom(object.expression.expression, lowering.checker) &&
+    builtIn(lowering.checker.getResolvedSignature(object)?.declaration) &&
+    builtIn(lowering.checker.getResolvedSignature(node)?.declaration)
+  ) {
+    const from = object.expression.expression;
+    const [input] = from.arguments;
+    if (
+      input &&
+      from.arguments.length === 1 &&
+      !ts.isSpreadElement(input) &&
+      stringType(lowering.checker.getTypeAtLocation(input))
+    ) {
+      return input;
+    }
+  }
+}
+
 /** `xs.join(separator)` for an array of strings. */
 export function join(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
   if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return;
@@ -941,6 +980,11 @@ export function join(lowering: Lowering, node: ts.Expression, scope: Scope, mode
   if (ts.isOptionalChain(node) || node.typeArguments || extra || (separator && ts.isSpreadElement(separator)))
     fail(node, 'Expected join(separator) with at most one argument');
   const loc = location(node);
+  const input = reversedText(lowering, node);
+  if (input) {
+    const text = lowering.expected(input, scope, mode, 'string');
+    return { sort: 'string', expr: { kind: 'string', method: 'reverseCodePoints', args: [text], loc } };
+  }
   const array = joinable(lowering, object, node, scope, mode, joinForm);
   if (!array) return withoutName(object, mode);
   if (elementSort(array.sort) !== 'string') fail(node, joinForm);

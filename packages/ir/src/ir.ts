@@ -70,6 +70,7 @@ export type StringMethod =
   | 'repeat'
   | 'padStart'
   | 'padEnd'
+  | 'reverseCodePoints'
   | 'trim'
   | 'trimStart'
   | 'trimEnd'

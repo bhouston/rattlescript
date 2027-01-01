@@ -534,6 +534,15 @@ export function stringOperation(
       const pad = padding(ctx, args.length > 2 ? text(2) : ctx.String.val(' '), int(1).sub(n), define);
       return str(method === 'padStart' ? pad.concat(s) : s.concat(pad));
     }
+    case 'reverseCodePoints': {
+      const literal = constant(s);
+      if (literal !== undefined) return str(stringLiteral(ctx, Array.from(literal).reverse().join('')));
+      const text = ctx.String.sort();
+      const result = ctx.Function.declare('#reverseCodePoints', text, text).call(s) as Seq;
+      lemma(result.length().eq(n));
+      // A second reversal can pair previously unpaired surrogates.
+      return str(ctx.If(n.le(1), s, result) as Seq);
+    }
     case 'trim':
     case 'trimStart':
     case 'trimEnd': {
