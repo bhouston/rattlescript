@@ -2,6 +2,7 @@ import { basename, resolve } from 'node:path';
 import ts from 'typescript';
 import { builtIn, javascriptFile } from './extensions.js';
 import { onlyStored } from './checked-values.js';
+import { contractTag } from './contract-expression.js';
 import { hidesNil } from './class-fields.js';
 import type { UnsetField } from './early-reads.js';
 import { copiedValues, givenTo, type Given } from './copied-values.js';
@@ -2003,6 +2004,14 @@ export function wrongStores(
     }
     return literalMembers.get(key) ?? [];
   };
+  /** Whether the check of a function with a contract covers the members of a literal, which is not in an inner function. */
+  const provesMembers = (field: ts.Node) => {
+    const source = field.getSourceFile();
+    const code = ts.findAncestor(field, ts.isFunctionLike);
+    if (!code || !ts.isFunctionDeclaration(code) || code.parent !== source || isApart.has(source)) return false;
+    const comment = source.text.slice(code.pos, code.getStart());
+    return contractTag.test(comment) && !/@trusted\b/.test(comment);
+  };
   /** The type of the place that gets a new object, or its own type if the place says nothing. */
   const typeOfLiteral = (literal: ts.ObjectLiteralExpression) => {
     const place = checker.getContextualType(literal);
@@ -2020,8 +2029,8 @@ export function wrongStores(
     generic: boolean,
   ) => {
     const value = placeValue({ node: field, object: field.parent })!;
-    // The type of a generic reader says nothing about the value.
-    if (generic) return pickedMismatch(value, target, path)?.message;
+    // The type of a generic reader says nothing about the value, and the check of a function proves the values in it.
+    if (generic || provesMembers(field)) return pickedMismatch(value, target, path)?.message;
     const problem =
       mismatchAt(checker.getTypeAtLocation(value), target, path)?.message ??
       hiddenValue(field, value, target, path) ??

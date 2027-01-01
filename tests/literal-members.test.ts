@@ -128,6 +128,16 @@ export function make(box: unknown): Box {
     'function num(v?: number): number { return v!; } export function make(): Box { return { n: num() }; }',
     'read(make())',
   ],
+  [
+    'an assertion in trusted code',
+    '/** @trusted\n * @ensures result.n === result.n */\nexport function make(v?: number): Box { return { n: v! }; }',
+    'read(make())',
+  ],
+  [
+    'an assertion beside a nested contract',
+    'export function make(v?: number): Box { /** @ensures result === 1 */ function one(): number { return 1; } one(); return { n: v! }; }',
+    'read(make())',
+  ],
 ])('refuses the reader of a literal with %s', async (_name, code, witness) => {
   const { isVerified, messages } = await check(code);
   expect.soft(run(code, witness)).toBe(false);
@@ -182,6 +192,10 @@ test.each<[string, string]>([
   ['a pattern', 'export function make(o: { n?: string }): string { let q = ""; ({ n: q = "a" } = o); return q; }'],
   ['a literal number', 'export function make(): Box { return { n: 1 }; }'],
   ['a calculation', 'export function make(v: number, w: Box): Box { return { n: w.n * v + 1 }; }'],
+  [
+    'an assertion that a contract proves',
+    '/** @requires v !== undefined\n * @ensures result.n > 0 || result.n <= 0 || Number.isNaN(result.n) */\nexport function make(v?: number): Box { return { n: v! }; }',
+  ],
 ])('verifies the reader of a literal with %s', async (_name, code) => {
   const { isVerified, messages } = await check(code);
   expect(isVerified, messages.join('\n')).toBe(true);
