@@ -275,7 +275,8 @@ The argument can be:
 - The expression must have a value for every argument that the type allows, not only for the ones that the callee passes. So `(n) => 10n / n` is rejected with `Division by zero`, and `(n) => n + xs[0]` is rejected with `Array index out of bounds` unless the caller knows that `xs` has an element.
 - A named function with `@requires` is an error, because nothing proves it for the calls that the callee makes.
 - Rejected in a passed function: other calls, a read of a nested field or a mutable local collection, a method of an array, an assignment, a function with statements, a function with `@trusted` or of a package, and an expression that chooses between two functions.
-- A function type with an array argument or without a result cannot be passed, and neither can a promise.
+- A `@pure` parameter returning `void` also accepts an empty arrow such as `() => {}`. An expression body still has to be safe for every argument, even though the callee ignores its result. Forwarding a `void` parameter requires `@pure` on both declarations.
+- A function parameter taking an array can only be forwarded with a matching type. Passing promises here is unsupported.
 - In JavaScript, write the type on the parameter, not on the whole function.
 
 ## Rest parameters
