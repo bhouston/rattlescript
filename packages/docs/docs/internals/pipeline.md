@@ -223,6 +223,8 @@ When an ordinary record parameter exceeds the field budget, `recordShape` can re
 
 **Members of object literals.** An object literal stores a value in each of its members. `literalProblem` in `wrong-stores.ts` checks each one like a write to a field: its type, a cast or a non-null assertion, a check that a later call can undo, and a copy of a wrong value. The literal counts if the place that gets it, or its own type, fits the type of the reader. A literal directly in a function with a contract is left to the check of that function, except for its casts.
 
+**Class values as parameters.** `isUnread` in `read-keys.ts` distinguishes the constructor side of a class from its instances through its construct signatures. An unused class parameter requires no input. A read in the body or contract still needs a model of the value.
+
 **Dictionary presence checks.** For a union of multiple non-nullish alternatives including a dictionary, `dictionaryPresence` in `read-keys.ts` checks that all references compare the parameter with null or undefined. Only then does `frontend.ts` give it an arbitrary value without a record shape. A field read still needs the usual record or dictionary checks. A nullable dictionary keeps its presence input so callers must prove the argument can be evaluated.
 
 **Two types for one object.** In [outside-stores.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/outside-stores.ts), `overlaps` decides whether a cast or a call can give an object another type. It compares a class, including a generic one, with an interface by their members. In an intersection such as `C & ThisType<C>`, it ignores a part without members.
