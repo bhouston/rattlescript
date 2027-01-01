@@ -76,7 +76,7 @@ export function startOfYear(year) {
 
 ## Change a Date
 
-A function can make a `Date` in a `const`, and call setters on it as statements:
+A function can make a `Date` in a `const` or `let` and call setters on it as statements. A `let` initialized with `new Date` can also be assigned another new date in a statement such as `day = new Date(+day + 1)`. Assigning an existing date would share the object and is unsupported.
 
 ```ts
 /** @ensures Number.isNaN(result) || (result <= +date && +date - result < 86400000) */

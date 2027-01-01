@@ -269,7 +269,7 @@ test.each([
   ['d: Date', 'return d.toISOString().length;', 'Date.toISOString is supported only on a new Date'],
   ['d: Date', 'const t = `${d}`; return +d;', 'd can be an object, whose own code runs in this conversion'],
   // A Date that the function makes stays in the function.
-  ['x: number', 'let d = new Date(x); return +d;', 'A local for new Date(x) must be a const'],
+  ['x: Date', 'let e = new Date(x); e = x; return +e;', use],
   ['x: number', 'const e: Date | null = new Date(x); return +e;', 'A local for new Date(x) must have the type Date'],
   ['x: number', 'const e = new Date(x); const g = e; g.setTime(0); return +e;', use],
   ['x: number', 'const e = new Date(x); const o = { e }; return +o.e;', use],
@@ -912,4 +912,24 @@ export function text(): string {
   expect((await check(local.replace('8640000000000000', '8640000000000001'))).messages).toEqual([
     'Date.toISOString requires a valid Date',
   ]);
+});
+
+test('a Date local can be reassigned to a new Date', async () => {
+  await expectProofPair({
+    source: `/** @ensures target: Number.isNaN(result) || result >= +date */
+export function subject(date: Date, hours: number): number {
+  let moved = new Date(date);
+  if (hours > 0) moved = new Date(+moved + 1);
+  return +moved;
+}`,
+    property: 'Number.isNaN(result) || result >= +date',
+    replacement: 'Object.is(result, +date)',
+    witness: {},
+  });
+});
+
+test('replacing a Date clips shifted times at the upper limit', async () => {
+  const body = 'let d = new Date(8640000000000000); d = new Date(+d + 1); return +d;';
+  expect((await check(f('', body, 'Number.isNaN(result)'))).messages).toEqual([]);
+  expect((await check(f('', body, 'result === 8640000000000000'))).messages).toEqual(['Postcondition failed']);
 });

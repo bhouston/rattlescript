@@ -484,6 +484,8 @@ For a function with result type `any` that always returns an empty object litera
 
 **Copying dates.** `dateArgument` permits a locally changed date as an argument when the callee returns a `Date` marked `@fresh`. The result cannot alias the local, so a later setter cannot change the saved result. A trusted callee must also respect the rule against retaining or changing mutable arguments.
 
+**Local dates.** `replaceDate` in `lower-dates.ts` evaluates the new date before replacing the time of a `let` local. Only another construction can replace it, keeping the date private. For an exact integer shift within the safe range, `Execution.clipped` keeps the integer term and checks the time bounds. A NaN stays invalid and either zero becomes positive zero.
+
 **Evaluation order.** For arithmetic returns, `lower-updates.ts` emits a leading prefix or compound update before the expression that reads the new value. For a conditional update it saves the condition in a temporary and branches on it. The lowering also recognizes a function parameter by its declaration for a `typeof` guard, and preserves the time value of a copied Date through unary plus.
 
 **Classifying products.** When a conditional selects a factor, `arithmetic` in `float64.ts` can decide `Number.isNaN(a * b)` from the operands. The product is `NaN` exactly when an operand is `NaN` or a signed zero multiplies an infinity. This handles a scale factor chosen from a table. With ordinary factors, the NaN check uses the product itself, so a loop invariant can share the same term with a sign comparison. The engine builds this test only on demand, so an unrelated interpolation proof gets no extra terms. Checks of the numeric result still use the rounded multiplication.
