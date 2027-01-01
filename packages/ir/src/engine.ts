@@ -5978,6 +5978,74 @@ class Execution {
     }
   }
 
+  /**
+   * A successful probe starting at the base name and counter 1 has found
+   * `count` distinct strings in the same array. Each later probe appends a
+   * fixed prefix, the decimal counter and a fixed suffix to that base. A
+   * positive safe integer has a nonempty, injective decimal spelling, so no
+   * probe repeats the base or an earlier probe. The array length bounds the
+   * number of successes even if the array has duplicate entries.
+   */
+  private nameSearch({ test, body }: Loop, env: Env) {
+    if (
+      test.kind !== 'iterate' ||
+      test.method !== 'some' ||
+      test.position ||
+      test.key ||
+      test.waits ||
+      test.body.kind !== 'binary' ||
+      test.body.op !== '===' ||
+      test.body.left.kind !== 'var' ||
+      test.body.left.name !== test.element ||
+      test.body.right.kind !== 'var' ||
+      test.body.right.name === test.element
+    )
+      return;
+    const [probe, step] = body;
+    if (
+      body.length !== 2 ||
+      probe?.kind !== 'assign' ||
+      probe.name !== test.body.right.name ||
+      step?.kind !== 'assign' ||
+      step.expr.kind !== 'binary' ||
+      step.expr.op !== '+' ||
+      step.expr.left.kind !== 'var' ||
+      step.expr.left.name !== step.name ||
+      step.expr.right.kind !== 'literal' ||
+      step.expr.right.value !== 1
+    )
+      return;
+    // Template lowering emits an empty head, a base, a separator, a count and a tail.
+    const pieces: Expr[] = [];
+    let left = probe.expr;
+    while (left.kind === 'binary' && left.op === '+' && pieces.length < 4) {
+      pieces.unshift(left.right);
+      left = left.left;
+    }
+    if (left.kind !== 'literal' || left.value !== '') return;
+    const base = pieces.shift();
+    if (base?.kind !== 'var' || base.name === probe.name) return;
+    const literal = (part: Expr | undefined) => part?.kind === 'literal' && typeof part.value === 'string';
+    if (literal(pieces[0])) pieces.shift();
+    const digits = pieces.shift();
+    if (
+      digits?.kind !== 'string' ||
+      digits.method !== 'String' ||
+      digits.args.length !== 1 ||
+      digits.args[0]?.kind !== 'var' ||
+      digits.args[0].name !== step.name ||
+      !pieces.every(literal)
+    )
+      return;
+    const original = env.get(base.name);
+    const first = env.get(probe.name);
+    const start = env.get(step.name);
+    const array = this.array(test.name, env);
+    if (original?.sort !== 'string' || first?.sort !== 'string' || start?.sort !== 'number' || array?.sort !== 'string')
+      return;
+    return { counter: step.name, length: array.length, initial: start.z.eq(1).and(first.z.eq(original.z)) };
+  }
+
   private loop(stmt: Loop, env: Env, path: Bool, exits: Exit[]): Bool {
     const { test, body, decreases, invariants, inferred } = stmt;
     let candidates = (stmt.candidates ?? []).filter((c) => !this.dropped.has(c));
@@ -6048,6 +6116,7 @@ class Execution {
         });
     };
     establish(env, path, 'Loop invariant failed on entry');
+    const search = this.nameSearch(stmt, env);
 
     // Forget exactly the outer locals that could change during any iteration.
     // Preserve the entry path, which constrains inputs and unchanged locals.
@@ -6119,7 +6188,11 @@ class Execution {
     const condition = predicate(this.expr(test, env, path), test.loc);
     this.testing = false;
     this.eager ||= !!inferred.counter;
-    const running = path.and(condition);
+    let running = path.and(condition);
+    if (search) {
+      const counter = env.get(search.counter);
+      if (counter?.sort === 'number') running = running.and(search.initial.implies(counter.z.le(search.length)));
+    }
     const before = this.clause(decreases, env, running);
     if (before.sort !== 'number' && before.sort !== 'bigint')
       throw new Unsupported(decreases.loc, 'Expected integer loop measure');
