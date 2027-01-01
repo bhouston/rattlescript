@@ -58,6 +58,7 @@ import { bindingOf, isGlobal, namesOf } from './scopes.js';
 import { sharedArrays } from './shared-arrays.js';
 import { beforeGuard, finiteCast, testedCast, testedItem } from './tested-casts.js';
 import {
+  appendedCopies,
   element,
   heldArray,
   hiddenIn,
@@ -3203,14 +3204,27 @@ export function wrongStores(
           if (all.some((one) => one.member === member)) continue;
           // Where a tested constant comes from does not matter.
           if (!from.length && isTested(value, checker)) continue;
+          const direct = from.length
+            ? undefined
+            : wrongCopy(choosesPart(value) ? unwrap(value) : value, {
+                ...context,
+                wrong: isElement ? (field, path) => wrong(field, path?.length ? path : [element]) : wrong,
+                passed: names,
+              });
+          const memberErrors =
+            direct &&
+            addedValues(store)?.includes(value) &&
+            appendedCopies(typeAt(store, checker), value, { ...context, passed: names });
+          if (memberErrors) {
+            for (const [key, message] of memberErrors) {
+              if (all.some((one) => one.member === key)) continue;
+              all.push({ member: key, message });
+              copies.set(store, all);
+              isNew = true;
+            }
+          }
           const message =
-            (from.length
-              ? undefined
-              : wrongCopy(choosesPart(value) ? unwrap(value) : value, {
-                  ...context,
-                  wrong: isElement ? (field, path) => wrong(field, path?.length ? path : [element]) : wrong,
-                  passed: names,
-                })) ??
+            (memberErrors ? undefined : direct) ??
             (objects.has(store) && !member ? undefined : copy(value, from, isElement)) ??
             fromAny(store, value, from, isElement);
           if (!message) continue;
