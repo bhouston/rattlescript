@@ -23,6 +23,7 @@ import {
   primitive,
   scalarAnnotation,
   type Policy,
+  scalarIn,
 } from './declared-sorts.js';
 import { type Libraries, packOf, platformGlobal } from './library.js';
 import { libraryInputs } from './lower-objects.js';
@@ -2671,6 +2672,135 @@ function lowerWith(
       return { file, name: expression.text };
     }
 
+    /** A dictionary has no fixed set of own keys. A standalone query can
+     * observe the length of a fresh array or a boolean about all its values. */
+    function dictionaryQuery(node: ts.Expression): Stmt[] | undefined {
+      if (
+        expanded ||
+        part ||
+        !ts.isMethodDeclaration(method) ||
+        isStaticMember(method) ||
+        method.parameters.length ||
+        method.body?.statements.length !== 1 ||
+        !result ||
+        !ts.isClassDeclaration(method.parent)
+      )
+        return;
+      const outer = ts.isCallExpression(node) ? node.expression : node;
+      if (!ts.isPropertyAccessExpression(outer) || outer.questionDotToken || !ts.isCallExpression(outer.expression))
+        return;
+      const call = outer.expression;
+      const [dictionary, extra] = call.arguments;
+      if (
+        !dictionary ||
+        extra ||
+        !ts.isPropertyAccessExpression(dictionary) ||
+        dictionary.questionDotToken ||
+        dictionary.expression.kind !== ts.SyntaxKind.ThisKeyword ||
+        !ts.isPropertyAccessExpression(call.expression) ||
+        call.questionDotToken ||
+        !ts.isIdentifier(call.expression.expression) ||
+        call.expression.expression.text !== 'Object' ||
+        !ofGlobal(call.expression.expression)
+      )
+        return;
+      const every = ts.isCallExpression(node);
+      if (every) {
+        const element = checker.getIndexTypeOfType(checker.getTypeAtLocation(dictionary), ts.IndexKind.String);
+        if (!element || !(element.flags & ts.TypeFlags.Object) || scalarIn(element, checker)) return;
+        const [callback, second] = node.arguments;
+        if (
+          outer.name.text !== 'every' ||
+          call.expression.name.text !== 'values' ||
+          !callback ||
+          second ||
+          !ts.isArrowFunction(callback) ||
+          callback.parameters.length !== 1 ||
+          !ts.isIdentifier(callback.parameters[0]!.name) ||
+          callback.parameters[0]!.initializer ||
+          isAsync(callback) ||
+          !ts.isPrefixUnaryExpression(callback.body) ||
+          callback.body.operator !== ts.SyntaxKind.ExclamationToken
+        )
+          return;
+        const predicate = unwrap(callback.body.operand);
+        if (
+          !ts.isBinaryExpression(predicate) ||
+          predicate.operatorToken.kind !== ts.SyntaxKind.InKeyword ||
+          !ts.isStringLiteralLike(predicate.left) ||
+          !ts.isIdentifier(predicate.right) ||
+          predicate.right.text !== callback.parameters[0]!.name.text
+        )
+          return;
+      } else if (outer.name.text !== 'length' || call.expression.name.text !== 'keys') return;
+      // Reading dictionary entries can invoke getters. The contract may
+      // observe only the scalar answer and cannot rely on preserved state.
+      if (
+        methods.invariants(type).length ||
+        !declaration.body ||
+        declaration.body.statements.some(
+          (line) =>
+            !ts.isReturnStatement(line) &&
+            (!ts.isExpressionStatement(line) ||
+              !ts.isCallExpression(line.expression) ||
+              !generated(line.expression) ||
+              line.expression.arguments.some((arg) =>
+                some(
+                  arg,
+                  (item) =>
+                    item.kind === ts.SyntaxKind.ThisKeyword ||
+                    ts.isCallExpression(item) ||
+                    (ts.isIdentifier(item) && item.text !== 'result'),
+                ),
+              )),
+        )
+      )
+        return;
+      const writes = moduleWrites(file);
+      if (writes.properties.has(call.expression.name.text) || writes.computed.length) return;
+      const key = dictionary.name.text;
+      if (methods.accessor(type, key)) return;
+      let annotation = methods.fieldTypeNode(type, key);
+      if (!annotation) {
+        const constructor = method.parent.members.find(ts.isConstructorDeclaration);
+        for (const stmt of constructor?.body?.statements ?? []) {
+          if (!ts.isExpressionStatement(stmt) || !ts.isBinaryExpression(stmt.expression)) continue;
+          const { left, right, operatorToken } = stmt.expression;
+          if (
+            operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+            !ts.isPropertyAccessExpression(left) ||
+            left.expression.kind !== ts.SyntaxKind.ThisKeyword ||
+            left.name.text !== key ||
+            !ts.isIdentifier(right)
+          )
+            continue;
+          const arg = constructor!.parameters.find((p) => p.name.getText() === right.text);
+          if (arg) annotation = commentType(arg);
+        }
+      }
+      const ref = namedType(annotation);
+      if (
+        !annotation ||
+        !ref ||
+        globalName(ref) !== 'Record' ||
+        !ts.isTypeReferenceNode(annotation) ||
+        annotation.typeArguments?.length !== 2 ||
+        annotation.typeArguments[0]!.kind !== ts.SyntaxKind.StringKeyword
+      )
+        return;
+      access(self, key, 'read', dictionary, {});
+      const loc = location(node);
+      const name = '#dictionary' + temporaries++;
+      const object: Expr = { kind: 'var', name, loc };
+      const keyName = every ? field('#every', { sort: 'boolean' }, node) : field('length', lengthField, node);
+      const read: Typed = { sort: every ? 'boolean' : 'number', expr: { kind: 'field', object, field: keyName, loc } };
+      return [
+        { kind: 'const', name, expr: { kind: 'new', loc }, loc },
+        { kind: 'write', object, field: keyName, loc },
+        { kind: 'return', expr: assigned(read, result, node), loc },
+      ];
+    }
+
     /** A static dictionary can acquire more entries between calls. The fresh
      * array of distinct values has an arbitrary array length, even when the
      * field initializer is an empty literal. */
@@ -4887,6 +5017,10 @@ function lowerWith(
           fail(node, 'Expected a field with the type of the result');
         const kind = held(from, missing, 'The result', value ?? node);
         return [{ kind: 'return', expr: scalarResult ? scalarValue(from, result!.sort) : kind, loc }];
+      }
+      if (ts.isReturnStatement(node) && node.expression) {
+        const query = dictionaryQuery(node.expression);
+        if (query) return query;
       }
       if (
         ts.isReturnStatement(node) &&
