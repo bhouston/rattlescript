@@ -1,6 +1,15 @@
 import ts from 'typescript';
+import { stringDefault } from './var-scope.js';
 import { contextField, contextValue } from './callback-context.js';
-import { hasIdentityMap, declared, holdsAny, knownSort, primitive, scalarAnnotation } from './declared-sorts.js';
+import {
+  arrayType,
+  hasIdentityMap,
+  declared,
+  holdsAny,
+  knownSort,
+  primitive,
+  scalarAnnotation,
+} from './declared-sorts.js';
 import {
   type ArraySort,
   type Expr,
@@ -41,7 +50,7 @@ import { builtIn } from './extensions.js';
 import { harmless } from './harmless.js';
 import { isFunctionValue, strip } from './inner-functions.js';
 import { changesArgument, functionArgument, isScalar } from './local-functions.js';
-import { collectionFields, parameterKey } from './records.js';
+import { collectionFields, objectLiteralDefault, parameterKey } from './records.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import { entryOnly, entryScalars, isEntryCall } from './entry-value.js';
 import type { Scope } from './loop-inference.js';
@@ -65,6 +74,7 @@ import {
   unbound,
 } from './lower-records.js';
 import { overloadResult } from './overloads.js';
+import { parameterType } from './signature-types.js';
 import { literalRows } from './record-storage.js';
 import { handedOver, isCallable, pickedLocals, unreadParameter } from './read-keys.js';
 import { valueSymbol, type CheckedFunction } from './module-scope.js';
@@ -664,6 +674,54 @@ function refuseKept(lowering: Lowering, node: ts.CallExpression, target: Signatu
     );
 }
 
+/** The escapes whose value TypeScript gives. The tag gets undefined as the text for an escape that JavaScript has not. */
+const escapes = /\\(?:[bfnrtv\\'"`$\n]|0(?!\d)|x[\da-f]{2}|u[\da-f]{4})/gi;
+
+/** The texts between the values of a tagged template, as the array that the tag gets. */
+function templateTexts({ template }: ts.TaggedTemplateExpression): Expr {
+  const parts = ts.isTemplateExpression(template)
+    ? [template.head, ...template.templateSpans.map((span) => span.literal)]
+    : [template];
+  const values = parts.map((part): Expr => {
+    if (part.getText().replace(escapes, '').includes('\\'))
+      fail(part, 'This escape in a tagged template is unsupported');
+    return { kind: 'literal', value: part.text, loc: location(part) };
+  });
+  return { kind: 'elements', sort: 'string[]', values, loc: location(template) };
+}
+
+/** A template with a function of the project as its tag, which is a call with the texts and then the values. */
+export function taggedCall(
+  lowering: Lowering,
+  node: ts.TaggedTemplateExpression,
+  scope: Scope,
+  mode: Mode,
+  use: Use,
+): Typed {
+  const target = ts.isIdentifier(node.tag) ? lowering.signatureOf(node.tag) : undefined;
+  if (!target) return fail(node.tag, 'The tag of a template has to be the name of a function that is checked');
+  const { fn, declaration, objects } = target;
+  const [texts] = declaration.parameters;
+  const type = texts && !texts.dotDotDotToken && !texts.initializer && parameterType(texts, lowering.checker);
+  const input = texts && fn.params.find((p) => p.name === parameterKey(texts));
+  // JavaScript freezes the array.
+  if (!type || input?.sort !== 'string[]' || !arrayType(type, lowering.checker)?.readonly)
+    return fail(node.tag, 'The first parameter of the tag of a template has to be a TemplateStringsArray');
+  const last = declaration.parameters.at(-1)!;
+  const scalars = ({ name, sort }: Param) =>
+    name === input.name ||
+    (last.dotDotDotToken && name === parameterKey(last)) ||
+    !(isArray(sort) || isCollection(sort));
+  if (objects.size || fn.records || fn.functions || fn.callback || !fn.params.every(scalars))
+    return fail(node.tag, 'The tag of a template can take only its texts and scalars');
+  const values = ts.isTemplateExpression(node.template)
+    ? node.template.templateSpans.map(({ expression }) => expression)
+    : [];
+  // The checker of TypeScript still finds the template in it.
+  const call = Object.assign(Object.create(node), { expression: node.tag, arguments: [node.template, ...values] });
+  return functionCall(lowering, call as ts.CallExpression, scope, mode, use);
+}
+
 // A call by name: a proof operation, the callback parameter or a verified function.
 export function functionCall(
   lowering: Lowering,
@@ -747,7 +805,7 @@ export function functionCall(
   const parameters = target.declaration.parameters.slice(offset, generic ? -1 : undefined);
   const inputs = parameters.map(parameterKey);
   // Omitted trailing arguments take their constant defaults or are undefined.
-  const defaults = parameters.map((p) => p.initializer);
+  const defaults = parameters.map((p) => objectLiteralDefault(p, checker, lowering.constants) ?? p.initializer);
   const unreadInputs = parameters.map((p) => unreadParameter(p, checker));
   // The arguments from a rest parameter on are the elements of its array, which can be empty.
   const rest = parameters.at(-1)?.dotDotDotToken ? inputs.length - 1 : -1;
@@ -896,6 +954,7 @@ export function functionCall(
     // An array of records for a type parameter. See `givenRecords`.
     const given = lowered.get(arg);
     if (given && `${given.sort}[]` === sort) return given.expr;
+    if (ts.isTaggedTemplateExpression(arg.parent) && arg.parent.template === arg) return templateTexts(arg.parent);
     const own = arrayArgument(lowering, arg, scope);
     const wide = own !== sort && isArray(own) && widened(lowering, arg, lowering.nameOf(arg), own, sort);
     if (own !== sort && !wide)
@@ -913,7 +972,10 @@ export function functionCall(
       );
     return wide || { loc: location(arg), kind: 'var', name: lowering.irName(arg) };
   };
-  const names = (e: Expr): string[] => [...('name' in e ? [e.name] : []), ...children(e).flatMap(names)];
+  const names = (e: Expr): string[] => [
+    ...('name' in e && e.kind !== 'call' ? [e.name] : []),
+    ...children(e).flatMap(names),
+  ];
   // A supplied argument can still be undefined. A later default reads the same
   // substituted value as the callee, and a null argument never takes the default.
   const supplied = (i: number, arg: ts.Expression, given: Typed, sort: Sort): Expr => {
@@ -938,6 +1000,27 @@ export function functionCall(
   const defaultOf = (i: number): Expr => {
     const sort = sortOf(target.fn.params.find((p) => p.name === inputs[i])!.sort) as Sort;
     const init = defaults[i]!;
+    if (stringDefault(init, checker)) {
+      if (lowering.proofContext(mode) || mode.quantified) fail(init, 'Pass an explicit string in a proof');
+      return {
+        kind: 'external',
+        receiver: '',
+        args: [],
+        loc,
+        spec: {
+          name: '',
+          params: [],
+          float64: lowering.float64,
+          fields: new Set(),
+          sort: 'string',
+          requires: [],
+          ensures: [{ kind: 'literal', value: true, loc }],
+        },
+      };
+    }
+    // A checked numeric assertion leaves the literal unchanged.
+    if (ts.isAsExpression(init) && ts.isNumericLiteral(init.expression) && (sort === 'number' || sort === 'float64'))
+      return lowering.expected(init.expression, new Map(), mode, sort);
     // xs?.length ?? literal. The length is meaningful only on the
     // present branch, with the same presence flag as the actual argument.
     if (
@@ -972,7 +1055,32 @@ export function functionCall(
           arg ?? node,
           `The default of ${inputs[i]} reads ${input}. Pass ${inputs[i]}, or pass a name or a literal for ${input}`,
         );
-      if (!param || isCollection(param.sort) || target.fn.records?.some((r) => r.name === input)) return refuse();
+      const record = target.fn.records?.find((r) => r.name === input);
+      if (
+        record &&
+        !record.array &&
+        !record.nil &&
+        typeof record.sort !== 'string' &&
+        ts.isPropertyAccessExpression(at)
+      ) {
+        const source = arg ?? defaults[j];
+        const fields = record.sort;
+        const index = fields.findIndex((field) => field.name === at.name.text);
+        const field = fields.at(index);
+        if (
+          !source ||
+          !(ts.isIdentifier(source) || ts.isObjectLiteralExpression(source)) ||
+          index < 0 ||
+          !field ||
+          typeof field.sort !== 'string' ||
+          !fields.every((f) => typeof f.sort === 'string' && !f.array && !f.when)
+        )
+          return refuse();
+        const expr = recordArgument(lowering, source, fields, arg ? scope : new Map(), mode)[index]!;
+        if (!repeatableArgument(expr)) return refuse();
+        return { sort: field.sort, expr };
+      }
+      if (!param || isCollection(param.sort) || record) return refuse();
       if (isArray(param.sort)) {
         const name = arg && ts.isIdentifier(arg) ? lowering.irName(arg) : '';
         if (!isArray(scope.get(name))) return refuse();
@@ -1072,6 +1180,8 @@ export function functionCall(
             ...(j === 0 && { spreadArgs: true }),
           }));
         }
+        if (suppliedRows.length && shape.some((field) => field.row))
+          fail(node, 'Spread one named array of arrays into this rest parameter');
         // Transpose only effect-free literals. A computed field could otherwise
         // run out of order when fields become separate argument arrays.
         const values = suppliedRows.map((arg) => {
@@ -1176,6 +1286,13 @@ export function functionCall(
             : [arrayValues(arg!, sortOf(own[0]!.sort) as ArraySort, input)];
       return missableArray(lowering, lowering.missing(arg!), nil, values, arg!);
     }
+    if (shape?.map && !arg && defaults[i] && ts.isNewExpression(defaults[i]!))
+      return fieldArrays(input, shape.sort as Shape).map(({ sort }): Expr => ({
+        kind: 'elements',
+        sort,
+        values: [],
+        loc,
+      }));
     if (shape?.map) return mapArgument(lowering, arg!, shape.sort as Shape, sortOf, scope);
     if (shape?.array) return records(arg!, shape.sort as Shape, i);
     if (lowering.nullable && arg && shape) {
@@ -1220,6 +1337,9 @@ export function functionCall(
     }
     if (!arg && !defaults[i])
       return [convert({ sort: 'undefined', expr: { kind: 'literal', value: undefined, loc } }, sort as Sort, node)];
+    const initial = defaults[i];
+    if (!arg && isArray(sort) && initial && ts.isArrayLiteralExpression(initial) && !initial.elements.length)
+      return [{ kind: 'elements', sort, values: [], loc }];
     if (!arg) return [defaultOf(i)];
     if (isCollection(sort)) {
       if (!ts.isIdentifier(arg) || scope.get(lowering.irName(arg)) !== sort) fail(arg, `Expected a ${sort} binding`);

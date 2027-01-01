@@ -69,6 +69,34 @@ test.each([
   expect((await check(source + '\n' + hasLetter)).verified).not.toContain('hasLetter');
 });
 
+const router = `interface Router { name: string; match(path: string): boolean }
+export function match(this: Router, path: string): boolean {
+  this.match = (p) => p === '/';
+  return path === '/';
+}`;
+const hasDrive = `/** @ensures none: implies(path === '', !result) */
+export const hasDrive = (path: string): boolean => path.match(/^([A-Za-z]):/) !== null;`;
+test('an object that no text can be has a match of its own', async () => {
+  expect((await verify([save(router), save(hasDrive)])).verified).toEqual(['hasDrive']);
+  expect((await check(hasDrive.replace('!result', 'result'))).verified).toEqual([]);
+});
+
+test.each([
+  'String.prototype.match = () => null;',
+  `${router}\nmatch.call(String.prototype as any, '/');`,
+  `${router}\nmatch.call(Object.getPrototypeOf(''), '/');`,
+  `${router}\nmatch.call(''.constructor.prototype, '/');`,
+  router.replace('this: Router', 'this: any'),
+  router.replace('this.match', '(this as any).match'),
+  router.replace('name: string; match(path: string): boolean', 'match(path: string): unknown'),
+  router.replace('this: Router', 'this: Router | String'),
+  'export function set<T>(to: T): void { Object.assign(to, { match: () => null }); }',
+])('still refuses a possible write to the match of a text in %s', async (source) => {
+  const report = await verify([save(source), save(hasDrive)]);
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics.map(({ message }) => message).join()).toContain('match may be replaced by code');
+});
+
 test('a skipped sum retains its entry value only when the array is empty', async () => {
   const sum = (
     name: string,
@@ -93,7 +121,7 @@ export function ${name}(xs: readonly number[]): boolean {
 
 // In a loop over headings, tying the second capture's presence to its text exhausts the
 // solver budget on an invariant about line numbers. Check the lowering directly (#3152).
-test('only the indexed capture of a heading needs a nonempty substring', async () => {
+test('the groups of a heading always take part', async () => {
   const file = save(String.raw`/** @ensures result === '' || line.length > 0 */
 export function heading(line: string): string {
   const match = line.match(/^(#{1,6})\s+(.+)/);
@@ -104,8 +132,5 @@ export function heading(line: string): string {
   const report = await analyze([file], false, {}, { verifiedFunctions });
   expect(report.diagnostics).toEqual([]);
   const flags = verifiedFunctions[0]!.body.filter((stmt) => stmt.kind === 'const' && stmt.name.includes('#there'));
-  expect(flags).toMatchObject([
-    { expr: { kind: 'binary', op: '!==' } },
-    { expr: { kind: 'external', spec: { sort: 'boolean' } } },
-  ]);
+  expect(flags).toEqual([]);
 });
