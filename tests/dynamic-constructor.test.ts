@@ -58,3 +58,55 @@ test.each([
   expect(report.verified).toEqual([]);
   expect(report.diagnostics[0]?.message).toMatch(/unsupported|newexpression/i);
 });
+
+const setter = `export let ArrayType = Float32Array;
+/**
+ * @param {Float32ArrayConstructor} type
+ * @ensures assigned: ArrayType === type
+ */
+export function setArrayType(type) { ArrayType = type; }`;
+
+test('a setter stores the supplied constructor identity', async () => {
+  expect(await check(setter)).toMatchObject({ verified: ['setArrayType'], diagnostics: [] });
+  expect((await check(setter.replace('===', '!=='))).diagnostics).toMatchObject([
+    { line: 4, clause: 'assigned', message: 'Postcondition failed', counterexample: expect.any(Object) },
+  ]);
+});
+
+test('a constructor type cannot establish the semantics of new', async () => {
+  const program =
+    setter.replace(' * @ensures assigned: ArrayType === type\n', '') +
+    `
+/** @returns {Float32Array}
+ * @ensures result.length === 2 */
+export function create() {
+  const out = new ArrayType(2);
+  out[0] = 0;
+  out[1] = 0;
+  return out;
+}`;
+  // A proxy keeps the static type of its target.
+  const replacement = new Proxy(Float32Array, { construct: () => new Float32Array(3) });
+  const module = await import('data:text/javascript,' + encodeURIComponent(program));
+  module.setArrayType(replacement);
+  expect(module.create()).toHaveLength(3);
+  const report = await check(program);
+  expect(report.verified).toEqual(['setArrayType']);
+  expect(report.diagnostics[0]?.message).toMatch(/ArrayType.*constructor/);
+});
+
+test.each([
+  'ArrayType = Float32Array;',
+  'ArrayType = type; ArrayType = Float32Array;',
+  'if (type === Float32Array) ArrayType = type;',
+])('a setter cannot rely on an absent or overwritten assignment %s', async (body) => {
+  const report = await check(setter.replace('ArrayType = type;', body));
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics[0]?.message).toMatch(/Float32ArrayConstructor is a built-in object/);
+});
+
+test('a checked caller cannot use the setter as a pure function', async () => {
+  const report = await check(setter + '\nexport function reset() { setArrayType(Float32Array); }');
+  expect(report.verified).toEqual(['setArrayType']);
+  expect(report.diagnostics[0]?.message).toMatch(/changes a module constructor/);
+});
