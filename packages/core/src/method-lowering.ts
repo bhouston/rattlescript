@@ -1678,6 +1678,8 @@ function lowerWith(
     for (const { tagName } of ts.getJSDocTags(method))
       if (unknown.includes(tagName.text)) fail(method, '@' + tagName.text + ' is unsupported here');
     // An array of plain objects that the method only reads is an array of each field, as in a function.
+    // An expanded constructor may only store the fresh array literal it receives. Its cells remain unknown.
+    const arrayLengths = new Set<string>();
     const records: NonNullable<Fn['records']> = [];
     // The copy of a TypeScript class has other declarations.
     const instances = !sources.generated?.has(resolve(file.fileName));
@@ -1692,6 +1694,18 @@ function lowerWith(
       const given = annotated(method, param);
       if (!given || given.supported || given.declared || param.initializer || canBeOmitted(param)) continue;
       const shape = plainElements(commentType(declaration.parameters[i]!), checker, policy, file, instances);
+      if (
+        shape &&
+        constructs &&
+        expanded &&
+        !part &&
+        !hasContractTag(declaration) &&
+        !hasBase(declaration.parent as ts.ClassDeclaration) &&
+        keptIn(declaration, declaration.parameters[i]!)
+      ) {
+        arrayLengths.add(param.name.getText());
+        continue;
+      }
       if (shape) records.push({ name: param.name.getText(), sort: shape, array: true });
     }
     // So is `this.items` with such objects, if the method uses more of it than the length.
@@ -1832,6 +1846,10 @@ function lowerWith(
       if (promise) {
         if (expanded) fail(param, 'A method cannot pass a promise to a method or function. Await it first');
         promises[param.name.getText()] = promise;
+        continue;
+      }
+      if (arrayLengths.has(param.name.getText())) {
+        params.push({ name: '#arrayLength.' + param.name.getText(), sort: 'number' });
         continue;
       }
       const plainObjects = records.find(({ name }) => name === param.name.getText());
@@ -1982,6 +2000,14 @@ function lowerWith(
     }
     for (const [index, param] of method.parameters.entries()) {
       if (!param.dotDotDotToken) continue;
+      if (
+        !expanded &&
+        !part &&
+        !waits &&
+        ts.isMethodDeclaration(method) &&
+        records.some((r) => r.array && r.name === param.name.getText())
+      )
+        continue;
       const input = params.find((p) => p.name === param.name.getText());
       const annotation = commentType(declaration.parameters[index]!);
       if (
@@ -2578,19 +2604,26 @@ function lowerWith(
           ts.isBinaryExpression(parent) &&
           parent.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
           isEmptyArray(parent.right);
-        const stated = states('arrays')
-          ? 'sequence'
-          : states('capacities')
-            ? 'capacity'
-            : ((Object.keys(layouts) as (keyof typeof layouts)[]).find((kind) => layouts[kind].has(path + '.' + key)) ??
-              // The code then goes on to the length or an element.
-              (leads && type && isScalarArray(methods.fieldTypeNode(type, key)) ? 'owner' : undefined) ??
-              (widths.has(path + '.' + key) ? 'array' : undefined) ??
-              (emptied && type && isScalarArray(methods.fieldTypeNode(type, key)) ? 'sequence' : undefined) ??
-              // A field that the code reads through holds an object.
-              (through && !(type && !methods.fieldTypeNode(type, key) && methods.arrayField(type, key))
-                ? 'owner'
-                : undefined));
+        const stated =
+          states('arrays') ||
+          (kind === 'write' &&
+            ts.isBinaryExpression(parent) &&
+            ts.isIdentifier(parent.right) &&
+            arrayLengths.has(parent.right.text))
+            ? 'sequence'
+            : states('capacities')
+              ? 'capacity'
+              : ((Object.keys(layouts) as (keyof typeof layouts)[]).find((kind) =>
+                  layouts[kind].has(path + '.' + key),
+                ) ??
+                // The code then goes on to the length or an element.
+                (leads && type && isScalarArray(methods.fieldTypeNode(type, key)) ? 'owner' : undefined) ??
+                (widths.has(path + '.' + key) ? 'array' : undefined) ??
+                (emptied && type && isScalarArray(methods.fieldTypeNode(type, key)) ? 'sequence' : undefined) ??
+                // A field that the code reads through holds an object.
+                (through && !(type && !methods.fieldTypeNode(type, key) && methods.arrayField(type, key))
+                  ? 'owner'
+                  : undefined));
         // The capacity and the length are integers.
         if (stated && stated !== 'array') found.numeric = true;
         const declared = data(object, key, node, stated, views);
@@ -3781,6 +3814,19 @@ function lowerWith(
       const actuals = fixedArgs.map(({ arg, omitted }, i): Expr => {
         const { name, sort: kind } = formals[i]!;
         const parameter = target.parameters[i]!;
+        if (name.startsWith('#arrayLength.')) {
+          if (
+            !arg ||
+            !ts.isArrayLiteralExpression(arg) ||
+            !arg.elements.every((element) => {
+              if (!ts.isIdentifier(element)) return false;
+              const binding = checker.getSymbolAtLocation(element)?.valueDeclaration;
+              return binding && ts.isParameter(binding) && declaration.parameters.includes(binding);
+            })
+          )
+            return fail(arg ?? node, 'Pass an array literal of named record parameters');
+          return integer(arg.elements.length, location(arg)).expr;
+        }
         if (entry.kept.has(parameter.name.getText())) return keptArgument(node, arg, parameter);
         if (
           isArray(kind) &&
@@ -4167,26 +4213,35 @@ function lowerWith(
         ];
       }
       if (!none && places.some(({ declared }) => declared.array)) {
-        // A constructor rest argument is fresh. Keep its length but leave the cells unknown.
+        // A rest argument and a literal array of records are fresh. Keep the length and leave the cells unknown.
         if (constructs && ts.isIdentifier(right) && first && places.length === 1) {
           const param = checker.getSymbolAtLocation(right)?.valueDeclaration;
+          const size = arrayLengths.has(right.text);
           if (
             param &&
             ts.isParameter(param) &&
-            param.dotDotDotToken &&
+            (size || param.dotDotDotToken) &&
             declaration.parameters.includes(param) &&
-            commentType(param)?.getText() === 'readonly number[]' &&
+            (size || commentType(param)?.getText() === 'readonly number[]') &&
             first.declared.field?.owner &&
-            methods.fieldTypeNode(first.declared.field.owner, first.key)?.getText() === 'readonly number[]'
+            methods.fieldTypeNode(first.declared.field.owner, first.key)?.getText() === commentType(param)?.getText()
           ) {
-            if (materializedRest || inLoop(right)) fail(right, 'Store a constructor rest array only once');
+            if (materializedRest || inLoop(right)) fail(right, 'Store a fresh constructor array only once');
             materializedRest = true;
             const array = '#array' + first.id;
             const value: Expr = { kind: 'var', name: array, loc };
             slot(right)('length', lengthField);
             return [
               { kind: 'const', name: array, expr: { kind: 'new', loc }, loc },
-              { kind: 'write', object: value, field: 'length', value: { kind: 'length', name: right.text, loc }, loc },
+              {
+                kind: 'write',
+                object: value,
+                field: 'length',
+                value: size
+                  ? { kind: 'var', name: '#arrayLength.' + right.text, loc }
+                  : { kind: 'length', name: right.text, loc },
+                loc,
+              },
               { kind: 'write', object: first.object, field: first.key, value, loc },
             ];
           }
