@@ -493,6 +493,14 @@ For a function with result type `any` that always returns an empty object litera
 
 **Search loops.** For a private array of arrows or labelled patterns, `iterationTable` checks all uses of the table and the bound functions or patterns. For up to 16 entries, `searchTable` expands the conditional returns in source order. Each arrow call uses `inline` and each test uses the regular expression of its row.
 
+**Records in tuple results.** `pairShape` passes the record type at a result index to `recordShape`. Its fields and optional presence flag use the same projections as a nested record in an object result.
+
+**Arrays in tuple results.** `pairShape` retains an array at a tuple result index. `changeable` records which arrays a caller can mutate, so the return path checks that each of them is fresh.
+
+**Callbacks in arrays.** `lengthInput` checks every use of an array of functions before representing only its length. For a tuple result, `pairShape` marks each callback as a position with no readable fields. `recordArgument` accepts an inline arrow there and `recordPath` refuses to read it.
+
+**Tuple maps in JavaScript.** `tupleMapCast` permits the return cast only for a built-in map over a numeric tuple parameter with matching input, cast and result lengths. `returnedObject` binds the arrow parameter separately to each position and checks the result of each expression.
+
 **A tuple from a local function.** `inlineTuple` in `local-functions.ts` checks a call without arguments that returns one tuple literal. It evaluates all the elements at the call site, even positions that the caller skips. The caller binds its pattern to the resulting scalar fields.
 
 **Functions in a table.** `tableRead` lowers a call such as `checks[key](x)` to a choice of the bodies, which `inline` lowers as for a function inside the checked one. A plain method that cannot observe its receiver, `arguments` or `new.target` uses the same inliner as an arrow field. `methodArrow` keeps the original body and parameters, and caches the expression so a recursive call meets the same function. A call with a calculated key keeps a table without `Object.freeze` known only if `keyNames` in `module-scope.ts` finds that each value of the key names an entry. Another key could reach `__defineGetter__`. The type of a variable does not count alone, because a cast can hide its value.

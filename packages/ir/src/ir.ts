@@ -784,6 +784,8 @@ export type Shape = {
   indexed?: true;
   /** An untagged object union has a member that permits omitting this field. */
   absentInMember?: true;
+  /** A function in a tuple result occupies one position with no readable fields. */
+  callback?: true;
   tag?: true;
   when?: When;
   cases?: { refinement: string; when: When }[];
