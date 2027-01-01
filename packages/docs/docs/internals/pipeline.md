@@ -460,6 +460,12 @@ For a function with result type `any` that always returns an empty object litera
 
 **Defaults in object patterns.** `tableProblem` checks mutation and escape of the whole table before `defaultsPattern` selects fields from `options ?? DEFAULTS`. A nested literal or imported array can coexist with scalar fields. `tableIn` refuses to read its contents because an alias can mutate them independently.
 
+**BigInt OR and XOR.** `commonBits` in `engine.ts` computes the intersection recursively, removing the low bit of each operand until one becomes 0 or −1. Subtracting that intersection once or twice from the sum gives OR or XOR. The first proof attempt uses only the sign bits.
+
+**BigInt shifts and powers.** The frontend lowers `2n ** n` to `1n << n`. In `engine.ts`, `bitwiseValue` checks the count is between 0 and 1024. It multiplies or floor-divides by a power of two for a constant shift. For a variable shift it composes one conditional shift for each bit of the count.
+
+**BigInt widths.** In `lower-math.ts`, `mathCall` lowers [`BigInt.asUintN`](https://tc39.es/ecma262/#sec-bigint.asuintn) to a low-bit mask. For [`BigInt.asIntN`](https://tc39.es/ecma262/#sec-bigint.asintn) it adds half the modulus before masking and subtracts it afterwards. The operand appears once, even for a zero width.
+
 **Byte inputs.** `byteInput` in `lower-views.ts` replaces a `Uint8Array` parameter by an array of numbers, if the function only does what gives the same for both. The input is `typed`, so its length can be greater than that of an ordinary array, and its elements are from 0 to 255 without a union. Any other use, such as `Array.isArray(bytes)`, keeps the library object.
 
 **Typed array parameters.** `libraryOf` uses `viewOf` to resolve the platform declaration through a type alias before looking up the contract pack. A project interface with the same name keeps its own fields.

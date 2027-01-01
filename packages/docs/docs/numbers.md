@@ -220,11 +220,11 @@ export function clear(flags, mask) {
 - Bytes can be put together with shifts. For bytes `a` and `b`, `(a | (b << 8)) === a + b * 256` is known, because the operands of `|` have no bit in common. With `-(2 ** k)` as a literal mask, as in `size & -32768`, the result is the multiple of the power just below.
 - The sign matters in a comparison. `(1 << 31) === ((1 << 31) >>> 0)` is false, because the left side is −2147483648 and the right side is 2147483648. For the same reason, a function that returns `uint32` needs a final `>>> 0`.
 
-On a `bigint`, use `x & 0xffn` to keep the low eight bits. A literal mask of the form 2ᵏ − 1 gives a result from zero through the mask even for a negative input. Other masks, `|`, `^` and `~` are unsupported on a `bigint`, which has [shifts of its own](#bigint-shifts-and-conversions).
+On a `bigint`, use `x & 0xffn` to keep the low eight bits. A literal mask of the form 2ᵏ − 1 gives a result from zero through the mask even for a negative input. `|` and `^` use all the bits of both operands, including the sign. Other masks and `~` are unsupported on a `bigint`, which has [shifts of its own](#bigint-shifts-and-conversions).
 
 ## BigInt shifts and conversions
 
-A `bigint` shifts by a literal count, and converts to and from a number where the conversion is exact.
+A `bigint` shifts by a bounded count, and converts to and from a number where the conversion is exact.
 
 ```js
 /**
@@ -244,7 +244,8 @@ export function high(address) {
 | `Number(x)` | The same integer. It needs proof that the `bigint` is a safe integer, or reports `Number(x) of a bigint requires a safe integer`. The result is never `-0`.                          |
 | `BigInt(x)` | The exact integer, also beyond the safe range. It needs proof that the number `x` is an integer, or reports `BigInt(x) throws a RangeError unless x is an integer`. `-0` gives `0n`. |
 
-- The count of a shift must be a literal or a module constant from `0n` to `1024n`. `<<=` and `>>=` follow the same rules. `>>>` throws a `TypeError` for a `bigint` and is rejected.
+- `BigInt.asUintN(bits, x)` keeps the low bits of `x`. `BigInt.asIntN(bits, x)` reads them as signed two’s complement. Give a literal width from 0 to 1024. Both return `0n` at width zero.
+- For `x << n`, `x >> n` and `2n ** n`, prove that `n` is between `0n` and `1024n` inclusive. `<<=` and `>>=` follow the same rules. `>>>` throws a `TypeError` for a `bigint` and is rejected.
 - JavaScript rounds `Number(x)` for a large `x`, and VerifyScript rejects it instead. Compare `x` with `9007199254740991n` and `-9007199254740991n` before the call.
 - For `BigInt(x)`, declare `x` as an `int` or test `Number.isInteger(x)`.
 - `Number(x)` of a number and `BigInt(x)` of a `bigint` give `x` itself, also for `NaN` and `-0`.

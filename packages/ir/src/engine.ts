@@ -418,6 +418,28 @@ async function discardContext() {
   release = undefined;
 }
 
+// Infinite two's complement. Each floor division removes a bit. Stop
+// once an operand is all zeros or all ones, including on negative inputs.
+const intersections = new WeakMap<Context, (a: Arith, b: Arith) => Arith>();
+function commonBits(ctx: Context, a: Arith, b: Arith): Arith {
+  const known = intersections.get(ctx);
+  if (known) return known(a, b);
+  const { Int, RecFunc } = ctx;
+  const both = RecFunc.declare('#commonBits', Int.sort(), Int.sort(), Int.sort());
+  const apply = (a: Arith, b: Arith) => both.call(a, b) as Arith;
+  const x = Int.const('#leftBits'),
+    y = Int.const('#rightBits');
+  const low = x.mod(2).mul(y.mod(2));
+  const step = apply(x.div(2), y.div(2)).mul(2).add(low);
+  RecFunc.addDefinition(
+    both,
+    [x, y],
+    ctx.If(x.eq(0).or(y.eq(0)), Int.val(0), ctx.If(x.eq(-1), y, ctx.If(y.eq(-1), x, step))),
+  );
+  intersections.set(ctx, apply);
+  return apply(a, b);
+}
+
 // Mixed mode parses plain integer tokens as safe integers. Preserve literal
 // identity when widening, so unit bounds and endpoint guards can see them.
 function floatingLiteral(expr: Expr) {
@@ -3860,17 +3882,39 @@ class Execution {
   }
 
   private bitwiseValue(e: Extract<Expr, { kind: 'binary' }>, a: Term, b: Term, path: Bool): Term {
-    if (a.sort === 'bigint' && e.right.kind === 'literal' && typeof e.right.value === 'bigint') {
+    if (a.sort === 'bigint' && b.sort === 'bigint' && (e.op === '|' || e.op === '^')) {
+      // Addition counts a shared bit twice. OR needs it once and XOR never.
+      const shared = commonBits(this.ctx, a.z, b.z);
+      const z = a.z.add(b.z).sub(e.op === '|' ? shared : shared.mul(2));
+      if (!this.quantifierDepth) {
+        const negative = e.op === '|' ? a.z.lt(0).or(b.z.lt(0)) : a.z.lt(0).neq(b.z.lt(0));
+        this.relaxed.push([z, this.ctx.Int.const('#bigbits' + z.id())]);
+        this.relaxFacts.push(z.lt(0).eq(negative));
+      }
+      return { sort: 'bigint', z };
+    }
+    if (a.sort === 'bigint' && b.sort === 'bigint') {
       // For negative inputs too, the low k bits are the Euclidean residue modulo 2^k.
-      if (e.op === '&') {
+      if (e.op === '&' && e.right.kind === 'literal' && typeof e.right.value === 'bigint') {
         const mask = e.right.value;
         if (mask < 0n || (mask & (mask + 1n)) !== 0n) throw new Unsupported(e.loc, 'Expected a low-bit mask');
         return { sort: 'bigint', z: a.z.mod(mask + 1n) };
       }
-      const power = 2n ** e.right.value;
-      // Division by a positive number rounds down in SMT, as the shift does.
-      if (e.op === '<<') return { sort: 'bigint', z: a.z.mul(power) };
-      if (e.op === '>>') return { sort: 'bigint', z: a.z.div(power) };
+      if (e.op === '<<' || e.op === '>>') {
+        const shift = (z: Arith, n: bigint) => (e.op === '<<' ? z.mul(2n ** n) : z.div(2n ** n));
+        if (this.ctx.isIntVal(b.z) && b.z.value() >= 0n && b.z.value() <= 1024n)
+          return { sort: 'bigint', z: shift(a.z, b.z.value()) };
+        this.queries.push({
+          loc: e.right.loc,
+          message: 'A bigint shift count or power of two exponent must be from 0n to 1024n',
+          formula: path.and(b.z.lt(0).or(b.z.gt(1024))),
+        });
+        // Compose shifts for the set bits of the count. SMT division by
+        // a positive integer rounds down, even for a negative dividend.
+        let z = a.z;
+        for (let k = 1; k <= 1024; k *= 2) z = this.ctx.If(b.z.div(k).mod(2).eq(1), shift(z, BigInt(k)), z);
+        return { sort: 'bigint', z };
+      }
     }
     if ((a.sort !== 'number' && a.sort !== 'float64') || (b.sort !== 'number' && b.sort !== 'float64'))
       throw new Unsupported(e.loc, 'Bitwise operators require numbers');
