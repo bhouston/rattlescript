@@ -77,14 +77,14 @@ export function less(v: View): number { return v.level; }`);
     expect(report.messages).toEqual(['v.a can be undefined', 'Postcondition failed']);
   });
 
-  test('a method and a write are errors at the use', async () => {
+  test('a public field write is allowed while a method call is refused', async () => {
     const { verified, messages } = await check(`export class View { width = 1; area(): number { return 1; } }
 ${read()}export function area(v: View): number { return v.area(); }
+/** @ensures v.width === 2 */
 export function set(v: View): number { v.width = 2; return 1; }`);
-    expect(verified).toEqual(['width']);
+    expect(verified).toEqual(['width', 'set']);
     expect(messages).toEqual([
       expect.stringContaining('Unsupported top-level class'),
-      expect.stringContaining('View is a class, and only its methods can change an instance'),
       expect.stringContaining('v.area is a function of an object parameter'),
     ]);
   });
@@ -420,4 +420,20 @@ test('a function passes a literal to a method of a generic class', async () => {
   });
   const changed = read + "\nclass Other extends Grid<'line'|'text'> { mark(): void {this.marks = 2;} }";
   expect((await check(changed)).verified).not.toContain('start');
+});
+
+test('a registration function can ignore a class parameter', async () => {
+  const code = `export class Color {
+    constructor() { this.alpha = 1; }
+  }
+  /** @param {typeof Color} C
+   * @param {number} alpha
+   * @returns {boolean}
+   * @ensures result === (alpha === 1)
+   */
+  export function register(C, alpha) { return alpha === 1; }`;
+  const run = (source: string) => check({ 'main.js': source });
+  expect((await run(code)).verified).toEqual(['register']);
+  expect((await run(code.replace('result ===', 'result !=='))).messages).toEqual(['Postcondition failed']);
+  expect((await run(code.replace('return alpha === 1;', 'return new C().alpha === 1;'))).verified).toEqual([]);
 });

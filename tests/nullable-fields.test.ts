@@ -720,6 +720,22 @@ test.each(['', '/** @type {string} */'])(
   },
 );
 
+test('a condition on an optional dictionary reads its presence, not its keys (#2718)', async () => {
+  const source = `export class Router {
+    #handlers?: Record<string, string[]>;
+    constructor() { this.#handlers = {}; }
+    /** @ensures target: result === (this.#handlers === undefined) */
+    isBuilt(): boolean { return !this.#handlers; }
+  }`;
+  expect(await check(source, false)).toEqual({ verified: ['Router.isBuilt'], diagnostics: [] });
+  const bad = await check(source.replace('result ===', 'result !=='), false);
+  expect(bad.diagnostics).toMatchObject([
+    { message: 'Postcondition failed', line: 4, clause: 'target', counterexample: expect.any(Object) },
+  ]);
+  const mixed = await check(source.replace('Record<string, string[]>', 'Record<string, string[]> | string'), false);
+  expect(mixed.diagnostics).toMatchObject([{ message: expect.stringContaining('Only plain string fields') }]);
+});
+
 test('a structural alias also admitting the empty string is not necessarily truthy', async () => {
   const source = identity('TextLike', '/** @typedef {{length: number}} TextLike */', '!!result');
   expect((await check(source)).verified).toEqual([]);
@@ -785,20 +801,4 @@ test.each([
   const { verified, messages } = await members(`/** @ensures true */\n  m(${params}): number { ${body} }`);
   expect(verified).toBe(0);
   expect(messages.join()).toContain('can be undefined');
-});
-
-test('a condition on an optional dictionary reads its presence, not its keys (#2718)', async () => {
-  const source = `export class Router {
-    #handlers?: Record<string, string[]>;
-    constructor() { this.#handlers = {}; }
-    /** @ensures target: result === (this.#handlers === undefined) */
-    isBuilt(): boolean { return !this.#handlers; }
-  }`;
-  expect(await check(source, false)).toEqual({ verified: ['Router.isBuilt'], diagnostics: [] });
-  const bad = await check(source.replace('result ===', 'result !=='), false);
-  expect(bad.diagnostics).toMatchObject([
-    { message: 'Postcondition failed', line: 4, clause: 'target', counterexample: expect.any(Object) },
-  ]);
-  const mixed = await check(source.replace('Record<string, string[]>', 'Record<string, string[]> | string'), false);
-  expect(mixed.diagnostics).toMatchObject([{ message: expect.stringContaining('Only plain string fields') }]);
 });

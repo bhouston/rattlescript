@@ -92,7 +92,7 @@ import {
 import { genericField, resultField, projectedIdentity, indexedProjection } from './generic-fields.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { commonJs, commonJsUnsupported, replacedExports, standardCalls } from './isolated.js';
-import { classCaller, staticCaller } from './ts-classes.js';
+import { classCaller, scalarClassCaller } from './ts-classes.js';
 import { classInvariants, contractClass, inert, uncheckedPart } from './methods.js';
 import { classStandIns, standInForClass } from './class-types.js';
 import {
@@ -297,6 +297,7 @@ import {
   constructedValue,
   asksTypeof,
   known,
+  markerClass,
   messageOf,
   typeTest,
   unknownRead,
@@ -1893,6 +1894,18 @@ function forwardsMessage(cls: ts.ClassDeclaration, call: ts.NewExpression, check
   );
 }
 
+// A literal name initializes an own data property without invoking user code.
+function errorName(member: ts.ClassElement) {
+  return (
+    ts.isPropertyDeclaration(member) &&
+    ts.isIdentifier(member.name) &&
+    member.name.text === 'name' &&
+    !!member.initializer &&
+    ts.isStringLiteral(member.initializer) &&
+    !member.modifiers?.some((m) => m.kind !== ts.SyntaxKind.OverrideKeyword && m.kind !== ts.SyntaxKind.ReadonlyKeyword)
+  );
+}
+
 // Plain static methods do not change the inherited constructor or run on the throw path.
 function inheritedError(node: ts.Identifier, checker: ts.TypeChecker) {
   const call = node.parent;
@@ -1907,10 +1920,11 @@ function inheritedError(node: ts.Identifier, checker: ts.TypeChecker) {
     (!forwardsMessage(cls, call, checker) &&
       cls.members.some(
         (m) =>
-          !ts.isMethodDeclaration(m) ||
-          !ts.isIdentifier(m.name) ||
-          !m.modifiers?.some((x) => x.kind === ts.SyntaxKind.StaticKeyword) ||
-          ts.getDecorators(m)?.length,
+          !errorName(m) &&
+          (!ts.isMethodDeclaration(m) ||
+            !ts.isIdentifier(m.name) ||
+            !m.modifiers?.some((x) => x.kind === ts.SyntaxKind.StaticKeyword) ||
+            ts.getDecorators(m)?.length),
       )) ||
     ts.getDecorators(cls)?.length ||
     cls.modifiers?.some((m) => m.kind === ts.SyntaxKind.DeclareKeyword)
@@ -4042,6 +4056,7 @@ export function lower(
       fail(node.parent, `Cannot use ${node.text}.${parse.method}: the contracts of ${parse.from} are not approved`);
     // The function of the package that makes a decoder. `readParse` reads its call.
     if (parse?.callee) return;
+    if (markerClass(node, checker)) return;
     const typeOf = (d: ts.Declaration | undefined) => {
       if (!d || seen.has(d)) return;
       const cls = ts.isClassDeclaration(d);
@@ -4447,7 +4462,7 @@ export function lower(
           !external &&
           !isNative(file) &&
           ts.isFunctionDeclaration(node) &&
-          (classCaller(node) || staticCaller(node, checker))
+          (classCaller(node) || scalarClassCaller(node, checker))
         ) {
           classes = true;
           unread.add(file);
