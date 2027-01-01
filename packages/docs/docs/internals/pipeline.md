@@ -355,6 +355,8 @@ For a `let` pattern on a fixed-length tuple, `recordLocal` in `lower-records.ts`
 
 For `let item = first` with a record parameter, `createdLocal` in `record-results.ts` gives the local its own single-element array. `moveLocal` replaces the stored fields on reassignment. A `const` bound to the earlier value keeps its original fields. Functions that can write through an object parameter still require a `const` alias.
 
+For a fresh `const` object literal with scalar fields, `privateLiteral` checks that the only uses are direct field accesses and a possible final return. If a field changes, `createdLocal` copies the initial values into separate mutable locals. `localFieldStore` checks each assignment against the field sort. Loop analysis can then forget a written field while retaining the others.
+
 For a local `const out = Array(n)` followed by a filling `for` loop, `mutableLocal` checks the capacity and starts with an empty initialized prefix. Until the end of the loop only indexed uses are allowed. Indexed stores can extend that prefix by one, and reads must stay within it. `forLoop` checks that its final length equals the saved capacity.
 
 A synchronous instance method with scalar inputs and result can call itself directly on `this` with an `@decreases` measure. In `method-lowering.ts`, the call names a copy of the body linked to the method proof. The engine checks the preconditions and a nonnegative, strictly smaller integer measure before using the postconditions. A binary64 measure must convert to a safe integer. The engine forgets the fields the body can write, so the recursive call needs no override frame. Calls through an override or another method remain unsupported.
@@ -403,7 +405,7 @@ For `rows.push(makeRow())`, `recordPush` gives the checked result a name before 
 
 For a destructured field that defaults to an array in the same constant table, `defaultsPattern` can project just the length. It uses an arbitrary uint32 since another name may have changed the array. Scalar fields still select their individual defaults.
 
-A local constant object can be a table of literal rows when every use reads a cell directly. `localRows` also recognizes a literal string split into a row. A dynamic column lookup checks that its row key is present before selecting a value.
+A local constant object can be a table of literal rows when every use reads a cell directly. `localRows` also recognizes a literal string split into a row. A dynamic column lookup checks that its row key is present before selecting a value. For a local `Record<string, string>` initialized with string literals, `localRows` accepts direct reads and `Object.hasOwn` guards. It rejects writes and escapes. A dynamic read has the same inherited-key check as a module table.
 
 For a local that selects a record from a table during `for...of`, the loop proposes a bound on the selected position and checks it at entry and on every back edge. For arithmetic of the form `offset + scale * count`, `rangeFacts` follows matching branches of the offset and scale. Under each guard it checks a rounded upper endpoint for a nonnegative safe integer count. The rounded operations are monotone on the guarded range.
 
