@@ -142,13 +142,14 @@ test.each([
   ['if (x instanceof Point) this.f = x;', true],
   ["if (typeof x === 'string') return; this.f = x;", true],
   ["this.f = typeof x === 'string' ? null : x;", true],
-  ['this.f = x as Point;', true],
+  // The cast picks a part of the union without a test.
+  ['this.f = x as Point;', false],
   ['this.f = v ? 1 : new Point();', false],
 ])('follows the checks of a constant in TypeScript: %s', async (body, valid) => {
   const file = join(dir, `${++index}.ts`);
   writeFileSync(
     file,
-    `class Point {}
+    `class Point { x = 0; }
 function made(v: boolean): string | Point { return v ? 'a' : new Point(); }
 export class Lamp {
   f: Point | null = null;

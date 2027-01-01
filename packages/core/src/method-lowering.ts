@@ -149,11 +149,29 @@ import { notNumber, nullableDomain, unreadable, unreadableResult, type NullableD
 import { isNotification, notification, notificationTag } from './notifications.js';
 import { checked as withCheck, elementsShape } from './tagged-unions.js';
 import { Scratch } from './scratch.js';
-import { binary, compoundOperator, numeric, truth, type ObjectType, type Typed } from './scalar.js';
+import {
+  binary,
+  canBeFalseScalar,
+  canBeNaN,
+  compoundOperator,
+  notItself,
+  numeric,
+  truth,
+  type ObjectType,
+  type Typed,
+} from './scalar.js';
 import { booleanOrLiterals, checkStringField, listedValues, stringDefault } from './string-tokens.js';
 import { fail, location, Unsupported } from './unsupported.js';
 import { localDeclaration } from './var-scope.js';
 import { commentReturnType, commentType } from './syntax.js';
+
+const scalarObjects = [0, '', false, 0n, Symbol()].map(Object);
+/** As `scalarIn`, by the names of the required members, since the JavaScript form of the file has no types here. */
+function scalarShape(type: ts.TypeLiteralNode): ClassRef['scalar'] {
+  const keys = type.members.filter((m) => !m.questionToken).map((m) => m.name && memberKey(m.name));
+  const [number, ...others] = scalarObjects.map((value) => keys.every((key) => key === undefined || key in value));
+  return number ? 'number' : others.some(Boolean) ? 'other' : undefined;
+}
 
 type Declared = ObjectType & {
   sort: Sort;
@@ -805,9 +823,11 @@ function lowerWith(
     const cls = methods.classDeclaration(type);
     const invariantClass = cls && classOf(type, node);
     const resolved = !type.hidden && !cls && sources.read(type.file).objectType(type.name);
+    const tag = cls && ts.getJSDocTags(cls).find((t) => t.tagName.text === 'scalar');
+    const scalar = tag && (ts.getTextOfJSDocComment(tag.comment)?.trim() === 'number' ? 'number' : 'other');
     return {
       sort: 'object',
-      type,
+      type: scalar ? { ...type, scalar } : type,
       ...((cls ?? resolved) && { known: true }),
       ...(invariantClass && { class: invariantClass }),
       ...(!resolved && methods.mayBeNumber(type) && { unsure: true }),
@@ -834,7 +854,10 @@ function lowerWith(
     if (node && nullableDomain(node)?.null && !canBeUndefined(node)) {
       const presentType = present(node);
       const record = presentType && ts.isTypeLiteralNode(presentType) && classFieldType(presentType, true);
-      if (record && typeof record === 'object') return { sort: 'object', known: true, nullable: true, type: record };
+      if (record && typeof record === 'object') {
+        const scalar = scalarShape(presentType);
+        return { sort: 'object', known: true, nullable: true, type: { ...record, ...(scalar && { scalar }) } };
+      }
     }
     const declared = declaredType(node);
     const type = !declared && node && present(node);
@@ -2250,6 +2273,7 @@ function lowerWith(
         const value = (a && b) ?? lowering.expression(other, scope, mode);
         if (!value.object?.known && value.object?.path !== 'this')
           return fail(node, 'Expected null, undefined or an object of a class');
+        if (canBeNaN(param.object) || canBeNaN(value.object)) fail(node, notItself);
         const same: Expr = { kind: 'binary', op: '===', left: param.expr, right: value.expr, loc };
         // One object stands for null and undefined, and anything else that is missing is null.
         const kinds = a && b ? a.nil === b.nil : param.nil === 'null';
@@ -2279,6 +2303,8 @@ function lowerWith(
         fail(right, 'A call is unsupported here. Test the parameter with if and call in the branch');
       const other = lowering.expression(right, scope, mode);
       const [type, second] = [param.object!.type, other.object?.type];
+      if (type?.scalar && (node as ts.BinaryExpression).operatorToken.kind === ts.SyntaxKind.BarBarToken)
+        fail(node, canBeFalseScalar);
       if (!type || !second || !methods.sameType(type, second)) return fail(right, 'Expected the declared class');
       const { expr } = param;
       const object = { ...param.object, path: undefined };
@@ -3913,10 +3939,11 @@ function lowerWith(
       const argument = given && ts.isIdentifier(node) && given.get(node.text);
       if (argument) return argument;
       const param = ts.isIdentifier(node) && optional(lowering, node, scope);
-      if (param)
-        return condition
-          ? { sort: 'boolean', expr: isNil('!==', param.expr) }
-          : there(lowering, param, `${node.getText()} can be ${param.nil}`);
+      if (param && condition) {
+        if (param.object?.type?.scalar) fail(node, canBeFalseScalar);
+        return { sort: 'boolean', expr: isNil('!==', param.expr) };
+      }
+      if (param) return there(lowering, param, `${node.getText()} can be ${param.nil}`);
       // It does nothing at run time. A use of the value has to prove that there is one.
       if (ts.isNonNullExpression(node) && refers(lowering, node.expression, scope, mode))
         return lowering.expression(node.expression, scope, mode);

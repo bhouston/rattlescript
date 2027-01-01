@@ -146,7 +146,7 @@ function intended(name: string, tags: Iterable<string>): string | undefined {
 const contractTags = [...markers, 'invariant', 'assert', 'lemma'];
 const knownTags = [...contractTags, 'spec', 'trusted', 'fresh'];
 /** Every tag that a check reads. */
-const directives = [...knownTags, ...permissions, 'numeric', 'structural', 'pure'];
+const directives = [...knownTags, ...permissions, 'numeric', 'structural', 'scalar', 'pure'];
 const directiveWord = new RegExp('@(?:' + directives.join('|') + ')\\b', 'i');
 
 const unknownTag = (name: string, suggestion: string) =>

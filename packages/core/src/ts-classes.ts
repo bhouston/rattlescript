@@ -3,7 +3,7 @@ import ts from 'typescript';
 import { numericConstructor, numericGetters } from './untrusted.js';
 import { commentText as type } from './contract-docs.js';
 import { intersectionFields, jsdocFields } from './records.js';
-import { arrayType } from './declared-sorts.js';
+import { arrayType, scalarIn } from './declared-sorts.js';
 import { knownNumericType, numericAnnotationName } from './jsdoc-numeric.js';
 import { hasContractTag, trustedBody } from './contract-expression.js';
 import { contractClass, isStaticMember, otherClass, plainClass } from './methods.js';
@@ -143,7 +143,8 @@ function structural(name: string, node: ts.Declaration, local: boolean, checker:
     if (!ts.isPropertySignature(m) || !ts.isIdentifier(m.name) || !m.type || !simple(m.type)) return;
     text += '/** @type {' + type(m.type) + (m.questionToken ? '|undefined' : '') + '} */ ' + m.name.text + ';\n';
   }
-  return '/** @structural */\nclass ' + name + ' {\n' + text + '}\n';
+  const scalar = scalarIn(checker.getTypeAtLocation(node), checker);
+  return '/** @structural' + (scalar ? '\n * @scalar ' + scalar : '') + ' */\nclass ' + name + ' {\n' + text + '}\n';
 }
 
 /**
@@ -638,6 +639,8 @@ export function classesAsJavaScript(
     modifiers(cls);
     // `implements` has no effect at run time. The base class keeps its name, without type arguments.
     const twin = program.statements[source.statements.indexOf(cls)] as ts.ClassDeclaration;
+    const scalar = scalarIn(checker.getTypeAtLocation(twin), checker);
+    if (scalar) document(cls, ['@scalar ' + scalar]);
     for (const [i, clause] of (cls.heritageClauses ?? []).entries())
       if (clause.token === ts.SyntaxKind.ExtendsKeyword) typeSyntax(clause, twin.heritageClauses![i]!);
       else remove(clause);

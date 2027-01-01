@@ -135,6 +135,13 @@ export function either(a: Sort, b: Sort, node: ts.Node, fail: (node: ts.Node, me
   const kinds = x && y && kindOf(x) !== kindOf(y);
   return kinds && ![x, y].some((base) => base === 'object' || isGeneric(base)) ? 'unknown' : common(a, b, node, fail);
 }
+/** The types of an object that can also be a scalar for TypeScript. */
+const scalarTypes = (object?: ObjectType) => [object?.type, ...(object?.union ?? [])].filter((type) => type?.scalar);
+export const canBeNaN = (object?: ObjectType) => scalarTypes(object).some((type) => type?.scalar === 'number');
+export const canBeFalseScalar =
+  "TypeScript accepts values such as '' and 0 for the type of this object, which are false here. Compare it with null or undefined instead";
+export const notItself =
+  'TypeScript accepts NaN for the type of this object, and NaN does not equal itself. Give the type a required field that no number has';
 /** Whether a value is true where JavaScript only tests it. False are '', 0, -0, NaN, 0n, null, undefined and false. */
 export function truth(
   { sort, expr, object }: Typed,
@@ -142,6 +149,7 @@ export function truth(
   fail: (node: ts.Node, message: string) => never,
 ): Expr {
   if (sort === 'boolean') return expr;
+  if (scalarTypes(object).length) fail(node, canBeFalseScalar);
   if (object?.known)
     return { kind: 'binary', op: '!==', left: expr, right: { kind: 'null', loc: expr.loc }, loc: expr.loc };
   if (sort === 'object') fail(node, 'An object is unsupported as a condition. Compare it with null or undefined');
@@ -588,6 +596,8 @@ export function binary(
         `The verifier cannot establish that ${name} is an object type`,
     );
   }
+  if ([a, b].some(({ object }) => canBeNaN(object)) && ![a, b].some(({ expr }) => expr.kind === 'null'))
+    fail(node, notItself);
   if (sort === 'string' && !['+', '===', '!==', '<', '<=', '>', '>='].includes(op))
     fail(node, `Unsupported string operator ${op}`);
   if (op !== '===' && op !== '!==' && (op === '&&' || op === '||') !== (sort === 'boolean')) {

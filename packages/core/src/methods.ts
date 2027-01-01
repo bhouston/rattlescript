@@ -106,6 +106,8 @@ export type ClassRef = {
   generic?: boolean;
   field?: { owner: ClassRef; key: string };
   made?: boolean;
+  /** Set if TypeScript also lets a scalar have the type, as a string has `{ length: number }`. */
+  scalar?: 'number' | 'other';
 };
 
 /** Whether an object is found through a field without a declared type. */
