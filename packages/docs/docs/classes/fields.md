@@ -163,6 +163,7 @@ Declare the field with an object type, such as `/** @type {Object} */ this.reque
 - A field cannot share its name with an accessor or method of the class or of a base class.
 - The code of a method cannot name a member with a `$`, as in `this.$total`. A parameter or a local can have such a name.
 - A read through another object that may alias the one written can see the store, unless a precondition such as `@requires this !== other` separates them.
+- A field of a TypeScript class can hold a named union of plain records, optionally with `null`. Check for null and test the tag before reading a scalar field that only some members have. The method cannot modify the fields of those records.
 - A field declared as `Object<string, Attribute>` can be reset with `this.attributes = {}`, and `@ensures this.attributes !== old(this.attributes)` checks that the replacement is fresh. Reading and writing entries by key and looping over the keys are unsupported.
 - For a parameter such as `Array<number> | Attribute`, store the other value with `if (Array.isArray(index)) { ... } else { this.index = index; }`. The assignment must be the first statement of the `else` arm.
 
@@ -217,6 +218,7 @@ A method can read `size` and `has(k)`, call `set`, `add`, `delete` and `clear` a
 - Two fields can hold the same collection, also in two objects. After `this.names.set(k, v)`, a claim about `other.names` needs `@requires this.names !== other.names`.
 - Code that is not checked can change the map between two calls. So a method knows about its content only what its `@requires` says, and a class `@invariant` can only compare a map, as in `this.names === null`.
 - For a `Map` of class instances without invariants, `this.pools.forEach(pool => { pool.size = 0; })` can assign a numeric literal to one plain numeric field. The map keeps its entries. The checker forgets the previous values of that field on all objects because they could also be in the map.
+- A typed field initializer such as `new Map<string, Entry>()` provides the key type for `has` even if the value type is a tagged union. Before a `push` to a companion array, prove its length is less than 4294967295.
 - After a loop that changes a map, only the loop `@invariant` says what any map contains. Repeat there what the method needs afterwards, such as `this.names.has(id)`.
 - Unsupported: the result of `set` and `add`, chained calls such as `this.names.set('a', 1).set('b', 2)`, iteration, `forEach`, `keys`, `values` and `entries`.
 - A map stays in its field. It cannot be an argument, a local, a result or a condition, and it cannot come from elsewhere, as in `this.names = names` or `new Map(entries)`. It can be compared with another map or with `null`.
