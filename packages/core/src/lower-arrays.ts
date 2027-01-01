@@ -39,7 +39,7 @@ import { sortedNumbers } from './comparators.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import type { Scope } from './loop-inference.js';
 import { unwrap, frozenValue, projectedColumn, projectedPairs } from './constant-tables.js';
-import { namedConstant, resolveSymbol, valueSymbol } from './module-scope.js';
+import { constantTable, namedConstant, resolveSymbol, valueSymbol } from './module-scope.js';
 import {
   convert,
   nothing,
@@ -558,6 +558,52 @@ function chosenRows(
     sort,
     values: Array.from({ length: width }, (_, i) => value(rows, i)),
     ...(typeof test !== 'boolean' && { some: test }),
+  };
+}
+
+export function tablePredicate(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+  if (
+    !ts.isCallExpression(node) ||
+    !ts.isPropertyAccessExpression(node.expression) ||
+    ts.isOptionalChain(node) ||
+    mode.inCallback
+  )
+    return;
+  const method = node.expression.name.text;
+  if (method !== 'some' && method !== 'every') return;
+  const table = constantTable(node.expression.expression, lowering.checker, lowering.constants);
+  if (
+    table?.kind !== 'array' ||
+    !table.entries.length ||
+    !table.entries.every((e) => e.part !== undefined || ts.isStringLiteralLike(e.value))
+  )
+    return;
+  const loc = location(node);
+  const literal = (value: number | string): Expr => ({ kind: 'literal', value, loc });
+  const { expr } = iterate(lowering, node, scope, mode, lowering.freshCallbackBinding(), 'string[]', method);
+  if (expr.kind !== 'iterate') return;
+  // Bind each known entry to the same checked callback body. JavaScript short-circuits in list order.
+  const tests = table.entries.map((entry, i): Expr => {
+    const body: Expr = expr.position
+      ? { kind: 'binding', name: expr.position, value: literal(i), body: expr.body, loc }
+      : expr.body;
+    return {
+      kind: 'binding',
+      name: expr.element,
+      value: literal(entry.part ?? (entry.value as ts.StringLiteralLike).text),
+      body,
+      loc,
+    };
+  });
+  return {
+    sort: 'boolean',
+    expr: tests.reduce((left, right): Expr => ({
+      kind: 'binary',
+      op: method === 'some' ? '||' : '&&',
+      left,
+      right,
+      loc,
+    })),
   };
 }
 
@@ -1325,6 +1371,22 @@ export function isArrayFrom(
   );
 }
 
+export function literalArgument(lowering: Lowering, arg: ts.Expression, scope: Scope, mode: Mode, sort: ArraySort) {
+  if (ts.isArrayLiteralExpression(arg) && !arg.elements.some(ts.isSpreadElement))
+    return arrayValue(lowering, arg, scope, mode, sort)?.expr;
+  const table = constantTable(arg, lowering.checker, lowering.constants);
+  if (table?.kind !== 'array' || !table.frozen) return;
+  const init = namedConstant(arg, lowering.checker, lowering.constants)?.initializer;
+  const value = init && frozenValue(init)?.node;
+  if (
+    value &&
+    ts.isArrayLiteralExpression(value) &&
+    value.elements.every(
+      (e) => ts.isLiteralExpression(e) || e.kind === ts.SyntaxKind.TrueKeyword || e.kind === ts.SyntaxKind.FalseKeyword,
+    )
+  )
+    return arrayValue(lowering, value, new Map(), mode, sort)?.expr;
+}
 /** Both spread and Array.from visit a fresh Set in insertion order.
  * For these scalar types SameValueZero is strict equality, and storing
  * an element does not change its representation. */

@@ -54,7 +54,8 @@ import { collectionFields, objectLiteralDefault, parameterKey } from './records.
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import { entryOnly, entryScalars, isEntryCall } from './entry-value.js';
 import type { Scope } from './loop-inference.js';
-import { joined, widened } from './lower-arrays.js';
+import { splitArray } from './lower-strings.js';
+import { joined, literalArgument, widened } from './lower-arrays.js';
 import { typedParameter } from './typed-callbacks.js';
 import { aliasCall } from './lower-math.js';
 import { guardOf, matchInput, nestedPath, objectPath } from './lower-objects.js';
@@ -996,6 +997,12 @@ export function functionCall(
     const given = lowered.get(arg);
     if (given && `${given.sort}[]` === sort) return given.expr;
     if (ts.isTaggedTemplateExpression(arg.parent) && arg.parent.template === arg) return templateTexts(arg.parent);
+    if (!target.fn.params.some((p) => p.name === input && p.set)) {
+      const literal = literalArgument(lowering, arg, scope, mode, sort);
+      if (literal) return literal;
+      const split = sort === 'string[]' && splitArray(lowering, arg, scope, mode);
+      if (split) return split.expr;
+    }
     const own = arrayArgument(lowering, arg, scope);
     const wide = own !== sort && isArray(own) && widened(lowering, arg, lowering.nameOf(arg), own, sort);
     if (own !== sort && !wide)
