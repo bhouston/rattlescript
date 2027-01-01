@@ -442,7 +442,14 @@ export function lengthsRead(fn: ts.Node, checker: ts.TypeChecker): Set<string> {
     if (d && ts.isVariableDeclaration(d) && d.initializer && !ts.isIdentifier(d.initializer)) nameField(d.initializer);
   };
   const visit = (node: ts.Node): void => {
-    if (ts.isPropertyAccessExpression(node) && node.name.text === 'length') nameField(node.expression);
+    if (
+      ts.isPropertyAccessExpression(node) &&
+      (node.name.text === 'length' ||
+        (node.name.text === 'some' &&
+          ts.isCallExpression(node.parent) &&
+          checker.isArrayType(checker.getTypeAtLocation(node.expression))))
+    )
+      nameField(node.expression);
     const target = ts.isCallExpression(node) && called(node, checker);
     if (target && !seen.has(target)) {
       seen.add(target);
