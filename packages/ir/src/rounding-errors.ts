@@ -1,5 +1,15 @@
 import { Z3_decl_kind as Op, type Arith, type Bool, type Context, type Expr as Z3Expr, type FP } from 'z3-solver';
-import { arithmetic, comparisons, isDouble, kindOf, nearest, parts, rangesOf, withoutFloats } from './restate.js';
+import {
+  arithmetic,
+  comparisons,
+  isDouble,
+  kindOf,
+  nearest,
+  parts,
+  rangesOf,
+  roundInput,
+  withoutFloats,
+} from './restate.js';
 
 // The third way to state a query about rounded calculations, next to their bits and their order: as real numbers. A
 // result with a finite range differs from the exact result by at most half the distance between two float64 values of
@@ -45,6 +55,16 @@ export function approximate(ctx: Context, formulas: Bool[]): Bool[] | undefined 
     if (kind === Op.Z3_OP_FPA_ABS) {
       const x = of(0);
       return x && (ctx.If(x.lt(0), x.neg(), x) as Arith);
+    }
+    const input = roundInput(t);
+    if (input) {
+      const x = realOf(input, visit);
+      if (!x) return;
+      rounded = true;
+      const n = ctx.ToReal(ctx.FreshConst(ctx.Int.sort(), '#nearest') as Arith) as unknown as Arith;
+      // Math.round breaks a tie toward positive infinity.
+      facts.push(n.sub(x).le(real(0.5)), x.sub(n).lt(real(0.5)));
+      return n;
     }
     if (kind === Op.Z3_OP_ITE) {
       const [yes, no] = [of(1), of(2)];

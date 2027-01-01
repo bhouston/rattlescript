@@ -194,6 +194,14 @@ export function restate(ctx: Context, formulas: Bool[]): Restated | undefined {
       return ctx.If(visit(a.arg(0)) as Bool, arm(1), arm(2)) as Bool;
     }
     if (value !== 0) return;
+    // Even 1 / Number.MAX_VALUE is far above half the least subnormal.
+    // A positive finite divisor preserves a whole dividend's comparison with zero.
+    if (kind === Op.Z3_OP_FPA_DIV && nearest(a)) {
+      const divisor = fp.constant(a.arg(2) as FP);
+      const whole = wholeOf(a.arg(1) as FP);
+      if (whole && divisor !== undefined && divisor > 0 && Number.isFinite(divisor))
+        return where(compareInts(op, whole.z, ctx.Int.val(0)), whole);
+    }
     // A square root is 0 only for 0 and -0, and at least 0 or NaN.
     if (kind === Op.Z3_OP_FPA_SQRT && nearest(a)) {
       const x = a.arg(1) as FP;
@@ -415,6 +423,13 @@ const converted: Binary64Range = { min: -(2 ** 53), max: 2 ** 53, mayNaN: false 
 /** How many comparisons in a row a limit goes through. */
 const maxPasses = 3;
 
+/** Match the whole encoding, including the correction at negative half-integers. */
+export function roundInput(t: FP): FP | undefined {
+  if (kindOf(t) !== Op.Z3_OP_ITE || kindOf(t.arg(1)) !== Op.Z3_OP_FPA_ROUND_TO_INTEGRAL) return;
+  const x = t.arg(1).arg(1) as FP;
+  return fp.math(t.ctx, 'round', [x])?.eqIdentity(t) ? x : undefined;
+}
+
 /** The range of a float64 term, from the comparisons with literals that hold, also those of integers, and the ranges of its operands. */
 export function rangesOf(facts: Part[]): (t: Z3Expr) => Binary64Range {
   const given = new Map<number, Binary64Range>();
@@ -501,6 +516,8 @@ export function rangesOf(facts: Part[]): (t: Z3Expr) => Binary64Range {
     }
     const values = (i: number) => corners(rangeOf(t.arg(i)));
     const kind = kindOf(t)!;
+    const input = roundInput(t);
+    if (input) return hull(corners(rangeOf(input)).map(Math.round));
     if (kind === Op.Z3_OP_ITE) return hull([...values(1), ...values(2)]);
     if (kind === Op.Z3_OP_FPA_ROUND_TO_INTEGRAL) {
       // Every rounding mode preserves both signed zeros and NaN.
