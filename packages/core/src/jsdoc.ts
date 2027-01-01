@@ -581,6 +581,61 @@ export function methodContracts(source: ts.SourceFile) {
 const tagColon = (source: ts.SourceFile, tag: ts.JSDocTag) =>
   /^[ \t]*:/.exec(source.text.slice(tag.tagName.end, tag.end));
 
+/** Attach a single-line clause between export and function without moving the function or its body. */
+export function exportClauses(source: ts.SourceFile) {
+  const { text } = source;
+  if (!/export[ \t]*\/\*\*/.test(text)) return;
+  let chars: string[] | undefined;
+  const width = 'export'.length;
+  const moved: { line: number; start: number; end: number }[] = [];
+  for (const fn of source.statements) {
+    if (
+      !ts.isFunctionDeclaration(fn) ||
+      !fn.body ||
+      fn.modifiers?.length !== 1 ||
+      fn.modifiers[0]!.kind !== ts.SyntaxKind.ExportKeyword
+    )
+      continue;
+    const start = fn.getStart();
+    const match =
+      /^export([ \t]*)(\/\*\*[ \t]*@(?:requires|ensures)\b[^@\r\n\u2028\u2029]*?\*\/)(?=\s+function\b)/i.exec(
+        text.slice(start, fn.end),
+      );
+    if (!match || match[2]!.slice(0, -2).includes('*/')) continue;
+    const end = start + match[0].length;
+    const position = source.getLineAndCharacterOfPosition(start);
+    moved.push({
+      line: position.line + 1,
+      start: position.character + 1,
+      end: position.character + 1 + match[0].length,
+    });
+    chars ??= text.split('');
+    // Keep the parameter and result types that TypeScript read from the preceding JSDoc.
+    const previous = ts.getLeadingCommentRanges(text, fn.pos)?.at(-1);
+    if (
+      previous &&
+      text.startsWith('/**', previous.pos) &&
+      /^\s*$/.test(text.slice(previous.end, start)) &&
+      ts.getJSDocTags(fn).some((t) => t.pos >= previous.pos)
+    ) {
+      chars.fill(' ', previous.end - 2, previous.end);
+      const comment = start + width + match[1]!.length;
+      chars.fill(' ', comment, comment + 3);
+    }
+    chars.copyWithin(start, start + width, end);
+    for (let i = 0; i < width; i++) chars[end - width + i] = 'export'[i]!;
+  }
+  if (!chars) return;
+  const back = <T extends Diagnostic>(d: T): T => {
+    if (d.file !== source.fileName) return d;
+    const range = moved.find((r) => r.line === d.line && r.start <= d.column && d.column < r.end);
+    if (!range) return d;
+    const column = d.column < range.end - width ? d.column + width : range.start + d.column - (range.end - width);
+    return { ...d, column };
+  };
+  return { text: chars.join(''), back };
+}
+
 /** Report actual JSDoc tags once, even when TypeScript also attaches them to a child node. */
 export function tagWarnings(source: ts.SourceFile) {
   const warnings: (Diagnostic & { tag: string })[] = [];
@@ -780,6 +835,13 @@ export function annotate(
     ...d,
     ...at(copies.origin(copied.getPositionOfLineAndCharacter(d.line - 1, d.column - 1))),
   });
+  return remapAnnotation(result, back);
+}
+
+export function remapAnnotation(
+  result: Parsed | Rejection,
+  back: <T extends Diagnostic>(d: T) => T,
+): Parsed | Rejection {
   if ('message' in result) return { ...back(result), ...(result.others && { others: result.others.map(back) }) };
   return {
     ...result,
