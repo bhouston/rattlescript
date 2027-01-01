@@ -598,6 +598,8 @@ For a function with result type `any` that always returns an empty object litera
 
 **Map field lookups.** For `this.map.get(key) ?? null`, `mapValue` in `method-lowering.ts` uses the same membership and value cells as a plain lookup. The missing branch returns a scalar null in place of undefined. A present empty string stays an empty string.
 
+**Map field keys.** For `this.map.keys().next().value`, `firstMapKey` in `lower-maps.ts` reads the current size. An empty Map gives undefined. A nonempty Map with string keys gives an arbitrary string. The model makes no claim about insertion order.
+
 **Map field callbacks.** `resetValues` in `method-lowering.ts` lowers a single numeric store in a `forEach` callback to a countdown from the size of the map. Each iteration selects an arbitrary object by index in a hidden field. The loop forgets the written field across aliases while preserving map membership.
 
 **Tagged fields of classes.** The TypeScript projection in `pipeline.ts` retains the tagged union at the original field name, as it does for a parameter. `method-lowering.ts` tracks a nullable heap reference, checks each variant-specific read against the tag and protects the fields against writes through aliases. The projection preserves explicit type arguments from a built-in `Map` initializer so that membership tests need only the key type.

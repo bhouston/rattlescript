@@ -161,6 +161,19 @@ export function entryValue({ present, value }: Entry, fallback?: null): Typed | 
   return { sort, expr: { kind: 'conditional', test: present, yes, else: no, loc } };
 }
 
+/** The immediate first step of a fresh iterator. No iteration order is assumed. */
+export function firstMapKey(use: MapUse, node: ts.PropertyAccessExpression, map: Typed, mode: Mode): Typed {
+  const type = map.object!.map!;
+  if (type.name !== 'Map' || type.key?.sort !== 'string')
+    return fail(node, 'Expected a Map field with string keys for keys().next().value');
+  const loc = location(node);
+  const size = read(map.expr, sizeOf(use.slot), undefined, mode.entry);
+  return entryValue({
+    present: operation('!==', size, literal(0, loc)),
+    value: { sort: 'string', expr: { kind: 'apply', name: '#mapKey', sort: 'string', args: [], fresh: true, loc } },
+  })!;
+}
+
 /** What `m.get(k)` reads: whether the key is there, and its value. */
 export function mapEntry(use: MapUse, node: ts.CallExpression, { expr, object }: Typed, mode: Mode): Entry {
   const map = object!.map!;
