@@ -63,6 +63,7 @@ const texts = new Set<string>([
   'repeat',
   'padStart',
   'padEnd',
+  'reverseCodePoints',
   'trim',
   'trimStart',
   'trimEnd',

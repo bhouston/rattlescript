@@ -736,6 +736,20 @@ export function typeTest(lowering: Lowering, node: ts.Expression, scope: Scope, 
       );
     return test('instanceof', node.right.text, tested(lowering, 'instanceof', node.left, scope, mode));
   }
+  if (
+    ts.isCallExpression(node) &&
+    !node.questionDotToken &&
+    ts.isPropertyAccessExpression(node.expression) &&
+    !node.expression.questionDotToken &&
+    node.expression.name.text === 'isView' &&
+    platformGlobal(node.expression.expression, checker) &&
+    node.expression.expression.text === 'ArrayBuffer'
+  ) {
+    const [value] = node.arguments;
+    if (!value || node.arguments.length !== 1 || ts.isSpreadElement(value))
+      return fail(node, 'Expected one argument to ArrayBuffer.isView');
+    return test('isView', 'ArrayBuffer', tested(lowering, 'isView', value, scope, mode));
+  }
   if (isArrayTest(node, checker)) {
     const [value] = node.arguments;
     if (!value || node.arguments.length !== 1 || ts.isSpreadElement(value))

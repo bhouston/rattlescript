@@ -2511,6 +2511,89 @@ function lowerWith(
       return { file, name: expression.text };
     }
 
+    /** A static dictionary can acquire more entries between calls. The fresh
+     * array of distinct values has an arbitrary array length, even when the
+     * field initializer is an empty literal. */
+    function registryValues(node: ts.Expression, elements: ClassRef) {
+      if (
+        !ts.isMethodDeclaration(declaration) ||
+        !ts.isClassDeclaration(declaration.parent) ||
+        !!ts.getDecorators(declaration.parent)?.length ||
+        !isStaticMember(declaration) ||
+        !ts.isArrayLiteralExpression(node) ||
+        node.elements.length !== 1
+      )
+        return false;
+      const spread = node.elements[0]!;
+      if (!ts.isSpreadElement(spread) || !ts.isNewExpression(spread.expression)) return false;
+      const set = spread.expression;
+      if (
+        !ts.isIdentifier(set.expression) ||
+        set.expression.text !== 'Set' ||
+        !ofGlobal(set.expression) ||
+        set.arguments?.length !== 1 ||
+        set.typeArguments
+      )
+        return false;
+      const values = set.arguments[0]!;
+      if (
+        !ts.isCallExpression(values) ||
+        values.arguments.length !== 1 ||
+        values.typeArguments ||
+        values.questionDotToken ||
+        !ts.isPropertyAccessExpression(values.expression) ||
+        values.expression.name.text !== 'values' ||
+        values.expression.questionDotToken ||
+        !ts.isIdentifier(values.expression.expression) ||
+        values.expression.expression.text !== 'Object' ||
+        !ofGlobal(values.expression.expression)
+      )
+        return false;
+      const registry = values.arguments[0]!;
+      if (
+        !ts.isPropertyAccessExpression(registry) ||
+        registry.questionDotToken ||
+        !ts.isIdentifier(registry.expression)
+      )
+        return false;
+      const owner = staticOwner(registry);
+      if (
+        !owner ||
+        checker.getSymbolAtLocation(registry.expression)?.valueDeclaration !== declaration.parent ||
+        !methods.sameType(owner, elements) ||
+        staticChange(methods.statics(owner), registry.name.text, false)
+      )
+        return false;
+      const [field, ...others] = declaration.parent.members.filter(
+        (m) => isStaticMember(m) && (!m.name || !ts.isIdentifier(m.name) || m.name.text === registry.name.text),
+      );
+      if (others.length || !field?.name || !ts.isIdentifier(field.name)) return false;
+      // No earlier initializer can run the method before the registry exists.
+      if (
+        declaration.parent.members
+          .slice(0, declaration.parent.members.indexOf(field))
+          .some((m) => ts.isClassStaticBlockDeclaration(m) || (isStaticMember(m) && !ts.isMethodDeclaration(m)))
+      )
+        return false;
+      if (
+        !ts.isPropertyDeclaration(field) ||
+        !field.initializer ||
+        !ts.isObjectLiteralExpression(field.initializer) ||
+        field.initializer.properties.length ||
+        ts.getDecorators(field)?.length
+      )
+        return false;
+      const type = field.type ?? commentType(field);
+      return (
+        !!type &&
+        ts.isTypeReferenceNode(type) &&
+        type.typeName.getText() === 'Record' &&
+        type.typeArguments?.length === 2 &&
+        type.typeArguments[0]!.kind === ts.SyntaxKind.StringKeyword &&
+        type.typeArguments[1]!.getText() === owner.name
+      );
+    }
+
     /** The static method that a call through the class runs, or one through `this`, which can be a subclass. */
     function ownStatic(owner: ClassRef, callee: ts.PropertyAccessExpression) {
       const key = callee.name.text;
@@ -2796,7 +2879,7 @@ function lowerWith(
       !!object?.field?.owner && !object.view && !object.map && methods.arrayField(object.field.owner, object.field.key);
 
     /** Remove the last element of an array in a field, if there is one. */
-    function pop(node: ts.Expression, target: Typed): Stmt[] {
+    function pop(node: ts.Expression, target: Typed, result?: { name: string; sort: Sort; element: Sort }): Stmt[] {
       const loc = location(node);
       const { owner, key } = target.object!.field!;
       methods.checkContainer(owner, key!, 'Array');
@@ -2811,10 +2894,27 @@ function lowerWith(
         else: number(0),
         loc,
       };
-      return [
-        { kind: 'const', name, expr: target.expr, loc },
-        { kind: 'write', object: array, field: 'length', value, loc },
-      ];
+      const statements: Stmt[] = [{ kind: 'const', name, expr: target.expr, loc }];
+      if (result) {
+        readsCell = indexedCell = node;
+        const key = field(cellsOf(result.element), { sort: result.element }, node);
+        onPage(target, key, node);
+        accesses.push({ root: target.object!.path, key, kind: 'read', array: { field: target.object!.field } });
+        const last: Typed = {
+          sort: result.element,
+          expr: { kind: 'field', object: array, field: key, index: value.yes, loc },
+        };
+        const expr: Expr = {
+          kind: 'conditional',
+          test: value.test,
+          loc,
+          yes: narrowTo(last, result.sort).expr,
+          else: narrowTo(nothing(undefined, loc), result.sort).expr,
+        };
+        statements.push({ kind: 'const', name: result.name, expr, loc });
+      }
+      statements.push({ kind: 'write', object: array, field: 'length', value, loc });
+      return statements;
     }
 
     /** Add elements to an array in a field. The model has the new length, and the new elements if they are scalars. */
@@ -4598,6 +4698,22 @@ function lowerWith(
         const kind = held(from, missing, 'The result', value ?? node);
         return [{ kind: 'return', expr: scalarResult ? scalarValue(from, result!.sort) : kind, loc }];
       }
+      if (
+        ts.isReturnStatement(node) &&
+        node.expression &&
+        result?.array &&
+        result.elements &&
+        registryValues(node.expression, result.elements)
+      ) {
+        const name = lowering.freshCallbackBinding();
+        const object: Expr = { kind: 'var', name, loc };
+        slot(node)('length', lengthField);
+        return [
+          { kind: 'const', name, expr: { kind: 'new', loc }, loc },
+          { kind: 'write', object, field: 'length', loc },
+          { kind: 'return', expr: object, loc },
+        ];
+      }
       if (ts.isReturnStatement(node) && node.expression && result && result.sort !== 'object' && !returnsVoid) {
         let assignment = node.expression;
         while (ts.isParenthesizedExpression(assignment)) assignment = assignment.expression;
@@ -4829,10 +4945,40 @@ function lowerWith(
       return mapUpdate(mapUse(lowering, scope, node), node, map, temporaries++, result);
     }
 
-    /** `m.delete(k)` as a value: whether the key was there. */
+    /** A field update as a value. Save the old element or membership before the write. */
     function update(lowering: Lowering, node: ts.CallExpression, scope: Scope) {
       const callee = node.expression as ts.PropertyAccessExpression;
       if (node.questionDotToken || callee.questionDotToken) return;
+      if (callee.name.text === 'pop') {
+        const array = callee.expression;
+        if (
+          node.arguments.length ||
+          code ||
+          inLoop(node) ||
+          hasMethodCall(array) ||
+          !refers(lowering, array, scope, {})
+        )
+          return;
+        const target = lowering.expression(array, scope, {});
+        if (!inField(target) || target.object?.sequence) return;
+        const { owner, key } = target.object!.field!;
+        const annotation = methods.fieldTypeNode(owner!, key!);
+        const scalar = annotation && storedScalars(annotation, plainSort);
+        if (!scalar) return;
+        if (moduleWrites(file).properties.has('pop')) fail(array, 'The array method pop may be replaced in this file');
+        resizes = array;
+        accesses.push({
+          root: target.object!.path,
+          key: 'length',
+          kind: 'write',
+          array: { field: target.object!.field },
+        });
+        const name = '#popped' + temporaries++;
+        const element = elementSort(scalar);
+        const sort = nullableSort(element, { null: false, undefined: true });
+        const value: Typed = { sort, expr: { kind: 'var', name, loc: location(node) } };
+        return { value, statements: pop(array, target, { name, sort, element }) };
+      }
       const map = mapOf(lowering, callee.expression, scope, {});
       if (!map) return;
       const name = '#deleted' + temporaries++;
