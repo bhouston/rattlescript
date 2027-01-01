@@ -567,6 +567,39 @@ export class Grid {
   else expect(report.messages.join()).toContain('function can return a value of type undefined');
 });
 
+test.each([
+  ['Math.abs(viewState.x)', true],
+  ['Math.abs(viewState?.x)', false],
+  ['Math.abs?.(viewState.x)', false],
+  ['flag ? 1 : Math.abs(viewState.x)', false],
+] as const)('a nullable frame with a member read in %s', async (extent, safe) => {
+  const report = await check(`
+/** @typedef {{x:number}} State */
+/** @typedef {{extent:number,viewState:State}} Frame */
+class View {
+ /** @returns {State} */
+ getState(){return undefined}
+}
+export class Canvas {
+ constructor(){
+   /** @type {?Frame} */
+   this.frame=null;
+ }
+ render(flag) {
+   const view = new View();
+   let frame = null;
+   if(flag) { const viewState=view.getState(); frame={extent:${extent},viewState:viewState}; }
+   this.frame=frame;
+ }
+ /** @returns {boolean}
+ * @ensures result === (this.frame !== null) */
+ isRendered(){return !!this.frame}
+}
+`);
+  if (safe) expect(report).toEqual({ verified: ['Canvas.isRendered'], messages: [] });
+  else expect(report.messages.join()).toContain('function can return a value of type undefined');
+});
+
 const typed = `export class Point {
   x: number = 0;
   y: number = 0;

@@ -1652,6 +1652,20 @@ function dereferencedValue(value: ts.Expression, call: ts.CallExpression, checke
   for (let at: ts.Node = value; !ts.isSourceFile(at) && !ts.isFunctionLike(at); at = at.parent) {
     const parent = at.parent;
     if (ts.isIfStatement(parent) && parent.expression !== at && reads(parent.expression)) return true;
+    // Property initializers run in source order. A non-optional call must evaluate its arguments.
+    if (
+      ts.isObjectLiteralExpression(parent) &&
+      ts.isPropertyAssignment(at) &&
+      parent.properties.some(
+        (prop) =>
+          ts.isPropertyAssignment(prop) &&
+          prop.end <= at.pos &&
+          ts.isCallExpression(prop.initializer) &&
+          !ts.isOptionalChain(prop.initializer) &&
+          prop.initializer.arguments.some(member),
+      )
+    )
+      return true;
     if (
       ts.isBlock(parent) &&
       parent.statements.some((s) => s.end <= at.pos && ts.isIfStatement(s) && reads(s.expression))
@@ -1670,7 +1684,14 @@ const wrongResults = (
   target?: ts.Type,
 ): HiddenMisfit[] =>
   results(value, context.checker, { defined: added, awaited: false }).flatMap((result) => {
-    const read = ts.isCallExpression(result.value) && dereferencedValue(value, result.value, context.checker);
+    const call = result.value;
+    const read =
+      ts.isCallExpression(call) &&
+      (ts.isObjectLiteralExpression(value)
+        ? value.properties.some(
+            (prop) => ts.isPropertyAssignment(prop) && dereferencedValue(prop.initializer, call, context.checker),
+          )
+        : dereferencedValue(value, call, context.checker));
     const type = wrongResult(result, context, [], read);
     if (!type) return [];
     if (type === anything)
