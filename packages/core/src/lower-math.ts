@@ -137,10 +137,11 @@ export function aliasCall(lowering: Lowering, node: ts.CallExpression, scope: Sc
   if (math) {
     if ((mode.inContract && !mode.loopTest) || fn.spec || fn.lemma)
       fail(node, 'Calls inside contracts are unsupported');
-    return (
-      mathCall(lowering, node, math.receiver, math.method, scope, mode) ??
-      fail(node, 'Unsupported library method Math.' + math.method)
-    );
+    const known = mathCall(lowering, node, math.receiver, math.method, scope, mode);
+    if (known) return known;
+    const call = external(lowering, node, scope, mode, math.receiver, math.method);
+    if (!call || call.spec.sort === 'void') fail(node, 'Unsupported library method Math.' + math.method);
+    return { sort: call.spec.sort as Sort, expr: call };
   }
   let member = ts.isIdentifier(node.expression)
     ? namedConstant(node.expression, checker, constants)?.initializer

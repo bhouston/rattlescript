@@ -288,6 +288,7 @@ export function external(
   scope: Scope,
   mode: Mode,
   access: ts.Expression = call.expression,
+  mathMethod?: string,
 ): ExternalCall | undefined {
   const { checker, libs, objects, mixed, float64, fieldsRead } = lowering;
   // The global parseFloat and parseInt are the functions of Number with these names.
@@ -296,13 +297,13 @@ export function external(
     (access.text === 'parseFloat' || access.text === 'parseInt') &&
     builtIn(checker.getSymbolAtLocation(access)?.valueDeclaration);
   if (call.questionDotToken) return;
-  if (!parse && (!ts.isPropertyAccessExpression(access) || access.questionDotToken)) return;
-  const owner = ts.isPropertyAccessExpression(access) ? access.expression : undefined;
-  const path = owner && objectPath(lowering, owner);
+  if (!mathMethod && !parse && (!ts.isPropertyAccessExpression(access) || access.questionDotToken)) return;
+  const owner = mathMethod ? access : ts.isPropertyAccessExpression(access) ? access.expression : undefined;
+  const path = !mathMethod && owner ? objectPath(lowering, owner) : undefined;
   const object = path ? objects.get(path) : undefined;
   const receiver = path ?? owner?.getText() ?? 'Number';
   const global = receiver === 'Math' ? receiver : ['Number', 'Date'].includes(receiver) && receiver + 'Constructor';
-  const method = ts.isPropertyAccessExpression(access) ? access.name.text : access.getText();
+  const method = mathMethod ?? (ts.isPropertyAccessExpression(access) ? access.name.text : access.getText());
   if (object?.unknown) return packageCall(lowering, call, path!, object.unknown, scope, mode);
   if (object && webMethod(call, 'matches', checker)) return matchCall(lowering, call, path!, scope, mode);
   const spec = (object ?? (global ? libs.get(global) : undefined))?.external.get(method);
