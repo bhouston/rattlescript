@@ -566,6 +566,71 @@ export function split(p: Point, flag: boolean) {
   },
 );
 
+test.each([
+  ['intersects(line.extent())', true],
+  ['intersects(line.extent())', true, 'const', '!=='],
+  ['intersects(line?.extent())', false],
+  ['intersects?.(line.extent())', false],
+  ['flag || intersects(line.extent())', false],
+  ['intersects(line.extent())', false, 'let'],
+] as const)('a line stored after %s (%s)', async (guard, safe, binding = 'const', op = '===') => {
+  const report = await check(`
+class Line { extent(){return 1} }
+function intersects(x){return x>0}
+export class Grid {
+ constructor(){
+   /** @type {Array<Line>} */
+   this.lines=[];
+ }
+ /** @returns {Line} */
+ make(){return undefined}
+ add(index,flag) {
+   ${binding} line=this.make();
+   if(${guard}) { ${binding === 'let' ? 'line=this.make();' : ''} this.lines[index++]=line; }
+ }
+ /** @returns {Array<Line>}
+ * @ensures result.length ${op} this.lines.length */
+ read(){return this.lines}
+}
+`);
+  if (op === '!==') expect(report.messages).toContain('Postcondition failed');
+  else if (safe) expect(report).toEqual({ verified: ['Grid.read'], messages: [] });
+  else expect(report.messages.join()).toContain('function can return a value of type undefined');
+});
+
+test.each([
+  ['Math.abs(viewState.x)', true],
+  ['Math.abs(viewState?.x)', false],
+  ['Math.abs?.(viewState.x)', false],
+  ['flag ? 1 : Math.abs(viewState.x)', false],
+] as const)('a nullable frame with a member read in %s', async (extent, safe) => {
+  const report = await check(`
+/** @typedef {{x:number}} State */
+/** @typedef {{extent:number,viewState:State}} Frame */
+class View {
+ /** @returns {State} */
+ getState(){return undefined}
+}
+export class Canvas {
+ constructor(){
+   /** @type {?Frame} */
+   this.frame=null;
+ }
+ render(flag) {
+   const view = new View();
+   let frame = null;
+   if(flag) { const viewState=view.getState(); frame={extent:${extent},viewState:viewState}; }
+   this.frame=frame;
+ }
+ /** @returns {boolean}
+ * @ensures result === (this.frame !== null) */
+ isRendered(){return !!this.frame}
+}
+`);
+  if (safe) expect(report).toEqual({ verified: ['Canvas.isRendered'], messages: [] });
+  else expect(report.messages.join()).toContain('function can return a value of type undefined');
+});
+
 const typed = `export class Point {
   x: number = 0;
   y: number = 0;
