@@ -2469,6 +2469,39 @@ function walk(
         }
   }
 
+  /** A private module literal used only as this source still has its own enumerable properties. */
+  function defaults(arg: ts.Expression) {
+    if (!ts.isIdentifier(arg)) return;
+    const file = arg.getSourceFile();
+    const d = symbolOf(arg)?.valueDeclaration;
+    if (
+      !d ||
+      !ts.isVariableDeclaration(d) ||
+      !ts.isIdentifier(d.name) ||
+      !d.initializer ||
+      !ts.isObjectLiteralExpression(d.initializer) ||
+      !ts.isVariableDeclarationList(d.parent) ||
+      !(d.parent.flags & ts.NodeFlags.Const) ||
+      !ts.isVariableStatement(d.parent.parent) ||
+      d.parent.parent.parent !== file ||
+      d.parent.parent.modifiers?.length ||
+      !ts.isExternalModule(file)
+    )
+      return;
+    const names = namesOf(file);
+    if (names.has('eval') || names.get(arg.text)?.some((use) => use !== d.name && use !== arg)) return;
+    if (
+      d.initializer.properties.every(
+        (p) =>
+          ts.isPropertyAssignment(p) &&
+          ts.isIdentifier(p.name) &&
+          p.name.text !== '__proto__' &&
+          ts.isNumericLiteral(p.initializer),
+      )
+    )
+      return d.initializer.properties;
+  }
+
   /** `Object.assign(this, { x })` and `Object.defineProperty(this, 'x', { value })`. */
   function defines(node: ts.CallExpression, name: string | undefined, args: ts.Expression[]): boolean {
     const object = (node.expression as ts.PropertyAccessExpression).expression;
@@ -2538,7 +2571,11 @@ function walk(
         const source = unwrap(arg);
         const d = ts.isIdentifier(source) && symbolOf(source)?.valueDeclaration;
         if (type.flags & ts.TypeFlags.Any || (d && ts.isParameter(d))) patched = true;
-        const literal = ts.isObjectLiteralExpression(arg) ? arg.properties : [];
+        const literal = ts.isObjectLiteralExpression(arg)
+          ? arg.properties
+          : name === 'assign' && object.text === 'Object' && isGlobal(object) && args.length === 2
+            ? (defaults(arg) ?? [])
+            : [];
         for (const p of checker.getPropertiesOfType(type)) {
           const setter = name === 'assign' && member(p.name, 0, ts.SyntaxKind.GetAccessor);
           if (setter && ts.isSetAccessorDeclaration(setter) && hasBody(setter)) {

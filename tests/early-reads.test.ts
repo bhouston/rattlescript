@@ -3448,3 +3448,29 @@ export class Keeper {
   const cast = await run(source + "\nfunction make() {return new Keeper({kind:'other'} as any);}");
   expect(cast.verified).not.toContain('Keeper.shown');
 });
+
+test('Object.assign copies required fields from private numeric defaults', async () => {
+  const source = `const defaults = { minScale: 0.5 };
+    export class Shape {
+      declare minScale: number;
+      constructor() { Object.assign(this, defaults); }
+      /** @ensures same: Object.is(result, this.minScale) */
+      getMinScale(): number { return this.minScale; }
+    }`;
+  const run = (s: string) => check(s, { ext: 'ts' });
+  const right = await run(source);
+  expect(right.diagnostics).toEqual([]);
+  expect(right.verified).toContain('Shape.getMinScale');
+  const wrong = await run(source.replace('Object.is', '!Object.is'));
+  expect(wrong.diagnostics[0]?.message).toMatch(/Postcondition failed/);
+  for (const text of [
+    source.replace('const defaults', 'export const defaults'),
+    source.replace('export class', 'function clear() { Reflect.deleteProperty(defaults,"minScale"); } export class'),
+  ]) {
+    const bad = await run(text);
+    expect(bad.verified).not.toContain('Shape.getMinScale');
+    expect(bad.diagnostics[0]?.message).toMatch(
+      text.includes('deleteProperty') ? /can change it or pass it on/ : /can be undefined/,
+    );
+  }
+});
