@@ -1332,7 +1332,7 @@ function arrayField(
   const item = arrayType(written, checker)?.element;
   const tagged = item && reading.unions?.(item, { open: reading.open, budget: reading.budget }, false);
   if (tagged) return { sort: elementFields(tagged, item!) };
-  if (item && arrayType(item, checker) && !policy.method && !policy.changes) {
+  if (reading.keys && item && item !== written && arrayType(item, checker) && !policy.method && !policy.changes) {
     const nil = nilOf(checker.getTypeFromTypeNode(item));
     if (!nil.null && !nil.undefined)
       return { sort: [{ name: 'length', sort: 'number', refinement: 'NonNegativeInteger' }] };
@@ -1767,7 +1767,7 @@ export function rowShape(
   allowLengths = false,
 ): Shape | undefined {
   const outer = arrayType(type, checker);
-  // A bare JSDoc Array uses its own type node as the placeholder for any.
+  // Bare JSDoc Array and unions of array kinds use their own type node as a placeholder.
   // It gives no evidence that the elements are themselves arrays.
   if (outer && outer.type === outer.element) return;
   const row = type && ts.isJSDocVariadicType(type) ? type.type : outer?.element;
