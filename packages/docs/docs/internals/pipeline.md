@@ -297,6 +297,8 @@ For a nested `some` that searches a string array in a record for a given text, `
 
 For `items.flatMap(item => item.tags)`, `lengthsRead` records the length of each array field. The engine models an empty or singleton source exactly for length. Otherwise the first row supplies a lower bound and the array limit supplies the upper bound. Output cells are arbitrary values of their element type.
 
+For `rows.push(makeRow())`, `recordPush` gives the checked result a name before projecting the row. An inner array literal in an inferred record has no scalar column. The verifier still evaluates its elements and checks their safety obligations.
+
 For dense arrays with the standard iterator, `arrayValue` in [lower-arrays.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/lower-arrays.ts) translates `Array.from(xs)` to a full slice. With a mapper, it uses the same iteration as `xs.map`. Each index yields one element, and both operations allocate a fresh result. A `reverse()` on the fresh unmapped copy becomes a map from each position to the element at the opposite position.
 
 For a local `xs[Symbol.iterator]()`, `matchLocal` saves the remaining count, initially the parameter's length. `matchReads` saves whether the count is zero before each `next().done` and decrements a positive count. The iterator cannot escape, and the same checks as for `matchAll` reject a call that the statement might skip.

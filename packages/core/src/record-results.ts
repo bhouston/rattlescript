@@ -1420,8 +1420,30 @@ export function chained(lowering: Lowering, scope: Scope, before: Stmt[]): Namin
 }
 
 /** `kept.push(x)` for an array of objects. */
-export const recordPush = (lowering: Lowering, call: ts.CallExpression, scope: Scope) =>
-  pushObjects(lowering, call, scope, (before) => chained(lowering, scope, before));
+export function recordPush(lowering: Lowering, call: ts.CallExpression, scope: Scope) {
+  const callee = call.expression;
+  const value = call.arguments.length === 1 && strip(call.arguments[0]!);
+  if (
+    value &&
+    ts.isCallExpression(value) &&
+    ts.isPropertyAccessExpression(callee) &&
+    callee.name.text === 'push' &&
+    ts.isIdentifier(callee.expression) &&
+    (lowering.signatureOf(value.expression)?.fn.object || singleRecord(lowering, value)) &&
+    !lowering.parts.has(value)
+  ) {
+    const receiver = recordPath(lowering, callee.expression, scope, executable);
+    if (receiver?.array && lowering.mutable.has(receiver.name)) {
+      const bound = created(lowering, value, hidden(lowering, 'pushed'), scope);
+      if (bound && !bound.path.nil) {
+        lowering.parts.set(value, { name: bound.path.name, records: bound.path });
+        const writes = pushObjects(lowering, call, scope, (before) => chained(lowering, scope, before));
+        if (writes) return [...bound.made, ...writes];
+      }
+    }
+  }
+  return pushObjects(lowering, call, scope, (before) => chained(lowering, scope, before));
+}
 
 /**
  * Whether an expression makes an array, by a call of filter, slice, map or a function or by `[...s]`, or chooses one as
