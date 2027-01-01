@@ -432,7 +432,7 @@ function parameterRecord(node: ts.TypeLiteralNode) {
     keys.add(member.name.text);
     const inner = present(member.type);
     if (inner && ts.isTypeLiteralNode(inner)) continue;
-    if (member.type.kind !== ts.SyntaxKind.NumberKeyword) return;
+    if (member.type.kind !== ts.SyntaxKind.NumberKeyword && jsdocNumericName(member.type) !== 'float64') return;
     record.set(member.name.text, member.type);
   }
   if (record.size) return { file: node.getSourceFile(), name: '<record>', record };
@@ -1895,7 +1895,7 @@ function lowerWith(
       );
     const fields =
       !constructs && !isAsync(method) && !expanded && !part && !elements && !ts.isAccessor(method)
-        ? jsdocFields(returned, policy.defaultSort)
+        ? jsdocFields(returned, policy.defaultSort, checker)
         : undefined;
     const typed = constructs || elements || fields || optionalArray ? undefined : annotated(method);
     const missing =
