@@ -163,8 +163,12 @@ export function ignoredTags(source: ts.SourceFile): { offset: number; message: s
     // Only a tag that starts its line. Commented-out JSDoc in `//` lines has a `*` first.
     for (const match of text.slice(start, end).matchAll(/(?<=^(?:\/\/\s*|\/?[\s*]*))@(\w+)(?![\w-])/gm)) {
       const name = match[1]!;
-      // Other tools read near misses such as `// @require` in ordinary comments.
-      const tag = jsdoc ? intended(name, knownTags) : knownTags.find((t) => t === name);
+      // Userscript metadata uses @require in ordinary comments. Other near misses of
+      // preconditions and postconditions must not make an unchecked clause look proved.
+      const tag = jsdoc
+        ? intended(name, knownTags)
+        : (knownTags.find((t) => t === name) ??
+          (name === 'require' ? undefined : intended(name, ['requires', 'ensures'])));
       if (!tag || (jsdoc && name === tag)) continue;
       // A detached dependency note can start with @requires and a package name.
       // Keep reporting anything that parses as an expression or sits against a declaration.
