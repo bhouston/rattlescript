@@ -543,11 +543,15 @@ function foundMembers(owner: ts.Node, type: ts.Type, from: ts.TypeNode[], checke
 function interfaceMembers(
   type: ts.TypeNode,
   given: ts.Type,
-  { name, declarations }: ts.Symbol,
+  symbol: ts.Symbol,
   from: ts.TypeNode[],
   checker: ts.TypeChecker,
 ): Members {
-  const [declaration, another] = declarations!.filter(ts.isInterfaceDeclaration);
+  const { name, declarations } = symbol;
+  const declaration = declarations!.find(ts.isInterfaceDeclaration)!;
+  // A type query can name the value side of a merged symbol, e.g. typeof Space.
+  // Its fields must come from the actual type, not from the namesake interface.
+  const valueSide = declarations!.length > 1 && given !== checker.getDeclaredTypeOfSymbol(symbol);
   const platform = declarations!.filter((d) => platformFile(d.getSourceFile())).length;
   // Another library also adds to Date.
   if (platform && name === 'Date') unsupported(type, dateHint);
@@ -555,8 +559,14 @@ function interfaceMembers(
   if (platform) unsupported(type, builtInObject(name));
   // The class does not set the fields of the interface.
   if (declarations!.some(ts.isClassLike)) unsupported(type, classAndInterface(name));
-  if (!another && !declaration!.heritageClauses && !declaration!.typeParameters) return ownMembers(declaration!);
-  return foundMembers(declaration!, given, from, checker);
+  if (
+    !valueSide &&
+    !declaration.heritageClauses &&
+    !declaration.typeParameters &&
+    declarations!.every((d) => d === declaration || ts.isVariableDeclaration(d))
+  )
+    return ownMembers(declaration);
+  return foundMembers(declaration, given, from, checker);
 }
 
 /** The members of an object type that TypeScript makes of a declaration with type arguments. */
