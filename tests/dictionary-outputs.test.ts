@@ -67,3 +67,28 @@ export function assign(object, key, value) {
   ]);
   expect((await run(code.replace("key !== '__proto__'", 'true'))).diagnostics[0]?.message).toContain('__proto__');
 });
+
+test('write one named key of a dictionary field', async () => {
+  const code = `/**
+ * @param {{ type: string, parameters: Record<string, string> }} parsed
+ * @param {string} charset
+ * @returns {void}
+ * @ensures original: parsed.type === old(parsed.type)
+ */
+export function setCharset(parsed, charset) {
+  parsed.parameters.charset = charset;
+}`;
+  const run = (s: string) => {
+    const path = join(dir, 'case' + ++i + '.js');
+    writeFileSync(path, s);
+    return verify([path]);
+  };
+  expect(await run(code)).toMatchObject({ verified: ['setCharset'], diagnostics: [] });
+  expect((await run(code.replace('=== old', '!== old'))).diagnostics).toMatchObject([
+    { line: 5, clause: 'original', message: 'Postcondition failed', counterexample: expect.any(Object) },
+  ]);
+  expect(
+    (await run(code.replace('parameters.charset', 'parameters[charset]').replace('old(parsed.type)', 'parsed.type')))
+      .diagnostics[0]?.message,
+  ).toContain('can only read it');
+});
