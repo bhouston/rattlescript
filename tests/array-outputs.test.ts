@@ -227,3 +227,38 @@ export function append(array, value) { array[array.length] = value; return array
   array[array.length] = 1;
   expect(array.length).toBe(4294967295);
 });
+
+test('returns a nullable array parameter', async () => {
+  const source = `/**
+ * @param {number[]} out
+ * @param {readonly number[]} a
+ * @returns {number[] | null}
+ * @requires out.length === 1 && a.length === 1
+ * @ensures result === null || result === out
+ */
+export function invert(out, a) {
+  if (!a[0]) return null;
+  out[0] = 1 / a[0];
+  return out;
+}`;
+  expect(await check(source, 'js')).toEqual({ verified: ['invert'], messages: [] });
+  expect((await check(source.replace('result === null || ', ''), 'js')).messages).toContain('Postcondition failed');
+});
+
+test('returns a fresh outer array containing the changed vectors', async () => {
+  const source = `/**
+ * @param {number[]} l
+ * @param {number[]} u
+ * @param {readonly number[]} a
+ * @returns {number[][]}
+ * @requires l.length === 1 && u.length === 1 && a.length === 1
+ * @ensures result.length === 2 && result[0] === l && result[1] === u
+ */
+export function split(l, u, a) {
+  l[0] = 1;
+  u[0] = a[0];
+  return [l, u];
+}`;
+  expect(await check(source, 'js')).toEqual({ verified: ['split'], messages: [] });
+  expect((await check(source.replace('[l, u]', '[u, l]'), 'js')).messages).toContain('Postcondition failed');
+});

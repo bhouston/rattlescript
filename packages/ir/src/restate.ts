@@ -10,7 +10,14 @@ import {
 } from 'z3-solver';
 import { corners, hull, operations, type Binary64Range } from './binary64-range.js';
 import * as fp from './float64.js';
-import { isNumber, rootOfSquare, roundingFacts, type Operation } from './rounding-facts.js';
+import {
+  isNumber,
+  rootOfSquare,
+  roundingFacts,
+  scaledByReciprocal,
+  squareFactorGap,
+  type Operation,
+} from './rounding-facts.js';
 import { safe } from './terms.js';
 
 // Z3 turns a float64 into bits and an operation on it into a circuit. The rules here say the same in terms that it
@@ -194,6 +201,14 @@ export function restate(ctx: Context, formulas: Bool[]): Restated | undefined {
       return ctx.If(visit(a.arg(0)) as Bool, arm(1), arm(2)) as Bool;
     }
     if (value !== 0) return;
+    // Even 1 / Number.MAX_VALUE is far above half the least subnormal.
+    // A positive finite divisor preserves a whole dividend's comparison with zero.
+    if (kind === Op.Z3_OP_FPA_DIV && nearest(a)) {
+      const divisor = fp.constant(a.arg(2) as FP);
+      const whole = wholeOf(a.arg(1) as FP);
+      if (whole && divisor !== undefined && divisor > 0 && Number.isFinite(divisor))
+        return where(compareInts(op, whole.z, ctx.Int.val(0)), whole);
+    }
     // A square root is 0 only for 0 and -0, and at least 0 or NaN.
     if (kind === Op.Z3_OP_FPA_SQRT && nearest(a)) {
       const x = a.arg(1) as FP;
@@ -422,9 +437,17 @@ const converted: Binary64Range = { min: -(2 ** 53), max: 2 ** 53, mayNaN: false 
 /** How many comparisons in a row a limit goes through. */
 const maxPasses = 3;
 
+/** Match the whole encoding, including the correction at negative half-integers. */
+export function roundInput(t: FP): FP | undefined {
+  if (kindOf(t) !== Op.Z3_OP_ITE || kindOf(t.arg(1)) !== Op.Z3_OP_FPA_ROUND_TO_INTEGRAL) return;
+  const x = t.arg(1).arg(1) as FP;
+  return fp.math(t.ctx, 'round', [x])?.eqIdentity(t) ? x : undefined;
+}
+
 /** The range of a float64 term, from the comparisons with literals that hold, also those of integers, and the ranges of its operands. */
 export function rangesOf(facts: Part[]): (t: Z3Expr) => Binary64Range {
   const given = new Map<number, Binary64Range>();
+  const less = new Set<string>();
   /** The pairs of float64 terms of which the first is at most the second. */
   const inOrder = new Set<string>();
   function add(t: Z3Expr, range: Binary64Range) {
@@ -436,6 +459,7 @@ export function rangesOf(facts: Part[]): (t: Z3Expr) => Binary64Range {
     // If the ranges exclude all cases but one, that one holds, such as the limits of a cosine for a finite angle.
     const left = casesOf([part, holds])?.filter((each) => !excluded(each));
     if (left?.length === 1) parts(...left[0]!).forEach(compared);
+    if (holds && kindOf(part) === Op.Z3_OP_FPA_LT) less.add(part.arg(0).id() + ':' + part.arg(1).id());
     const op = comparisons.get(kindOf(part)!) ?? integerComparisons.get(kindOf(part)!);
     if (!op || (op === '===' && !holds)) return;
     for (const [t, other, order] of [
@@ -488,6 +512,8 @@ export function rangesOf(facts: Part[]): (t: Z3Expr) => Binary64Range {
     const y = rangeOf(part.arg(1));
     const [low, high] = op === '<' || op === '<=' ? [x, y] : [y, x];
     const strict = op === '<' || op === '>';
+    // A domain check may state x === x as x <= x && x >= x.
+    if (!holds && !strict && part.arg(0).eqIdentity(part.arg(1)) && !x.mayNaN) return true;
     // A comparison with NaN does not hold.
     if (holds) return strict ? low.min >= high.max : low.min > high.max;
     return !x.mayNaN && !y.mayNaN && (strict ? low.max < high.min : low.max <= high.min);
@@ -512,7 +538,16 @@ export function rangesOf(facts: Part[]): (t: Z3Expr) => Binary64Range {
       return safe ? { ...range, min: range.min || 0, mayNaN: false } : converted;
     }
     const values = (i: number) => corners(rangeOf(t.arg(i)));
+    if (kindOf(t) === Op.Z3_OP_ITE && kindOf(t.arg(0)) === Op.Z3_OP_OR) {
+      const args = [t.arg(1) as FP, t.arg(2) as FP];
+      for (const method of ['min', 'max'] as const) {
+        if (fp.math(t.ctx, method, args)?.eqIdentity(t))
+          return hull(values(1).flatMap((x) => values(2).map((y) => Math[method](x, y))));
+      }
+    }
     const kind = kindOf(t)!;
+    const input = roundInput(t);
+    if (input) return hull(corners(rangeOf(input)).map(Math.round));
     if (kind === Op.Z3_OP_ITE) return hull([...values(1), ...values(2)]);
     if (kind === Op.Z3_OP_FPA_ROUND_TO_INTEGRAL) {
       const toInteger = integral.get(kindOf(t.arg(0))!);
@@ -525,6 +560,12 @@ export function rangesOf(facts: Part[]): (t: Z3Expr) => Binary64Range {
     const op = arithmetic.get(kind);
     if (!op || !nearest(t)) return anything;
     if (op === 'sqrt') return hull(values(1).map(Math.sqrt));
+    // A strict comparison excludes both NaN and a zero difference. The least
+    // positive gap between binary64 values is itself representable.
+    if (op === '-' && less.has(t.arg(2).id() + ':' + t.arg(1).id())) {
+      const bound = rangeOf(t.arg(1)).max - rangeOf(t.arg(2)).min;
+      return { min: Number.MIN_VALUE, max: Number.isNaN(bound) ? Infinity : bound, mayNaN: false };
+    }
     const [apply, right] = [operations.get(op)!, values(2)];
     const range = hull(values(1).flatMap((x) => right.map((y) => apply(x, y))));
     // The difference of two values in order is not negative, but it can be -0 - 0, which is -0.
@@ -679,6 +720,20 @@ export function ordered(ctx: Context, formulas: Bool[], abstract = false): Order
           return calculated(t);
       }
     }
+    // Equal places have the same integer test. Both zeros are whole and neither infinity
+    // nor NaN is. Promotion from the signed 54-bit representation always yields a whole number.
+    if (abstract && kind === Op.Z3_OP_OR && t.numArgs() && kindOf(t.arg(0)) === Op.Z3_OP_FPA_IS_ZERO) {
+      const x = t.arg(0).arg(0);
+      if (isDouble(x) && fp.classify('isInteger', fp.floating(x)).eqIdentity(t)) {
+        if (fp.promoted(x)) return ctx.Bool.val(true);
+        const z = visit(x) as Arith;
+        const whole = call('whole', [z], ctx.Bool.sort()) as Bool;
+        return z
+          .gt(-top - 1n)
+          .and(z.lt(top))
+          .and(plain(z).eq(0).or(whole));
+      }
+    }
     const children = t.children();
     if (children.some(hasDoubles)) throw new Calculates();
     if (!children.some((child) => ctx.isFP(child))) return withChildren(t, visit);
@@ -742,9 +797,60 @@ export function ordered(ctx: Context, formulas: Bool[], abstract = false): Order
       const op = arithmetic.get(kindOf(t)!)!;
       const [x, y] = [visit(t.arg(1)) as Arith, visit(t.arg(op === 'sqrt' ? 1 : 2)) as Arith];
       result.push(...roundingFacts(op, z, x, y));
+      // Multiplication commutes. Changing the sign of a zero factor can only change
+      // the sign of a zero result. Keep the original places for Object.is.
+      if (op === '*' && calculations.length > 1) {
+        const plain = (a: Arith) => ctx.If(a.eq(-1), ctx.Int.val(0), a) as Arith;
+        const product = (a: Arith, b: Arith) => call('product', [plain(a), plain(b)], int) as Arith;
+        result.push(
+          isNumber(z).implies(
+            plain(z)
+              .eq(product(x, y))
+              .and(plain(z).eq(product(y, x))),
+          ),
+        );
+      }
+      if (op === '*') {
+        for (const i of [1, 2]) {
+          const reciprocal = t.arg(i);
+          if (kindOf(reciprocal) === Op.Z3_OP_FPA_DIV && nearest(reciprocal) && literal(reciprocal.arg(1)) === 1)
+            result.push(scaledByReciprocal(z, i === 1 ? y : x, visit(reciprocal.arg(2)) as Arith));
+        }
+      }
+      if (op === '+') {
+        // The returned width can be a field selected by a conditional. Only
+        // use a candidate span when its actual value and origin both match.
+        const width = t.arg(2);
+        const choices = kindOf(width) === Op.Z3_OP_ITE ? [width.arg(1), width.arg(2)] : [width];
+        for (const span of choices) {
+          if (kindOf(span) !== Op.Z3_OP_FPA_ADD || !nearest(span)) continue;
+          const delta = span.arg(1);
+          if (kindOf(delta) !== Op.Z3_OP_FPA_SUB || !nearest(delta)) continue;
+          const pad = fp.constant(span.arg(2) as FP);
+          if (pad === undefined || !(pad >= 1 && pad <= 2 ** 48)) continue;
+          const end = visit(delta.arg(1)) as Arith;
+          const start = visit(delta.arg(2)) as Arith;
+          const bounded = (a: Arith) => a.ge(placeOf(-(2 ** 48))).and(a.le(placeOf(2 ** 48)));
+          // Each exact intermediate has magnitude below 2^51, so each of the
+          // three roundings costs at most 1/8. A padding of at least 1 survives.
+          const guard = x
+            .eq(start)
+            .and(y.eq(visit(span) as Arith))
+            .and(bounded(start))
+            .and(bounded(end));
+          result.push(guard.implies(compare('>', z, end)));
+        }
+      }
+
       if (op === 'sqrt')
-        for (const square of squaresIn(t.arg(1)))
-          result.push(rootOfSquare(z, x, visit(square) as Arith, visit(square.arg(1)) as Arith));
+        for (const square of squaresIn(t.arg(1))) {
+          const base = square.arg(1);
+          const factor = visit(base) as Arith;
+          result.push(rootOfSquare(z, x, visit(square) as Arith, factor));
+          const operation = arithmetic.get(kindOf(base)!);
+          if ((operation === '+' || operation === '-') && nearest(base))
+            result.push(squareFactorGap(factor, visit(base.arg(1)) as Arith, visit(base.arg(2)) as Arith));
+        }
       const { min, max, mayNaN } = rangeOf(t);
       if (!mayNaN) result.push(isNumber(z));
       if (!Number.isNaN(min)) result.push(isNumber(z).implies(z.ge(placeOf(min)).and(z.le(placeOf(max)))));
@@ -757,6 +863,9 @@ export function ordered(ctx: Context, formulas: Bool[], abstract = false): Order
       if (isOpen(integer)) continue;
       const z = visit(integer) as Arith;
       result.push(place.ge(placeOf(converted.min)).and(place.le(placeOf(converted.max))));
+      result.push(
+        safe(z).implies(place.ge(placeOf(Number.MIN_SAFE_INTEGER)).and(place.le(placeOf(Number.MAX_SAFE_INTEGER)))),
+      );
       for (const [other, its] of compared)
         result.push(
           safe(z)

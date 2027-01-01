@@ -216,14 +216,15 @@ export function clear(flags, mask) {
 - The result is an `int` from −2³¹ to 2³¹ − 1, or from 0 to 2³² − 1 for `>>>`. It is never `-0`. In `--float64` mode it is a `float64` with the same value.
 - `Math.imul(a, b)` converts its operands in the same way, also in a hash such as `Math.imul(id + 0x9E3779B9, 0x85EBCA6B)` of any number `id`. The result is the low 32 bits of the product as a signed integer, so `Math.imul(0x7fffffff, 2)` is `-2`.
 - Sums, differences and products of the results can be used in further masks and shifts, as in a bit count that starts with `v - ((v >>> 1) & 0x55555555)`. The checker follows the 32 bits if each value is whole, as in `@requires (v | 0) === v`, and below 2⁵³.
+- In a bit count, require `(v | 0) === v` or convert the input first with `v |= 0`. With `v = -16.999999999999996`, the difference `v - ((v >>> 1) & 0x55555555)` rounds to −1431655777. Its low two bits are both 1, so this pair would count as three bits.
 - Bytes can be put together with shifts. For bytes `a` and `b`, `(a | (b << 8)) === a + b * 256` is known, because the operands of `|` have no bit in common. With `-(2 ** k)` as a literal mask, as in `size & -32768`, the result is the multiple of the power just below.
 - The sign matters in a comparison. `(1 << 31) === ((1 << 31) >>> 0)` is false, because the left side is −2147483648 and the right side is 2147483648. For the same reason, a function that returns `uint32` needs a final `>>> 0`.
 
-On a `bigint`, use `x & 0xffn` to keep the low eight bits. A literal mask of the form 2ᵏ − 1 gives a result from zero through the mask even for a negative input. Other masks, `|`, `^` and `~` are unsupported on a `bigint`, which has [shifts of its own](#bigint-shifts-and-conversions).
+On a `bigint`, use `x & 0xffn` to keep the low eight bits. A literal mask of the form 2ᵏ − 1 gives a result from zero through the mask even for a negative input. `|` and `^` use all the bits of both operands, including the sign. Other masks and `~` are unsupported on a `bigint`, which has [shifts of its own](#bigint-shifts-and-conversions).
 
 ## BigInt shifts and conversions
 
-A `bigint` shifts by a literal count, and converts to and from a number where the conversion is exact.
+A `bigint` shifts by a bounded count, and converts to and from a number where the conversion is exact.
 
 ```js
 /**
@@ -243,7 +244,8 @@ export function high(address) {
 | `Number(x)` | The same integer. It needs proof that the `bigint` is a safe integer, or reports `Number(x) of a bigint requires a safe integer`. The result is never `-0`.                          |
 | `BigInt(x)` | The exact integer, also beyond the safe range. It needs proof that the number `x` is an integer, or reports `BigInt(x) throws a RangeError unless x is an integer`. `-0` gives `0n`. |
 
-- The count of a shift must be a literal or a module constant from `0n` to `1024n`. `<<=` and `>>=` follow the same rules. `>>>` throws a `TypeError` for a `bigint` and is rejected.
+- `BigInt.asUintN(bits, x)` keeps the low bits of `x`. `BigInt.asIntN(bits, x)` reads them as signed two’s complement. Give a literal width from 0 to 1024. Both return `0n` at width zero.
+- For `x << n`, `x >> n` and `2n ** n`, prove that `n` is between `0n` and `1024n` inclusive. `<<=` and `>>=` follow the same rules. `>>>` throws a `TypeError` for a `bigint` and is rejected.
 - JavaScript rounds `Number(x)` for a large `x`, and VerifyScript rejects it instead. Compare `x` with `9007199254740991n` and `-9007199254740991n` before the call.
 - For `BigInt(x)`, declare `x` as an `int` or test `Number.isInteger(x)`.
 - `Number(x)` of a number and `BigInt(x)` of a `bigint` give `x` itself, also for `NaN` and `-0`.
@@ -278,6 +280,20 @@ JavaScript's [Number type](https://tc39.es/ecma262/#sec-ecmascript-language-type
 | Default for modules (`--mixed`)                                                                                             | Plain `number` accepts every binary64 value                               | [Integer and float rules per expression](#mix-integers-and-floats) |
 
 The selected default applies to imported functions too. With `--isolated`, `--mixed` checks only functions, and reports each class with contracts as unsupported. All modes emit ordinary JavaScript.
+
+### Choose a rounding method
+
+A string union can select `floor`, `ceil`, `round` or `trunc`. VerifyScript checks that the key selects one of the listed methods. For a negative fraction between -1 and 0, rounding up produces negative zero.
+
+```ts
+/** @requires -1 < x && x < 0
+ * @ensures method === 'ceil' ? Object.is(result, -0) : result === -1 */
+export function roundNegative(method: 'floor' | 'ceil', x: number): number {
+  return Math[method](x);
+}
+```
+
+Replacing `-0` with `0` in the postcondition fails for `roundNegative('ceil', -0.5)`. Both zeros compare equal with `===`. Use `Object.is` when the sign matters.
 
 ### Supported operations
 

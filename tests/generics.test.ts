@@ -903,3 +903,11 @@ test('a checked caller cannot treat a generic key read as pure', async () => {
     'A generic key can select a getter with unknown effects. Pass the lookup result as a parameter',
   ]);
 });
+
+test('a generic array write still checks the index and refuses wider assignments', async () => {
+  const source = 'export function clear<T>(values: T[], value: T): void { values[0] = value; }';
+  expect((await check(source)).messages.join()).toContain('array index in bounds');
+  expect((await check(source.replace('value: T', 'value: any'))).messages.join()).toContain(
+    'Array parameter values is changed here',
+  );
+});
