@@ -833,7 +833,7 @@ When a projected function loops directly over a Map or Set parameter, `infersLoo
 
 ### Object identities in maps
 
-For an empty local Map or Set, `newCollection` retains the numeric ranges of both the declaration and the constructor. `collectionUpdate` binds each argument once and checks each applicable numeric refinement on a write. Reads need no additional assumptions about stored entries.
+For a local Map or Set, `newCollection` retains the numeric ranges of both the declaration and the constructor. `collectionUpdate` binds each argument once and checks each applicable numeric refinement on a write. A local Set initialized with an array literal starts empty and adds each element in order through the same range checks. Without annotations, the constructor must infer one scalar kind. For a private string Set used only to search split parts, `foundPart` in `lower-strings.ts` translates the presence test to an anchored alternative at each delimiter or string boundary. It requires literal words without the separator and a single literal delimiter, and refuses other uses of the Set. Reads need no additional assumptions about stored entries.
 
 For a returned record with optional fields and a single final spread, `recordResult` keeps only fields declared by the spread source. An extra key could overwrite an earlier property. `recordArgument` still evaluates earlier values and refuses an optional field that might keep a prior value. Checked exports continue to refuse spreads because extra keys can have getters.
 

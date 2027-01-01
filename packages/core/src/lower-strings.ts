@@ -95,6 +95,75 @@ const isSplit = (node: ts.Expression, checker: ts.TypeChecker): node is ts.CallE
   node.expression.name.text === 'split' &&
   stringType(checker.getTypeAtLocation(node.expression.expression));
 
+/** Searching the parts of a string for a member of a fixed Set is a
+ * regular language. Preserve both boundaries, including at either end. */
+export function foundPart(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+  if (
+    !ts.isCallExpression(node) ||
+    ts.isOptionalChain(node) ||
+    !ts.isPropertyAccessExpression(node.expression) ||
+    node.expression.name.text !== 'find' ||
+    node.arguments.length !== 1
+  )
+    return;
+  const split = node.expression.expression;
+  const { checker } = lowering;
+  if (!isSplit(split, checker) || !ts.isPropertyAccessExpression(split.expression) || split.arguments.length !== 1)
+    return;
+  const delimiter = split.arguments[0]!;
+  if (!ts.isStringLiteralLike(delimiter) || !/^[.,:; -]$/.test(delimiter.text)) return;
+  const fn = node.arguments[0]!;
+  if (!ts.isArrowFunction(fn) || fn.modifiers?.length || fn.parameters.length !== 1) return;
+  const parameter = fn.parameters[0]!;
+  const call = fn.body;
+  if (
+    !ts.isIdentifier(parameter.name) ||
+    parameter.dotDotDotToken ||
+    parameter.initializer ||
+    !ts.isCallExpression(call) ||
+    ts.isOptionalChain(call) ||
+    !ts.isPropertyAccessExpression(call.expression) ||
+    call.expression.name.text !== 'has' ||
+    call.arguments.length !== 1 ||
+    !ts.isIdentifier(call.arguments[0]!) ||
+    checker.getSymbolAtLocation(call.arguments[0]) !== checker.getSymbolAtLocation(parameter.name)
+  )
+    return;
+  const id = call.expression.expression;
+  if (!ts.isIdentifier(id) || scope.get(lowering.nameOf(id)) !== 'Set<string>') return;
+  const symbol = checker.getSymbolAtLocation(id);
+  const d = symbol?.valueDeclaration;
+  if (
+    !d ||
+    !ts.isVariableDeclaration(d) ||
+    !(d.parent.flags & ts.NodeFlags.Const) ||
+    !d.initializer ||
+    !ts.isNewExpression(d.initializer) ||
+    d.initializer.arguments?.length !== 1 ||
+    !lowering.collections.has(lowering.nameOf(id))
+  )
+    return;
+  // Refuse any other use that could change the contents or expose the Set.
+  if (
+    namesOf(id.getSourceFile())
+      .get(id.text)!
+      .some((use) => use !== id && use !== d.name && valueSymbol(use, checker) === symbol)
+  )
+    return;
+  const list = d.initializer.arguments[0]!;
+  if (!ts.isArrayLiteralExpression(list) || !list.elements.length) return;
+  const words: string[] = [];
+  for (const item of list.elements) {
+    if (!ts.isStringLiteralLike(item) || !/^[a-zA-Z0-9_-]+$/.test(item.text) || item.text.includes(delimiter.text))
+      return;
+    words.push(item.text);
+  }
+  const sep = delimiter.text === '.' ? '\\.' : delimiter.text;
+  const regex = parsed(`/(^|${sep})(${words.join('|')})(${sep}|$)/`, node);
+  const args = [lowering.expected(split.expression.expression, scope, mode, 'string')];
+  return { sort: 'boolean', expr: { kind: 'string', loc: location(node), method: 'test', regex, args } };
+}
+
 /** A string literal, or a regular expression whose first match can be told exactly. */
 type Pattern = { text: string; regex?: string; match?: Match };
 
