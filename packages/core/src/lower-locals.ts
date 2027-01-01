@@ -1,7 +1,7 @@
 import { recordShape } from './records.js';
 import { marker } from './contract-expression.js';
 import ts from 'typescript';
-import { inlineTuple, innerDeclaration } from './local-functions.js';
+import { inlineTuple, innerDeclaration, localFunctionField, isScalar } from './local-functions.js';
 import { aliased, arraySort, arrayType, declared, nilOf, primitive, refuseAny, scalarSort } from './declared-sorts.js';
 import type { ArraySort, Expr, Sort, Stmt } from '@verifyscript/ir';
 import {
@@ -215,7 +215,7 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
   if (flags > ts.NodeFlags.Const) fail(list, 'Only let and const declarations are supported');
   const lower = (d: ts.VariableDeclaration): Stmt[] => {
     if (!ghost && innerDeclaration(lowering, d, scope)) return [];
-    const matches = !ghost && (patternLocal(lowering, d, scope) ?? matchLocal(lowering, d, scope));
+    const matches = !ghost && (matchLocal(lowering, d, scope) ?? patternLocal(lowering, d, scope));
     if (matches) return matches;
     const note = d.type ?? commentType(d);
     if (
@@ -598,6 +598,21 @@ export function assign(
   if (!assignment && !step) return;
   const left = target ?? (assignment ? assignment.left : step!.operand);
   if (!saved && assignment && ts.isExpressionStatement(node)) {
+    const field = localFunctionField(lowering, left);
+    if (field) {
+      if (
+        scope.has(field) ||
+        assignment.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+        node.parent !== declaration.body ||
+        node.expression !== assignment
+      )
+        fail(left, 'Set a local function property once in the body of the enclosing function');
+      const value = lowering.expression(assignment.right, scope, executable);
+      if (!isScalar(value.sort) || value.object)
+        fail(assignment.right, 'A local function property needs a scalar value');
+      scope.set(field, value.sort);
+      return [{ kind: 'const', name: field, expr: value.expr, loc }];
+    }
     if (
       ts.isElementAccessExpression(left) &&
       ts.isNumericLiteral(left.argumentExpression) &&

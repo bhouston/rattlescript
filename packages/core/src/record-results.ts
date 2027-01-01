@@ -1,8 +1,8 @@
 import { checkArrayBinding } from './var-scope.js';
 import ts from 'typescript';
-import { aliased, allKinds, arraySort, arrayType, nilOf, scalarSort, type Policy } from './declared-sorts.js';
+import { aliased, allKinds, arraySort, arrayType, isList, nilOf, scalarSort, type Policy } from './declared-sorts.js';
 import { canRunFirst } from './evaluation-order.js';
-import { returnsOnly } from './module-writes.js';
+import { isAccess, returnsOnly } from './module-writes.js';
 import { changedParameter } from './field-types.js';
 import { marker } from './contract-expression.js';
 import type { ArraySort, Expr, Fn, Nullable, Shape, Stmt } from '@verifyscript/ir';
@@ -28,6 +28,7 @@ import {
 import { strip } from './inner-functions.js';
 import type { Scope } from './loop-inference.js';
 import {
+  iteratedText,
   arrayValue,
   isArrayFrom,
   reversedText,
@@ -122,6 +123,7 @@ import { frozenValue, unwrap } from './constant-tables.js';
 import { closed, namedConstant } from './module-scope.js';
 import { fail, literalResult, location } from './unsupported.js';
 import { unsupportedStyle } from './unsupported-styles.js';
+import { globalMatch } from './lower-matches.js';
 import { parsed } from './schema-parses.js';
 import { isParse, schemaElement, unnamedParse } from './schemas.js';
 import { platformFile } from './library.js';
@@ -682,7 +684,7 @@ export function returnedObject(lowering: Lowering, value: ts.Expression, scope: 
   });
   const expr: Expr = object.nil ? fields.shift()! : { kind: 'literal', value: true, loc };
   const after: Stmt[] = [...made, { kind: 'return', loc, expr, fields }];
-  checkEarly(arrays, given.parent, [...statements(after)].flatMap(expressions));
+  checkEarly(arrays, given, [...statements(after)].flatMap(expressions));
   return [...before, ...named, ...after];
 }
 
@@ -805,6 +807,8 @@ function elementsOf(lowering: Lowering, given: ts.Expression, scope: Scope): Ele
   if (made?.recordResult?.array) return { shape: made.recordResult.sort };
   if (made?.arrayResult && !isGeneric(sortParts(elementSort(made.arrayResult)).base))
     return { scalar: made.arrayResult };
+  const part = ts.isCallExpression(node) ? scope.get(lowering.parts.get(node)?.name ?? '') : undefined;
+  if (isArray(part)) return { scalar: part };
   const symbol = ts.isIdentifier(node) && lowering.checker.getSymbolAtLocation(node);
   const path = symbol ? lowering.recordParams.get(symbol) : lowering.fieldArray(node);
   if (path?.array && typeof path.sort !== 'string') return { shape: path.sort };
@@ -1309,9 +1313,7 @@ function chosen(
 ): { source: Source; made: Stmt[] } | undefined {
   const { checker } = lowering;
   const values = (ts.isBinaryExpression(node) ? [node.left, node.right] : [node.whenTrue, node.whenFalse]).map(strip);
-  const isList = (value: ts.Expression) =>
-    checker.isArrayType(checker.getNonNullableType(checker.getTypeAtLocation(value)));
-  if (!values.every(isList)) return;
+  if (!values.every((value) => isList(checker.getNonNullableType(checker.getTypeAtLocation(value)), checker))) return;
   const loc = location(node);
   // `xs?.map(f) ?? ys` is `xs ? xs.map(f) : ys`.
   const skipped = ts.isBinaryExpression(node) ? skippedArray(lowering, values[0]!) : undefined;
@@ -1419,8 +1421,9 @@ export const recordPush = (lowering: Lowering, call: ts.CallExpression, scope: S
  */
 export function makesArray(lowering: Lowering, given: ts.Expression): boolean {
   const node = strip(given);
+  if (iteratedText(lowering, node)) return true;
   if (ts.isBinaryExpression(node) && isChoice(lowering, node))
-    return lowering.checker.isArrayType(lowering.checker.getTypeAtLocation(node));
+    return isList(lowering.checker.getTypeAtLocation(node), lowering.checker);
   if (ts.isArrayLiteralExpression(node) && node.elements.length === 1 && ts.isSpreadElement(node.elements[0]!)) {
     // The copy of a parameter needs no name of its own.
     const { of } = visitedPart(node.elements[0].expression);
@@ -1435,7 +1438,7 @@ export function makesArray(lowering: Lowering, given: ts.Expression): boolean {
   if (!ts.isPropertyAccessExpression(expression) || expression.questionDotToken) return false;
   return (
     ['filter', 'slice', 'map', 'flatMap', 'sort', 'toSorted'].includes(expression.name.text) &&
-    checker.isArrayType(checker.getTypeAtLocation(expression.expression))
+    isList(checker.getTypeAtLocation(expression.expression), checker)
   );
 }
 
@@ -1513,6 +1516,7 @@ export function unnamed(lowering: Lowering, given: ts.Expression, scope: Scope, 
       return ts.isElementAccessExpression(node) ? visit(node.argumentExpression) : undefined;
     ts.forEachChild(node, visit);
   };
+  nameMatches(lowering, given, scope, keep);
   const whole = makesArray(lowering, given);
   if (!lower) {
     if (whole) nameArray(given);
@@ -1537,8 +1541,50 @@ export function unnamed(lowering: Lowering, given: ts.Expression, scope: Scope, 
     } else visit(given);
   }
   const after = lower();
-  checkEarly(early, given.parent, [...statements(after)].flatMap(expressions));
+  checkEarly(early, given, [...statements(after)].flatMap(expressions));
   return [...before, ...after];
+}
+
+/**
+ * Give a name to each array of a global match that a statement always makes, such as `s.match(/a/g)` in
+ * `s.match(/a/g)?.length ?? 0`. The forms around it ask whether there is such an array. A condition only asks whether
+ * there is a match. In a method, another part could change what an array after it reads.
+ */
+function nameMatches(
+  lowering: Lowering,
+  given: ts.Expression,
+  scope: Scope,
+  keep: (node: ts.Expression, part: Source, made: Stmt[]) => void,
+) {
+  const { checker } = lowering;
+  const usesArray = (node: ts.Expression): boolean => {
+    const { parent } = node;
+    if (node === given || ts.isCallExpression(parent) || isAccess(parent)) return true;
+    if (ts.isParenthesizedExpression(parent) || ts.isNonNullExpression(parent)) return usesArray(parent);
+    if (!ts.isBinaryExpression(parent) || !/^(?:\|\||\?\?)$/.test(parent.operatorToken.getText())) return false;
+    return isList(checker.getNonNullableType(checker.getTypeAtLocation(parent.right)), checker);
+  };
+  const visit = (node: ts.Node): void => {
+    if (ts.isFunctionLike(node) || lowering.updates.has(node as ts.Expression)) return;
+    if (ts.isConditionalExpression(node)) return visit(node.condition);
+    if (ts.isBinaryExpression(node) && /^(?:&&|\|\||\?\?)$/.test(node.operatorToken.getText())) return visit(node.left);
+    if (ts.isOptionalChain(node)) return visit(node.expression);
+    ts.forEachChild(node, visit);
+    if (!ts.isCallExpression(node) || !usesArray(node)) return;
+    // A part of the expression that is lowered on its own has its name already.
+    if (scope.has(lowering.parts.get(node)?.name ?? '') || (lowering.methods && !startsWith(given, node))) return;
+    const name = hidden(lowering, 'global');
+    const made = globalMatch(lowering, node, name, scope);
+    if (!made) return;
+    keep(node, { name }, made);
+    for (
+      let at: ts.Node = node;
+      ts.isNonNullExpression(at.parent) || ts.isParenthesizedExpression(at.parent);
+      at = at.parent
+    )
+      lowering.parts.set(at.parent, { name });
+  };
+  visit(given);
 }
 
 /** An array that gets a name before the statement that reads it, with the expressions that give it. */
@@ -1548,14 +1594,27 @@ interface Early {
   values: Expr[];
 }
 
+/** Whether nothing but parentheses comes before a part of an expression. */
+const startsWith = (whole: ts.Node, part: ts.Node) =>
+  /^\(*$/.test(whole.getSourceFile().text.slice(whole.getStart(), part.getStart()));
+
 /** Refuse an array with a name that JavaScript makes after something else. `result` is what the statement becomes. */
-function checkEarly(early: Early[], whole: ts.Node, result: Expr[]) {
-  for (const { node, ...part } of early)
-    if (!canRunFirst(node, whole, { ...part, result }))
+function checkEarly(early: Early[], given: ts.Expression, result: Expr[]) {
+  const whole = given.parent;
+  for (const { node, ...part } of early) {
+    // An array inside another one, as in `(s.match(/a/g) ?? []).slice(1)`, runs before the statements of that one. What
+    // starts with it has nothing to its left.
+    let outer: Early | undefined;
+    for (let at = node.parent; at && at !== whole && !outer; at = at.parent)
+      outer = early.find((other) => other.node === at);
+    const within = outer?.node ?? (ts.isBinaryExpression(whole) ? undefined : given);
+    if (within && startsWith(within, node)) continue;
+    if (!canRunFirst(node, outer?.node ?? whole, { ...part, result: outer?.values ?? result }))
       fail(
         node,
         `JavaScript evaluates what is to the left of ${node.getText()} first. Give this array a name, as in const kept = xs.filter(...)`,
       );
+  }
 }
 
 /** A const for a new array of records or for the result of a call. */

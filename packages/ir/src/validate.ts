@@ -58,6 +58,8 @@ const texts = new Set<string>([
   'replace',
   'replaceAll',
   'replaceCapture',
+  'replaceBy',
+  'replaceAllBy',
   'repeat',
   'padStart',
   'padEnd',
@@ -67,6 +69,8 @@ const texts = new Set<string>([
   'trimEnd',
   'toLowerCase',
   'toUpperCase',
+  'toLocaleLowerCase',
+  'toLocaleUpperCase',
   'normalize',
   'match',
   'afterMatch',
@@ -542,11 +546,16 @@ class Validator {
       case 'matchLengths':
         this.expect(e.operand, 'string', scope, 'a text');
         return e.floating ? 'float64[]' : 'number[]';
+      case 'matches':
+        this.expect(e.operand, 'string', scope, 'a text');
+        return 'string[]';
       case 'segments':
         this.expect(e.operand, 'string', scope, 'a text');
         return 'unknown[]';
       case 'parts':
         this.expect(e.operand, 'string', scope, 'a text');
+        this.expect(e.separator, 'string', scope, 'a separator');
+        if (e.limit) this.expect(e.limit, 'number', scope, 'a limit');
         return 'string[]';
       case 'keys':
         all(e.checks);

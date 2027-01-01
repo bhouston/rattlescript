@@ -3,14 +3,18 @@ import { fromWhole } from './float64.js';
 import type { ArrayValue } from './arrays.js';
 import { normalForms, type StringMethod } from './ir.js';
 import {
+  anything,
   capturePattern,
   countDelimiter,
-  coversSet,
   exactMatch,
   matchElements,
+  matchFacts,
+  codePoint,
+  matchForm,
   removedUnit,
   parseMatch,
   parseRegex,
+  parseSeparator,
   regexTerm,
   templateParts,
   without,
@@ -23,8 +27,12 @@ import {
   expandedMatch,
   firstMatch,
   lastPart,
+  literalPattern,
+  localeCased,
+  localeCompared,
   matchCount,
   matchIndex,
+  matchTest,
   normalized,
   padding,
   partCount,
@@ -32,6 +40,7 @@ import {
   quoted,
   replaced,
   replacedMatches,
+  splitMatch,
   trimmed,
 } from './string-functions.js';
 import { safe, slicePosition, stringLiteral } from './terms.js';
@@ -78,11 +87,11 @@ export function showString(ctx: Context, model: Model, z: Seq): string {
 
 /** Whether no text around `value` can make an occurrence of `pattern` that has a character of `value`. */
 function apart(pattern: string, value: string): boolean {
-  // Z3 writes some characters as escapes, which are not text to compare.
-  if ((pattern + value).includes('\\') || pattern.includes(value) || value.includes(pattern)) return false;
-  return !Array.from(value).some(
-    (_, k) => pattern.endsWith(value.slice(0, k + 1)) || pattern.startsWith(value.slice(k)),
-  );
+  if (pattern.includes(value) || value.includes(pattern)) return false;
+  // Check each UTF-16 boundary, including the one between two surrogates.
+  for (let k = 1; k < value.length; k++)
+    if (pattern.endsWith(value.slice(0, k)) || pattern.startsWith(value.slice(k))) return false;
+  return true;
 }
 
 /** The text of a constant, or undefined for another term. */
@@ -138,7 +147,7 @@ function unknownText(
   lemma: (fact: Bool) => void,
 ): Seq {
   const [s, pattern, value] = args.map(({ z }) => z) as [Seq, Seq, Seq];
-  const found = regex ? ctx.InRe(s, regexTerm(ctx, parseRegex(regex))) : s.contains(pattern);
+  const found = regex ? matchTest(s, regex, lemma) : s.contains(pattern);
   const literal = args.length > 3 ? undefined : constant(value);
   let result = replaced(ctx, global ? 'replaceAll' : 'replaceFirst', args, regex);
   if (regex && !global) {
@@ -167,6 +176,8 @@ const str = (z: Seq): Result => ({ sort: 'string', z });
 
 // A character of a concatenation comes from one of its parts. Under a quantifier, the solver does not always find out.
 function charAt(ctx: Context, s: Seq, i: Arith): Seq {
+  const known = constant(s);
+  if (known !== undefined && ctx.isIntVal(i)) return stringLiteral(ctx, known.charAt(Number(i.value())));
   if (!ctx.isApp(s) || s.decl().kind() !== Op.Z3_OP_SEQ_CONCAT) return s.at(i);
   const parts = s.children() as Seq[];
   let start = i;
@@ -207,6 +218,90 @@ function replaceTemplates(ctx: Context, source: Seq, regex: string, replacement:
     return term;
   };
   return visit(source);
+}
+
+/** §22.1.3.20: every match of a pattern that is not empty changes, and `value` is put there as it is. */
+function replacedAll(ctx: Context, s: Seq, pattern: Seq, value: Seq, lemma: (fact: Bool) => void): Seq {
+  const result = s.replaceAll(pattern, value);
+  // A single code unit absent after an earlier replacement can only come from the new text.
+  if (ctx.isApp(s) && s.decl().kind() === Op.Z3_OP_SEQ_REPLACE_ALL) {
+    const [, previous] = s.children() as [Seq, Seq, Seq];
+    lemma(
+      previous
+        .length()
+        .eq(1)
+        .and(s.contains(previous).not())
+        .and(value.contains(previous).not())
+        .implies(result.contains(previous).not()),
+    );
+  }
+  lemma(pattern.length().eq(1).and(value.contains(pattern).not()).implies(result.contains(pattern).not()));
+  const [from, to] = [constant(pattern), constant(value)];
+  if (from && to !== undefined && apart(from, to)) lemma(result.contains(pattern).not());
+  lemma(s.contains(pattern).or(result.eq(s)));
+  lemma(pattern.length().neq(value.length()).or(result.length().eq(s.length())));
+  return result;
+}
+
+/** Whether a term reads one character, so that it has no more than one code unit. */
+const singleUnit = (z: Seq) => z.ctx.isApp(z) && z.decl().kind() === Op.Z3_OP_SEQ_AT;
+
+/**
+ * §7.2.13 for texts of which one is a single code unit, as in `c >= '0'`, by the first code unit of the other one.
+ * Undefined for other texts. `at(0)` is '' for an empty text, and its code is -1, which is below every code unit.
+ */
+export function comparedUnit(op: '<' | '<=', a: Seq, b: Seq): Bool | undefined {
+  const [left, right] = [constant(a), constant(b)];
+  const code = (z: Seq) => (singleUnit(z) ? z : z.at(0)).toCode();
+  if (right?.length === 1) {
+    const unit = right.charCodeAt(0);
+    if (op === '<') return code(a).lt(unit);
+    return singleUnit(a) ? code(a).le(unit) : code(a).lt(unit).or(a.eq(b));
+  }
+  if (left?.length !== 1) return;
+  const unit = left.charCodeAt(0);
+  if (op === '<=') return code(b).ge(unit);
+  return singleUnit(b) ? code(b).gt(unit) : code(b).ge(unit).and(b.neq(a));
+}
+
+/**
+ * Whether `needle` occurs in the constant text `s`, by the code units of `s`. `found` is the same question for the solver,
+ * which does not find out that each code unit of a text occurs in it.
+ */
+function unitIn(s: Seq, needle: Seq, found: Bool, lemma: (fact: Bool) => void): Bool {
+  const known = constant(s);
+  if (!known || known.length > 200) return found;
+  const { ctx } = s;
+  const unit = singleUnit(needle);
+  // The parts of another term say more themselves, and this would only make them slower.
+  const text = unit ? (needle.children()[0] as Seq) : needle;
+  if (!ctx.isConst(text) || constant(text) !== undefined) return found;
+  const set = (repeat: string) =>
+    ctx.InRe(needle, regexTerm(ctx, parseRegex(`/^[${literalPattern(known)}]${repeat}$/`)));
+  if (unit) return set('?');
+  lemma(set('').implies(found));
+  lemma(found.implies(set('*')));
+  return found;
+}
+
+/** Whether a term is the part of `s` from the start to some position. */
+function startOf(part: Seq, s: Seq): boolean {
+  if (!s.ctx.isApp(part) || part.decl().kind() !== Op.Z3_OP_SEQ_EXTRACT) return false;
+  const [source, from] = part.children() as [Seq, Arith, Arith];
+  return source.eqIdentity(s) && from.eqIdentity(s.ctx.Int.val(0));
+}
+
+/** Methods whose result for constants is a constant too, so that more is known of what code does with it. */
+const folded = new Set<StringMethod>(['slice', 'substr', 'substring', 'toLowerCase', 'toUpperCase']);
+
+/** The result of a method in `folded` for constants, or undefined if an argument is not a constant. */
+function foldedText(method: StringMethod, args: Operand[]): string | undefined {
+  if (!folded.has(method)) return;
+  const [text, ...rest] = args.map(({ sort, z }) =>
+    sort === 'string' ? constant(z) : z.ctx.isIntVal(z) ? Number(z.value()) : undefined,
+  );
+  if (text === undefined || rest.includes(undefined)) return;
+  return (text as unknown as Record<string, (...args: unknown[]) => string>)[method]!(...rest);
 }
 
 /**
@@ -254,6 +349,8 @@ export function stringOperation(
   }
   if (method === 'fromCharCode') return str(ctx.String.fromCode(int(0).mod(65536)));
   if (method === 'String') return { sort: 'string', z: decimal(ctx, int(0)), decimalInteger: int(0) };
+  const fold = foldedText(method, args);
+  if (fold !== undefined) return str(stringLiteral(ctx, fold));
   const s = text(0);
   const n = s.length();
   // A prefix or suffix of the end piece also borders the concatenation.
@@ -311,7 +408,14 @@ export function stringOperation(
     case 'indexOf': {
       // §22.1.3.9: the start clamps to [0, length]; an empty needle matches there.
       const from = optional(2);
-      return num(s.indexOf(text(1), from ? clamp(from) : 0));
+      const needle = text(1);
+      const start = from ? clamp(from) : ctx.Int.val(0);
+      const at = s.indexOf(needle, start);
+      lemma(
+        at.eq(-1).or(at.ge(start).and(at.add(needle.length()).le(n)).and(s.extract(at, needle.length()).eq(needle))),
+      );
+      if (!from) lemma(at.ge(0).eq(unitIn(s, needle, at.ge(0), lemma)));
+      return num(at);
     }
     case 'lastIndexOf': {
       // §22.1.3.10: the last match that starts at or before the clamped position.
@@ -326,7 +430,7 @@ export function stringOperation(
     case 'includes': {
       const from = optional(2);
       const needle = text(1);
-      const found = from ? s.indexOf(needle, clamp(from)).ge(0) : s.contains(needle);
+      const found = from ? s.indexOf(needle, clamp(from)).ge(0) : unitIn(s, needle, s.contains(needle), lemma);
       // A single code unit found in a nonempty suffix occurs at the first position or in the remaining suffix.
       if (!from && ctx.isApp(s) && s.decl().kind() === Op.Z3_OP_SEQ_EXTRACT && constant(needle)?.length === 1) {
         const [source, start, count] = s.children() as [Seq, Arith, Arith];
@@ -352,7 +456,8 @@ export function stringOperation(
     case 'startsWith': {
       const t = text(1);
       const from = optional(2);
-      if (!from) return { sort: 'boolean', z: border(t, true) };
+      // The part from the start is a prefix, whatever the solver makes of its end.
+      if (!from) return { sort: 'boolean', z: startOf(t, s) ? ctx.Bool.val(true) : border(t, true) };
       const start = clamp(from);
       return { sort: 'boolean', z: start.add(t.length()).le(n).and(s.extract(start, t.length()).eq(t)) };
     }
@@ -382,6 +487,7 @@ export function stringOperation(
         return str(suffix);
       }
       const to = slicePosition(end, n);
+      if (ctx.isIntVal(int(1)) && int(1).eqIdentity(ctx.Int.val(0))) return str(s.extract(0, to));
       return str(s.extract(from, ctx.If(to.gt(from), to.sub(from), ctx.Int.val(0))));
     }
     case 'substr': {
@@ -427,6 +533,13 @@ export function stringOperation(
       keepMatch(args as StringTerm[], s.contains(text(1)), result, lemma);
       return str(result);
     }
+    case 'replaceBy': {
+      if (!regex) return str(s.replace(text(1), text(2)));
+      const exact = exactMatch(regex) && firstMatch(ctx, s, regex, define);
+      const found = exact ? exact.found : ctx.InRe(s, regexTerm(ctx, parseRegex(regex)));
+      const { before, after } = exact ?? aroundFirst(ctx, s, regex, found, lemma);
+      return str(ctx.If(found, before.concat(text(2)).concat(after), s));
+    }
     case 'replaceCapture': {
       const found = ctx.InRe(s, regexTerm(ctx, parseRegex(regex!)));
       const whole = ctx.InRe(s, regexTerm(ctx, capturePattern(regex!)!));
@@ -436,29 +549,13 @@ export function stringOperation(
       const other = replaced(ctx, method, args as StringTerm[], regex);
       return str(ctx.If(found, ctx.If(whole, exact, other), s));
     }
-    case 'replaceAll': {
+    case 'replaceAll':
+    case 'replaceAllBy': {
       // §22.1.3.20
       const [pattern, value] = [text(1), text(2)];
-      if (!exactReplacement(method, args, regex))
+      if (method === 'replaceAll' && !exactReplacement(method, args, regex))
         return str(unknownText(ctx, args as StringTerm[], regex, true, lemma));
-      const result = s.replaceAll(pattern, value);
-      // A single code unit absent after an earlier replacement can only come from the new text.
-      if (ctx.isApp(s) && s.decl().kind() === Op.Z3_OP_SEQ_REPLACE_ALL) {
-        const [, previous] = s.children() as [Seq, Seq, Seq];
-        lemma(
-          previous
-            .length()
-            .eq(1)
-            .and(s.contains(previous).not())
-            .and(value.contains(previous).not())
-            .implies(result.contains(previous).not()),
-        );
-      }
-      lemma(pattern.length().eq(1).and(value.contains(pattern).not()).implies(result.contains(pattern).not()));
-      if (apart(pattern.asString(), value.asString())) lemma(result.contains(pattern).not());
-      lemma(s.contains(pattern).or(result.eq(s)));
-      lemma(pattern.length().neq(value.length()).or(result.length().eq(n)));
-      return str(result);
+      return str(replacedAll(ctx, s, pattern, value, lemma));
     }
     case 'split': {
       // §22.1.3.23: the part at a constant index, between the matches of a nonempty separator.
@@ -474,18 +571,19 @@ export function stringOperation(
       if (regex) {
         let rest = s;
         for (let k = index; k > 0; k--) {
-          const { found, after } = firstMatch(ctx, rest, regex, define);
+          const { found, after } = splitMatch(ctx, rest, regex, define);
           requireMatch(found);
           rest = after;
         }
-        const delimiter = countDelimiter(parseMatch(regex));
+        const match = exactMatch(regex);
+        const delimiter = match && countDelimiter(match);
         if (index && delimiter)
           lemma(
             partsTerm(ctx, s, stringLiteral(ctx, delimiter))
               .gt(index)
               .eq(ctx.And(...matches)),
           );
-        return str(firstMatch(ctx, rest, regex, define).before);
+        return str(splitMatch(ctx, rest, regex, define).before);
       }
       if (index < 0) {
         // The frontend admits only a separator that cannot overlap itself, so split finds the last match too.
@@ -558,6 +656,11 @@ export function stringOperation(
       return str(cased(ctx, { source: s, to: 'Lower' }, define));
     case 'toUpperCase':
       return str(cased(ctx, { source: s, to: 'Upper' }, define));
+    case 'toLocaleLowerCase':
+    case 'toLocaleUpperCase':
+      return str(localeCased(ctx, s, method, text(1).asString(), define));
+    case 'localeCompare':
+      return num(localeCompared(ctx, s, text(1), text(2).asString(), define));
     case 'normalize':
       return str(normalized(ctx, s, args.length > 1 ? text(1).asString() : normalForms[0]!, define));
     case 'search': {
@@ -566,8 +669,11 @@ export function stringOperation(
       const { found, before } = firstMatch(ctx, s, regex!, define);
       return num(ctx.If(found, before.length(), ctx.Int.val(-1)));
     }
-    case 'match':
-      return str(firstMatch(ctx, s, regex!, define).match);
+    case 'match': {
+      if (exactMatch(regex!)) return str(firstMatch(ctx, s, regex!, define).match);
+      const found = ctx.InRe(s, regexTerm(ctx, parseRegex(regex!)));
+      return str(ctx.If(found, aroundFirst(ctx, s, regex!, found, lemma).match, ctx.String.val('')));
+    }
     case 'afterMatch':
       return str(firstMatch(ctx, s, regex!, define).after);
     case 'toFixed':
@@ -584,35 +690,43 @@ export const overlaps = (text: string) =>
   Array.from({ length: text.length }, (_, k) => k).some((k) => k && text.startsWith(text.slice(k)));
 
 /**
- * §22.1.3.23: the array of `s.split(separator)`. It is a function of the string. The first parts and the last one are
- * those that a read with a literal index gives, and every part has the facts of a part.
+ * §22.1.3.23: the array of `s.split(separator)`. It is a function of the string and the separator. The first parts and,
+ * where `split` finds it, the last one are those that a read with a literal index gives, and every part has the facts of
+ * a part.
  */
 export function splitParts(
   ctx: Context,
   s: Seq,
-  { separator, regex }: { separator: string; regex?: string },
-  assume: (fact: Bool) => void,
+  text: Seq,
+  regex: string | undefined,
+  assumed: (fact: Bool) => void,
 ): ArrayValue {
+  const separator = constant(text);
+  const unit = (index: Arith) => charAt(ctx, s, index);
+  const own = { sort: 'string', ...(!regex && { parts: { of: s, separator: text, from: 0 } }) } as const;
+  const array = (length: Arith, read: (index: Arith) => Seq): ArrayValue => ({
+    ...own,
+    length,
+    read: (index) => ({ sort: 'string', z: read(index) }),
+  });
   // The parts for an empty separator are the code units.
-  if (!separator)
-    return {
-      length: s.length(),
-      sort: 'string',
-      read: (index) => ({ sort: 'string', z: charAt(ctx, s, index) }),
-      parts: { of: s, separator, from: 0 },
-    };
-  const text = ctx.String.val(separator);
+  if (separator === '') return array(s.length(), unit);
+  const some = text.length().gt(0);
+  const assume = separator === undefined ? (fact: Bool) => assumed(some.implies(fact)) : assumed;
   const operands: Operand[] = [
     { sort: 'string', z: s },
     { sort: 'string', z: text },
   ];
-  const length = stringOperation(ctx, 'split().length', operands, () => {}, assume, assume, regex).z as Arith;
+  const length = regex ? matchCount(ctx, s, regex, assume) : partCount(ctx, s, text, assume, separator !== undefined);
   // oxlint-disable-next-line unicorn/no-array-sort
   const [string, int] = [ctx.String.sort(), ctx.Int.sort()];
-  const parts = ctx.Function.declare(`#string.part ${regex ?? JSON.stringify(separator)}`, string, int, string);
-  const at = (index: Arith) => parts.call(s, index) as Seq;
-  const match = regex && parseMatch(regex);
-  const set = match && coversSet(match) ? match.pivot[0]! : undefined;
+  const at = (index: Arith) => {
+    if (separator === undefined)
+      return ctx.Function.declare('#string.partBy', string, string, int, string).call(s, text, index) as Seq;
+    const parts = ctx.Function.declare(`#string.part ${regex ?? JSON.stringify(separator)}`, string, int, string);
+    return parts.call(s, index) as Seq;
+  };
+  const known = regex ? parseSeparator(regex) : undefined;
   const exact = (index: number, place: Arith) => {
     const missing: Bool[] = [];
     const operand: Operand = { sort: 'number', z: ctx.Int.val(index) };
@@ -623,29 +737,35 @@ export function splitParts(
     assume(ctx.Or(...missing, at(place).eq(z as Seq)));
   };
   for (const k of [0, 1, 2]) exact(k, ctx.Int.val(k));
-  if (regex ? set : !overlaps(separator)) exact(-1, length.sub(1));
-  const k = ctx.Int.const('#part');
-  const part = at(k);
-  const facts = [s.contains(part), part.length().le(s.length())];
-  if (!regex) facts.push(part.contains(text).not());
+  const last = known ? known.ends : separator !== undefined && !overlaps(separator);
+  if (last) exact(-1, length.sub(1));
   const absent = excluded.get(s);
-  if (absent) facts.push(part.contains(absent).not());
-  if (set) facts.push(ctx.InRe(part, regexTerm(ctx, without(set))));
+  const facts = (part: Seq) => {
+    const all = [s.contains(part), part.length().le(s.length())];
+    if (absent) all.push(part.contains(absent).not());
+    if (!regex) all.push(part.contains(text).not());
+    else if (known!.units) all.push(ctx.InRe(part, regexTerm(ctx, without(known!.units))));
+    else all.push(ctx.InRe(part, regexTerm(ctx, parseRegex(regex))).not());
+    return ctx.And(...all);
+  };
+  // The solver seldom finds this instance by itself.
+  if (!last) {
+    const end = at(length.sub(1));
+    const from = s.length().sub(end.length());
+    assume(ctx.And(from.ge(0), end.suffixOf(s), s.extract(from, end.length()).eq(end), facts(end)));
+  }
+  const k = ctx.Int.const('#part');
   assume(
     ctx.ForAll(
       [k],
       k
         .ge(0)
         .and(k.lt(length))
-        .implies(ctx.And(...facts)),
+        .implies(facts(at(k))),
     ),
   );
-  return {
-    length,
-    sort: 'string',
-    read: (index) => ({ sort: 'string', z: at(index) }),
-    ...(!regex && { parts: { of: s, separator, from: 0 } }),
-  };
+  if (separator !== undefined) return array(length, at);
+  return array(ctx.If(some, length, s.length()), (index) => ctx.If(some, at(index), unit(index)));
 }
 
 /** The most elements of an array whose `join` is written out. */
@@ -654,13 +774,13 @@ const maxJoin = 100;
 /** The parts of a string from `from` to `to`, with the separator between them. Undefined if this is not known. */
 function partsJoined(
   ctx: Context,
-  { of: s, separator, from, to }: NonNullable<ArrayValue['parts']>,
+  { of: s, separator: text, from, to }: NonNullable<ArrayValue['parts']>,
   lemma: (fact: Bool) => void,
 ): Seq | undefined {
+  const separator = constant(text);
   if (!separator) return from || to !== undefined ? undefined : s;
   // Only the last match and the first ones are known.
   if (from < 0 || from > 8 || (to !== undefined && (to < -1 || to > 8)) || (to === -1 && overlaps(separator))) return;
-  const text = ctx.String.val(separator);
   const n = s.length();
   /** Where the part starts, or a place after the end of the string if there is none. */
   const start = (index: number) => {
@@ -685,8 +805,8 @@ function partsJoined(
 }
 
 /**
- * §23.1.3.18: `array.join(separator)` for an array of strings. It is exact for a few elements and for the parts of a
- * string with their own separator. For others it is `other`, about which `define` gets facts.
+ * §23.1.3.18: `array.join(separator)` for an array of strings. It is exact for a few elements, for the parts of a
+ * string with their own separator and for all of them with another one. For others it is `other`, about which `define` gets facts.
  */
 export function joinedText(
   ctx: Context,
@@ -698,8 +818,14 @@ export function joinedText(
 ): { z: Seq; exact: boolean } {
   const { length, parts } = array;
   const text = constant(separator);
-  const known = parts && parts.separator === text ? partsJoined(ctx, parts, lemma) : undefined;
-  if (known) return { z: known, exact: true };
+  if (parts) {
+    const from = constant(parts.separator);
+    if (parts.separator.eqIdentity(separator) || (from !== undefined && from === text)) {
+      const known = partsJoined(ctx, parts, lemma);
+      if (known) return { z: known, exact: true };
+    } else if (from && !parts.from && parts.to === undefined)
+      return { z: replacedAll(ctx, parts.of, parts.separator, separator, lemma), exact: true };
+  }
   const at = (index: Arith | number) =>
     (array.read(typeof index === 'number' ? ctx.Int.val(index) : index) as StringTerm).z;
   const upTo = (count: number) =>
@@ -721,6 +847,68 @@ export function joinedText(
   return { z: all, exact: false };
 }
 
+/**
+ * §22.2.6.8: the texts of the matches of a pattern with the g flag, which is not in `literal`. The first ones are exact if
+ * the first match of the pattern is. Every other one only has what each match has.
+ */
+export function matchTexts(ctx: Context, s: Seq, literal: string, assume: (fact: Bool) => void): ArrayValue {
+  // oxlint-disable-next-line unicorn/no-array-sort
+  const [string, int] = [ctx.String.sort(), ctx.Int.sort()];
+  const texts = ctx.Function.declare('#string.match ' + literal, string, int, string);
+  const at = (index: Arith) => texts.call(s, index) as Seq;
+  const { min, max } = matchFacts(literal);
+  const { text, once } = matchForm(literal);
+  const exact = exactMatch(literal);
+  let length: Arith;
+  if (exact && !exact.start && !exact.end) {
+    let k = 0;
+    const count = matchCount(ctx, s, literal, assume, ({ found, match }) => {
+      assume(found.implies(at(ctx.Int.val(k++)).eq(match)));
+    });
+    length = count.sub(1);
+  } else {
+    length = ctx.Function.declare('#string.matches ' + literal, string, int).call(s) as Arith;
+    assume(length.ge(0));
+    if (once) assume(length.le(1));
+    if (exact?.start) {
+      const { found, match } = firstMatch(ctx, s, literal, assume);
+      assume(found.implies(at(ctx.Int.val(0)).eq(match)));
+    }
+  }
+  assume(length.gt(0).eq(ctx.InRe(s, regexTerm(ctx, parseRegex(literal)))));
+  // An empty match can also be at the end.
+  assume(min ? length.mul(min).le(s.length()) : length.le(s.length().add(1)));
+  const k = ctx.Int.const('#match');
+  const part = at(k);
+  const facts = [s.contains(part), part.length().le(s.length()), part.length().ge(min)];
+  if (max < Infinity) facts.push(part.length().le(max));
+  if (text !== anything) facts.push(ctx.InRe(part, regexTerm(ctx, text)));
+  if (literal === codePoint) {
+    assume(length.mul(2).ge(s.length()));
+    assume(
+      length.gt(0).implies(
+        at(ctx.Int.val(0))
+          .prefixOf(s)
+          .and(at(length.sub(1)).suffixOf(s)),
+      ),
+    );
+    // Without the first half of a pair, each code unit is an element. A fact for each index would make the search for a
+    // counterexample slow.
+    const single = ctx.InRe(s, regexTerm(ctx, parseRegex('/^[^\\uD800-\\uDBFF]*$/')));
+    assume(single.implies(length.eq(s.length())));
+  }
+  assume(
+    ctx.ForAll(
+      [k],
+      k
+        .ge(0)
+        .and(k.lt(length))
+        .implies(ctx.And(...facts)),
+    ),
+  );
+  return { length, sort: 'string', read: (index) => ({ sort: 'string', z: at(index) }) };
+}
+
 /** Each nonempty match adds one part to split. The same prefix decomposition gives its UTF-16 length. */
 export function matchLengths(
   ctx: Context,
@@ -730,7 +918,10 @@ export function matchLengths(
   assume: (fact: Bool) => void,
 ): ArrayValue {
   const prefix: Arith[] = [];
-  const length = matchCount(ctx, s, literal, assume, prefix).sub(1);
+  const count = matchCount(ctx, s, literal, assume, ({ before, after }, rest) => {
+    prefix.push(rest.length().sub(before.length()).sub(after.length()));
+  });
+  const length = count.sub(1);
   // Later matches are abstract. Repeated reads must agree, including for a second copy from the same string.
   // oxlint-disable-next-line unicorn/no-array-sort
   const later = ctx.Function.declare(
