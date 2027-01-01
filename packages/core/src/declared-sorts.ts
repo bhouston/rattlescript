@@ -573,6 +573,23 @@ export const takesScalar = (type: ts.Type, checker: ts.TypeChecker): boolean =>
     checker.getESSymbolType(),
   ].some((value) => checker.isTypeAssignableTo(value, type));
 
+/**
+ * Whether TypeScript lets a scalar have an object type, and whether that can be a number. Such a value can be false, and
+ * NaN does not equal itself. A type without required fields gets any scalar by way of `{}`.
+ */
+export function scalarIn(type: ts.Type, checker: ts.TypeChecker): 'number' | 'other' | undefined {
+  const objects = (type.isUnion() ? type.types : [type]).filter(
+    (member) =>
+      member.flags & (ts.TypeFlags.Object | ts.TypeFlags.Intersection) &&
+      !member.getCallSignatures().length &&
+      !member.getConstructSignatures().length,
+  );
+  const open = (member: ts.Type) => member.getProperties().every((field) => field.flags & ts.SymbolFlags.Optional);
+  if (objects.some((member) => open(member) || checker.isTypeAssignableTo(checker.getNumberType(), member)))
+    return 'number';
+  return objects.some((member) => takesScalar(member, checker)) ? 'other' : undefined;
+}
+
 export const generic = (type: ts.Type): boolean =>
   type.isUnionOrIntersection() ? type.types.some(generic) : !!(type.flags & ts.TypeFlags.Instantiable);
 
