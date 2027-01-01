@@ -307,3 +307,12 @@ export function loose(o) {
   );
   expect(verified).toEqual(['f']);
 });
+
+test('a local String.raw is not the built-in template tag', async () => {
+  const source =
+    "const String = {raw: (_parts: TemplateStringsArray) => 'other'};\n/** @ensures result === 'text' */\nexport function subject(): string { return String.raw`text`; }";
+  expect(await check(source)).toEqual({
+    verified: [],
+    messages: [expect.stringContaining('String is a module constant')],
+  });
+});

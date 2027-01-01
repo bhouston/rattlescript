@@ -222,6 +222,7 @@ const featureDocs = {
 const issue = (number, label) => [`${label} #${number}`, `https://github.com/bhouston/verifyscript/issues/${number}`];
 const openIssues = {
   'null and undefined': [issue(2698, 'Optional dictionaries with arbitrary keys')],
+  'Generic functions': [issue(2767, 'Mapped results and overlapping fields')],
   Classes: [issue(3110, 'Sharing partially initialized instances')],
   'Proofs checked without the solver': [issue(503, 'Rounded arithmetic')],
   'Writes to object parameters': [issue(2919, 'Object unions'), issue(3108, 'Unrelated writes')],

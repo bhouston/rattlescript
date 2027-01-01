@@ -58,7 +58,7 @@ import { canBe, checked, onlyIf, present, tagValues } from './tagged-unions.js';
 import { builtIn } from './extensions.js';
 import { platformFile, platformGlobal } from './library.js';
 import { asDeclared } from './property-origin.js';
-import { valueSymbol } from './module-scope.js';
+import { builtinAlias, namedConstant, valueSymbol } from './module-scope.js';
 import { arrayKeys, literalKey, readKeys } from './read-keys.js';
 import { either, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
@@ -1618,9 +1618,18 @@ export function isObjectKeys(node: ts.Expression, checker: ts.TypeChecker): bool
   return true;
 }
 
+export function keysAlias(lowering: Lowering, node: ts.CallExpression) {
+  const value =
+    ts.isIdentifier(node.expression) &&
+    namedConstant(node.expression, lowering.checker, lowering.constants)?.initializer;
+  return !!value && builtinAlias(value, lowering.checker)?.getText() === 'Object.keys';
+}
+
 /** The array of `Object.keys(o)` for an object that a parameter leads to. */
 export function objectKeys(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode) {
-  if (!ts.isCallExpression(node) || !isObjectKeys(node, lowering.checker)) return;
+  if (!ts.isCallExpression(node)) return;
+  const alias = keysAlias(lowering, node);
+  if (!alias && !isObjectKeys(node, lowering.checker)) return;
   if (lowering.proofContext(mode) || mode.loopTest || mode.inCallback)
     fail(
       node,
@@ -1630,19 +1639,13 @@ export function objectKeys(lowering: Lowering, node: ts.Expression, scope: Scope
   const object = node.arguments.length === 1 && !ts.isOptionalChain(node) && node.arguments[0];
   const keys = (checks: Expr[]) => ({ sort: 'string[]' as const, expr: { kind: 'keys', checks, loc } satisfies Expr });
   const sort = object && ts.isIdentifier(object) ? scope.get(lowering.irName(object)) : undefined;
-  if (isArray(sort) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'keys')
+  const keysOnly = alias || (ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'keys');
+  if (isArray(sort) && keysOnly)
     fail(
       node,
       'Object.keys on an array needs every index to be an enumerable own property and no extra enumerable string keys. The array type alone does not guarantee this. Use length to count elements',
     );
-  if (
-    sort === 'unknown' &&
-    object &&
-    ts.isIdentifier(object) &&
-    !lowering.methods &&
-    ts.isPropertyAccessExpression(node.expression) &&
-    node.expression.name.text === 'keys'
-  ) {
+  if (sort === 'unknown' && object && ts.isIdentifier(object) && !lowering.methods && keysOnly) {
     const value = lowering.expression(object, scope, mode);
     if (value.sort === 'unknown') {
       const name = lowering.freshCallbackBinding();
@@ -1660,12 +1663,7 @@ export function objectKeys(lowering: Lowering, node: ts.Expression, scope: Scope
     }
   }
   // Every value but null and undefined has an array of keys.
-  if (
-    ts.isPropertyAccessExpression(node.expression) &&
-    node.expression.name.text === 'keys' &&
-    isGeneric(sort) &&
-    ['null', 'undefined'].every((nil) => excluded(sort).includes(nil))
-  )
+  if (keysOnly && isGeneric(sort) && ['null', 'undefined'].every((nil) => excluded(sort).includes(nil)))
     return keys([]);
   const path = object && recordPath(lowering, object, scope, mode);
   if (!path || path.array || typeof path.sort === 'string')
@@ -1721,8 +1719,11 @@ export function memberTest(lowering: Lowering, node: ts.Expression, scope: Scope
       object!,
       'TypeScript accepts a scalar such as a string for this type, so a member of an object cannot be tested',
     );
-  if (!ts.isStringLiteralLike(key!)) return fail(key!, 'Name the member with a text, as in "min" in options');
-  const { text } = key;
+  const variable =
+    ts.isBinaryExpression(node) && ts.isIdentifier(key!) ? lowering.expected(key!, scope, mode, 'string') : undefined;
+  if (!variable && !ts.isStringLiteralLike(key!))
+    return fail(key!, 'Name the member with a text, as in "min" in options');
+  const text = ts.isStringLiteralLike(key!) ? key.text : undefined;
   const loc = location(node);
   const literal = (value: boolean | undefined): Expr => ({ kind: 'literal', value, loc });
   const either: Expr = {
@@ -1749,6 +1750,8 @@ export function memberTest(lowering: Lowering, node: ts.Expression, scope: Scope
   // Both throw without an object.
   for (const value of path.index ? [existing(path, loc)] : reached(lowering, path, loc))
     expr = { kind: 'binding', name: lowering.freshCallbackBinding(), value, body: expr, loc };
+  // Evaluate a variable key before the receiver. It can name an inherited or undeclared field.
+  if (variable) expr = { kind: 'binding', name: lowering.freshCallbackBinding(), value: variable, body: expr, loc };
   return { sort: 'boolean', expr };
 }
 
