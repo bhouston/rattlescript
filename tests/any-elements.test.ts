@@ -24,6 +24,40 @@ const claim = `export class P {
 `;
 const list = (body: string) => `export function put(p: P, xs: any[]): void { ${body} }`;
 
+test.each(["'x'", 'this.name', "JSON.parse('null')"])('private field copied through any from %s', async (source) => {
+  const result = await check(`export class C {
+    private shown: number = 0;
+    name = 'x';
+    show(): void { const a: any = ${source}; this.shown = a; }
+    /** @ensures typeof result === 'number' */
+    f(): number { return this.shown; }
+  }`);
+  expect(result.verified).toEqual([]);
+  expect(result.diagnostics[0]?.message).toMatch(/Field shown .*a has type any/);
+});
+
+// A local or a call can give the field an unchecked value without an element read (#3776, #3783).
+test.each([
+  "export function put(p: P) { const a: any = 'x'; p.x = a; }",
+  "export function put(p: P) { const a: any = JSON.parse('null'); p.x = a; }",
+  'export function put(p: P, text: string) { p.x = JSON.parse(text); }',
+  'export function put(p: P, v: any) { p.x = v; }',
+  'export function put(p: P, o: { v: any }) { p.x = o.v; }',
+  "export class C { v: any = 'x'; put(p: P) { p.x = this.v; } }",
+  "function make(): any { return 'x'; } export function put(p: P) { p.x = make(); }",
+])('a value still typed any at a store stops a proof: %s', async (code) => {
+  const result = await check(claim + code);
+  expect(result.verified).toEqual([]);
+  expect(result.diagnostics[0]?.message).toMatch(/Field x .*has type any/);
+});
+
+test.each(['p.x = Number(v);', "const a: any = v; if (typeof a === 'number') p.x = a;", 'p.label = v;'])(
+  'a conversion, a check or an open field keeps the proof: %s',
+  async (body) => {
+    expect((await check(claim + `export function put(p: P, v: any) { ${body} }`)).verified).toEqual(['P.ok']);
+  },
+);
+
 test.each([
   // The object goes through a list in another object.
   `export class L {
