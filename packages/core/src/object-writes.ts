@@ -796,8 +796,11 @@ export class ObjectWrites {
         node,
         'With a numeric matrix, change individual elements without resizing an array or calling another writer',
       );
-    const matrixResult = matrix && numericMatrix(annotation, checker);
-    const output = !matrixResult && !async && sharedArrays && arraySort(annotation, checker, policy, 'parameter');
+    const matrixResult = !async && sharedArrays && numericMatrix(annotation, checker);
+    const members = annotation && unionMembers(annotation);
+    const nonNull = members?.length === 2 && members.includes('null') && members.find((m) => typeof m !== 'string');
+    const arrayAnnotation = nonNull || annotation;
+    const output = !matrixResult && !async && sharedArrays && arraySort(arrayAnnotation, checker, policy, 'parameter');
     // No object here holds an array, so none of them can refer to the result.
     const view = viewOf(result);
     const newArray = !view && !async && !sharedArrays && arraySort(annotation, checker, policy, 'parameter');
@@ -807,6 +810,8 @@ export class ObjectWrites {
     let reference: Reference | undefined;
     if (arrayResult) sort = 'number';
     else if (matrixResult) {
+      if (expanded) fail(node, 'Return a matrix from a function without call expansion');
+      this.declareField(matrixRow, { sort: 'object', keys: 'number' });
       reference = { shape: [], matrix: true };
       sort = 'object';
     } else if (view) {
@@ -823,14 +828,15 @@ export class ObjectWrites {
       sort = 'object';
     } else if (output) {
       const dense = elementSort(output);
-      const element = arrayType(annotation, checker)!.element;
+      if (nonNull && expanded) fail(node, 'Return a nullable array from a function without call expansion');
+      const element = arrayType(arrayAnnotation, checker)!.element;
       if (
         ![...known.values()].some((input) => (input as Reference).dense === dense) ||
         numericAnnotationName(element, checker) ||
         literalValues(checker.getTypeFromTypeNode(element))
       )
         fail(node, 'Return an array parameter with the same unrefined element type');
-      reference = { shape: [], dense };
+      reference = { shape: [], dense, ...(nonNull && { nil: 'null' as const }) };
       sort = 'object';
     } else if (
       !async &&
@@ -860,6 +866,7 @@ export class ObjectWrites {
       ...(Object.keys(promises).length && { functions: promises }),
       ...(expanded && { expanded }),
       ...(returnsVoid && { void: true }),
+      ...(output && nonNull && { nullable: true as const }),
       ...(arrayResult && { arrayResult }),
       ...(arrayResult && !arrayType(annotation, checker)?.readonly && { newArray: true as const }),
       lemma: false,
@@ -1107,12 +1114,17 @@ export class ObjectWrites {
 
     // The null heap reference represents undefined only for these parameters. Require a
     // presence proof on every other use, including arguments passed to a required parameter.
-    const optionalReference = (lowering: Lowering, node: ts.Expression, scope: Scope) => {
+    const optionalReference = (
+      lowering: Lowering,
+      node: ts.Expression,
+      scope: Scope,
+      nil: 'null' | 'undefined' = 'undefined',
+    ) => {
       const id = unwrap(node);
       if (!ts.isIdentifier(id)) return;
       const name = lowering.irName(id);
       const object = known.get(name);
-      if (scope.get(name) !== 'object' || object?.nil !== 'undefined') return;
+      if (scope.get(name) !== 'object' || object?.nil !== nil) return;
       const loc = location(node);
       const value: Expr = { kind: 'var', name, loc };
       const compare = (op: '===' | '!=='): Expr => ({
@@ -1856,6 +1868,14 @@ export class ObjectWrites {
         if (ts.isBinaryExpression(node)) {
           const op = node.operatorToken.getText();
           if (op === '===' || op === '!==') {
+            const compared =
+              node.right.kind === ts.SyntaxKind.NullKeyword
+                ? node.left
+                : node.left.kind === ts.SyntaxKind.NullKeyword
+                  ? node.right
+                  : undefined;
+            const nullable = compared && optionalReference(lowering, compared, scope, 'null');
+            if (nullable) return { sort: 'boolean', expr: nullable.compare(op) };
             const parameter = isUndefined(lowering, node.right, scope)
               ? node.left
               : isUndefined(lowering, node.left, scope)
@@ -1939,7 +1959,41 @@ export class ObjectWrites {
           const assignment = unwrap(node.expression);
           if (lowering.fn.sort === 'object') {
             const output = lowering.methods?.result as Reference;
+            if (output.dense && lowering.fn.nullable && assignment.kind === ts.SyntaxKind.NullKeyword) {
+              const loc = location(node);
+              return [{ kind: 'return', expr: { kind: 'null', loc }, loc }];
+            }
             if (output.matrix) {
+              if (ts.isArrayLiteralExpression(assignment) && assignment.elements.length) {
+                const loc = location(node);
+                const name = '#rows' + this.temporaries++;
+                const rows: Expr = { kind: 'var', name, loc };
+                const writes: Stmt[] = [
+                  { kind: 'const', name, expr: { kind: 'new', loc }, loc },
+                  {
+                    kind: 'write',
+                    object: rows,
+                    field: 'length',
+                    value: { kind: 'literal', value: assignment.elements.length, loc },
+                    loc,
+                  },
+                ];
+                for (const [i, element] of assignment.elements.entries()) {
+                  if (!ts.isIdentifier(element)) fail(element, 'Return an array of numeric vector names');
+                  const { value } = object(lowering, element, scope, {});
+                  if ((value.object as Reference).dense !== 'float64')
+                    fail(element, 'Return an array of numeric vector names');
+                  writes.push({
+                    kind: 'write',
+                    object: rows,
+                    field: matrixRow,
+                    value: value.expr,
+                    ...(i && { index: { kind: 'literal' as const, value: i, loc } }),
+                    loc,
+                  });
+                }
+                return [...writes, { kind: 'return', expr: rows, loc }];
+              }
               const { value } = object(lowering, assignment, scope, {});
               if (!(value.object as Reference).matrix) fail(assignment, 'Return a numeric matrix parameter');
               return [{ kind: 'return', expr: value.expr, loc: location(node) }];
