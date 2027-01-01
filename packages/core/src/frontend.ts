@@ -1730,6 +1730,45 @@ function errorStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
   return evaluated(message ? messageParts(lowering, message, scope) : [{ kind: 'literal', value: true, loc }]);
 }
 
+/** A private controller starts with a live signal. Only direct reads keep it private. */
+function privateController(lowering: Lowering, list: ts.VariableDeclarationList): boolean {
+  const { checker, declaration, libs } = lowering;
+  const [d, ...others] = list.declarations;
+  const init = d?.initializer;
+  if (
+    !d ||
+    !ts.isIdentifier(d.name) ||
+    others.length ||
+    !(list.flags & ts.NodeFlags.Const) ||
+    !init ||
+    !ts.isNewExpression(init) ||
+    init.arguments?.length ||
+    !platformGlobal(init.expression, checker) ||
+    init.expression.text !== 'AbortController' ||
+    !libs.has('AbortSignal') ||
+    packOf(libs.get('AbortSignal')!.file) !== 'dom'
+  )
+    return false;
+  const used = mention(declaration, d.name, checker, (id) => {
+    if (id === d.name) return false;
+    const signal = id.parent;
+    const read = signal.parent;
+    if (
+      !ts.isPropertyAccessExpression(signal) ||
+      signal.expression !== id ||
+      signal.name.text !== 'signal' ||
+      !ts.isPropertyAccessExpression(read) ||
+      read.expression !== signal ||
+      read.name.text !== 'aborted'
+    )
+      return true;
+    lowering.updates.set(read, { sort: 'boolean', expr: { kind: 'literal', value: false, loc: location(read) } });
+    return false;
+  });
+  if (used) fail(used, 'A new AbortController supports only direct reads of its signal.aborted');
+  return true;
+}
+
 /** Whether a function uses the time value of a Date. */
 const readsDate = (fn: Fn) => evaluates(fn, (e) => e.kind === 'date');
 
@@ -1917,6 +1956,7 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
     const ghost = proofOnly(node);
     if (ghost && (!ts.isBlock(node.parent) || node.declarationList.declarations.length !== 1))
       fail(node, 'Expected a single ghost const inside a block');
+    if (!ghost && privateController(lowering, node.declarationList)) return [];
     return variables(lowering, node.declarationList, scope, ghost);
   }
   const update = ts.isExpressionStatement(node) ? node.expression : undefined;
