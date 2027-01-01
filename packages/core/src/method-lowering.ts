@@ -628,17 +628,17 @@ function firstValue(body: ts.Node, name: string): ts.Expression | undefined {
   return declared.length === 1 ? (declared[0]!.initializer ?? assigned) : undefined;
 }
 
-/** `out ||= new C()` or `out ??= new C()`. */
+/** `out ||= new C()`, `out ??= new C()` or a projected structural output default. */
 const isObjectDefault = (
   node: ts.Node,
-): node is ts.BinaryExpression & { left: ts.Identifier; right: ts.NewExpression } =>
+): node is ts.BinaryExpression & { left: ts.Identifier; right: ts.NewExpression | ts.ObjectLiteralExpression } =>
   ts.isBinaryExpression(node) &&
   [ts.SyntaxKind.BarBarEqualsToken, ts.SyntaxKind.QuestionQuestionEqualsToken].includes(node.operatorToken.kind) &&
   ts.isIdentifier(node.left) &&
-  ts.isNewExpression(node.right);
+  (ts.isNewExpression(node.right) || ts.isObjectLiteralExpression(node.right));
 
 /** The default that a body gives a parameter before anything else reads it, also a contract. */
-function bodyDefault({ body }: Callable, name: string): ts.NewExpression | undefined {
+function bodyDefault({ body }: Callable, name: string): ts.NewExpression | ts.ObjectLiteralExpression | undefined {
   const first = body!.statements.find((node) => some(node, (at) => ts.isIdentifier(at) && at.text === name));
   const effect = first && ts.isExpressionStatement(first) && first.expression;
   return effect && isObjectDefault(effect) && effect.left.text === name ? effect.right : undefined;
@@ -2095,7 +2095,21 @@ function lowerWith(
         !(integers && fallback && ts.isNewExpression(fallback) && fallback.arguments?.length);
       const stands = nil && isNullByDefault(param);
       const empty = declared?.array && fallback && isEmptyArray(fallback);
-      if (fallback && !stands && !scalarDefault(param) && !readsField && !fresh && !empty)
+      // The TypeScript projection checked the fresh zero literal against the
+      // interface. An arbitrary object includes this case and every supplied
+      // argument, including one that aliases another parameter.
+      const projection = sources.generated?.get(resolve(file.fileName));
+      const zero =
+        fallback &&
+        ts.isObjectLiteralExpression(fallback) &&
+        !param.initializer &&
+        !expanded &&
+        !part &&
+        !isAsync(method) &&
+        ts.isMethodDeclaration(method) &&
+        projection?.outputDefaults.has(projection.origin(param.name.getStart())) &&
+        declared?.type;
+      if (fallback && !stands && !scalarDefault(param) && !readsField && !fresh && !empty && !zero)
         fail(param, 'Unsupported parameter default');
       if (fresh && !expanded) newDefaults.push(created);
       if (declared?.sort === 'object') objects.set(name, { ...reference(declared), path: name, ...(nil && { nil }) });

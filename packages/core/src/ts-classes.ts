@@ -588,6 +588,95 @@ export function classesAsJavaScript(
     if (ts.isUnionTypeNode(element)) return `${readonly ? 'Readonly' : ''}Array<${name}>`;
     return readonly ? `readonly ${name}[]` : ts.isArrayTypeNode(array.type) ? `${name}[]` : `Array<${name}>`;
   }
+  const outputDefaults = new Set<number>();
+  // An optional output argument of type P is replaced with a fresh literal before use.
+  // Only the fields of its upper bound can be observed. Never assume that the cast
+  // established any extra properties of a particular instantiation of P.
+  function outputDefault(method: ts.MethodDeclaration) {
+    if (method.typeParameters?.length !== 1 || !method.body || !method.type) return;
+    const parameter = method.typeParameters[0]!;
+    const bound = parameter.constraint;
+    if (
+      !bound ||
+      !ts.isTypeReferenceNode(bound) ||
+      !ts.isIdentifier(bound.typeName) ||
+      bound.typeArguments ||
+      parameter.default?.getText() !== bound.getText() ||
+      method.type.getText() !== parameter.name.text
+    )
+      return;
+    const types = resolveSymbol(bound.typeName, checker)?.declarations;
+    const shape = types?.length === 1 && types[0]!;
+    if (
+      !shape ||
+      !ts.isInterfaceDeclaration(shape) ||
+      shape.getSourceFile() !== program ||
+      shape.heritageClauses ||
+      shape.typeParameters ||
+      !shape.members.length
+    )
+      return;
+    const first = method.body.statements[0];
+    if (!first || !ts.isExpressionStatement(first) || !ts.isBinaryExpression(first.expression)) return;
+    const { left, operatorToken, right } = first.expression;
+    if (
+      !ts.isIdentifier(left) ||
+      operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+      !ts.isAsExpression(right) ||
+      right.type.getText() !== parameter.name.text ||
+      !ts.isParenthesizedExpression(right.expression)
+    )
+      return;
+    const choice = right.expression.expression;
+    if (
+      !ts.isBinaryExpression(choice) ||
+      choice.operatorToken.kind !== ts.SyntaxKind.BarBarToken ||
+      !ts.isIdentifier(choice.left) ||
+      choice.left.text !== left.text ||
+      !ts.isObjectLiteralExpression(choice.right)
+    )
+      return;
+    const given = checker.getSymbolAtLocation(left)?.valueDeclaration;
+    if (
+      !given ||
+      !ts.isParameter(given) ||
+      given.parent !== method ||
+      !given.questionToken ||
+      given.type?.getText() !== parameter.name.text
+    )
+      return;
+    const names = new Set<string>();
+    for (const prop of choice.right.properties) {
+      if (
+        !ts.isPropertyAssignment(prop) ||
+        !ts.isIdentifier(prop.name) ||
+        !ts.isNumericLiteral(prop.initializer) ||
+        Number(prop.initializer.text) !== 0
+      )
+        return;
+      names.add(prop.name.text);
+    }
+    if (
+      names.size !== choice.right.properties.length ||
+      names.size !== shape.members.length ||
+      !shape.members.every(
+        (m) =>
+          ts.isPropertySignature(m) &&
+          ts.isIdentifier(m.name) &&
+          names.has(m.name.text) &&
+          m.name.text !== '__proto__' &&
+          !m.questionToken &&
+          m.type?.kind === ts.SyntaxKind.NumberKeyword,
+      )
+    )
+      return;
+    return {
+      given,
+      bound: bound.typeName.text,
+      expression: first.expression,
+      replacement: left.text + ' ||= ' + choice.right.getText(),
+    };
+  }
   const typeOnly = new Set([
     ts.SyntaxKind.PublicKeyword,
     ts.SyntaxKind.PrivateKeyword,
@@ -714,6 +803,10 @@ export function classesAsJavaScript(
       const method = member as ts.MethodDeclaration | ts.ConstructorDeclaration | ts.AccessorDeclaration;
       const tags: string[] = [];
       const same = twin.members[cls.members.indexOf(member)] as typeof method;
+      const output = ts.isMethodDeclaration(same) && outputDefault(same);
+      if (output) outputDefaults.add(output.given.name.getStart());
+      if (output)
+        edits.push({ start: output.expression.getStart(), end: output.expression.end, text: output.replacement });
       for (const [i, param] of method.parameters.entries()) {
         if (ts.isParameterPropertyDeclaration(param, method)) {
           // Instance field initializers run before the constructor assigns these
@@ -737,12 +830,15 @@ export function classesAsJavaScript(
           }
           continue;
         }
-        const given = annotation(param.type, same.parameters[i]!.type);
+        const given =
+          output && output.given === same.parameters[i]
+            ? output.bound
+            : annotation(param.type, same.parameters[i]!.type);
         tags.push('@param {' + (optional ? `(${given})|undefined` : given) + '} ' + param.name.getText());
         remove(param.type, param.type.getFullStart() - 1);
       }
       if (method.type) {
-        const record = ts.isMethodDeclaration(same) ? freshResult(same, checker) : undefined;
+        const record = output ? output.bound : ts.isMethodDeclaration(same) ? freshResult(same, checker) : undefined;
         tags.push('@returns {' + (record ?? numericArray(same.type) ?? annotation(method.type, same.type)) + '}');
         remove(method.type, method.type.getFullStart() - 1);
       }
@@ -799,6 +895,7 @@ export function classesAsJavaScript(
   return {
     text,
     emitterBases: emitterBases(program, checker),
+    outputDefaults,
     problems,
     hasContracts: classes.some(contractClass) || callers.size > 0,
     origin(offset: number) {
