@@ -830,7 +830,7 @@ Rounding to an integer in any mode preserves the sign, including that of zero, a
 
 In the order proof, equal float64 values agree on `Number.isInteger`. Both zeros and promoted integers pass the test. Neither infinity nor NaN passes, and promoting a safe integer keeps it between the two safe limits. This lets a call bound a whole position by a string length. For `s.slice(i, i + target.length)`, the first conversion checks `i`. With a safe string length, the integer sum gives the same end position because an unsafe sum and its rounded value both clamp to the end.
 
-An array of float64 values with a changed element, or one that a condition chooses, becomes the array of the places with the same change or choice. So a read next to a changed element, such as `xs[0]` after `xs.push(a + b * i)`, depends only on the integers of the indexes.
+An array of float64 values with a changed element, or one that a condition chooses, becomes the array of the places with the same change or choice. So a read next to a changed element, such as `xs[0]` after `xs.push(a + b * i)`, depends only on the integers of the indexes. For a read after several writes at fixed indexes, the order proof skips the arithmetic of a write when two different integer literals would need to be equal for that write to reach the read.
 
 The bound `!(Math.abs(x) > k)` permits NaN. The order proof keeps this bound even when the engine includes a redundant check that `x` is a number in the comparison. In `Number.isFinite(x) ? x : other`, it excludes infinities and NaN from the first branch and includes the full range of the fallback. This can establish that a bounded angle stays finite after conversion to radians.
 
