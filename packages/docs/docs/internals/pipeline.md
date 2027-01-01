@@ -342,7 +342,7 @@ The frontend accepts a fixed set of syntax forms. Anything else calls `fail`, wh
 
 **Symbol fields.** `symbolInputs` in `frontend.ts` takes a required inline record with scalar fields keyed by module symbol constants. It checks all uses against the declared keys and allows only direct reads. `symbolField` resolves each computed key in the type and the code to the earlier declaration in the same module. Each field becomes an independent scalar input under the usual stable data field assumption. Checked calls and checked exports reject these inputs because string property guards cannot check symbol identity.
 
-**Literal tables.** `tableOf` in `constant-tables.ts` expands a string literal spread in a Set initializer by Unicode code point. Each entry keeps the source literal for diagnostics. A constant object can store a literal `null` field. The usual checks for writes and aliases apply before `lower-tables.ts` reads the field.
+**Literal tables.** A module Set can copy the entries of an earlier constant array in the same file. The source still passes the table checks for writes and escapes, and the Set passes its own checks independently. `tableOf` in `constant-tables.ts` expands a string literal spread in a Set initializer by Unicode code point. Each entry keeps the source literal for diagnostics. A constant object can store a literal `null` field. The usual checks for writes and aliases apply before `lower-tables.ts` reads the field.
 
 **Module typed arrays.** `moduleView` in `constant-tables.ts` distinguishes private typed arrays initialized from numeric literals from scratch arrays allocated by length. For a literal table it checks that the element conversion preserves each literal and that the uses cannot change or expose the storage. For scratch storage the proof knows only the length. A store at a fixed, in-bounds index evaluates its numeric right-hand side, including its proof obligations. No read can depend on the stored value.
 
@@ -964,13 +964,19 @@ For method parameters with a default and no annotation, `classesAsJavaScript` co
 
 When projecting TypeScript classes, `classesAsJavaScript` substitutes a numeric default helper's single closed return expression. It checks the original binding and excludes reassigned, trusted, asynchronous and effectful helpers. Calls that omit the argument evaluate this expression, and the method's contract sees the resulting parameter value.
 
+### Iteration in isolated functions
+
+When a projected function loops directly over a Map or Set parameter, `infersLoops` selects mixed arithmetic by default. The loop uses integer positions in the ordered entries while plain numeric elements retain binary64 semantics.
+
 ### Object identities in maps
 
-For an empty local Map or Set, `newCollection` retains the numeric ranges of both the declaration and the constructor. `collectionUpdate` binds each argument once and checks each applicable numeric refinement on a write. Reads need no additional assumptions about stored entries.
+For a local Map or Set, `newCollection` retains the numeric ranges of both the declaration and the constructor. `collectionUpdate` binds each argument once and checks each applicable numeric refinement on a write. A local Set initialized with an array literal starts empty and adds each element in order through the same range checks. Without annotations, the constructor must infer one scalar kind. For a private string Set used only to search split parts, `foundPart` in `lower-strings.ts` translates the presence test to an anchored alternative at each delimiter or string boundary. It requires literal words without the separator and a single literal delimiter, and refuses other uses of the Set. Reads need no additional assumptions about stored entries.
 
 For a returned record with optional fields and a single final spread, `recordResult` keeps only fields declared by the spread source. An extra key could overwrite an earlier property. `recordArgument` still evaluates earlier values and refuses an optional field that might keep a prior value. Checked exports continue to refuse spreads because extra keys can have getters.
 
 `mergedLocal` in `lower-records.ts` lowers a `const` with an object spread to one constant for each scalar field, in the order of the members. For a nested object literal, `conditionalField` recognizes a spread such as `...(proof ? { proof } : {})`. The new optional scalar field must have no other definition. `recordArgument` evaluates the field only on the true branch and supplies `undefined` on the other. A spread from a structural type drops every earlier field that its type does not declare. Where an optional field reads as `undefined`, an unknown boolean decides whether it replaces the earlier value.
+
+For a Set parameter, `firstSetValue` in `lower-collections.ts` reads `values().next().value` from position zero of the ordered array. It returns undefined when the array is empty. The iterator must be created at the read so no earlier step can have advanced it.
 
 In `lower-calls.ts`, a record parameter can supply required Set fields of the same element type to another function. The caller already has the Set invariants on those arrays. A fresh record or an array cast to a Set cannot establish them through ordinary field projection.
 
@@ -988,7 +994,7 @@ In `lower-arrays.ts`, `uniqueArray` lowers `[...new Set(xs)]` and `Array.from(ne
 
 A Map parameter or field is an array of entries with the fields `key` and `value` (`mapShape`). A value that is an object has its fields below `value` (`valueShape`). `mapValue` in `lower-records.ts` gives `m.get(k)` the path to that object at the position of the key, behind an entry that can be missing.
 
-`identityMaps` in `declared-sorts.ts` recognizes top-level object-to-object map parameters. `frontend.ts` represents the key and value arrays, the corresponding parameter types and the result with the same opaque sort. It excludes numbers, null and undefined, so SameValueZero on keys is reference equality. A missing entry still yields undefined. The ordinary Map lookup handles `get` and `has`. For weak maps these operations observe only keys held by the caller. The checker exposes no enumeration or size. A required readonly field is a function of the identity in `generic-fields.ts`, so equal identities give equal field values while equal fields imply nothing about identity.
+`identityMaps` in `declared-sorts.ts` recognizes top-level Map and WeakMap parameters with object keys. Plain string, boolean, bigint and number values keep their scalar sort. `frontend.ts` represents object keys, object values, the corresponding parameter types and the object result with the same opaque sort. It excludes numbers, null and undefined, so SameValueZero on keys is reference equality. A missing entry still yields undefined. The ordinary Map lookup handles `get` and `has`. For weak maps these operations observe only keys held by the caller. The checker exposes no enumeration or size. A required readonly field is a function of the identity in `generic-fields.ts`, so equal identities give equal field values while equal fields imply nothing about identity.
 
 ### Inspecting selected call permissions
 

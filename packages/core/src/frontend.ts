@@ -180,7 +180,7 @@ import { counterCache } from './module-cache.js';
 import { forgetPage } from './page-state.js';
 import { matchRead, matchReads, matchValue, patternArgument, someValue } from './lower-matches.js';
 import { callbackReplacement, replacementLoops, stepReturn } from './lower-replacements.js';
-import { matchTest, optionalRead, stringChain, text } from './lower-strings.js';
+import { foundPart, matchTest, optionalRead, stringChain, text } from './lower-strings.js';
 import { dictionaryPresence, lengthsRead, readKeys, givesArrays, unreadParameter } from './read-keys.js';
 import { mathConstant } from './numeric-limits.js';
 import { changed } from './field-types.js';
@@ -188,6 +188,7 @@ import { isGlobal, namesOf } from './scopes.js';
 import {
   returnedCollection,
   collectionRead,
+  firstSetValue,
   collectionUpdate,
   mapEntry,
   mapRead,
@@ -1121,7 +1122,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     )
       return always(differs);
     const [side, other] = missing(node.right) ? [node.left, node.right] : [node.right, node.left];
-    const element = missing(other) && hasElement(lowering, side, scope, mode);
+    const element =
+      missing(other) && (foundPart(lowering, side, scope, mode) ?? hasElement(lowering, side, scope, mode));
     if (element) {
       // The element is undefined, which equals null only with `==`.
       if (other.kind === ts.SyntaxKind.NullKeyword && node.operatorToken.getText().length === 3) return always(differs);
@@ -1223,6 +1225,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   if (ofResult) return ofResult;
   const kept = count(lowering, node, scope, mode);
   if (kept) return kept;
+  const first = firstSetValue(lowering, node, scope);
+  if (first) return first;
   const ofMap = mapRead(lowering, node, scope, mode);
   if (ofMap) return ofMap;
   const field = recordValue(lowering, node, scope, mode);
@@ -3350,6 +3354,11 @@ function inferredArray(result: ts.Type, checker: ts.TypeChecker, policy: Policy)
 function infersLoops(fn: ts.SignatureDeclaration, checker: ts.TypeChecker) {
   const visit = (node: ts.Node): boolean => {
     if (ts.isFunctionLike(node)) return false;
+    // Ordered collection parameters need integer positions for iteration.
+    if (ts.isForOfStatement(node) && ts.isIdentifier(node.expression)) {
+      const source = checker.getSymbolAtLocation(node.expression)?.valueDeclaration;
+      if (source && ts.isParameter(source) && collectionParameter(parameterType(source, checker), checker)) return true;
+    }
     if (ts.isIterationStatement(node, false) && !ts.isForOfStatement(node)) {
       const lines = ts.isBlock(node.statement) ? node.statement.statements : [];
       const measured = lines.some(
@@ -4366,11 +4375,12 @@ export function lower(
             (callbackContext || callbacks.has(param) || increasingCallback(param.type, checker, !!callbackContext))
           )
             fail(param, onlyScalars);
-          if (identity?.maps.has(param)) {
+          const mapValue = identity?.maps.get(param);
+          if (mapValue) {
             firstOrder(param, 'Object maps');
             const sort: Shape = [
               { name: 'key', sort: identitySort },
-              { name: 'value', sort: identitySort },
+              { name: 'value', sort: mapValue === 'number' ? numericPolicy.defaultSort : mapValue },
             ];
             records.push({ name: id, sort, array: true, map: true });
             params.push(...arrayInputs(id, { sort }));
