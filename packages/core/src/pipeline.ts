@@ -1474,6 +1474,7 @@ const scalarParts = new Set<string>([
   'passes',
   'locals',
   'effectKey',
+  'fresh',
   'linked',
 ] satisfies (keyof Fn)[]);
 function isScalar(sort: Param['sort']) {

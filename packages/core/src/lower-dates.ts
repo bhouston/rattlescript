@@ -1,14 +1,14 @@
 import ts from 'typescript';
 import { hasDate, isDate } from './declared-sorts.js';
 import type { Expr, Stmt } from '@verifyscript/ir';
-import { parts, setters } from '@verifyscript/ir';
+import { children, parts, setters } from '@verifyscript/ir';
 import type { Scope } from './loop-inference.js';
 import { platformGlobal } from './library.js';
 import { convert, executable, isUndefined, type Lowering, type Mode } from './lowering.js';
 import type { Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 
-// A Date has the sort unknown, and its time value is a function of the object, since no checked code changes one. The
+// A Date has the sort unknown, and its time value is a function of the object, except at a terminal setter. The
 // other getters depend on a time zone, also on that of a subclass, so only the ranges of the ES pack are known of them.
 // A Date that the function makes itself is a local with the sort of its time value, which a setter assigns. That is
 // enough because nothing else can reach the object.
@@ -184,12 +184,56 @@ export function newDate(lowering: Lowering, d: ts.VariableDeclaration, name: str
   return [{ loc, kind: 'const', name, expr }];
 }
 
-/** `d.setHours(0, 0, 0, 0)` as a statement, for a Date that the function makes. */
+// The setter changes time but preserves identity. No operation after the setter may observe a time,
+// even through an alias, another call or a contract. Callers cannot rely on an unchanged argument.
+function terminalSetter(lowering: Lowering, receiver: ts.Expression, call: ts.CallExpression) {
+  const { fn, declaration, checker } = lowering;
+  if (
+    !ts.isIdentifier(receiver) ||
+    !declaration.body ||
+    !ts.isBlock(declaration.body) ||
+    fn.expanded ||
+    fn.fresh ||
+    fn.trusted ||
+    fn.spec ||
+    fn.lemma ||
+    fn.promise ||
+    fn.invariants?.length ||
+    fn.callback ||
+    fn.generator ||
+    lowering.outer ||
+    !declaration.parameters.some(
+      (p) => checker.getSymbolAtLocation(receiver)?.valueDeclaration === p && isDate(checker.getTypeAtLocation(p)),
+    )
+  )
+    return false;
+  const lines = declaration.body.statements;
+  const last = lines.at(-1);
+  if (
+    lines.at(-2) !== call.parent ||
+    !last ||
+    !ts.isReturnStatement(last) ||
+    !last.expression ||
+    !ts.isIdentifier(last.expression) ||
+    checker.getSymbolAtLocation(last.expression) !== checker.getSymbolAtLocation(receiver)
+  )
+    return false;
+  const identityOnly = (e: Expr): boolean =>
+    ['var', 'literal', 'binary', 'test', 'unary', 'conditional', 'convert'].includes(e.kind) &&
+    children(e).every(identityOnly);
+  if (fn.ensures.some(({ expr }) => !identityOnly(expr)))
+    fail(call, 'After changing a Date parameter, check identity without reading its time or calling another function');
+  return true;
+}
+
+/** A setter statement on a private Date or just before returning a changed parameter. */
 export function dateUpdate(lowering: Lowering, call: ts.CallExpression, scope: Scope): Stmt[] | undefined {
   const callee = call.expression;
   if (!ts.isPropertyAccessExpression(callee) || !callee.name.text.startsWith('set')) return;
   const operand = timeValue(lowering, callee.expression, scope, executable);
-  if (operand?.kind !== 'date' || operand.of !== 'own' || operand.operand.kind !== 'var') return;
+  if (operand?.kind !== 'date' || operand.operand.kind !== 'var') return;
+  const parameter = operand.of === 'time' && terminalSetter(lowering, callee.expression, call);
+  if (!parameter && operand.of !== 'own') return;
   const loc = location(call);
   const method = callee.name.text;
   const field = method.slice('set'.length);
@@ -210,6 +254,10 @@ export function dateUpdate(lowering: Lowering, call: ts.CallExpression, scope: S
     method === 'setTime'
       ? { kind: 'date', of: 'own', operand: clipped, loc }
       : { kind: 'date', of: 'set', name: field, operand, args, loc };
+  if (parameter) {
+    lowering.fn.standaloneEffect = 'changes a Date parameter';
+    return [{ loc, kind: 'const', name: '#changedDate', expr }];
+  }
   // This distinction only changes how a modeled interruption is explained.
   const literalArguments = call.arguments.every(
     (arg) =>
