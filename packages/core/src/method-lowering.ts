@@ -4840,8 +4840,146 @@ function lowerWith(
       return statements;
     }
 
+    // A for-in copy can read inherited entries or invoke user code. Keep
+    // the reset, but never assume which keys were visited or values copied.
+    let dictionaryCopy = false;
+    function copyEntries(lowering: Lowering, loop: ts.ForInStatement, scope: Scope): Stmt[] | undefined {
+      if (
+        expanded ||
+        part ||
+        receiverClass ||
+        trusted ||
+        !isMethod ||
+        isAsync(method) ||
+        !ts.isMethodDeclaration(method) ||
+        method.body?.statements.length !== 3 ||
+        loop.parent !== declaration.body ||
+        permissionOf(method, 'writes') ||
+        permissionOf(method, 'reads') ||
+        !ts.isVariableDeclarationList(loop.initializer) ||
+        !(loop.initializer.flags & ts.NodeFlags.Const) ||
+        loop.initializer.declarations.length !== 1 ||
+        !ts.isPropertyAccessExpression(loop.expression) ||
+        !ts.isIdentifier(loop.expression.expression) ||
+        method.parameters.length !== 1 ||
+        !ts.isBlock(loop.statement) ||
+        !loop.statement.statements.length ||
+        loop.statement.statements.length > 2
+      )
+        return;
+      const binding = loop.initializer.declarations[0]!;
+      const source = loop.expression;
+      const last = method.body.statements.at(-1)!;
+      const line = loop.statement.statements.at(-1)!;
+      if (
+        !ts.isIdentifier(binding.name) ||
+        !ts.isExpressionStatement(line) ||
+        !ts.isBinaryExpression(line.expression) ||
+        line.expression.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+        !ts.isReturnStatement(last) ||
+        last.expression?.kind !== ts.SyntaxKind.ThisKeyword ||
+        checker.getSymbolAtLocation(source.expression)?.valueDeclaration !== declaration.parameters[0]
+      )
+        return;
+      const { left, right } = line.expression;
+      const indexed = (n: ts.Expression) =>
+        ts.isElementAccessExpression(n) &&
+        ts.isIdentifier(n.argumentExpression) &&
+        checker.getSymbolAtLocation(n.argumentExpression)?.valueDeclaration === binding &&
+        ts.isPropertyAccessExpression(n.expression) &&
+        n.expression;
+      const target = indexed(left);
+      let entry = right;
+      // A zero-argument clone can throw and change the receiver too. Its
+      // result is opaque just like the entry under the original key.
+      if (
+        ts.isCallExpression(right) &&
+        ts.isPropertyAccessExpression(right.expression) &&
+        right.expression.name.text === 'clone' &&
+        !right.arguments.length &&
+        !ts.isOptionalChain(right)
+      )
+        entry = right.expression.expression;
+      if (loop.statement.statements.length === 2) {
+        const first = loop.statement.statements[0]!;
+        if (
+          !ts.isVariableStatement(first) ||
+          !(first.declarationList.flags & ts.NodeFlags.Const) ||
+          first.declarationList.declarations.length !== 1
+        )
+          return;
+        const local = first.declarationList.declarations[0]!;
+        if (
+          !local.initializer ||
+          !ts.isIdentifier(local.name) ||
+          !ts.isIdentifier(entry) ||
+          checker.getSymbolAtLocation(entry)?.valueDeclaration !== local
+        )
+          return;
+        entry = local.initializer;
+      }
+      const read = indexed(entry);
+      if (
+        !target ||
+        target.expression.kind !== ts.SyntaxKind.ThisKeyword ||
+        !read ||
+        read.getText() !== source.getText() ||
+        target.name.text !== source.name.text
+      )
+        return;
+      const reset = method.body.statements[0]!;
+      if (
+        !ts.isExpressionStatement(reset) ||
+        !ts.isBinaryExpression(reset.expression) ||
+        reset.expression.left.getText() !== target.getText() ||
+        reset.expression.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+        !ts.isObjectLiteralExpression(reset.expression.right) ||
+        reset.expression.right.properties.length
+      )
+        return;
+      for (const object of [target, source]) {
+        const dict = lowering.expression(object, scope, {}).object?.type;
+        if (!dict || !methods.dictionary(dict)) return;
+      }
+      accesses.push({ root: 'this', key: target.name.text, kind: 'write', element: true, type });
+      fn.standaloneEffect = 'copies dictionary entries';
+      dictionaryCopy = true;
+      const loc = location(loop);
+      const name = 'for...in';
+      return [
+        {
+          kind: 'const',
+          name: '#copy',
+          loc,
+          expr: {
+            kind: 'external',
+            receiver: '',
+            args: [],
+            loc,
+            spec: {
+              name,
+              declaration: {
+                ...loc,
+                name,
+                declaration:
+                  'Enumerating a dictionary and copying its entries can throw or finish with arbitrary contents.',
+              },
+              throws: true,
+              params: [],
+              fields: new Set(),
+              float64: true,
+              sort: 'boolean',
+              requires: [],
+              ensures: [],
+            },
+          },
+        },
+      ];
+    }
+
     function statement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[] | undefined {
       const loc = location(node);
+      if (ts.isForInStatement(node)) return copyEntries(lowering, node, scope);
       const keeping = kept.size && keptStore(node);
       if (keeping && kept.has(keeping.value.text)) {
         const { name } = keeping.target;
@@ -5481,6 +5619,12 @@ function lowerWith(
     if (again) throw new Again();
     if (packageRead && (accesses.length || heap.length || globals.length))
       fail(method, 'A method or getter from a package can change object state');
+    if (dictionaryCopy) {
+      const observes = (e: Expr): boolean =>
+        e.kind === 'field' || e.kind === 'call' || e.kind === 'external' || children(e).some(observes);
+      if (globals.length || fn.ensures.some(({ expr }) => observes(expr)))
+        fail(method, 'A dictionary copy can visit inherited entries and change object state');
+    }
     if (fn.standaloneEffect && (expanded || part || trusted))
       fail(method, `A method that ${fn.standaloneEffect} must be checked on its own`);
     const ranged = (e: Expr): boolean => ('name' in e && kept.has(String(e.name))) || children(e).some(ranged);
