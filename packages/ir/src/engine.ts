@@ -3198,7 +3198,7 @@ class Execution {
       }
       case 'sorted': {
         const array = this.array(e.name, env)!;
-        const { at, facts } = sorted(this.ctx, array, this.fresh++, e.descending);
+        const { at, facts } = sorted(this.ctx, array, this.fresh++, e.descending, e.unordered);
         this.queries.push({ assume: facts });
         if (e.values) return { length: array.length, sort: array.sort, read: (index) => array.read(at(index)) };
         return { length: array.length, sort: 'number', read: (index) => ({ sort: 'number', z: at(index) }) };

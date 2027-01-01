@@ -397,7 +397,7 @@ export type Expr = { loc: Location } & (
   // The positions of the elements of `name`, which are numbers, in the order of their values. Equal ones keep theirs.
   // If one is NaN, nothing is known about the order.
   // With `values`, the elements themselves.
-  | { kind: 'sorted'; name: string; descending: boolean; values?: true }
+  | { kind: 'sorted'; name: string; descending: boolean; values?: true; unordered?: true }
   // Array.from consumes a fresh matchAll iterator and maps each whole match to its length.
   | { kind: 'matchLengths'; operand: Expr; regex: string; floating: boolean }
   // Array.from(segmenter.segment(text)) gives opaque records. Only the array length bounds are known.
