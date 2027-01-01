@@ -295,6 +295,8 @@ When `Array(n)` is filled with records, `createdLocal` creates one initially emp
 
 For a nested `some` that searches a string array in a record for a given text, `nestedSearch` reads the row length. An empty row cannot match. On a nonempty row, membership is an unconstrained predicate of the row position and text, since the column representation omits the strings.
 
+For `items.flatMap(item => item.tags)`, `lengthsRead` records the length of each array field. The engine models an empty or singleton source exactly for length. Otherwise the first row supplies a lower bound and the array limit supplies the upper bound. Output cells are arbitrary values of their element type.
+
 For dense arrays with the standard iterator, `arrayValue` in [lower-arrays.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/lower-arrays.ts) translates `Array.from(xs)` to a full slice. With a mapper, it uses the same iteration as `xs.map`. Each index yields one element, and both operations allocate a fresh result. A `reverse()` on the fresh unmapped copy becomes a map from each position to the element at the opposite position.
 
 For a local `xs[Symbol.iterator]()`, `matchLocal` saves the remaining count, initially the parameter's length. `matchReads` saves whether the count is zero before each `next().done` and decrements a positive count. The iterator cannot escape, and the same checks as for `matchAll` reject a call that the statement might skip.

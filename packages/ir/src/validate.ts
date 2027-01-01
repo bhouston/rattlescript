@@ -471,7 +471,7 @@ class Validator {
         if (e.key) this.expr(e.key, scope);
         if (e.method === 'map' || e.method === 'flatMap') {
           const body = this.expr(e.body, inner);
-          const wanted = e.sort && (e.method === 'map' ? elementSort(e.sort) : e.sort);
+          const wanted = e.sort && (e.method === 'map' ? elementSort(e.sort) : e.chunkLength ? 'number' : e.sort);
           // `Promise.all` waits for calls whose results nothing reads.
           if (!e.waits && !agree(body, wanted)) refuse(e.body.loc, `Expected ${wanted} for an element, got ${body}`);
           return e.sort;

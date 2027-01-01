@@ -587,6 +587,52 @@ export function iterate(
     const message =
       'flatMap needs an expression that returns array literals of one length, which some elements can leave empty, or a split with a nonempty string separator';
     if (
+      records &&
+      !Object.values(mode).some(Boolean) &&
+      !make &&
+      !arrow.type &&
+      !commentReturnType(arrow) &&
+      ts.isPropertyAccessExpression(body) &&
+      !body.questionDotToken &&
+      ts.isIdentifier(body.expression) &&
+      arrow.parameters.length === 1 &&
+      lowering.checker.getSymbolAtLocation(body.expression)?.valueDeclaration === arrow.parameters[0]
+    ) {
+      const row = recordPath(lowering, body.expression, inside, mode);
+      const field = row && typeof row.sort !== 'string' && row.sort.find((f) => f.name === body.name.text);
+      const type = lowering.checker.getTypeAtLocation(body);
+      const item = lowering.checker.getIndexTypeOfType(type, ts.IndexKind.Number);
+      const scalar = item && knownSort(item);
+      if (
+        row?.index &&
+        !row.nil &&
+        field &&
+        !field.nil &&
+        !field.when &&
+        !field.optional &&
+        typeof field.sort !== 'string' &&
+        field.sort[0]?.name === 'length' &&
+        lowering.checker.isArrayType(type) &&
+        scalar &&
+        (scalar === 'string' || scalar === 'boolean' || scalar === 'bigint' || scalar === 'float64')
+      ) {
+        const sort = arrayOf(scalar);
+        const chunk: Expr = { kind: 'index', name: row.name + '.' + field.name + '.length', index: row.index, loc };
+        const expr: Expr = {
+          kind: 'iterate',
+          loc,
+          method,
+          name,
+          element,
+          position,
+          body: chunk,
+          sort,
+          chunkLength: true,
+        };
+        return { sort, expr };
+      }
+    }
+    if (
       mode.inContract ||
       mode.inCallback ||
       mode.quantified ||
@@ -1294,7 +1340,7 @@ export function arrayValue(
         },
       };
     }
-    if (records && method !== 'map') fail(node, unsupportedCall(method));
+    if (records && method !== 'map' && method !== 'flatMap') fail(node, unsupportedCall(method));
     if (method === 'slice') result = { sort, expr: sliced(lowering, node, name, scope, mode) };
     else if (method === 'sort' || method === 'toSorted') {
       if (Object.values(mode).some(Boolean)) fail(node, `${method} is unsupported in a contract or a callback`);
