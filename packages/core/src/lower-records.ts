@@ -2627,3 +2627,174 @@ export function checkDefaults(lowering: Lowering, parameter: ts.ParameterDeclara
   }
   return checked;
 }
+
+function objectMethod(node: ts.Expression, checker: ts.TypeChecker) {
+  if (!ts.isCallExpression(node) || ts.isOptionalChain(node) || !ts.isPropertyAccessExpression(node.expression)) return;
+  const { expression, name } = node.expression;
+  if (
+    platformGlobal(expression, checker) &&
+    expression.text === 'Object' &&
+    builtIn(checker.getSymbolAtLocation(name)?.valueDeclaration)
+  )
+    return name.text;
+}
+
+export function descriptorQuery(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
+  if (lowering.methods || lowering.proofContext(mode) || mode.inCallback || mode.loopTest) return;
+  const { checker } = lowering;
+  const loc = location(node);
+  if (
+    ts.isPropertyAccessExpression(node) &&
+    node.name.text === 'get' &&
+    !ts.isOptionalChain(node) &&
+    ts.isIdentifier(node.expression)
+  ) {
+    const d = checker.getSymbolAtLocation(node.expression)?.valueDeclaration;
+    if (
+      d &&
+      ts.isVariableDeclaration(d) &&
+      d.initializer &&
+      objectMethod(d.initializer, checker) === 'getOwnPropertyDescriptor' &&
+      ts.isVariableDeclarationList(d.parent) &&
+      d.parent.flags & ts.NodeFlags.Const
+    ) {
+      const value = lowering.expected(node.expression, scope, mode, 'unknown');
+      const name = lowering.freshCallbackBinding();
+      const expr: Expr = {
+        kind: 'binary',
+        op: '!==',
+        left: { kind: 'var', name, loc },
+        right: { kind: 'literal', value: undefined, loc },
+        loc,
+      };
+      return {
+        sort: 'unknown',
+        expr: {
+          kind: 'binding',
+          loc,
+          name,
+          value,
+          check: { expr, message: 'The property descriptor can be undefined' },
+          body: {
+            kind: 'external',
+            loc,
+            receiver: '',
+            args: [],
+            spec: {
+              name: 'PropertyDescriptor.get',
+              sort: 'unknown',
+              fields: new Set(),
+              float64: true,
+              requires: [],
+              ensures: [],
+              params: [],
+            },
+          },
+        },
+      };
+    }
+  }
+  if (!ts.isCallExpression(node)) return;
+  const method = objectMethod(node, checker);
+  if (method !== 'isFrozen' && method !== 'getOwnPropertyDescriptor') return;
+  const [target, key] = node.arguments;
+  if (
+    !target ||
+    !ts.isIdentifier(target) ||
+    scope.get(lowering.nameOf(target)) !== 'unknown' ||
+    node.arguments.length !== (method === 'isFrozen' ? 1 : 2)
+  )
+    return;
+  const value = lowering.expected(target, scope, mode, 'unknown');
+  const id = lowering.freshCallbackBinding();
+  const name = 'Object.' + method;
+  const sort = key ? 'unknown' : 'boolean';
+  return {
+    sort,
+    expr: {
+      kind: 'binding',
+      name: id,
+      value,
+      loc,
+      check: {
+        expr: predicate('object', { kind: 'var', name: id, loc }, 'unknown')!,
+        message: 'Check for a non-null object first',
+      },
+      body: {
+        kind: 'external',
+        receiver: '',
+        args: key ? [lowering.expected(key, scope, mode, 'string')] : [],
+        loc,
+        spec: {
+          name,
+          sort,
+          params: key ? [{ name: 'key', sort: 'string' }] : [],
+          fields: new Set(),
+          float64: true,
+          requires: [],
+          ensures: [],
+          throws: true,
+          declaration: {
+            name,
+            ...loc,
+            declaration: 'Inspect an ordinary object without changing it. The result is opaque.',
+          },
+        },
+      },
+    },
+  };
+}
+
+/** A standalone record freeze changes writability without changing data values. */
+export function freezeParameter(lowering: Lowering, update: ts.Expression, scope: Scope): Stmt[] | undefined {
+  const { checker, methods } = lowering;
+  const loc = location(update);
+  if (
+    ts.isCallExpression(update) &&
+    objectMethod(update, checker) === 'freeze' &&
+    update.arguments.length === 1 &&
+    !methods &&
+    !lowering.fn.spec &&
+    !lowering.fn.lemma
+  ) {
+    const target = update.arguments[0]!;
+    const path = ts.isIdentifier(target) && recordPath(lowering, target, scope, executable);
+    if (path && !path.nil && !path.array && !path.index && lowering.fn.records?.some((r) => r.name === path.name)) {
+      const fields = checker.getTypeAtLocation(target).getProperties();
+      if (
+        fields.length &&
+        fields.every((f) =>
+          f.declarations?.every(
+            (d) => ts.isPropertySignature(d) && d.modifiers?.some((m) => m.kind === ts.SyntaxKind.ReadonlyKeyword),
+          ),
+        )
+      ) {
+        lowering.fn.standaloneEffect = 'freezes an argument';
+        const name = 'Object.freeze';
+        return [
+          {
+            kind: 'external',
+            receiver: '',
+            args: [],
+            loc,
+            spec: {
+              name,
+              sort: 'void',
+              params: [],
+              fields: new Set(),
+              float64: true,
+              requires: [],
+              ensures: [],
+              throws: true,
+              declaration: {
+                name,
+                ...loc,
+                declaration: 'Freezing a plain record preserves the values of its readonly fields.',
+              },
+            },
+          },
+        ];
+      }
+    }
+  }
+}

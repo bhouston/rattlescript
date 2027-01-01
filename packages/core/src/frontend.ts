@@ -184,6 +184,8 @@ import {
   checkDefaults,
   hasElement,
   memberTest,
+  descriptorQuery,
+  freezeParameter,
   objectAnd,
   missingBinding,
   ofRecord,
@@ -1014,7 +1016,7 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   }
   const joined = join(lowering, node, scope, mode);
   if (joined) return joined;
-  const asksMember = memberTest(lowering, node, scope, mode);
+  const asksMember = descriptorQuery(lowering, node, scope, mode) ?? memberTest(lowering, node, scope, mode);
   if (asksMember) return asksMember;
   const entry = maybeMissing(lowering, node, scope, mode);
   if (entry) {
@@ -1920,6 +1922,8 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
     return variables(lowering, node.declarationList, scope, ghost);
   }
   const update = ts.isExpressionStatement(node) ? node.expression : undefined;
+  const frozen = update && freezeParameter(lowering, update, scope);
+  if (frozen) return frozen;
   // `matchReads` has lowered `it.next();`.
   if (update && lowering.matches.has(unwrap(update))) return [];
   // The value of `await e;` is dropped, like that of a call.
@@ -4288,8 +4292,19 @@ export function lower(
           result.types.every(
             (t) => t.flags & (ts.TypeFlags.UniqueESSymbol | ts.TypeFlags.String | ts.TypeFlags.Undefined),
           );
+        const resultSymbol = checker.getNonNullableType(result).getSymbol();
+        const descriptor =
+          !trusted &&
+          !external &&
+          resultSymbol?.name === 'PropertyDescriptor' &&
+          resultSymbol.declarations?.every(builtIn);
         const whole =
-          sentinel || !!projection || identityResult || !!scalarOrArray || !!scalarUnion(result, undefined, true);
+          descriptor ||
+          sentinel ||
+          !!projection ||
+          identityResult ||
+          !!scalarOrArray ||
+          !!scalarUnion(result, undefined, true);
         const object = plain && !whole ? objectResult(node, checker, numericPolicy) : undefined;
         // With 'results', a claim about the array changes the mode.
         const refused = float64 && !numericPolicy.mixed && !uncallable && !trusted;
@@ -4394,7 +4409,7 @@ export function lower(
             ? filledRecord(node, checker, numericPolicy.defaultSort)
             : undefined;
         const fields =
-          identityResult || factory || uncallable
+          descriptor || identityResult || factory || uncallable
             ? undefined
             : object
               ? resultFields(object)
@@ -4450,7 +4465,7 @@ export function lower(
               ? 'number'
               : returnsVoid || fields
                 ? (object?.nil ?? 'boolean')
-                : sentinel || scalarOrArray || lookup
+                : descriptor || sentinel || scalarOrArray || lookup
                   ? 'unknown'
                   : projection
                     ? scalarSort(checker.getTypeFromTypeNode(projection), node, projection, checker, numericPolicy)
