@@ -193,6 +193,8 @@ When an ordinary record parameter exceeds the field budget, `recordShape` can re
 
 **Writing a dictionary field.** For a string dictionary nested in a parameter, `ObjectWrites` asks `readKeys` for the literal keys and puts them in the usual heap for named fields. A simple assignment can fill a missing key. A read or compound assignment still needs a required field. A computed string key could change any field and remains unsupported.
 
+**Generic dictionary spreads.** A spread of a type parameter can still have that parameter as its type. In `wrong-stores.ts`, `isolatedCopy` checks that a constant holds a new dictionary, used only for indexing and returning from an unchecked function. A calculated write to it cannot reach another reader if the only references to the function are recursive calls and no file imports its module. An alias, a call from another function or an imported module keeps the ordinary store checks.
+
 **Private dictionary writes.** In `wrong-stores.ts`, `privateTable` follows a private arrow function's table parameter through direct calls, including recursive ones. A calculated write cannot overwrite a field on an existing object when every table starts at a local `Object.create(null)` and the caller only enumerates its keys or destructures its entries. Returning the table or accepting a caller-supplied dictionary keeps the field check.
 
 **Testing a nullable object.** In `lower-records.ts`, `asked` recognizes a call to the global `Boolean` as a truth test, including on a short-circuit expression. For a constant that chooses between a nullable record parameter and `undefined`, `recordLocal` saves the selected presence tag and keeps the original field names.

@@ -1818,6 +1818,61 @@ export function wrongStores(
     ));
   const elsewhere = apart.length ? outsideStores(files, checker, generated, apart) : undefined;
   const outside = outsideStores(files, checker, generated, undefined, elsewhere);
+  /** A spread makes a new object even when TypeScript gives it the type of the generic argument.
+   * A write to the copy cannot reach any caller if only the function itself uses its result. */
+  const isolatedCopy = memo((object: FieldChange['object']) => {
+    if (!ts.isIdentifier(object)) return false;
+    const d = constantBinding(object, checker)?.declaration;
+    const initial = d?.initializer && unwrap(d.initializer);
+    if (!d || !initial || !ts.isObjectLiteralExpression(initial) || initial.properties.length !== 1) return false;
+    const spread = initial.properties[0]!;
+    if (!ts.isSpreadAssignment(spread) || !(typeAt(spread.expression, checker).flags & ts.TypeFlags.TypeParameter))
+      return false;
+    if (!((typeAt(object, checker).getStringIndexType()?.flags ?? 0) & ts.TypeFlags.Unknown)) return false;
+    const source = object.getSourceFile();
+    const fn = ts.findAncestor(d, ts.isFunctionLike);
+    if (!fn || !ts.isFunctionDeclaration(fn) || !fn.name || fn.parent !== source || !ts.isExternalModule(source))
+      return false;
+    if (contractTag.test(source.text.slice(fn.pos, fn.getStart()))) return false;
+    const names = namesOf(source);
+    for (const use of names.get(object.text) ?? []) {
+      if (use === d.name || bindingOf(use) !== d.name) continue;
+      if (ts.findAncestor(use, ts.isFunctionLike) !== fn) return false;
+      const access = use.parent;
+      if (ts.isElementAccessExpression(access) && access.expression === use) {
+        // A method could keep the receiver.
+        if (ts.isCallExpression(outermost(access).parent)) return false;
+      } else if (!ts.isReturnStatement(outermost(use).parent)) return false;
+    }
+    // Only direct recursive calls, no aliases or other entry points in the project.
+    for (const use of names.get(fn.name.text) ?? []) {
+      if (use === fn.name) continue;
+      const call: ts.Node = use.parent;
+      if (!ts.isCallExpression(call) || call.expression !== use || ts.findAncestor(call, ts.isFunctionLike) !== fn)
+        return false;
+    }
+    return !importedFiles().has(source);
+  });
+  let imported: Set<ts.SourceFile> | undefined;
+  function importedFiles() {
+    if (imported) return imported;
+    const found = new Set<ts.SourceFile>();
+    for (const file of [...files, ...apart])
+      visitAll(file, (node) => {
+        if (!ts.isStringLiteralLike(node)) return;
+        const parent = node.parent;
+        if (!(
+          ts.isImportDeclaration(parent) ||
+          ts.isExportDeclaration(parent) ||
+          ts.isExternalModuleReference(parent) ||
+          ts.isCallExpression(parent)
+        ))
+          return;
+        for (const d of checker.getSymbolAtLocation(node)?.declarations ?? []) if (ts.isSourceFile(d)) found.add(d);
+      });
+    imported = found;
+    return found;
+  }
   // A generic assertion erases the origin of a dictionary in the type of (this.table as any)[key].
   // Readonly alone is insufficient: a constructor, a subclass or an unchecked cast can replace the field.
   const privateTables = new Map<ts.Identifier, boolean>();
@@ -2684,7 +2739,7 @@ export function wrongStores(
         (isCalculated(store.node.argumentExpression, store.node.expression, key) ||
           (!!indexType && canBe(store.node.argumentExpression, key)));
       if (!dynamic && !changes(store, key, checker)) continue;
-      if (dynamic && (isUnread(store.object) || isPrivateTable(store.object))) continue;
+      if (dynamic && (isUnread(store.object) || isPrivateTable(store.object) || isolatedCopy(store.object))) continue;
       if (!mayBe(store.object, dynamic)) {
         // A caller can pass a wider interface on to another one that no longer fits the class.
         if (!target || !cls || !widerStore(store, key, target)) continue;
