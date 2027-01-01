@@ -1,7 +1,7 @@
 import { basename, resolve } from 'node:path';
 import ts from 'typescript';
 import { builtIn, javascriptFile } from './extensions.js';
-import { onlyStored } from './checked-values.js';
+import { onlyStored, testedKind } from './checked-values.js';
 import { hidesNil } from './class-fields.js';
 import type { UnsetField } from './early-reads.js';
 import { copiedValues, givenTo, type Given } from './copied-values.js';
@@ -280,6 +280,24 @@ function otherLoopKeys(index: ts.Expression, key: string, checker: ts.TypeChecke
     ts.isArrayLiteralExpression(loop.expression) &&
     loop.expression.elements.every((e) => ts.isStringLiteralLike(e) && e.text !== key)
   );
+}
+
+/** What `typeof` gives for each value of a primitive type. The type `1 | 2` or `'on'` needs more than that test. */
+const primitives = new Map([
+  [ts.TypeFlags.Number, 'number'],
+  [ts.TypeFlags.String, 'string'],
+  [ts.TypeFlags.Boolean, 'boolean'],
+  [ts.TypeFlags.BigInt, 'bigint'],
+]);
+/** Whether a value has its type whatever other code does: a literal, or a constant after a test with `typeof`. */
+function isTested(value: ts.Expression, checker: ts.TypeChecker): boolean {
+  // A cast, also one in a comment, can give the place another type than the tested one.
+  if (ts.isParenthesizedExpression(value)) return !castType(value) && isTested(value.expression, checker);
+  if (ts.isConditionalExpression(value)) return isTested(value.whenTrue, checker) && isTested(value.whenFalse, checker);
+  if (ts.isLiteralExpression(value)) return true;
+  // TypeScript gives boolean the flags of a union, too.
+  const kind = primitives.get(checker.getTypeAtLocation(value).flags & ~ts.TypeFlags.Union);
+  return !!kind && ts.isIdentifier(value) && testedKind(value) === kind;
 }
 
 /** The text of a key such as `'on' + 'click'`. */
@@ -2647,6 +2665,8 @@ export function wrongStores(
         for (const { store, value, from, member, isElement } of stores) {
           const all = copies.get(store) ?? [];
           if (all.some((one) => one.member === member)) continue;
+          // Where a tested constant comes from does not matter.
+          if (!from.length && isTested(value, checker)) continue;
           const message =
             (from.length
               ? undefined
