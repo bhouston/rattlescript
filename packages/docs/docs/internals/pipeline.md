@@ -67,6 +67,8 @@ The real insertion is on one line, the original comment stays in place, and an i
 
 **Comments inside a body** become calls in the same way. `@invariant` and `@decreases` before a loop go to the start of its body. `@assert` and the use of a lemma, `@lemma name(a)`, go before their statement. `bodyComments` in [contract-expression.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/contract-expression.ts) finds them. A tag that nothing reads is an error.
 
+**A signature followed by clauses.** Before the type and proof passes, `typedClauses` in `jsdoc.ts` extends a JSDoc consisting of parameter and return tags over adjacent preconditions and postconditions. The following comments must each contain a single clause and no type tags. This keeps the declared types visible when an ordinary comment becomes JSDoc.
+
 **Overloads.** When an implementation has no result annotation, `insertClauses` uses `unknown` for the result parameter of the postcondition marker. `ReturnType` would select the last overload. Lowering uses the result sort inferred from the body of the implementation.
 
 **Methods of a constant object.** Before `annotate` reads a file, `copyObjectMethods` in [object-methods.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/object-methods.ts) adds a copy of each method with a contract to the end of the text, as a top-level function, and hides the contract tags of the original. When a typed constant gives an arrow field its parameter types, the copy uses the type of that field (for example, `typeof urls.main`). An object literal has no scope of its own, so the copy means the same if it does not use `this` or `super`. Every later step, also of an isolated check, sees only a function. For nested fields, the check for replacement covers each object on the path. A reserved letter separates path components in the generated identifier. A quoted key is encoded as hexadecimal UTF-16 so it cannot introduce code or be confused with a nested path. `shownName` prints `texts["row.closed"]` and `texts.row.closed` separately, and `origin` maps positions back.
@@ -501,9 +503,13 @@ For `Array.from(s.matchAll(/a+/g), m => m[0].length)`, `mappedMatchLengths` chec
 
 **The text of an array.** `listText` lowers an array in a template or in `String(x)` to a `joined` expression. For strings this uses the model of `join`. For numbers, booleans and bigints it is an unknown text for each length and content, and empty for no elements. The source does not name the methods that JavaScript calls here. The expression is therefore marked `implicit`, and a function that has one is refused if other code may replace `join` or `toString`.
 
+**A local alias of an arrow.** `localAlias` in `inner-functions.ts` follows one untyped `const` to an earlier `const` arrow by symbol. Both declarations must be directly in the same function body. The alias has its own declaration marker and calls use the original body with the captures in scope at the call.
+
 **Mixed union fields.** For a union parameter in a function without writes, `recordField` in `records.ts` can keep an outer field of type `any[] | null` or `unknown[] | null` as an unknown value. A field of type `any` on another member then shares that input. Testing for null needs no model of the elements.
 
 **Optional callback arguments.** `functionType` in `function-parameters.ts` records only the required parameters of a pure callback. Every application must pass exactly those arguments. When a caller forwards a callback, `functionArgument` in `local-functions.ts` compares the types at these positions. No proof depends on a supplied optional value.
+
+**Local arrows in isolated checks.** `isolatedArrow` in `local-functions.ts` accepts a `const` arrow with an expression body directly in a projected top-level function declaration. Its calls go through `onlyComputes`, then `inline` evaluates the arguments before lowering the body. Methods and statement bodies remain outside this path.
 
 **Array callback proofs.** `callbackBody` in `lower-arrays.ts` sequences a comment calling a lemma as an unused binding. The engine evaluates the initializer as erased proof code. After checking the preconditions, it guards the lemma's guarantee with the path and preconditions and universally quantifies all enclosing array indices. This permits the fact to be used in a callback without leaking a free index. The usual purity checks still reject other calls that introduce assumptions.
 
