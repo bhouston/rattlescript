@@ -591,7 +591,7 @@ export type Stmt = {
   // For a direct scalar store through an object parameter, the owner temporary
   // always names that same parameter throughout a loop.
   // With a count, it writes that many elements of a view from the index on: the value, or what the elements of the
-  // view `from` were before.
+  // view `from` were before. Without either, each index gets an independent unknown element.
   // With `moved`, each element of an array from the index `from` on gets the one at `offset + index`, or at
   // `offset - index` if reversed. Without such an element it gets an unknown value.
   | {

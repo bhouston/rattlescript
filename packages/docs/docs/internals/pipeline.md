@@ -444,6 +444,8 @@ For a function with result type `any` that always returns an empty object litera
 
 **UTF-8.** `lower-utf8.ts` uses one to three bytes per UTF-16 code unit for the lengths of `Buffer.from`, `Buffer.byteLength` and `TextEncoder.encode`. A surrogate pair needs four bytes in total. Default `TextDecoder.decode` of a byte array gives at most one code unit per input byte. The verifier checks these bounds on normal returns and keeps exceptional paths possible.
 
+**Random fills.** `object-writes.ts` lowers `crypto.randomFillSync(view)` from `node:crypto` to a whole-range write. When a range has neither a value nor a source, the engine uses an arbitrary field map indexed by each element address. The element type still bounds every value. No assumption concerns the distribution or equality of the samples. An exception can also leave arbitrary contents.
+
 **Search loops.** For a private array of arrows or labelled patterns, `iterationTable` checks all uses of the table and the bound functions or patterns. For up to 16 entries, `searchTable` expands the conditional returns in source order. Each arrow call uses `inline` and each test uses the regular expression of its row.
 
 **A tuple from a local function.** `inlineTuple` in `local-functions.ts` checks a call without arguments that returns one tuple literal. It evaluates all the elements at the call site, even positions that the caller skips. The caller binds its pattern to the resulting scalar fields.

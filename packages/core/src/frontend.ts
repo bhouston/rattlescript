@@ -317,7 +317,7 @@ import {
   moduleSpecifier,
 } from './module-scope.js';
 import { checkOverloads } from './overloads.js';
-import { ObjectWrites } from './object-writes.js';
+import { ObjectWrites, randomFill } from './object-writes.js';
 import { pageSignature, usesPage } from './page-globals.js';
 import { isEntryDeclaration, nativeCall, scalarSnapshot } from './entry-value.js';
 import {
@@ -3356,6 +3356,15 @@ export function lower(
             pathMember(node.parent, checker)))
       ) {
         if (!library.approves(use.module.text)) fail(node, 'The contracts of node:path are not approved');
+        return;
+      }
+      if (
+        !type &&
+        use.module.text === 'node:crypto' &&
+        ts.isPropertyAccessExpression(node.parent) &&
+        randomFill(node.parent.parent, checker)
+      ) {
+        if (!library.approves(use.module.text)) fail(node, 'The contracts of node:crypto are not approved');
         return;
       }
       const from = use as LibraryUse;
