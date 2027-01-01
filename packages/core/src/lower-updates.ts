@@ -76,7 +76,11 @@ const storeParts = (target: ts.Expression): ts.Expression[] => {
  * What a statement evaluates before a node, from the inside out. Undefined if it might not evaluate the node exactly
  * once. This lists the forms with a known order, so any other one refuses the assignment.
  */
-function evaluatedBefore(node: ts.Expression, statement: ts.Statement, checker: ts.TypeChecker): ts.Node[] | undefined {
+export function evaluatedBefore(
+  node: ts.Expression,
+  statement: ts.Statement,
+  checker: ts.TypeChecker,
+): ts.Node[] | undefined {
   const found: ts.Node[] = [];
   let at: ts.Node = node;
   for (; at.parent !== statement; at = at.parent) {

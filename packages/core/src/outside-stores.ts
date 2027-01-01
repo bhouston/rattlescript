@@ -310,12 +310,26 @@ export function outsideStores(
     });
   }
 
+  /** Whether a type such as `{}` or `ThisType<C>` has no member, so that it says nothing about an object. */
+  const saysNothing = (type: ts.Type) =>
+    !!(type.flags & ts.TypeFlags.Object) &&
+    !classOf(type) &&
+    !type.getProperties().length &&
+    !type.getCallSignatures().length &&
+    !type.getConstructSignatures().length &&
+    !checker.getIndexInfosOfType(type).length;
+  /** The types of a union or an intersection, without the ones in `C & ThisType<C>` that say nothing beside the others. */
+  const partsThatSay = (type: ts.UnionOrIntersectionType) => {
+    const said = type.isIntersection() ? type.types.filter((part) => !saysNothing(part)) : [];
+    return said.length && said.every(({ flags }) => flags & ts.TypeFlags.Object) ? said : type.types;
+  };
+
   /** Whether an object of one type may be the object of the other. TypeScript compares objects by shape. */
   function overlaps(type: ts.Type, owner: ts.Type, depth = 0): boolean {
     // A type can contain itself, as in `type Tree = Tree[]`.
     if (!known(owner) || !known(type) || depth > 9) return true;
-    if (type.isUnionOrIntersection()) return type.types.some((t) => overlaps(t, owner, depth + 1));
-    if (owner.isUnionOrIntersection()) return owner.types.some((t) => overlaps(type, t, depth + 1));
+    if (type.isUnionOrIntersection()) return partsThatSay(type).some((t) => overlaps(t, owner, depth + 1));
+    if (owner.isUnionOrIntersection()) return partsThatSay(owner).some((t) => overlaps(type, t, depth + 1));
     if (type.flags & anyObject || openMapped(type)) return true;
     if (!(type.flags & ts.TypeFlags.Object)) return false;
     const [a, b] = [classOf(type), classOf(owner)];
@@ -324,8 +338,8 @@ export function outsideStores(
     // An interface can fit a generic class for some arguments, but no array or `Map` is an object of one.
     const [cls, other] = a ? [a, owner] : [b, type];
     const container = checker.isArrayLikeType(other) || isCollection(other);
-    if (cls?.typeParameters) return !!cls.heritageClauses || !container;
     if (cls && !container) return fitsClass(cls, other);
+    if (cls?.typeParameters) return !!cls.heritageClauses;
     // `T[]` can be any array, and `Map<K, V>` any `Map`.
     const [from, to] = [type, owner] as ts.TypeReference[];
     if (!from!.target || from!.target !== to!.target) return false;

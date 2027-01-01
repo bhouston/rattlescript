@@ -32,6 +32,7 @@ import ts from 'typescript';
 import { rowSort } from './lower-records.js';
 import { collectionFields, maybeOf, unreadFields } from './records.js';
 import { present } from './tagged-unions.js';
+import { functionStrings } from './module-scope.js';
 import { hasContractTag } from './contract-expression.js';
 import { defaultArrowName, defaultDeclarationName } from './jsdoc.js';
 import { hasIdentityMap, isDate, nilOf } from './declared-sorts.js';
@@ -86,6 +87,8 @@ function predicate(e: Expr): string | undefined {
       if (Object.is(e.value, -0)) return '(-0)';
       if (typeof e.value === 'string') return JSON.stringify(e.value);
       return String(e.value) + (typeof e.value === 'bigint' ? 'n' : '');
+    case 'apply':
+      return /^#function-field ([a-zA-Z_$][\w$]*\.[a-zA-Z_$][\w$]*)$/.exec(e.name)?.[1];
     case 'var':
       return written(e.name);
     case 'array':
@@ -162,7 +165,7 @@ function predicate(e: Expr): string | undefined {
       if (!receiver || args.includes(undefined)) return;
       if (e.method === 'test') return `${e.regex}.test(${receiver})`;
       // A replacement with a callback, whose text is not here.
-      if (args.length > 2 || e.method === 'replaceCapture') return;
+      if (args.length > 2 || /^replace(?:Capture|By|AllBy)$/.test(e.method)) return;
       if (e.regex) args[0] = e.regex + (e.method === 'replaceAll' ? 'g' : '');
       if (['encodeURIComponent', 'decodeURIComponent', 'match', 'afterMatch'].includes(e.method)) return;
       if (e.method === 'radixText') return `(${receiver}).toString(${args[0]})`;
@@ -174,6 +177,11 @@ function predicate(e: Expr): string | undefined {
       if (e.method === 'split') return `${receiver}.split(${args[0]})${args[1] === '-1' ? '.pop()' : `[${args[1]}]`}`;
       if (e.method === 'split().length') return `${receiver}.split(${args[0]}).length`;
       return `${receiver}.${e.method}(${args.join(', ')})`;
+    }
+    case 'parts': {
+      const [text, separator, limit] = [e.operand, e.separator, e.limit].map((x) => x && predicate(x));
+      if (!text || !separator || (e.limit && !limit)) return;
+      return `${text}.split(${e.regex ?? separator}${limit ? ', ' + limit : ''})`;
     }
     case 'iterate': {
       // Call the intrinsic, never a method an argument could override.
@@ -482,7 +490,9 @@ export function guardExports(
         }),
       );
   for (const fn of functions)
-    if (fn.rowInputs || fn.records?.some((r) => rowSort(r.sort)))
+    if (fn.params.some((p) => p.name.includes('.#symbol:')))
+      diagnostics.push(parsed.original({ ...fn.loc, message: 'Checked exports do not support symbol-keyed fields' }));
+    else if (fn.rowInputs || fn.records?.some((r) => rowSort(r.sort)))
       diagnostics.push(parsed.original({ ...fn.loc, message: 'Checked exports do not support matrix parameters' }));
     else if (fn.rows)
       diagnostics.push(parsed.original({ ...fn.loc, message: 'Checked exports do not support nested array results' }));
@@ -496,6 +506,7 @@ export function guardExports(
             message: 'Checked exports cannot rule out getters on extra fields. Use Object.keys and read named fields',
           }),
         );
+  const declarations = new Map(original && exportedFunctions(original.source).map(({ name, fn }) => [name, fn]));
   for (const fn of functions) {
     const name = declaredName(fn.name);
     if (name.startsWith('default.'))
@@ -532,6 +543,10 @@ export function guardExports(
       return `throw new globalThis.TypeError(${JSON.stringify(`${basename(d.file)}:${d.line}:${d.column} ${name === defaultArrowName || name === defaultDeclarationName ? exported : name} ${message}${label}`)});`;
     };
     // The guards run at once and would read the promise, not the value that the contract describes.
+    if (fn.generator) {
+      diagnostics.push(error(fn.loc, 'Checked exports do not support generators'));
+      continue;
+    }
     if (fn.promise) {
       diagnostics.push(
         error(fn.loc, 'Checked exports do not support async functions. Check it without --checked-exports'),
@@ -640,7 +655,13 @@ export function guardExports(
     const argument = (path: string) => failure(fn.loc, 'invalid argument ' + path);
     const record = (input: string) => fn.records?.find((r) => r.name === input);
     const values = [...(fn.records ?? []), ...fn.params.filter((p) => !/[.[#]/.test(p.name) && !record(p.name))];
+    const self = declarations.get(name);
+    const fields = self && original && functionStrings(self, original.checker);
     const checks = [
+      ...[...(fields?.keys() ?? [])].map((key) => {
+        const field = `globalThis.Object.getOwnPropertyDescriptor(${name}, ${JSON.stringify(key)})`;
+        return `if (!${field} || !globalThis.Object.hasOwn(${field}, "value") || typeof ${field}.value !== "string") ${argument(name + '.' + key)}`;
+      }),
       ...[...factories].map(
         ([input, { optional }]) =>
           `if (${optional ? input + ' !== undefined && ' : ''}typeof ${input} !== "function") ${argument(input)}`,

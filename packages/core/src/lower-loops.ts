@@ -1,5 +1,6 @@
 import { bucketStep } from './bucket-results.js';
 import ts from 'typescript';
+import { frozenValue, iterationTable, tableOf } from './constant-tables.js';
 import type { Expr, Scalar, Sort, Stmt } from '@verifyscript/ir';
 import {
   arrayName,
@@ -17,7 +18,6 @@ import { literalValues } from './declared-sorts.js';
 import { assignments } from './patches.js';
 import { guess, inferLoop, unsignedStores, type Scope } from './loop-inference.js';
 import { afterWait } from './lower-await.js';
-import { frozenValue } from './constant-tables.js';
 import { namedConstant, constantTable, valueSymbol } from './module-scope.js';
 import { arrayValue, setUses } from './lower-arrays.js';
 import { assign, variables } from './lower-locals.js';
@@ -32,7 +32,8 @@ import {
   visitedPath,
 } from './lower-records.js';
 import { unnamed } from './record-results.js';
-import { splitArray } from './lower-strings.js';
+import { codePoints, splitArray, stringType } from './lower-strings.js';
+import { executedMatches, visitedMatch, visitedMatches } from './lower-matches.js';
 import {
   contract,
   executable,
@@ -108,6 +109,8 @@ function chosenStep(lowering: Lowering, choice: ts.Expression, scope: Scope) {
 // `while (++i < n) body` is `i = i + 1; while (i < n) { body; i = i + 1 }`, and a `continue` goes to the update.
 // The update runs before each evaluation of the test, also the last one, and `break` skips it.
 export function whileLoop(lowering: Lowering, node: ts.WhileStatement, scope: Scope): Stmt[] {
+  const matches = executedMatches(lowering, node, scope);
+  if (matches) return overMatches(lowering, node, scope, matches, matches.match);
   const { step, test } = chosenStep(lowering, node.expression, scope) ?? steppedTest(lowering, node.expression, scope);
   return [...step, ...loop(lowering, node, scope, test, undefined, step)];
 }
@@ -567,6 +570,61 @@ function forAwait(lowering: Lowering, node: ts.ForOfStatement, scope: Scope): St
   ];
 }
 
+// A short search of a fixed list can run in order, including the first iteration.
+function searchTable(lowering: Lowering, node: ts.ForOfStatement, binding: ts.BindingName, scope: Scope) {
+  const { checker, constants } = lowering;
+  if (lowering.projected || !ts.isIdentifier(node.expression)) return;
+  const d = checker.getSymbolAtLocation(node.expression)?.valueDeclaration;
+  if (!d || !ts.isVariableDeclaration(d) || !constants.has(d)) return;
+  const table = tableOf(d);
+  const entries = typeof table === 'object' && iterationTable(d, table);
+  if (!entries) return;
+  const body = ts.isBlock(node.statement) ? node.statement.statements : [node.statement];
+  const first = body[0];
+  if (
+    body.length !== 1 ||
+    !first ||
+    !ts.isIfStatement(first) ||
+    first.elseStatement ||
+    !ts.isReturnStatement(first.thenStatement)
+  )
+    fail(node, 'Search a list of functions or patterns with if (test) return value');
+  if (entries.functions) {
+    const symbol = checker.getSymbolAtLocation(binding)!;
+    return entries.functions.flatMap((fn) => {
+      lowering.passes.set(symbol, fn);
+      const made = lowering.statement(first, new Map(scope));
+      lowering.passes.delete(symbol);
+      return made;
+    });
+  }
+  const [label, pattern] = ts.isArrayBindingPattern(binding) ? binding.elements : [];
+  if (
+    !label ||
+    !pattern ||
+    !ts.isBindingElement(label) ||
+    !ts.isIdentifier(label.name) ||
+    !ts.isBindingElement(pattern)
+  )
+    fail(binding, 'Use [name, pattern] to search a table of patterns');
+  const name = lowering.freshCallbackBinding();
+  const loc = location(node);
+  const result: Stmt[] = [{ kind: 'const', name, expr: { kind: 'literal', value: 0, loc }, loc }];
+  for (const row of entries.rows) {
+    const inner = new Map(scope);
+    inner.set(name, 'number');
+    const key = lowering.freshCallbackBinding();
+    lowering.introduce(label.name, inner, true, key);
+    inner.set(key, 'string');
+    lowering.patterns.set(checker.getSymbolAtLocation(pattern.name)!, { name, literals: [row.pattern] });
+    result.push(
+      { kind: 'const', name: key, expr: { kind: 'literal', value: row.label.text, loc }, loc },
+      ...lowering.statement(first, inner),
+    );
+  }
+  return result;
+}
+
 // Materialize the elements once, before the hidden counter starts. A module array
 // must have passed the same checks for writes and aliases as a table read.
 function literalList(lowering: Lowering, source: ts.Expression, scope: Scope) {
@@ -590,6 +648,10 @@ function iterateOver(lowering: Lowering, node: ts.ForOfStatement, scope: Scope, 
     list.declarations.length !== 1
   )
     fail(node, 'Expected for (const x of xs) or for (const [i, x] of xs.entries())');
+  const matches = visitedMatches(lowering, iterable, scope);
+  if (matches) return overMatches(lowering, node, scope, matches, list.declarations[0]!);
+  const search = searchTable(lowering, node, list.declarations[0]!.name, scope);
+  if (search) return search;
   const enumeration =
     isObjectKeys(node.expression, lowering.checker) &&
     ts.isCallExpression(node.expression) &&
@@ -669,7 +731,10 @@ function iterateOver(lowering: Lowering, node: ts.ForOfStatement, scope: Scope, 
   const records = path?.array && path;
   if (!records && !ts.isIdentifier(element))
     fail(binding, 'Expected for (const x of xs) or for (const [i, x] of xs.entries())');
-  const arrayValueAtEntry = literalList(lowering, source, scope) ?? splitArray(lowering, source, scope, executable);
+  const points =
+    stringType(lowering.checker.getTypeAtLocation(source)) && codePoints(lowering, source, scope, executable);
+  const arrayValueAtEntry =
+    points || (literalList(lowering, source, scope) ?? splitArray(lowering, source, scope, executable));
   const name = records
     ? firstField(records).name
     : arrayValueAtEntry
@@ -688,7 +753,7 @@ function iterateOver(lowering: Lowering, node: ts.ForOfStatement, scope: Scope, 
   if (!isArray(array))
     fail(
       node.expression,
-      'for...of is only supported over a readonly array parameter, a Map or Set that is a local or a parameter of a function, or a const array local. Strings, other Maps and Sets and other iterables are unsupported',
+      'for...of is only supported over a readonly array parameter, a Map or Set that is a local or a parameter of a function, or a const array local or a string. Other Maps and Sets and other iterables are unsupported',
     );
   // Extra own fields may have any type, even when all the listed fields are numbers.
   if (values) {
@@ -750,6 +815,30 @@ function iterateOver(lowering: Lowering, node: ts.ForOfStatement, scope: Scope, 
     { loc: kLoc, kind: 'let', name: k, expr: { loc: kLoc, kind: 'literal', value: 0 } },
     ...made,
   ];
+}
+
+/** A loop over all matches of a pattern, where the body has one of them in the names of `d`. */
+function overMatches(
+  lowering: Lowering,
+  node: ts.IterationStatement,
+  scope: Scope,
+  matches: NonNullable<ReturnType<typeof visitedMatches>>,
+  d: ts.VariableDeclaration,
+): Stmt[] {
+  const loc = location(node);
+  const name = '#visited' + node.pos;
+  const at = { kind: 'var', name, loc } as const;
+  const literal = (value: number): Expr => ({ kind: 'literal', value, loc });
+  const inner = new Map(scope).set(name, 'number');
+  const test: Expr = { kind: 'binary', op: '<', left: at, right: { kind: 'length', name: matches.name, loc }, loc };
+  const next: Stmt = { kind: 'assign', name, expr: { kind: 'binary', op: '+', left: at, right: literal(1), loc }, loc };
+  const head = (body: Scope) => visitedMatch(lowering, d, matches, at, body);
+  const made = loop(lowering, node, inner, test, head, [next], true);
+  const last = made.at(-1) as Extract<Stmt, { kind: 'while' }>;
+  // The locals are as before the loop, or there was a match.
+  const again = firstOrAgain({ ...test, left: literal(0), right: at }, scope, last.body, '#start' + node.pos);
+  last.candidates = [...again.candidates, ...(last.candidates ?? [])];
+  return [...matches.made, { kind: 'let', name, expr: literal(0), loc }, ...again.before, ...made];
 }
 
 /** The assignments of `for (i = 0, n = xs.length; ...)`, from left to right. */

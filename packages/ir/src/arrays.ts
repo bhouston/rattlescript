@@ -48,7 +48,7 @@ export type ArrayValue = {
   sort: Sort;
   read: (index: Arith) => AnyTerm;
   /** For the parts of a string between the matches of a separator: which ones, as the arguments of `slice`. */
-  parts?: { of: Seq; separator: string; from: number; to?: number };
+  parts?: { of: Seq; separator: Seq; from: number; to?: number };
 };
 
 export const maxLength = 0xffffffff;

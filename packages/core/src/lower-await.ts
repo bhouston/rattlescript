@@ -1,3 +1,4 @@
+import { jsdocFields } from './records.js';
 import ts from 'typescript';
 import { marker, trustedBody } from './contract-expression.js';
 import { scalarSort, type Policy } from './declared-sorts.js';
@@ -45,15 +46,14 @@ import { commentReturnType } from './syntax.js';
 export const isAsync = (node: ts.Node): boolean =>
   ts.isFunctionLike(node) && !!(ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Async);
 
-/** Whether a function is declared with `async function*`. */
-export const isGenerator = (node: ts.Node): boolean =>
-  isAsync(node) && ts.isFunctionDeclaration(node) && !!node.asteriskToken;
+/** Whether a function is declared with `function*` or `async function*`. */
+export const isGenerator = (node: ts.Node): boolean => ts.isFunctionDeclaration(node) && !!node.asteriskToken;
 
 /** `T` in the annotation `AsyncGenerator<T>`. */
 export const yielded = (node: ts.TypeNode) =>
   ts.isTypeReferenceNode(node) &&
   ts.isIdentifier(node.typeName) &&
-  ['AsyncGenerator', 'AsyncIterableIterator', 'AsyncIterable'].includes(node.typeName.text)
+  ['Generator', 'AsyncGenerator', 'AsyncIterableIterator', 'AsyncIterable'].includes(node.typeName.text)
     ? node.typeArguments?.[0]
     : undefined;
 
@@ -88,7 +88,7 @@ export const immutable = (type: ts.Type): boolean =>
 
 /**
  * The annotation of the value that a function returns. An async function declares `Promise<T>` and returns a `T`. For an
- * async generator, it is the one of the values that it yields.
+ * generator, it is the one of the values that it yields.
  */
 export function resultAnnotation(node: ts.SignatureDeclaration, checker: ts.TypeChecker): ts.TypeNode | undefined {
   const written = resultType(node, checker);
@@ -201,6 +201,102 @@ function isPlain(type: ts.Type): boolean {
   return (
     !(symbol.flags & ts.SymbolFlags.Class) && (!symbol.declarations?.some(builtIn) || collections.includes(symbol.name))
   );
+}
+
+/** An async function with scalar inputs and one additional parameter whose state is never assumed. */
+export function opaqueAsyncInput(param: ts.ParameterDeclaration, checker: ts.TypeChecker) {
+  const fn = param.parent;
+  if (
+    !ts.isFunctionDeclaration(fn) ||
+    !fn.body ||
+    !isAsync(fn) ||
+    isGenerator(fn) ||
+    !ts.isIdentifier(param.name) ||
+    param.initializer ||
+    param.questionToken ||
+    param.dotDotDotToken ||
+    fn.parameters.some((p) => p !== param && !immutable(checker.getTypeAtLocation(p)))
+  )
+    return;
+  const platform = (type: ts.Type, name: string) => {
+    const symbol = type.getSymbol();
+    return symbol?.name === name && symbol.declarations?.some(builtIn);
+  };
+  const input = checker.getTypeAtLocation(param);
+  const signal = platform(input, 'AbortSignal');
+  const union =
+    input.isUnion() &&
+    input.types.some((t) => platform(t, 'Uint8Array')) &&
+    input.types.every((t) => t.flags & ts.TypeFlags.String || platform(t, 'Uint8Array'));
+  const type = param.type;
+  const callback =
+    type &&
+    ts.isFunctionTypeNode(type) &&
+    type.parameters.length === 1 &&
+    type.parameters[0]?.type?.kind === ts.SyntaxKind.StringKeyword &&
+    fulfilled(checker.getTypeFromTypeNode(type.type), checker)?.flags === ts.TypeFlags.Void;
+  if (!signal && !union && !callback) return;
+  // The statement is the entire observation. A signal has no stable value and a callback can reject or throw.
+  const uses = new Map<ts.Statement, ts.Expression | undefined>();
+  const accepts = (id: ts.Node): boolean => {
+    if (!ts.isIdentifier(id) || valueSymbol(id, checker)?.valueDeclaration !== param)
+      return !ts.forEachChild(id, (part) => !accepts(part));
+    const read = id.parent;
+    if (
+      signal &&
+      ts.isPropertyAccessExpression(read) &&
+      read.expression === id &&
+      !read.questionDotToken &&
+      read.name.text === 'aborted' &&
+      ts.isIfStatement(read.parent) &&
+      read.parent.expression === read
+    ) {
+      uses.set(read.parent, undefined);
+      return true;
+    }
+    if (
+      callback &&
+      ts.isCallExpression(read) &&
+      !ts.isOptionalChain(read) &&
+      read.expression === id &&
+      read.arguments.length === 1 &&
+      !ts.isSpreadElement(read.arguments[0]!) &&
+      ts.isAwaitExpression(read.parent) &&
+      ts.isExpressionStatement(read.parent.parent)
+    ) {
+      uses.set(read.parent.parent, read.arguments[0]);
+      return true;
+    }
+    return false;
+  };
+  if (accepts(fn.body) && (uses.size || union)) return uses;
+}
+
+/** Each observation may throw. A normal signal read makes an independent choice of branch. */
+export function opaqueAsyncStatement(
+  lowering: Lowering,
+  node: ts.Statement,
+  scope: Scope,
+  mode: Mode,
+): Stmt[] | undefined {
+  const uses = lowering.signatures.get(lowering.fn.name)?.opaqueAsync;
+  if (!uses?.has(node)) return;
+  const loc = location(node);
+  const fresh = (): Expr => ({ kind: 'apply', name: '#asyncInput', args: [], fresh: true, sort: 'boolean', loc });
+  const failure: Stmt = { kind: 'if', test: fresh(), yes: [{ kind: 'throw', values: [], loc }], else: [], loc };
+  if (ts.isIfStatement(node))
+    return [
+      failure,
+      {
+        kind: 'if',
+        test: fresh(),
+        yes: lowering.statement(node.thenStatement, new Map(scope)),
+        else: node.elseStatement ? lowering.statement(node.elseStatement, new Map(scope)) : [],
+        loc,
+      },
+    ];
+  const expr = lowering.expected(uses.get(node)!, scope, mode, 'string');
+  return [{ kind: 'const', name: lowering.freshCallbackBinding(), expr, loc }, failure];
 }
 
 /** The parameters of an async function that stand for an object of the caller, which other code can change. */
@@ -386,17 +482,24 @@ const scalarKeywords = [
 ];
 
 /**
- * Reject an async generator that takes or gives an object. Its consumer and other code run between two values, and a
- * scalar is all that it then still knows.
+ * The consumer can run between yields. Require scalar parameters and fresh records for object yields.
  */
+export function yieldedRecord(item: ts.TypeNode, checker: ts.TypeChecker) {
+  if (ts.isTypeLiteralNode(item)) return item;
+  const alias = checker.getTypeFromTypeNode(item).aliasSymbol?.declarations?.[0];
+  return alias && ts.isTypeAliasDeclaration(alias) ? alias.type : undefined;
+}
+
 function checkGenerator(node: ts.SignatureDeclaration, checker: ts.TypeChecker, trusted: boolean) {
-  if (trusted) fail(node, 'An async generator cannot be trusted. Take an AsyncIterable<T> parameter instead');
+  if (trusted) fail(node, 'A generator cannot be trusted. Take an AsyncIterable<T> parameter instead');
   const symbol = returnType(node, checker).getSymbol();
   const item = resultAnnotation(node, checker)!;
   if (!symbol?.declarations?.length || !symbol.declarations.every(builtIn))
     fail(node, 'Expected the AsyncGenerator of the standard library');
-  if (!scalarKeywords.includes(item.kind))
-    fail(item, 'An async generator must yield number, bigint, boolean or string');
+  if (isAsync(node) === (symbol.name === 'Generator'))
+    fail(item, 'Use Generator<T> for a synchronous generator and AsyncGenerator<T> for an async generator');
+  if (!scalarKeywords.includes(item.kind) && !jsdocFields(yieldedRecord(item, checker), 'float64'))
+    fail(item, 'A generator must yield number, bigint, boolean, string or a fresh record of these types');
   for (const param of node.parameters)
     if (!ts.isIdentifier(param.name) || !immutable(checker.getTypeAtLocation(param)))
       fail(param, 'A parameter of an async generator can only be a number, a bigint, a boolean or a string');
@@ -488,7 +591,8 @@ export function checkAsync(
             fulfilled(type, checker) ||
             asyncElement(param, checker) ||
             isPlain(type) ||
-            unreadInstance(param, checker))
+            unreadInstance(param, checker) ||
+            (!trusted && !method && opaqueAsyncInput(param, checker)))
         )
       )
         fail(
