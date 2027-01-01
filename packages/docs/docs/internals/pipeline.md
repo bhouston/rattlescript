@@ -839,6 +839,8 @@ In `lower-calls.ts`, a record parameter can supply required Set fields of the sa
 
 In `shapes.ts`, `arrayInputs` marks the ordered values of a Set field even when an object binding pattern renames it. An optional field keeps a separate presence flag, so `has` reads the values only on the branch where the Set exists.
 
+In `lower-locals.ts`, a local constant naming a Map field of a record parameter keeps the same entry arrays and presence flag. Taking the reference requires the enclosing record to exist. Reading an entry also requires the Map to exist.
+
 A Map parameter or field is an array of entries with the fields `key` and `value` (`mapShape`). A value that is an object has its fields below `value` (`valueShape`). `mapValue` in `lower-records.ts` gives `m.get(k)` the path to that object at the position of the key, behind an entry that can be missing.
 
 `identityMaps` in `declared-sorts.ts` recognizes top-level object-to-object map parameters. `frontend.ts` represents the key and value arrays, the corresponding parameter types and the result with the same opaque sort. It excludes numbers, null and undefined, so SameValueZero on keys is reference equality. A missing entry still yields undefined. The ordinary Map lookup handles `get` and `has`. For weak maps these operations observe only keys held by the caller. The checker exposes no enumeration or size. A required readonly field is a function of the identity in `generic-fields.ts`, so equal identities give equal field values while equal fields imply nothing about identity.

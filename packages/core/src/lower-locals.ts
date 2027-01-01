@@ -256,6 +256,20 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
         return made;
       }
     }
+    if (!ghost && !note && flags === ts.NodeFlags.Const && ts.isIdentifier(d.name) && d.initializer) {
+      // A private name for a Map field shares the entry arrays and the
+      // presence flag. Do not require the field to be present until a read.
+      const init = d.initializer;
+      if (ts.isPropertyAccessExpression(init) && !init.questionDotToken && ts.isIdentifier(init.expression)) {
+        const owner = checker.getSymbolAtLocation(init.expression)?.valueDeclaration;
+        const map = owner && ts.isParameter(owner) && lowering.mapNamed(init);
+        if (map) {
+          lowering.introduce(d.name, scope, false, map.name);
+          lowering.recordParams.set(checker.getSymbolAtLocation(d.name)!, map);
+          return [];
+        }
+      }
+    }
     const record =
       !ghost &&
       (undefinedLocal(lowering, d, scope) ??
