@@ -539,7 +539,7 @@ function duplicate(cls: ts.ClassDeclaration, member: ts.MethodDeclaration | ts.A
     (m) =>
       m !== member &&
       m.name &&
-      !isStaticMember(m) &&
+      isStaticMember(m) === isStaticMember(member) &&
       (couldBe(m.name, memberKey(member.name)!) ||
         (ts.isComputedPropertyName(m.name) &&
           ts.isComputedPropertyName(member.name) &&
@@ -2414,11 +2414,13 @@ export class Methods {
     const label = type.name + '.' + key;
     if (
       !ts.isMethodDeclaration(member) ||
-      !ts.isIdentifier(member.name) ||
+      !(ts.isIdentifier(member.name) || ts.isPrivateIdentifier(member.name)) ||
       !member.body ||
       member.asteriskToken ||
       member.modifiers?.some(({ kind }) => kind !== ts.SyntaxKind.StaticKeyword) ||
-      cls.members.some((m) => m !== member && m.name && couldBe(m.name, key)) ||
+      cls.members.some(
+        (m) => m !== member && (isStaticMember(m) || !ts.isMethodDeclaration(m)) && m.name && couldBe(m.name, key),
+      ) ||
       cls.members.some(ts.isClassStaticBlockDeclaration) ||
       ts.getDecorators(cls)?.length ||
       reserved(member) ||

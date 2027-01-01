@@ -57,6 +57,34 @@ test.each([false, true])(
   },
 );
 
+test('an isolated class constant is assigned in the next statement', async () => {
+  const source = `export class Scope {
+    constructor() {
+      /** @type {string} */
+      this.scope = 'local';
+    }
+    /**
+     * @return {boolean}
+     * @ensures result === (this.scope === 'world')
+     */
+    isWorld() { return this.scope === Scope.WORLD; }
+  }
+  Scope.WORLD = 'world';`;
+  const run = (text: string, others: Record<string, string> = {}) =>
+    check('a.js', text, { isolated: true, numericMode: 'float64' }, others);
+  expect(await run(source)).toEqual({ verified: ['Scope.isWorld'], messages: [] });
+  expect((await run(source.replace("= 'world';", "= 'local';"))).messages[0]).toContain('ostcondition');
+  for (const text of [
+    source + "Scope.WORLD = 'local';",
+    source.replace('Scope.WORLD =', 'use(Scope); Scope.WORLD ='),
+    source.replace('constructor()', 'static set WORLD(x) {} constructor()'),
+  ])
+    expect((await run(text)).verified).toEqual([]);
+  expect((await run(source, { 'b.js': "import { Scope } from './a.js'; Scope.WORLD = 'local';" })).verified).toEqual(
+    [],
+  );
+});
+
 test('uses the values of static fields in contracts, in arrow functions and in instance methods', async () => {
   const code = `export class A {
   static readonly size: number = 10;
@@ -358,32 +386,4 @@ test('a TypeScript caller reads a field of an imported static factory result', a
   const changed = await run(entry + '\nIndex.empty = () => new Index(1);');
   expect(changed.verified).not.toContain('start');
   expect((await run(entry, helper.replace('new Index(0)', 'new Index(1)'))).verified).not.toContain('start');
-});
-
-test('an isolated class constant is assigned in the next statement', async () => {
-  const source = `export class Scope {
-    constructor() {
-      /** @type {string} */
-      this.scope = 'local';
-    }
-    /**
-     * @return {boolean}
-     * @ensures result === (this.scope === 'world')
-     */
-    isWorld() { return this.scope === Scope.WORLD; }
-  }
-  Scope.WORLD = 'world';`;
-  const run = (text: string, others: Record<string, string> = {}) =>
-    check('a.js', text, { isolated: true, numericMode: 'float64' }, others);
-  expect(await run(source)).toEqual({ verified: ['Scope.isWorld'], messages: [] });
-  expect((await run(source.replace("= 'world';", "= 'local';"))).messages[0]).toContain('ostcondition');
-  for (const text of [
-    source + "Scope.WORLD = 'local';",
-    source.replace('Scope.WORLD =', 'use(Scope); Scope.WORLD ='),
-    source.replace('constructor()', 'static set WORLD(x) {} constructor()'),
-  ])
-    expect((await run(text)).verified).toEqual([]);
-  expect((await run(source, { 'b.js': "import { Scope } from './a.js'; Scope.WORLD = 'local';" })).verified).toEqual(
-    [],
-  );
 });

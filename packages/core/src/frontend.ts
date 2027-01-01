@@ -123,6 +123,7 @@ import {
   typedLength,
   usedClasses,
   webAttribute,
+  webDeclaration,
 } from './patches.js';
 import {
   either,
@@ -5795,6 +5796,33 @@ export function lower(
     if (code)
       return (ts.isClassLike(code) && !!code.heritageClauses) || prototypes.some((other) => !other || other === code);
     const declared = ts.isIdentifier(object) && resolveSymbol(object, checker)?.valueDeclaration;
+    // The DOM exposes style.filter as text. Keep counting aliases, casts, user-defined
+    // style members and programs that can pass a built-in prototype to the writer.
+    if (
+      key === 'filter' &&
+      ts.isPropertyAccessExpression(given) &&
+      given.name.text === 'style' &&
+      ts.isIdentifier(given.expression) &&
+      ts.isPropertyAccessExpression(given.parent) &&
+      ts.isBinaryExpression(given.parent.parent) &&
+      given.parent.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+      given.parent.parent.left === given.parent
+    ) {
+      const owner = resolveSymbol(given.expression, checker)?.valueDeclaration;
+      const style = checker.getSymbolAtLocation(given.name);
+      const filter = checker.getSymbolAtLocation(given.parent.name);
+      if (
+        owner &&
+        ts.isParameter(owner) &&
+        owner.type &&
+        style?.declarations?.every(webDeclaration) &&
+        filter?.declarations?.every(webDeclaration) &&
+        checker.getTypeAtLocation(given).getSymbol()?.name === 'CSSStyleDeclaration' &&
+        checker.getTypeAtLocation(given.parent.parent.right).flags & ts.TypeFlags.StringLike &&
+        ![...all].some(mentionsPrototype)
+      )
+        return false;
+    }
     // A typed receiver can be supplied by call or apply. Keep the write if the project
     // can pass the prototype under a different type or the declared type admits strings.
     if (key === 'match' && given.kind === ts.SyntaxKind.ThisKeyword) {
