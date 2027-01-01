@@ -4652,8 +4652,9 @@ export function lower(
               fail(name, what + ' cannot be assigned. Store the new value in a local');
           });
         };
-        const setter = !external && !trusted && !isAsync(node) && !proofOnly(node) && isolatedSetter(node, checker);
         const lookup = !external && !trusted && !isAsync(node) && !proofOnly(node) && indexedProjection(node, checker);
+        const interfaceStore =
+          !external && !trusted && !isAsync(node) && !proofOnly(node) && isolatedSetter(node, checker);
         // Its parameters have no meaning, and its body never runs.
         for (const param of uncallable ? [] : node.parameters) {
           if (isDestructured(param)) {
@@ -4811,7 +4812,7 @@ export function lower(
             firstOrder(param, 'Function parameters');
             continue;
           }
-          if (setter && setter.receiver === param) {
+          if (interfaceStore && interfaceStore.receiver === param) {
             firstOrder(param, 'Setter receivers');
             continue;
           }
@@ -5536,7 +5537,7 @@ export function lower(
           fail(node, 'A trusted function cannot return an Error, because nothing shows that it is one');
         const fresh = !external && freshTag(node);
         if (fresh && !hasDate(result)) fail(fresh, '@fresh is supported only for a function that returns a Date');
-        const changing = !setter && !trusted && !uncallable && writes.signature(node, name, numericPolicy);
+        const changing = !interfaceStore && !trusted && !uncallable && writes.signature(node, name, numericPolicy);
         if (changing && identity?.maps.size)
           fail(node, 'Object map parameters require a function that does not change its arguments');
         const construction =
@@ -5557,7 +5558,7 @@ export function lower(
           returnsVoid,
           ...(uncallable && { uncallable }),
           ...(lookup && { indexedRead: lookup.read }),
-          ...(setter && { setterWrite: setter.write }),
+          ...(interfaceStore && { setterWrite: interfaceStore.write }),
           ...(opaqueAsync && { opaqueAsync }),
           ...(factory && { jsxFactory: factory }),
           ...(browserResult && { browserResult }),
