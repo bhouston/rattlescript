@@ -491,8 +491,8 @@ export function instanceCaller(fn: ts.FunctionDeclaration) {
   return { receiver, ctor, cls };
 }
 
-/** A direct return of a scalar or field from a static call on an imported contract class. */
-export function staticCaller(fn: ts.FunctionDeclaration, checker: ts.TypeChecker) {
+/** A scalar from a static call on an imported class or a field of a newly constructed local class. */
+export function scalarClassCaller(fn: ts.FunctionDeclaration, checker: ts.TypeChecker) {
   if (
     !fn.name ||
     !fn.body ||
@@ -510,6 +510,22 @@ export function staticCaller(fn: ts.FunctionDeclaration, checker: ts.TypeChecker
   const last = fn.body.statements.at(-1);
   if (!last || !ts.isReturnStatement(last) || !last.expression) return false;
   const call = ts.isPropertyAccessExpression(last.expression) ? last.expression.expression : last.expression;
+  if (ts.isPropertyAccessExpression(last.expression) && !last.expression.questionDotToken) {
+    const local = ts.isIdentifier(call) && checker.getSymbolAtLocation(call)?.valueDeclaration;
+    const made =
+      local &&
+      ts.isVariableDeclaration(local) &&
+      ts.isIdentifier(local.name) &&
+      ts.isVariableDeclarationList(local.parent) &&
+      local.parent.flags & ts.NodeFlags.Const &&
+      local.parent.parent.parent === fn.body
+        ? local.initializer
+        : call;
+    if (made && ts.isNewExpression(made) && ts.isIdentifier(made.expression)) {
+      const target = checker.getSymbolAtLocation(made.expression)?.valueDeclaration;
+      return !!target && target.parent === fn.parent && plainClass(target) && !unsupportedMember(target);
+    }
+  }
   if (!ts.isCallExpression(call) || !ts.isPropertyAccessExpression(call.expression)) return false;
   const receiver = call.expression.expression;
   if (!ts.isIdentifier(receiver) || !checker.getSymbolAtLocation(receiver)?.declarations?.some(importsOne))
@@ -881,7 +897,7 @@ export function classesAsJavaScript(
     const caller = classCaller(fn);
     if (!caller) {
       const typed = program.statements[i]!;
-      if (ts.isFunctionDeclaration(typed) && staticCaller(typed, checker)) {
+      if (ts.isFunctionDeclaration(typed) && scalarClassCaller(typed, checker)) {
         callers.add(fn);
         ignoreTypes(fn);
         document(fn, ['@returns {' + fn.type!.getText() + '}']);
