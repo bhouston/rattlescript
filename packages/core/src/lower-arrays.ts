@@ -1728,6 +1728,36 @@ export function arrayValue(
       !ts.isOptionalChain(row) &&
       ts.isIdentifier(row.expression)
     ) {
+      const table = constantTable(row.expression, lowering.checker, lowering.constants);
+      if (table?.copiedRows && target === 'string[]') {
+        const key = lowering.expected(row.argumentExpression, scope, mode, 'string');
+        if (key.kind !== 'literal' && !(key.kind === 'var' && !key.guard))
+          fail(row.argumentExpression, 'Bind the row key to a constant before copying a row');
+        const tests = table.entries.map(({ name }): Expr => ({
+          kind: 'binary',
+          op: '===',
+          loc,
+          left: key,
+          right: { kind: 'literal', value: name!, loc },
+        }));
+        const present = tests.reduce((left, right): Expr => ({ kind: 'binary', op: '||', left, right, loc }));
+        const absent: Expr = { kind: 'elements', loc, sort: target, values: [] };
+        const expr = table.entries.reduce<Expr>((other, { value }, i) => {
+          const yes = arrayValue(lowering, value, new Map(), mode, target)!.expr;
+          const test =
+            i === table.entries.length - 1
+              ? checked(
+                  lowering.freshCallbackBinding(),
+                  tests[i]!,
+                  present,
+                  'The table may have no row for this key',
+                  loc,
+                )
+              : tests[i]!;
+          return { kind: 'conditional', loc, test, yes, else: other };
+        }, absent);
+        return { sort: target, expr };
+      }
       const rows = recordPath(lowering, row.expression, scope, mode);
       const cell = rows?.array && rowSort(rows.sort);
       if (rows && cell && !rows.nil && !rows.when && !rows.index) {

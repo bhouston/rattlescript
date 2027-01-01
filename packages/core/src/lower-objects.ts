@@ -23,7 +23,7 @@ import {
   timerFunctions,
 } from './library.js';
 import type { Scope } from './loop-inference.js';
-import { convert, executable, type Lowering, type Mode } from './lowering.js';
+import { convert, nothing, executable, type Lowering, type Mode } from './lowering.js';
 import { unwrap } from './module-writes.js';
 import { webAttribute, webDeclaration, webType } from './patches.js';
 import { packageName } from './schema-parts.js';
@@ -287,6 +287,7 @@ function packageCall(
   type: string,
   scope: Scope,
   mode: Mode,
+  presenceOnly = false,
 ): ExternalCall {
   const { checker, mixed, float64 } = lowering;
   if (lowering.proofContext(mode) || mode.quantified)
@@ -300,9 +301,12 @@ function packageCall(
   if (at.typeParameters)
     fail(call, `${name} has type parameters of its own, so its declaration does not give the type of its result`);
   const result = checker.getReturnTypeOfSignature(signature);
-  const sort = result.flags & ts.TypeFlags.Void ? 'void' : scalarSort(result, checker);
+  const sort = presenceOnly ? 'boolean' : result.flags & ts.TypeFlags.Void ? 'void' : scalarSort(result, checker);
   if (!sort)
-    return fail(call, `${name} gives an object. Only a method that gives a scalar or nothing can be called here`);
+    return fail(
+      call,
+      `${name} gives an object. Expected a scalar result or a nullable instance of the same class tested against null`,
+    );
   if (sort.startsWith('float') && !mixed && !float64) fail(call, `${name} gives a number, which requires float64 mode`);
   const args = call.arguments.map((arg) => {
     if (ts.isSpreadElement(arg) || !primitive(checker.getTypeAtLocation(arg)))
@@ -332,6 +336,120 @@ function packageCall(
       },
     },
   };
+}
+
+/** A nullable result of the same class as the opaque receiver. The call chooses whether it is present. */
+export function packageResult(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode) {
+  if (
+    !ts.isCallExpression(node) ||
+    node.questionDotToken ||
+    !ts.isPropertyAccessExpression(node.expression) ||
+    node.expression.questionDotToken ||
+    !ts.isIdentifier(node.expression.expression)
+  )
+    return;
+  const receiver = node.expression.expression;
+  const path = objectPath(lowering, receiver);
+  const library = path && lowering.objects.get(path);
+  if (!path || !library || !library.unknown) return;
+  const { checker } = lowering;
+  const signature = checker.getResolvedSignature(node);
+  if (!signature || !signature.declaration || !ts.isClassDeclaration(signature.declaration.parent)) return;
+  const cls = signature.declaration.parent;
+  const result = checker.getReturnTypeOfSignature(signature);
+  const nil = nilOf(result);
+  const type = checker.getNonNullableType(result);
+  if (
+    !nil.null ||
+    nil.undefined ||
+    type !== checker.getTypeAtLocation(receiver) ||
+    cls.typeParameters ||
+    cls.heritageClauses ||
+    cls.getSourceFile().fileName !== library.file ||
+    type.symbol?.valueDeclaration !== cls
+  )
+    return;
+  return { call: packageCall(lowering, node, path, library.unknown, scope, mode, true), type };
+}
+
+/** A call can change an earlier result. Keep its readonly fields only until a direct return without calls. */
+export function packageLocal(lowering: Lowering, d: ts.VariableDeclaration, scope: Scope) {
+  if (
+    !d.initializer ||
+    !ts.isCallExpression(d.initializer) ||
+    d.type ||
+    !ts.isIdentifier(d.name) ||
+    !ts.isVariableDeclarationList(d.parent) ||
+    d.parent.declarations.length !== 1 ||
+    !(d.parent.flags & ts.NodeFlags.Const)
+  )
+    return;
+  const statement = d.parent.parent;
+  const block = statement.parent;
+  if (!ts.isBlock(block) || block !== lowering.declaration.body || block.statements.at(-2) !== statement) return;
+  const last = block.statements.at(-1);
+  if (!last || !ts.isReturnStatement(last) || !last.expression) return;
+  const found = packageResult(lowering, d.initializer, scope, executable);
+  if (!found) return;
+  const { call, type } = found;
+  const { checker } = lowering;
+  const symbol = checker.getSymbolAtLocation(d.name)!;
+  const simple = (expr: ts.Expression): boolean => {
+    if (ts.isConditionalExpression(expr))
+      return simple(expr.condition) && simple(expr.whenTrue) && simple(expr.whenFalse);
+    if (ts.isParenthesizedExpression(expr)) return simple(expr.expression);
+    if (ts.isBinaryExpression(expr))
+      return (
+        ['===', '!==', '&&', '||'].includes(expr.operatorToken.getText()) && simple(expr.left) && simple(expr.right)
+      );
+    if (ts.isPropertyAccessExpression(expr))
+      return ts.isIdentifier(expr.expression) && checker.getSymbolAtLocation(expr.expression) === symbol;
+    return ts.isIdentifier(expr) || expr.kind === ts.SyntaxKind.NullKeyword || ts.isLiteralExpression(expr);
+  };
+  if (!simple(last.expression)) fail(last, 'Return the package object without another call or change');
+  const fields: { name: string; sort: Sort }[] = [];
+  for (const property of type.getProperties()) {
+    const at = property.valueDeclaration;
+    if (at && ts.isMethodDeclaration(at)) continue;
+    const sort = at && scalarSort(checker.getTypeOfSymbolAtLocation(property, at), checker);
+    if (
+      !at ||
+      !ts.isPropertyDeclaration(at) ||
+      !ts.isIdentifier(at.name) ||
+      at.questionToken ||
+      !at.modifiers?.some((m) => m.kind === ts.SyntaxKind.ReadonlyKeyword) ||
+      !sort ||
+      (sort.startsWith('float') && !lowering.mixed && !lowering.float64)
+    )
+      fail(d, 'A package result needs readonly scalar data fields');
+    fields.push({ name: property.name, sort });
+  }
+  const name = lowering.introduce(d.name, scope);
+  const loc = location(d);
+  const made: Stmt[] = [
+    {
+      kind: 'const',
+      name,
+      loc,
+      expr: {
+        kind: 'conditional',
+        test: call,
+        yes: convert({ sort: 'boolean', expr: { kind: 'literal', value: true, loc } }, 'boolean|null', d),
+        else: convert(nothing(null, loc), 'boolean|null', d),
+        loc,
+      },
+    },
+  ];
+  for (const field of fields) {
+    const spec = unknownField(call.spec.name + '.' + field.name, field.sort);
+    made.push({
+      kind: 'const',
+      name: name + '.' + field.name,
+      loc,
+      expr: { kind: 'external', loc, receiver: call.receiver, spec, args: [] },
+    });
+  }
+  return { name, symbol, fields, made };
 }
 
 export function external(
