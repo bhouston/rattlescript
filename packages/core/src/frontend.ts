@@ -180,6 +180,7 @@ import {
   sameBuffer,
   platformBuffer,
   packageParameter,
+  packageResult,
   objectPath,
   presence,
   whole,
@@ -1238,11 +1239,9 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       return differs ? element : { sort: 'boolean', expr: { kind: 'unary', op: '!', operand: element.expr, loc } };
     }
     const nil = (side: ts.Expression) => side.kind === ts.SyntaxKind.NullKeyword;
-    const present = nil(node.right)
-      ? presence(lowering, node.left)
-      : nil(node.left)
-        ? presence(lowering, node.right)
-        : undefined;
+    const present =
+      (nil(other) && packageResult(lowering, side, scope, mode)?.call) ||
+      (nil(node.right) ? presence(lowering, node.left) : nil(node.left) ? presence(lowering, node.right) : undefined);
     if (present)
       return {
         sort: 'boolean',

@@ -43,7 +43,16 @@ import {
 } from './lower-await.js';
 import { newCollection, optionalCollection } from './lower-collections.js';
 import { newDate, replaceDate } from './lower-dates.js';
-import { fieldPath, guardOf, input, measurement, objectPath, presence, setField } from './lower-objects.js';
+import {
+  fieldPath,
+  guardOf,
+  input,
+  measurement,
+  packageLocal,
+  objectPath,
+  presence,
+  setField,
+} from './lower-objects.js';
 import { genericPattern, heldRecord } from './generic-fields.js';
 import { lastIndexStore, matchLocal } from './lower-matches.js';
 import { calledParameter, parameterCall } from './function-parameters.js';
@@ -270,6 +279,12 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
           return [];
         }
       }
+    }
+    const fromPackage = !ghost && packageLocal(lowering, d, scope);
+    if (fromPackage) {
+      const { name, symbol, fields, made } = fromPackage;
+      lowering.recordParams.set(symbol, objectNamed(lowering, name, { sort: fields, nil: 'boolean|null' }, scope));
+      return made;
     }
     const record =
       !ghost &&
