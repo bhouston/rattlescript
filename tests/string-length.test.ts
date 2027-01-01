@@ -156,9 +156,7 @@ test('a replacement makes a text shorter if it can be shorter than the match', a
   expect('ab'.replaceAll('ab', '$$').length).toBe(1);
   expect((await check(claim("'ab'", '(m) => t + m'))).verified).toEqual(['f']);
   for (const drops of ["(m) => ''", '(m) => t', '() => t', '(m) => m.slice(1)', '(m) => m.slice(1) + t'])
-    expect((await check(claim("'ab'", drops))).messages).toEqual([
-      expect.stringMatching(/^A function as the replacement/),
-    ]);
+    expect((await check(claim("'ab'", drops))).messages).toEqual(['Postcondition failed']);
 });
 
 test('the limit is the one of arrays, and no smaller', async () => {

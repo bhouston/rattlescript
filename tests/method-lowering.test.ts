@@ -2837,7 +2837,7 @@ describe('a chained assignment', () => {
     ['a local on the right', 'let n = 1; this.count = n = 2; return true;', 'Expected a field'],
     ['a compound update on the right', 'this.count = o.count += 2; return true;', 'Unsupported'],
     ['a compound update on the left', 'this.count += o.count = 2; return true;', 'Unsupported'],
-    ['a sign before a boolean', 'this.count = +true; return true;', 'Unsupported unary operation'],
+    ['a minus before a boolean', 'this.count = -true; return true;', 'Unsupported unary operation'],
   ])('stays unsupported: %s', async (_, body, message) => {
     await expect(check(source('@ensures true', body), 'Cart.run')).rejects.toThrow(message);
   });

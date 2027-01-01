@@ -61,6 +61,9 @@ export type StringMethod =
   | 'replaceAll'
   // A global replacement callback surrounding a single capture with args[1] and args[2].
   | 'replaceCapture'
+  // The same with the text that a callback gives, in which a `$` has no meaning. A pattern of `replaceAllBy` is a text.
+  | 'replaceBy'
+  | 'replaceAllBy'
   // args[2] is the literal index of the part that is read, or -1 for the last one.
   | 'split'
   // The number of parts.
@@ -75,12 +78,18 @@ export type StringMethod =
   | 'trimEnd'
   | 'toLowerCase'
   | 'toUpperCase'
+  // args[1] is a literal language tag, or '' for the language of the host.
+  | 'toLocaleLowerCase'
+  | 'toLocaleUpperCase'
+  // args[2] is a literal with the language tag and the options.
+  | 'localeCompare'
   // args[1] is a literal form, if the call has one.
   | 'normalize'
   | 'test'
   | 'search'
-  // The text of the first match of a pattern without ^ and $ that is never empty, or '' without a match, and the text
-  // after it, which is '' without a match. Only `it.next()` of a `matchAll` has them.
+  // The text of the first match of a pattern, or '' without a match, and the text after it, which is '' without a match.
+  // `it.next()` of a `matchAll` has both, for a pattern without ^ and $ that is never empty. A callback of `replace` has
+  // the first one, also for a pattern whose match is not known exactly.
   | 'match'
   | 'afterMatch'
   // String(x) of a number or bigint; args[0] is the number.
@@ -247,6 +256,8 @@ export interface ExternalMethod {
   throws?: true;
   /** What the report of assumptions says of a method that no pack declares, such as the `parse` of a schema. */
   declaration?: TrustedDeclaration;
+  /** The value is calculated from other values, so nothing is assumed of its length. Such a fact can hide a counterexample. */
+  calculated?: true;
 }
 export interface ExternalCall {
   kind: 'external';
@@ -370,7 +381,8 @@ export type Expr = { loc: Location } & (
       upper?: Expr;
     }
   // A call of a parameter that is a function. Equal arguments give equal results, and nothing else is known.
-  // A `fresh` one is `await p` of a promise parameter: each evaluation gives a value of its own. `#RegExp.source` is a
+  // A `fresh` one is `await p` of a promise parameter: each evaluation gives a value of its own. `#RegExp.source` or
+  // `#Error.message` is a
   // property of an object of the sort 'unknown' that nothing changes.
   | { kind: 'apply'; name: string; sort: Sort; args: Expr[]; fresh?: true }
   // An object as a value of a type parameter: a value that has these fields, in the order of `recordFields`. Nothing
@@ -400,10 +412,13 @@ export type Expr = { loc: Location } & (
   | { kind: 'sorted'; name: string; descending: boolean; values?: true }
   // Array.from consumes a fresh matchAll iterator and maps each whole match to its length.
   | { kind: 'matchLengths'; operand: Expr; regex: string; floating: boolean }
+  // The texts of all matches in a string, as `s.match(/a/g)` gives them. Without a match there are none.
+  | { kind: 'matches'; operand: Expr; regex: string }
   // Array.from(segmenter.segment(text)) gives opaque records. Only the array length bounds are known.
   | { kind: 'segments'; operand: Expr }
   // The parts of a string between the matches of a separator, which is the literal of a RegExp if `regex` is given.
-  | { kind: 'parts'; operand: Expr; separator: string; regex?: string }
+  // At most `limit` parts are kept, modulo 2^32.
+  | { kind: 'parts'; operand: Expr; separator: Expr; regex?: string; limit?: Expr }
   // `Object.keys(o)`: a new array of strings, about which nothing else is known. `checks` prove that there is an object.
   // With valuesOf, a parallel array of unknown values of the same length as the named keys.
   | { kind: 'keys'; checks: Expr[]; valuesOf?: string }
@@ -495,9 +510,16 @@ export function mapChildren(e: Expr, f: (child: Expr) => Expr): Expr {
     case 'unary':
     case 'increase':
     case 'matchLengths':
+    case 'matches':
     case 'segments':
-    case 'parts':
       return { ...e, operand: f(e.operand) };
+    case 'parts':
+      return {
+        ...e,
+        operand: f(e.operand),
+        separator: f(e.separator),
+        ...(e.limit && { limit: f(e.limit) }),
+      };
     case 'elementOf':
       return { ...e, operand: f(e.operand), index: f(e.index) };
     case 'test':
@@ -636,9 +658,9 @@ export type Stmt = {
   | { kind: 'wait'; names: string[]; kept: string[]; facts: Expr[]; after?: Expr[]; heap?: true }
   // `Promise.all` starts these calls, whose results come later. So what they need holds without the guarantees of others.
   | { kind: 'start'; values: Expr[] }
-  // An async generator gives its consumer a value, for which the postconditions have to hold at once: no `finally` runs
+  // A generator gives its consumer a value, for which the postconditions have to hold at once: no `finally` runs
   // before the consumer has it. The statements after it say what the consumer can do.
-  | { kind: 'yield'; expr: Expr }
+  | { kind: 'yield'; expr: Expr; fields?: Expr[] }
   // Unlabeled jumps to the innermost loop, or switch for `break`.
   | { kind: 'break' }
   | { kind: 'continue' }
@@ -682,7 +704,6 @@ export function expressions(s: Stmt): Expr[] {
     case 'external':
       return [s];
     case 'yield':
-      return [s.expr];
     case 'return':
     case 'assert':
       return [s.expr, ...(s.fields ?? [])];
@@ -866,7 +887,7 @@ export interface Fn {
   /** A call gives a promise, and the contract describes its value. */
   promise?: true;
   /**
-   * An async generator. It has `promise` too. `sort` and `ensures` describe each value that it yields. The IR of a
+   * A generator. An async generator has `promise` too. `sort` and `ensures` describe each value that it yields. The IR of a
    * consumer has a call where it gets one, and a return of the generator only ends its body.
    */
   generator?: true;
@@ -939,7 +960,7 @@ export interface Fn {
   inline?: boolean;
   // Returns nothing. The sort is then 'boolean', and the value says only that the function returned.
   void?: boolean;
-  /** A synchronous throw helper declared to return never. Check its explicit false guarantee. */
+  /** A synchronous throw helper declared to return never. Check its literal boolean guarantee. */
   noReturn?: true;
   // Declared by a library or marked with `@trusted`. Calls assume its contract, and its body is never checked.
   trusted?: boolean;

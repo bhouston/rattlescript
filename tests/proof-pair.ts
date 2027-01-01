@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { expect } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
 
-interface Pair {
+export interface Pair {
   source: string;
   name?: string;
   property: string;

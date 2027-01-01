@@ -56,6 +56,7 @@ import { search } from './value-search.js';
 import {
   dataName,
   extraCast,
+  objectLiteralDefault,
   missingField,
   mixedElement,
   maybeOf,
@@ -67,7 +68,7 @@ import { canBe, checked, onlyIf, present, tagValues } from './tagged-unions.js';
 import { builtIn } from './extensions.js';
 import { platformFile, platformGlobal } from './library.js';
 import { asDeclared } from './property-origin.js';
-import { builtinAlias, namedConstant, valueSymbol } from './module-scope.js';
+import { builtinAlias, namedConstant, valueSymbol, symbolField } from './module-scope.js';
 import { arrayKeys, literalKey, readKeys } from './read-keys.js';
 import { either, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
@@ -295,7 +296,17 @@ export function optionalPath(
     /^(0|[1-9]\d*)$/.test(node.argumentExpression.text)
       ? node.argumentExpression.text
       : literalIndex(node);
-  const key = lowering.isMap(parent) ? ['key', 'value'][Number(index)] : pair ? index : literalKey(node);
+  const symbolic =
+    typeof parent.sort !== 'string' &&
+    parent.sort[0]?.name.startsWith('#symbol:') &&
+    ts.isElementAccessExpression(node);
+  const key = symbolic
+    ? symbolField(node.argumentExpression, checker, lowering.constants)
+    : lowering.isMap(parent)
+      ? ['key', 'value'][Number(index)]
+      : pair
+        ? index
+        : literalKey(node);
   if (pair && key === undefined) return fail(node, pairUses);
   if (key === undefined && checker.isArrayType(checker.getTypeAtLocation(node.expression)))
     return fail(node, innerArray);
@@ -497,6 +508,14 @@ function asked(lowering: Lowering, node: ts.Expression, scope: Scope): 'missing'
     if (op === '&&' && parent.left === node) return 'true';
     return /^(?:&&|\|\|)$/.test(op) && asked(lowering, parent, scope) ? 'true' : undefined;
   }
+  if (
+    ts.isCallExpression(parent) &&
+    parent.arguments[0] === node &&
+    ts.isIdentifier(parent.expression) &&
+    parent.expression.text === 'Boolean' &&
+    builtIn(lowering.checker.getSymbolAtLocation(parent.expression)?.valueDeclaration)
+  )
+    return 'true';
   const tests =
     (ts.isPrefixUnaryExpression(parent) && parent.operator === ts.SyntaxKind.ExclamationToken) ||
     (ts.isConditionalExpression(parent) && parent.condition === node) ||
@@ -1072,6 +1091,36 @@ function chosenLength(lowering: Lowering, d: ts.VariableDeclaration, scope: Scop
 
 /** `const item = xs[i]`, `const { price } = xs[i]` or `const margin = view.margin`. Undefined if the value is no record. */
 export function recordLocal(lowering: Lowering, d: ts.VariableDeclaration, scope: Scope): Stmt[] | undefined {
+  const init = d.initializer!;
+  if (
+    ts.isConditionalExpression(init) &&
+    ts.isIdentifier(d.name) &&
+    ts.isIdentifier(init.whenTrue) &&
+    isUndefined(lowering, init.whenFalse, scope) &&
+    (d.parent.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const
+  ) {
+    const path = recordPath(lowering, init.whenTrue, scope, executable);
+    if (
+      path &&
+      typeof path.sort !== 'string' &&
+      !path.index &&
+      !path.array &&
+      !path.when &&
+      path.nil &&
+      path.nil !== 'unknown' &&
+      sortParts(path.nil).undefined
+    ) {
+      checkFields(lowering.checker, init, lowering.checker.getTypeAtLocation(d.name));
+      const loc = location(d);
+      const state = '#' + d.pos + d.name.text;
+      const test = lowering.condition(init.condition, scope, executable);
+      const yes = stateOf(lowering, path, loc);
+      const absent = convert({ sort: 'undefined', expr: { kind: 'literal', value: undefined, loc } }, path.nil, init);
+      bindPath(lowering, d.name, { ...path, state }, scope);
+      scope.set(state, path.nil);
+      return [{ kind: 'const', name: state, expr: { kind: 'conditional', test, yes, else: absent, loc }, loc }];
+    }
+  }
   const cast = extraCast(d, lowering.checker);
   if (cast) {
     const root = recordPath(lowering, cast.source, scope, executable);
@@ -2185,6 +2234,15 @@ export function recordArgument(
         arg,
         `The declaration does not show whether the field ${name} has a default. Pass a value that is not undefined`,
       );
+    if (array && ts.isArrayLiteralExpression(initial))
+      return [
+        {
+          kind: 'elements',
+          values: initial.elements.map((value) => lowering.expected(value, new Map(), mode, 'string')),
+          sort: 'string[]',
+          loc: location(initial),
+        } as Expr,
+      ];
     return [lowering.expected(initial, new Map(), mode, sort as Sort)];
   });
 }
@@ -2600,7 +2658,8 @@ export function checkDefaults(lowering: Lowering, parameter: ts.ParameterDeclara
     if (test) checked.push({ kind: 'assert', loc, expr: test, refinement });
   };
   const visit = (pattern: ts.ObjectBindingPattern, fields: Shape) => {
-    for (const { name, sort, refinement } of fields) {
+    for (const { name, sort, refinement, array } of fields) {
+      if (array) continue;
       const element = pattern.elements.find((e) => propertyKey(e) === name);
       if (!element) continue;
       if (element.initializer)
@@ -2610,7 +2669,8 @@ export function checkDefaults(lowering: Lowering, parameter: ts.ParameterDeclara
   };
   if (ts.isObjectBindingPattern(parameter.name)) visit(parameter.name, shape);
   if (parameter.initializer) {
-    const values = recordArgument(lowering, parameter.initializer, shape, new Map(), contract, parameter.name);
+    const initial = objectLiteralDefault(parameter, lowering.checker, lowering.constants) ?? parameter.initializer;
+    const values = recordArgument(lowering, initial, shape, new Map(), contract, parameter.name);
     leaves('', shape).forEach(({ sort, refinement }, i) => check(values[i]!, sort, refinement));
   }
   return checked;
