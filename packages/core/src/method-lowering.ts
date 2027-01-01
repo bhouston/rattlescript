@@ -2883,17 +2883,18 @@ function lowerWith(
       // Ordinary array elements have identity by array and index, without the overlapping storage of views.
       // A plain numeric cell can use the indexed write path without a refinement check.
       const numericParameter = parameter && object.object?.array && !type && !items;
+      const instanceLoop = parameter && type && kind === 'read' && inLoop(node);
       const dynamic =
         (kind === 'read' || numericParameter) &&
         !code &&
         (object.object?.array || scalar) &&
-        (!inLoop(node) || (kind === 'read' && annotation && !type && !items)) &&
+        (!inLoop(node) || instanceLoop || (kind === 'read' && annotation && !type && !items)) &&
         ((annotation && width === undefined) ||
           (index === undefined &&
             (annotation ?? parameter) &&
             ts.isIdentifier(node.argumentExpression) &&
             scope.get(lowering.irName(node.argumentExpression)) === 'number'));
-      if (dynamic && parameter && !numericParameter && width === undefined)
+      if (dynamic && parameter && !numericParameter && !instanceLoop && width === undefined)
         fail(
           node,
           'A variable index into an object array parameter needs @requires ' +
