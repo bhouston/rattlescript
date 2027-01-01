@@ -343,6 +343,8 @@ export class Cart {
 }
 ```
 
+A standalone synchronous method can take a rest parameter such as `...items: readonly Item[]`. A method can pass `[item]` or `[item, other]` to a constructor that only stores the array in a field of the same type. Use named parameters as elements. The caller can then prove the length of the stored array.
+
 Declare the array as `Item[]` or `readonly Item[]`, where `Item` is an interface or an object type without `extends`, type parameters and tagged unions. In JavaScript, use `@typedef`. A field needs its type at its declaration in the class of the method. For another form, such as `[...this.items]`, use a function.
 
 **Limits.**
