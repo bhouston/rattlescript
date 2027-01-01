@@ -42,7 +42,15 @@ import {
 import { unionMembers } from './field-types.js';
 import { checked } from './tagged-unions.js';
 import { iterate } from './lower-arrays.js';
-import { arrayChange, arrayFields, declareArray, moveElements, readArray, writeArray } from './object-array-writes.js';
+import {
+  arrayChange,
+  arrayFields,
+  declareArray,
+  matrixRow,
+  moveElements,
+  readArray,
+  writeArray,
+} from './object-array-writes.js';
 import { literal } from './store-identity.js';
 import { plainInstances } from './class-fields.js';
 import { converted, element, newView, viewLength, viewOf, type ViewName } from './lower-views.js';
@@ -106,7 +114,7 @@ function keyOf(node: Access): string {
 }
 
 /** What is known of a reference: the fields that its type declares. */
-type Reference = ObjectType & { shape: Shape; dense?: Sort; dictionary?: Sort; view?: ViewName };
+type Reference = ObjectType & { shape: Shape; matrix?: true; dense?: Sort; dictionary?: Sort; view?: ViewName };
 
 const dictionaryItem = '#dictionary element';
 const writtenKey = '#dictionary written';
@@ -358,12 +366,30 @@ function scalarArray(node: ts.Expression, checker: ts.TypeChecker) {
   return !!element && !(element.flags & ts.TypeFlags.Object);
 }
 
+function numericMatrix(annotation: ts.TypeNode | undefined, checker: ts.TypeChecker) {
+  const outer = arrayType(annotation, checker);
+  return !!outer && arrayType(outer.element, checker)?.element.kind === ts.SyntaxKind.NumberKeyword;
+}
+
 // Direct indexed stores on dictionaries and dense arrays use the same heap as arrays
 // reached through object fields. Include callers so aliases stay visible.
 function indexedStore(fn: Callable, node: ts.Node, checker: ts.TypeChecker, projected = false) {
   if (!ts.isExpressionStatement(node.parent)) return false;
   const target = written(node);
   if (target && ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+    if (ts.isElementAccessExpression(target)) {
+      const row = unwrap(target.expression);
+      if (ts.isElementAccessExpression(row) && ts.isIdentifier(row.expression)) {
+        const matrix = checker.getSymbolAtLocation(row.expression)?.valueDeclaration;
+        if (
+          matrix &&
+          ts.isParameter(matrix) &&
+          matrix.parent === fn &&
+          numericMatrix(parameterType(matrix, checker), checker)
+        )
+          return true;
+      }
+    }
     const targets = ts.isArrayLiteralExpression(target) ? target.elements.map(unwrap) : [target];
     return targets.some(
       (at) => ts.isElementAccessExpression(at) && storesInto(fn, node, at.expression, checker, projected, true),
@@ -644,6 +670,15 @@ export class ObjectWrites {
         params.push({ name: id, sort: 'unknown' });
         continue;
       }
+      if (numericMatrix(parameterType(param, checker), checker)) {
+        if (async || expanded) fail(param, 'Use a numeric matrix in a synchronous function without call expansion');
+        declareArray(param, this.heap, 'float64');
+        this.declareField(matrixRow, { sort: 'object', keys: 'number' });
+        known.set(id, { shape: [], path: id, matrix: true } as Reference);
+        params.push({ name: id, sort: 'object', arrayKind: 'ordinary' });
+        sharedArrays = true;
+        continue;
+      }
       const item = dictionary(param, checker);
       if (item) {
         if (async) fail(param, 'A dictionary write requires a synchronous function');
@@ -753,7 +788,16 @@ export class ObjectWrites {
     const returnsVoid = (result.flags & ts.TypeFlags.Void) !== 0;
     const annotation = async ? resultAnnotation(node, checker) : (node.type ?? commentReturnType(node));
     let sort: Sort = 'boolean';
-    const output = !async && sharedArrays && arraySort(annotation, checker, policy, 'parameter');
+    const matrix = [...known.values()].some((value) => (value as Reference).matrix);
+    // An empty outer array can also be supplied as a row or a vector.
+    // A length-preserving indexed write cannot turn it into an array of scalars.
+    if (matrix && some(node.body, (part) => !!arrayChange(part) || this.changing.has(calleeOf(part, checker)!)))
+      fail(
+        node,
+        'With a numeric matrix, change individual elements without resizing an array or calling another writer',
+      );
+    const matrixResult = matrix && numericMatrix(annotation, checker);
+    const output = !matrixResult && !async && sharedArrays && arraySort(annotation, checker, policy, 'parameter');
     // No object here holds an array, so none of them can refer to the result.
     const view = viewOf(result);
     const newArray = !view && !async && !sharedArrays && arraySort(annotation, checker, policy, 'parameter');
@@ -762,7 +806,10 @@ export class ObjectWrites {
     const arrayResult = newArray || undefined;
     let reference: Reference | undefined;
     if (arrayResult) sort = 'number';
-    else if (view) {
+    else if (matrixResult) {
+      reference = { shape: [], matrix: true };
+      sort = 'object';
+    } else if (view) {
       if (async)
         fail(node, 'Other code can change a typed array during an await. Return the values that the caller needs');
       if (this.recursive.has(node))
@@ -1142,6 +1189,11 @@ export class ObjectWrites {
       const item = (value.object as Reference).dictionary;
       if (item) return dictionaryRead(lowering, node, scope, mode, value.expr, item);
       const { dense, view } = value.object as Reference;
+      if ((value.object as Reference).matrix) {
+        const row = readArray(lowering, node, scope, mode, value.expr, 'object', matrixRow);
+        if (row.sort === 'object') row.object = { shape: [], dense: 'float64' } as Reference;
+        return row;
+      }
       if (dense) return readArray(lowering, node, scope, mode, value.expr, dense);
       if (isPair(shape) && isCalculated(node)) {
         const index = lowering.expected(node.argumentExpression, scope, mode, 'number');
@@ -1282,6 +1334,7 @@ export class ObjectWrites {
           const wanted = target.methods?.known.get(target.fn.params[i]!.name) as Reference | undefined;
           if (
             !wanted ||
+            wanted.matrix !== (supplied.value.object as Reference).matrix ||
             wanted.dictionary !== (supplied.value.object as Reference).dictionary ||
             wanted.dense !== (supplied.value.object as Reference).dense ||
             wanted.view !== (supplied.value.object as Reference).view
@@ -1656,6 +1709,8 @@ export class ObjectWrites {
           index.name.text === 'length' &&
           ts.isIdentifier(index.expression) &&
           checker.getSymbolAtLocation(target.expression) === checker.getSymbolAtLocation(index.expression);
+        if (append && [...known.values()].some((value) => (value as Reference).matrix))
+          fail(target, 'With a numeric matrix, write only within the current array length');
         return writeArray(lowering, scope, owner.expr, dense, from, index, append);
       }
       const place = isPair(shape) && isCalculated(target) ? target.argumentExpression : undefined;
@@ -1884,6 +1939,11 @@ export class ObjectWrites {
           const assignment = unwrap(node.expression);
           if (lowering.fn.sort === 'object') {
             const output = lowering.methods?.result as Reference;
+            if (output.matrix) {
+              const { value } = object(lowering, assignment, scope, {});
+              if (!(value.object as Reference).matrix) fail(assignment, 'Return a numeric matrix parameter');
+              return [{ kind: 'return', expr: value.expr, loc: location(node) }];
+            }
             if (!output.dense && !output.view) {
               const input = ts.isIdentifier(assignment) && checker.getSymbolAtLocation(assignment)?.valueDeclaration;
               if (!input || !ts.isParameter(input) || input.parent !== lowering.declaration)
