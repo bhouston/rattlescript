@@ -165,6 +165,7 @@ import {
   external,
   cancelTimer,
   globalRead,
+  hostResult,
   measuredField,
   selectorMatch,
   stopsTimer,
@@ -176,8 +177,10 @@ import {
   presence,
   whole,
 } from './lower-objects.js';
+import { pathMember, pathValue } from './lower-path.js';
 import { counterCache } from './module-cache.js';
 import { forgetPage } from './page-state.js';
+import { utf8 } from './lower-utf8.js';
 import { matchRead, matchReads, matchValue, patternArgument, someValue } from './lower-matches.js';
 import { callbackReplacement, replacementLoops, stepReturn } from './lower-replacements.js';
 import { foundPart, matchTest, optionalRead, stringChain, text } from './lower-strings.js';
@@ -225,6 +228,7 @@ import {
   textReplacedHere,
   isNewArray,
   iterate,
+  tablePredicate,
   noteArrays,
   push,
   recordCall,
@@ -268,7 +272,7 @@ import {
   sameElement,
   unnamed,
 } from './record-results.js';
-import { doLoop, forLoop, forOf, measure, whileLoop } from './lower-loops.js';
+import { doLoop, forLoop, forEachLoop, forOf, measure, whileLoop } from './lower-loops.js';
 import { functionCall, isSnapshot, rangedParameters, taggedCall, unlikeEntry } from './lower-calls.js';
 import { tableRead, wholeTable } from './lower-tables.js';
 import { conversion, indexedRounding, mathCall, moduleVariable, numberConstant } from './lower-math.js';
@@ -346,7 +350,7 @@ import {
   moduleSpecifier,
 } from './module-scope.js';
 import { checkOverloads } from './overloads.js';
-import { ObjectWrites } from './object-writes.js';
+import { ObjectWrites, randomFill } from './object-writes.js';
 import { pageSignature, usesPage } from './page-globals.js';
 import { isEntryDeclaration, nativeCall, scalarSnapshot } from './entry-value.js';
 import {
@@ -634,7 +638,7 @@ function optionalIndex(
 
 /** A read that gives undefined if there is nothing to read, although its type may not say so. */
 const maybeMissing = (...read: Parameters<typeof optionalRead>) =>
-  tableRead(...read) ?? optionalRead(...read) ?? mapEntry(...read);
+  tablePredicate(...read) ?? tableRead(...read) ?? optionalRead(...read) ?? mapEntry(...read);
 
 /** Whether a name can be undefined where TypeScript says it is not, because of its type or its first value. */
 function hidesUndefined(symbol: ts.Symbol, checker: ts.TypeChecker): boolean {
@@ -955,6 +959,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
     };
   const processRead = processValue(lowering, node, mode);
   if (processRead) return processRead;
+  const pathResult = pathValue(lowering, node, scope, mode);
+  if (pathResult) return pathResult;
   const ofModule = moduleVariable(lowering, node, scope, mode);
   if (ofModule) return ofModule;
   if (
@@ -1247,6 +1253,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
   if (simple?.sort === 'unknown' && ts.isBinaryExpression(node) && node.operatorToken.getText() === '||')
     return narrowed(lowering, node, simple, mode);
   if (simple) return simple;
+  const encoded = utf8(lowering, node, scope, mode);
+  if (encoded) return encoded;
   const string = text(
     lowering,
     node,
@@ -1293,7 +1301,8 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       }
     }
   }
-  const ofPage = selectorMatch(lowering, node) ?? measuredField(lowering, node, mode);
+  const ofPage =
+    hostResult(lowering, node, scope, mode) ?? selectorMatch(lowering, node) ?? measuredField(lowering, node, mode);
   if (ofPage) return ofPage;
   const ofResult = resultField(lowering, node, scope, mode);
   if (ofResult) return ofResult;
@@ -2386,6 +2395,8 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
   if (assigned) return changes;
   if (ts.isExpressionStatement(node) && ts.isCallExpression(node.expression)) {
     const call = node.expression;
+    const iteration = forEachLoop(lowering, node, call, scope);
+    if (iteration) return iteration;
     // A `@lemma` comment is a call of the marker with the call of the lemma.
     const comment = !call.questionDotToken && generated(call) && marker(checker, call) === 'lemma';
     const use = comment ? call.arguments.at(0) : call;
@@ -3977,6 +3988,26 @@ export function lower(
         if (!library.approves(use.module.text)) fail(node, 'The contracts of node:process are not approved');
         return;
       }
+      if (
+        !type &&
+        use.module.text === 'node:path' &&
+        (pathMember(node, checker) ||
+          (ts.isPropertyAccessExpression(node.parent) &&
+            node.parent.expression === node &&
+            pathMember(node.parent, checker)))
+      ) {
+        if (!library.approves(use.module.text)) fail(node, 'The contracts of node:path are not approved');
+        return;
+      }
+      if (
+        !type &&
+        use.module.text === 'node:crypto' &&
+        ts.isPropertyAccessExpression(node.parent) &&
+        randomFill(node.parent.parent, checker)
+      ) {
+        if (!library.approves(use.module.text)) fail(node, 'The contracts of node:crypto are not approved');
+        return;
+      }
       const from = use as LibraryUse;
       try {
         if (type) declaration = schemaTypeName(use.symbol, checker) ?? library.declaration(from, true);
@@ -4332,7 +4363,22 @@ export function lower(
         // the same name that the project declares, even in a `.d.ts` file.
         const libraryOf = (type: ts.TypeNode | undefined) => {
           if (!type) return;
-          const view = viewOf(checker.getTypeFromTypeNode(type));
+          const actual = checker.getTypeFromTypeNode(type);
+          const symbol = actual.getSymbol();
+          if (
+            symbol?.name === 'ZonedDateTime' &&
+            symbol.declarations?.some(
+              (d) =>
+                builtIn(d) &&
+                ts.isInterfaceDeclaration(d) &&
+                ts.isModuleBlock(d.parent) &&
+                ts.isModuleDeclaration(d.parent.parent) &&
+                d.parent.parent.name.getText() === 'Temporal',
+            ) &&
+            !foreign(symbol.declarations, libs, checker)
+          )
+            return libs.get('TemporalZonedDateTime');
+          const view = viewOf(actual);
           if (view) return libs.get(view);
           return ts.isTypeReferenceNode(type) &&
             ts.isIdentifier(type.typeName) &&
@@ -4722,13 +4768,29 @@ export function lower(
           }
           const keys = () => readKeys(param.name, checker);
           const part = library || dated || trusted ? undefined : schemaPart(type, checker, numericPolicy);
+          // RequestInit is a dictionary, so a missing method reads as undefined.
+          const requestOptions: Shape | undefined =
+            !external &&
+            !trusted &&
+            !isAsync(node) &&
+            !numericPolicy.changes &&
+            type &&
+            ts.isTypeReferenceNode(type) &&
+            ts.isIdentifier(type.typeName) &&
+            type.typeName.text === 'RequestInit' &&
+            checker.getSymbolAtLocation(type.typeName)?.declarations?.every((d) => builtIn(d)) &&
+            libs.has('Request') &&
+            packOf(libs.get('Request')!.file) === 'dom'
+              ? [{ name: 'method', sort: nullable('string', { null: false, undefined: true }), optional: true }]
+              : undefined;
           const ofSchema = typeof part?.sort === 'string' ? undefined : part?.sort;
           const shape =
             library || dated || isRegExp(given) || part?.array
               ? undefined
               : trusted
                 ? packageRecord(param, type, checker, numericPolicy)
-                : (ofSchema ??
+                : (requestOptions ??
+                  ofSchema ??
                   arrayLikeShape(type, checker, numericPolicy) ??
                   pairShape(type, checker, numericPolicy) ??
                   taggedShape(type, checker, numericPolicy, false, { ...reading(), opaqueArrays: true }, true) ??

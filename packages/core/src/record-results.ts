@@ -1,3 +1,4 @@
+import { fillLoop } from './refused-features.js';
 import { checkArrayBinding } from './var-scope.js';
 import ts from 'typescript';
 import { builtIn } from './extensions.js';
@@ -1350,8 +1351,18 @@ function created(
     const path = mapped(lowering, mapCall, name, scope, naming, made, declared);
     return path && { path, made, checked: true };
   }
-  if (!['filter', 'slice', 'toSorted'].includes(method.text)) return;
-  const object = strip(expression);
+  if (!['filter', 'slice', 'toSorted', 'sort'].includes(method.text)) return;
+  let object = strip(expression);
+  // Sorting the fresh spread copy changes no named array.
+  if (method.text === 'sort') {
+    if (
+      !ts.isArrayLiteralExpression(object) ||
+      object.elements.length !== 1 ||
+      !ts.isSpreadElement(object.elements[0]!)
+    )
+      return;
+    object = strip(object.elements[0].expression);
+  }
   // An array without a name gets one.
   const source = created(lowering, object, hidden(lowering, 'part'), scope);
   const records = source?.path ?? (isPlainName(lowering, object) && recordPath(lowering, object, scope, executable));
@@ -1363,7 +1374,7 @@ function created(
   const choose = (all: string) =>
     method.text === 'slice'
       ? sliced(lowering, call, all, scope, executable)
-      : method.text === 'toSorted'
+      : method.text === 'toSorted' || method.text === 'sort'
         ? sortedPositions(lowering, call as Parameters<typeof sortedPositions>[1], records, scope)
         : iterate(lowering, call, scope, executable, all, 'number[]', 'filter', undefined, records).expr;
   const chosenOnes = picked(records, name, call, scope, lowering, choose, sort);
@@ -1474,6 +1485,24 @@ function chosen(
 export function chained(lowering: Lowering, scope: Scope, before: Stmt[]): Naming {
   const naming: Naming = (node, target) => {
     const name = hidden(lowering, 'part');
+    if (
+      ts.isObjectLiteralExpression(node) &&
+      node.properties.length === 1 &&
+      ts.isCallExpression(node.parent) &&
+      isArrayFrom(node.parent, lowering.checker) &&
+      node.parent.arguments[0] === node &&
+      node.parent.arguments.length === 2
+    ) {
+      const prop = node.properties[0]!;
+      if (ts.isPropertyAssignment(prop) && ts.isIdentifier(prop.name) && prop.name.text === 'length') {
+        const loc = location(node);
+        const length = lowering.expected(prop.initializer, scope, executable, 'number');
+        const value = convert(nothing(false, loc), 'unknown', node);
+        scope.set(name, 'unknown[]');
+        before.push({ kind: 'const', name, loc, expr: { kind: 'filled', length, value, sort: 'unknown[]', loc } });
+        return { name };
+      }
+    }
     const records = created(lowering, node, name, scope);
     if (records?.path.array) {
       const { path } = records;
@@ -1500,8 +1529,30 @@ export function chained(lowering: Lowering, scope: Scope, before: Stmt[]): Namin
 }
 
 /** `kept.push(x)` for an array of objects. */
-export const recordPush = (lowering: Lowering, call: ts.CallExpression, scope: Scope) =>
-  pushObjects(lowering, call, scope, (before) => chained(lowering, scope, before));
+export function recordPush(lowering: Lowering, call: ts.CallExpression, scope: Scope) {
+  const callee = call.expression;
+  const value = call.arguments.length === 1 && strip(call.arguments[0]!);
+  if (
+    value &&
+    ts.isCallExpression(value) &&
+    ts.isPropertyAccessExpression(callee) &&
+    callee.name.text === 'push' &&
+    ts.isIdentifier(callee.expression) &&
+    (lowering.signatureOf(value.expression)?.fn.object || singleRecord(lowering, value)) &&
+    !lowering.parts.has(value)
+  ) {
+    const receiver = recordPath(lowering, callee.expression, scope, executable);
+    if (receiver?.array && lowering.mutable.has(receiver.name)) {
+      const bound = created(lowering, value, hidden(lowering, 'pushed'), scope);
+      if (bound && !bound.path.nil) {
+        lowering.parts.set(value, { name: bound.path.name, records: bound.path });
+        const writes = pushObjects(lowering, call, scope, (before) => chained(lowering, scope, before));
+        if (writes) return [...bound.made, ...writes];
+      }
+    }
+  }
+  return pushObjects(lowering, call, scope, (before) => chained(lowering, scope, before));
+}
 
 /**
  * Whether an expression makes an array, by a call of filter, slice, map or a function or by `[...s]`, or chooses one as
@@ -1600,7 +1651,12 @@ export function unnamed(lowering: Lowering, given: ts.Expression, scope: Scope, 
     const reversed = reversedText(lowering, node);
     if (reversed) return visit(reversed);
     const read = (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) && !counted(node);
-    if (read && makesArray(lowering, node.expression) && nameArray(node.expression))
+    const literalIndex =
+      ts.isElementAccessExpression(node) &&
+      ts.isArrayLiteralExpression(node.expression) &&
+      node.expression.elements.length > 0 &&
+      node.expression.elements.every((e) => ts.isNumericLiteral(e) || ts.isStringLiteral(e));
+    if (read && (literalIndex || makesArray(lowering, node.expression)) && nameArray(node.expression))
       return ts.isElementAccessExpression(node) ? visit(node.argumentExpression) : undefined;
     ts.forEachChild(node, visit);
   };
@@ -1717,6 +1773,60 @@ export function createdLocal(lowering: Lowering, d: ts.VariableDeclaration, scop
   const symbol = ts.isIdentifier(d.name) ? checker.getSymbolAtLocation(d.name) : undefined;
   const changes = !!symbol && lowering.mutated.has(symbol) && ts.isArrayLiteralExpression(init);
   const name = named ? lowering.introduce(d.name as ts.Identifier, scope) : `#made${d.pos}`;
+  const fill = fillLoop(init, checker);
+  const declaredFill = fill && declaredObjects(lowering, d);
+  if (fill && declaredFill && symbol && ts.isIdentifier(d.name)) {
+    const visit = (node: ts.Node) => {
+      if (ts.isIdentifier(node) && checker.getSymbolAtLocation(node) === symbol) {
+        const target = node.parent;
+        if (
+          !ts.isElementAccessExpression(target) ||
+          target.expression !== node ||
+          !ts.isBinaryExpression(target.parent) ||
+          target.parent.left !== target ||
+          target.parent.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+          !ts.isIdentifier(target.argumentExpression)
+        )
+          fail(node, 'Write only indexed elements until the array is filled');
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(fill.loop);
+    const loc = location(init);
+    const capacity = lowering.freshCallbackBinding();
+    const value = lowering.expected(fill.capacity, scope, executable, 'number');
+    const size: Expr = { kind: 'var', name: capacity, loc };
+    const bound = (op: string, n: number): Expr => ({
+      kind: 'binary',
+      op,
+      left: size,
+      right: { kind: 'literal', value: n, loc },
+      loc,
+    });
+    const before: Stmt[] = [
+      { kind: 'const', name: capacity, expr: value, loc },
+      {
+        kind: 'assert',
+        expr: { kind: 'binary', op: '&&', left: bound('>=', 0), right: bound('<=', 4294967295), loc },
+        refinement: 'uint32',
+        loc,
+      },
+    ];
+    const empty = listed(
+      lowering,
+      [],
+      init,
+      name + 'first',
+      scope,
+      chained(lowering, scope, before),
+      before,
+      declaredFill,
+    );
+    const { path, made } = growing(lowering, empty, 0, name, d, scope);
+    bindPath(lowering, d.name, path, scope);
+    lowering.filling.set(fill.loop, { name: firstField(path).name, capacity });
+    return [...before, ...made];
+  }
   // The type of any other value can have fields that are unsupported here.
   const maps =
     ts.isCallExpression(init) && ts.isPropertyAccessExpression(init.expression) && init.expression.name.text === 'map';
@@ -1857,6 +1967,41 @@ function movingLocal(
 /** `best = ys[i]` for a let that `movingLocal` declares. Undefined for any other assignment. */
 export function moveLocal(lowering: Lowering, node: ts.BinaryExpression, scope: Scope): Stmt[] | undefined {
   const { left, right } = node;
+  if (lowering.filling.size && ts.isElementAccessExpression(left) && ts.isIdentifier(left.expression)) {
+    const path = recordPath(lowering, left.expression, scope, executable);
+    if (path?.array && [...lowering.filling.values()].some((fill) => fill.name === firstField(path).name)) {
+      const loc = location(node);
+      const index = lowering.expected(left.argumentExpression, scope, executable, 'number');
+      const d = lowering.checker.getSymbolAtLocation(left.expression)!.valueDeclaration as ts.VariableDeclaration;
+      const made: Stmt[] = [];
+      const row = listed(
+        lowering,
+        [right],
+        node,
+        hidden(lowering, 'row'),
+        scope,
+        chained(lowering, scope, made),
+        made,
+        declaredObjects(lowering, d),
+        path.name,
+      );
+      const source = fieldArrays(row.name, row.sort as Shape);
+      const stores = fieldArrays(path.name, path.sort as Shape).map(({ name }, i): Stmt => ({
+        kind: 'assign',
+        name,
+        expr: {
+          kind: 'store',
+          name,
+          index,
+          value: read(source[i]!.name, { kind: 'literal', value: 0, loc }, loc),
+          append: true,
+          loc,
+        },
+        loc,
+      }));
+      return [...made, ...stores];
+    }
+  }
   const symbol = ts.isIdentifier(left) ? lowering.checker.getSymbolAtLocation(left) : undefined;
   const name = symbol && lowering.nameOf(left);
   if (name && lowering.reboundArrays.has(name)) {

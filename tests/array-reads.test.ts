@@ -106,11 +106,12 @@ test('TypeScript and native modules accept arrays that are only read', async () 
   const typed = await check(
     `/** @ensures result === xs.length */
 export function size(xs: number[], names: readonly string[]): number { return xs.length; }
+/** @ensures result === xs.length */
 export function both(xs: number[]): number { return size(xs, ["a"]); }`,
     {},
     'ts',
   );
-  expect(typed.verified).toEqual(['size']);
+  expect(typed.verified).toEqual(['size', 'both']);
   const dir = mkdtempSync(join(tmpdir(), 'verifyscript-array-reads-native-'));
   try {
     const file = join(dir, 'size.vts');
@@ -154,7 +155,7 @@ const direct: Mutation[] = [
   ['xs[0] += 1n;', changed],
   ['xs[0]++;', changed],
   ['--xs[0];', changed],
-  ['xs.length = 0;', changed],
+  ['xs.length = 0;', 'Postcondition failed'],
   ['xs.length--;', changed],
   ['delete xs[0];', changed],
   ['xs.push(1n);', 'Type invariant failed: uint32'],

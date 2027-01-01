@@ -241,6 +241,47 @@ export function g(x: number): number {
   expect((await check(source('now'))).messages).toEqual(['Postcondition failed']);
 });
 
+test('a fresh clock sample gives a valid year', async () => {
+  await expectProofPair({
+    source: `/** @ensures target: !Number.isNaN(result) */
+export function subject(): number { const now = new Date(); return now.getFullYear(); }`,
+    property: '!Number.isNaN(result)',
+    replacement: 'Number.isNaN(result)',
+    witness: {},
+  });
+  expect((await check(f('', 'return +new Date() === +new Date() ? 1 : 0;', 'result === 1'))).messages).toEqual([
+    'Postcondition failed',
+  ]);
+  expect((await check(f('', 'return 1;', '+new Date() === 1'))).messages[0]).toContain('only in executable code');
+});
+
+test('the clock leaves room for local midnight', async () => {
+  await expectProofPair({
+    source: `/** @ensures target: !Number.isNaN(+result) */
+export function subject(): Date {
+  const today = new Date(Date.now());
+  today.setHours(0, 0, 0, 0);
+  return today;
+}`,
+    property: '!Number.isNaN(+result)',
+    replacement: 'Number.isNaN(+result)',
+    witness: {},
+  });
+});
+
+test('a JS function returns the current date when the time is missing', async () => {
+  const source = `/**
+ * @param {number | undefined} time
+ * @returns {Date}
+ * @ensures implies(time === 0, result.getTime() === 0)
+ */
+export const parse = (time) => {
+  if (time === undefined) return new Date();
+  return new Date(time);
+};`;
+  expect(await check(source, 'a.js')).toEqual({ verified: ['parse'], messages: [] });
+});
+
 const only =
   'new Date(x) is supported only as the value of a const, as a result, or where its time value is used at once';
 const change = 'is supported only for a Date that the function makes itself, as in const d = new Date(x)';
@@ -254,10 +295,10 @@ test.each([
   ['x: unknown', 'return +new Date(x as number);', 'x can be something other than'],
   ['d: Date', 'd.setHours(0); return 1;', 'Date.setHours ' + change],
   ['d: Date', 'return d.setTime(0);', 'Date.setTime ' + change],
-  ['d: Date', 'return d.toISOString().length;', 'Date.toISOString is unsupported. Use getTime'],
+  ['d: Date', 'return d.toISOString().length;', 'Date.toISOString is supported only on a new Date'],
   ['d: Date', 'const t = `${d}`; return +d;', 'd can be an object, whose own code runs in this conversion'],
   // A Date that the function makes stays in the function.
-  ['x: number', 'let d = new Date(x); return +d;', 'A local for new Date(x) must be a const'],
+  ['x: Date', 'let e = new Date(x); e = x; return +e;', use],
   ['x: number', 'const e: Date | null = new Date(x); return +e;', 'A local for new Date(x) must have the type Date'],
   ['x: number', 'const e = new Date(x); const g = e; g.setTime(0); return +e;', use],
   ['x: number', 'const e = new Date(x); const o = { e }; return +o.e;', use],
@@ -270,8 +311,7 @@ test.each([
   ['x: number', 'const e = new Date(x); e.setHours(0, undefined); return 1;', 'undefined'],
   ['x: number', 'const e = new Date(x); e.setDate(...([1] as [number])); return 1;', 'Expected one argument'],
   ['x: number', 'return maybe(new Date(x));', only],
-  ['', 'return +new Date();', 'new Date needs one argument'],
-  ['x: [number, number]', 'return +new Date(...x);', 'new Date needs one argument'],
+  ['x: [number, number]', 'return +new Date(...x);', 'new Date takes no arguments'],
   ['', "return Date.parse('2020');", 'Unsupported library method DateConstructor.parse'],
   ['x: string', 'return Date.parse(x);', 'Unsupported library method DateConstructor.parse'],
   ['d: Date = new Date(0)', 'return +d;', 'Parameter defaults must be closed constant expressions'],
@@ -692,6 +732,8 @@ test.each([
   ['return +d;', 'x.other = () => 1;', undefined],
   ['const e = new Date(d); e.setHours(0); return 1;', 'x.setHours = () => 1;', 'setHours may be replaced'],
   ['return +d;', 'x.valueOf = () => 1;', 'valueOf of a Date may be replaced'],
+  ['return +new Date();', 'x.valueOf = () => NaN;', 'valueOf of a Date may be replaced'],
+  ['return new Date() < new Date() ? 1 : 0;', 'x.valueOf = () => NaN;', 'valueOf of a Date may be replaced'],
   ['return +d;', 'Date.prototype.valueOf = () => 1;', 'valueOf of a Date may be replaced'],
   ['return d.getTime();', 'x.getTime = () => 1;', 'getTime may be replaced'],
   ['return d.getMonth();', 'Date.prototype.getMonth = () => 77;', 'getMonth may be replaced'],
@@ -882,6 +924,46 @@ export function subject(): number { return epoch; }`);
     expect(result.messages.join(' ')).toContain('whose value is unknown');
   },
 );
+
+test('the ISO text of a valid Date is nonempty', async () => {
+  await expectProofPair({
+    source: `/** @requires Number.isInteger(time) && Math.abs(time) <= 8.64e15
+ * @ensures target: result !== '' */
+export function subject(time: number): string { return new Date(time).toISOString(); }`,
+    property: "result !== ''",
+    replacement: "result === ''",
+    witness: {},
+  });
+  const local = `/** @ensures result !== '' */
+export function text(): string {
+  const date = new Date(8640000000000000);
+  return date.toISOString();
+}`;
+  expect((await check(local)).verified).toEqual(['text']);
+  expect((await check(local.replace('8640000000000000', '8640000000000001'))).messages).toEqual([
+    'Date.toISOString requires a valid Date',
+  ]);
+});
+
+test('a Date local can be reassigned to a new Date', async () => {
+  await expectProofPair({
+    source: `/** @ensures target: Number.isNaN(result) || result >= +date */
+export function subject(date: Date, hours: number): number {
+  let moved = new Date(date);
+  if (hours > 0) moved = new Date(+moved + 1);
+  return +moved;
+}`,
+    property: 'Number.isNaN(result) || result >= +date',
+    replacement: 'Object.is(result, +date)',
+    witness: {},
+  });
+});
+
+test('replacing a Date clips shifted times at the upper limit', async () => {
+  const body = 'let d = new Date(8640000000000000); d = new Date(+d + 1); return +d;';
+  expect((await check(f('', body, 'Number.isNaN(result)'))).messages).toEqual([]);
+  expect((await check(f('', body, 'result === 8640000000000000'))).messages).toEqual(['Postcondition failed']);
+});
 
 test('a cast cannot hide a bigint from unary plus on a Date union', async () => {
   const result = await check(`/** @requires typeof x === 'bigint'

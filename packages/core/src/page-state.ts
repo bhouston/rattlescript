@@ -50,7 +50,8 @@ export function forgetPage(lowering: Lowering, signature: Signature) {
     const add = (name: string) => inputs.has(name) && page.add(name);
     // A write to the page does not change whether a parameter is null.
     if (path.includes('.')) add(path + ' !== null');
-    for (const { name } of fn.params) if (name.startsWith(path + '.matches(')) add(name);
+    for (const { name } of fn.params)
+      if (name.startsWith(path + '.matches(') || name.startsWith(path + '.has(')) add(name);
     for (const [key, field] of library.fields) {
       const name = path + '.' + key;
       add(name);

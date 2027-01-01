@@ -1,3 +1,4 @@
+import { termsOf } from './restate.js';
 /* oxlint-disable eslint/no-param-reassign -- path conditions are narrowed in place throughout the engine */
 import {
   Answering,
@@ -1157,7 +1158,13 @@ class Execution {
         select: (test, yes, no) => select<FieldValue>(this.ctx, test, yes, no, { file: '', line: 0, column: 0 }),
         assume: (assume) => {
           // Not about the state. In a quantifier or a callback, only a fact without its variables can stay.
-          const ground = this.quantifierDepth > 0 && !/\b(?:bound|acc\d)/.test(assume.sexpr());
+          // A completed quantifier can occur in the path. Its bound variables are de Bruijn
+          // indices, while a live callback index or accumulator is still a free symbol.
+          const ground =
+            this.quantifierDepth > 0 &&
+            !!termsOf([assume])?.every(
+              (term) => !term.ctx.isApp(term) || !/\b(?:bound|acc\d)/.test(String(term.decl().name())),
+            );
           this.queries.push({ assume, ...(ground && { total: true }) });
         },
         bound: () => this.quantifierDepth > 0,
@@ -1951,7 +1958,10 @@ class Execution {
   }
 
   /** The time value of `new Date(x)` for a literal or an integer. */
-  private clipped({ z, integer }: fp.FloatTerm): fp.Whole | undefined {
+  private clipped({ z, integer, whole }: fp.FloatTerm): fp.Whole | undefined {
+    // An exact integral shift of a date only needs the range check. TimeClip turns either zero into +0.
+    if (whole && whole.limit <= Number.MAX_SAFE_INTEGER)
+      return { valid: whole.valid.and(inRange(whole.z)), z: whole.z, limit: maxTime };
     const literal = fp.constant(z);
     const { Int, Bool } = this.ctx;
     if (literal === undefined) return integer && { valid: inRange(integer.z), z: integer.z, limit: maxTime };
@@ -2791,7 +2801,7 @@ class Execution {
     if (e.kind === 'array' || e.kind === 'call' || (e.kind === 'iterate' && e.same)) return given;
     const array = { ...given };
     // Each of these gives an array that nothing has yet. Parameters have no negative number.
-    if (e.kind === 'rowCopy' || e.kind === 'elements' || e.kind === 'join' || e.kind === 'slice')
+    if (e.kind === 'rowCopy' || e.kind === 'filled' || e.kind === 'elements' || e.kind === 'join' || e.kind === 'slice')
       this.identities.set(array, this.ctx.Int.val(-1 - this.identities.size));
     return array;
   }
@@ -2886,6 +2896,23 @@ class Execution {
         },
       };
     }
+    if (e.chunkLength) {
+      const lengths = this.arrayValue({ ...e, method: 'map', sort: 'number[]' }, env, path);
+      const id = this.fresh++;
+      const length = ctx.Int.const('flatLength' + id);
+      const raw = (lengths.read(ctx.Int.val(0)) as Term).z as Arith;
+      const first = ctx.If(raw.ge(0).and(raw.le(maxLength)), raw, ctx.Int.val(0));
+      this.queries.push({
+        assume: ctx.And(
+          length.ge(0),
+          length.le(maxLength),
+          lengths.length.eq(0).implies(length.eq(0)),
+          lengths.length.eq(1).implies(length.eq(first)),
+          lengths.length.gt(0).implies(length.ge(first)),
+        ),
+      });
+      return freshArray(ctx, e.sort!, 'flatRows' + id, length);
+    }
     if (e.body.kind !== 'parts') throw new Unsupported(e.loc, 'Expected a flatMap chunk');
     // Each output is a substring of one source, without a complete separator. A
     // nonempty separator yields at least one part per input, even for the empty string.
@@ -2904,7 +2931,6 @@ class Execution {
       owner.ge(0),
       owner.lt(source.length),
       input.contains(part),
-      part.contains(separator).not(),
       input.contains(separator).not().implies(part.eq(input)),
     );
     this.queries.push({
@@ -2912,6 +2938,8 @@ class Execution {
         length.ge(ctx.If(source.length.le(maxLength), source.length, ctx.Int.val(maxLength))),
         length.le(maxLength),
         source.length.eq(0).implies(length.eq(0)),
+        // A proof about the separator alone needs no information about owner strings.
+        ctx.ForAll([at], inside.implies(part.contains(separator).not())),
         ctx.ForAll([at], inside.implies(facts)),
       ),
     });
@@ -3135,6 +3163,7 @@ class Execution {
       (e.kind === 'record' && !!e.elements) ||
       (e.kind === 'conditional' && this.isArrayExpr(e.yes)) ||
       e.kind === 'array' ||
+      e.kind === 'filled' ||
       e.kind === 'rowCopy' ||
       e.kind === 'elements' ||
       e.kind === 'join' ||
@@ -3248,7 +3277,7 @@ class Execution {
       }
       case 'sorted': {
         const array = this.array(e.name, env)!;
-        const { at, facts } = sorted(this.ctx, array, this.fresh++, e.descending);
+        const { at, facts } = sorted(this.ctx, array, this.fresh++, e.descending, e.unordered);
         this.queries.push({ assume: facts });
         if (e.values) return { length: array.length, sort: array.sort, read: (index) => array.read(at(index)) };
         return { length: array.length, sort: 'number', read: (index) => ({ sort: 'number', z: at(index) }) };
@@ -3319,6 +3348,18 @@ class Execution {
         const inside = index.ge(0).and(index.lt(ids.length));
         this.queries.push({ assume: this.ctx.ForAll([index], inside.implies(facts)) });
         return { length: ids.length, sort: e.sort, read };
+      }
+      case 'filled': {
+        const length = this.expr(e.length, env, path).z as Arith;
+        this.queries.push({
+          loc: e.length.loc,
+          message: 'Array length must be between 0 and 2^32 - 1',
+          formula: path.and(length.lt(0).or(length.gt(maxLength))),
+        });
+        const sort = elementSort(e.sort);
+        // Even for length zero, JavaScript evaluates the argument once.
+        const value = this.content(e.value, sort, env, path);
+        return { length, sort, read: () => value };
       }
       case 'rowCopy': {
         const length = this.expr(e.length, env, path).z as Arith;
@@ -3505,7 +3546,9 @@ class Execution {
       const local = x.kind === 'var' ? env.get(x.name) : undefined;
       // An array that is missing has no elements, and a map gives elements that can be null or undefined another sort.
       const none =
-        x.kind === 'elements' || x.kind === 'iterate' || x.kind === 'join' ? this.arrayValue(x, env, path) : undefined;
+        x.kind === 'parts' || x.kind === 'elements' || x.kind === 'iterate' || x.kind === 'join'
+          ? this.arrayValue(x, env, path)
+          : undefined;
       const value =
         local?.sort === 'collection'
           ? this.contentOf(local, path)[/\[\](.*)/.exec(param.name)?.[1] ?? '.key']!
@@ -5370,6 +5413,10 @@ class Execution {
             });
           return { sort: 'boolean', z: test };
         }
+        if (this.bounds.length && e.method === 'quote') {
+          const text = this.ctx.String.sort();
+          return { sort: 'string', z: this.ctx.Function.declare('#quotedText', text, text).call(args[0]!.z) as Seq };
+        }
         const define = (fact: Bool) => {
           if (this.quantifierDepth)
             throw new Unsupported(loc, `String method ${e.method} is unsupported in a quantifier or an array callback`);
@@ -5386,10 +5433,15 @@ class Execution {
             if (e.method === 'split' || e.method === 'at') missing.push(violation);
             else this.queries.push({ loc, message, formula: path.and(violation) });
           },
-          define,
+          this.quantifierDepth && e.method === 'trim' ? lemma : define,
           lemma,
           e.regex,
         );
+        if (this.quantifierDepth && e.method === 'trim') {
+          // The trim function remains unconstrained under a binder except on the empty input.
+          const input = args[0]!.z as Seq;
+          return { sort: 'string', z: this.ctx.If(input.length().eq(0), input, result.z as Seq) };
+        }
         if (e.method === 'charCodeAt' && !this.quantifierDepth) {
           const [text, index] = args.map(({ z }) => z) as [Seq, Arith];
           this.units.push({ code: result.z as Arith, text, index });
@@ -5635,6 +5687,7 @@ class Execution {
         return this.concat(z, path);
       }
       case 'array':
+      case 'filled':
       case 'rowCopy':
       case 'elements':
       case 'join':
@@ -6056,7 +6109,8 @@ class Execution {
         const object = this.place(stmt, env, path, count);
         const key = '.' + stmt.field;
         const from = stmt.from && this.place({ ...stmt.from, field: stmt.field }, env, path, count);
-        const value = stmt.value ? this.anyExpr(stmt.value, env, path) : this.heap!.arbitrary(field, []).read(object);
+        const unknown = !stmt.value && this.heap!.arbitrary(field, []);
+        const value = unknown ? unknown.read(object) : this.anyExpr(stmt.value!, env, path);
         path = this.step.returned ?? path;
         // Evaluating the value can call a method that writes this field.
         const map = env.get(key);
@@ -6073,6 +6127,22 @@ class Execution {
             this.refuse(this.heap!.among(object, [kept]), 'Cannot prove the preservation of ' + at, stmt.loc, path);
         if (map?.sort !== 'field' || !this.fits(value, field.sort))
           throw new Unsupported(stmt.loc, 'Incorrect write of ' + stmt.field);
+        if (stmt.reordered) {
+          // NaN can make the comparator inconsistent. Preserve only membership,
+          // allowing any permutation without assuming sortedness or stability.
+          const length = this.expr(stmt.reordered, env, path).z as Arith;
+          const int = this.ctx.Int.sort();
+          const order = this.ctx.Array.const('#order' + this.fresh++, int, int);
+          const zero = this.ctx.Int.val(0);
+          env.set(
+            key,
+            this.heap!.move(map, object, zero, (index) => {
+              const source = order.select(index) as Arith;
+              return this.ctx.If(source.ge(0).and(source.lt(length)), source, zero);
+            }),
+          );
+          continue;
+        }
         if (stmt.moved) {
           const { from, offset, reversed } = stmt.moved;
           const [first, z] = [from, offset].map((e) => this.expr(e, env, path).z as Arith) as [Arith, Arith];
@@ -6086,7 +6156,11 @@ class Execution {
         if (value.sort === 'object' && !field.nullable)
           this.notNull(value, 'The value can be null', stmt.value?.loc ?? stmt.loc, path);
         const values = (offset: Arith) =>
-          from ? map.read(this.heap!.element(from, from.index!.add(offset))) : (value as FieldValue);
+          from
+            ? map.read(this.heap!.element(from, from.index!.add(offset)))
+            : unknown
+              ? unknown.read(this.heap!.element(object, object.index!.add(offset)))
+              : (value as FieldValue);
         env.set(key, count ? this.heap!.fill(map, object, count, values) : this.heap!.write(map, object, value));
         // A typed array of another kind can share the buffer, except with a new one.
         for (const other of object.index && isViewCells(stmt.field) ? this.heap!.fields : [])
@@ -6307,6 +6381,19 @@ class Execution {
     }
     path = this.preconditions(spec, env, path, loc);
     if (spec.sort === 'void') return;
+    if (
+      this.quantifierDepth &&
+      spec.name === 'NumberConstructor.parseFloat' &&
+      spec.sort === 'float64' &&
+      spec.params.length === 1
+    ) {
+      const text = env.get(spec.params[0]!.name);
+      // One arbitrary number for the whole callback would wrongly make every input parse alike.
+      if (text?.sort === 'string')
+        return this.apply({ kind: 'apply', name: '#parseFloat', sort: 'float64', args: call.args, loc, fresh: true }, [
+          text,
+        ]);
+    }
     if (spec.name === 'Math.sqrt' && spec.sort === 'float64' && spec.params.length === 1) {
       this.hasExpensiveMath = true;
       const value = env.get(spec.params[0].name);
@@ -7581,7 +7668,7 @@ const intrinsicCanThrow = (e: Expr): boolean =>
   (e.kind === 'join' && !!e.spreadArgs) ||
   (e.kind === 'math' && !!e.spread && e.spread.kind !== 'elements') ||
   (e.kind === 'string' && (e.method === 'encodeURIComponent' || e.method === 'decodeURIComponent')) ||
-  (e.kind === 'iterate' && e.method === 'flatMap' && e.body.kind === 'parts');
+  (e.kind === 'iterate' && e.method === 'flatMap' && (e.body.kind === 'parts' || !!e.chunkLength));
 
 // Projecting a float into integer arithmetic helps an upcoming conversion but can make
 // unrelated floating-point proofs (for instance, division by a schema field) much harder.

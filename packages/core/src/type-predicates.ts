@@ -106,7 +106,8 @@ function isOne(type: ts.Type, value: Expr, checker: ts.TypeChecker): { yes: Expr
     const widest = (arg: ts.Type, i: number) =>
       anything(arg) || (parameters?.[i] && arg === checker.getBaseConstraintOfType(parameters[i]));
     if (!of || !checker.getTypeArguments(t as ts.TypeReference).every(widest)) return;
-    if (/^(?:Readonly)?Array$/.test(of) && symbol.declarations?.every(builtIn)) return kind('Array');
+    // The types of Node.js add a method to these interfaces.
+    if (checker.isArrayType(t)) return kind('Array');
     if (/^Readonly(?:Map|Set)$/.test(of) && symbol.declarations?.every(builtIn)) return { yes: instance(of.slice(8)) };
     // A class of the platform is an interface with a global variable. A number has the type of the class Number.
     const variable = symbol.valueDeclaration;

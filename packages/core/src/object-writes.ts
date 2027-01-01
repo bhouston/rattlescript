@@ -43,21 +43,23 @@ import {
 } from './declared-sorts.js';
 import { unionMembers } from './field-types.js';
 import { checked } from './tagged-unions.js';
-import { iterate } from './lower-arrays.js';
+import { iterate, literalArgument } from './lower-arrays.js';
 import {
   arrayChange,
   arrayFields,
   declareArray,
+  denseElement,
   matrixRow,
   moveElements,
   readArray,
+  shortenArray,
   writeArray,
 } from './object-array-writes.js';
 import { literal } from './store-identity.js';
 import { plainInstances } from './class-fields.js';
 import { converted, element, newView, viewLength, viewOf, type ViewName } from './lower-views.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
-import { platformFile } from './library.js';
+import { platformFile, platformGlobal } from './library.js';
 import { parameterType } from './signature-types.js';
 import { pairShape, reading, recordShape, refuseKey } from './records.js';
 import { binary, compoundOperator, numeric, type ObjectType, type Typed } from './scalar.js';
@@ -76,7 +78,7 @@ import { schemaPart } from './schemas.js';
 import { trustedBody } from './contract-expression.js';
 import { isScalar } from './local-functions.js';
 import { checkEntryValue, isEntryCall, scalarSnapshot } from './entry-value.js';
-import { handedOver } from './read-keys.js';
+import { handedOver, readKeys } from './read-keys.js';
 import { isLemma, proofOnly, commentReturnType, commentType } from './syntax.js';
 import { fail, location, Unsupported } from './unsupported.js';
 
@@ -145,6 +147,9 @@ function dictionary(param: ts.ParameterDeclaration, checker: ts.TypeChecker): So
   const actual = checker.getTypeAtLocation(param);
   if (!actual.getStringIndexType() || actual.getProperties().length) return;
   switch (type.typeArguments[1]!.kind) {
+    case ts.SyntaxKind.AnyKeyword:
+    case ts.SyntaxKind.UnknownKeyword:
+      return 'unknown';
     case ts.SyntaxKind.NumberKeyword:
       return 'float64';
     case ts.SyntaxKind.StringKeyword:
@@ -363,6 +368,35 @@ function isObject(type: ts.Type, checker: ts.TypeChecker): boolean {
   );
 }
 
+/** A full-buffer random fill from the Node module, in a statement that discards the returned view. */
+export function randomFill(call: ts.Node, checker: ts.TypeChecker): call is ts.CallExpression {
+  if (
+    !ts.isCallExpression(call) ||
+    ts.isOptionalChain(call) ||
+    !ts.isExpressionStatement(call.parent) ||
+    call.arguments.length !== 1
+  )
+    return false;
+  const access = call.expression;
+  if (
+    !ts.isPropertyAccessExpression(access) ||
+    access.name.text !== 'randomFillSync' ||
+    !ts.isIdentifier(access.expression)
+  )
+    return false;
+  const binding = checker.getSymbolAtLocation(access.expression)?.declarations?.[0];
+  if (!binding || !(ts.isImportClause(binding) || ts.isNamespaceImport(binding))) return false;
+  const source = ts.findAncestor(binding, ts.isImportDeclaration)?.moduleSpecifier;
+  const declared = checker.getSymbolAtLocation(access.name)?.declarations;
+  return (
+    !!source &&
+    ts.isStringLiteral(source) &&
+    source.text === 'node:crypto' &&
+    !!declared?.length &&
+    declared.every((d) => platformFile(d.getSourceFile()))
+  );
+}
+
 /** The name of a method that the expression calls on a typed array, and the kind of that array. */
 function viewCall(node: ts.Expression, checker: ts.TypeChecker) {
   if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return;
@@ -379,8 +413,23 @@ function viewCall(node: ts.Expression, checker: ts.TypeChecker) {
   );
 }
 
-/** The kind of a typed array that `new` or `slice` makes in this expression. */
+/** Only the one-argument overload allocates a zero-initialized Buffer without converting a fill value. */
+function zeroBuffer(node: ts.Expression, checker: ts.TypeChecker): node is ts.CallExpression {
+  return (
+    ts.isCallExpression(node) &&
+    !ts.isOptionalChain(node) &&
+    ts.isPropertyAccessExpression(node.expression) &&
+    node.expression.name.text === 'alloc' &&
+    platformGlobal(node.expression.expression, checker) &&
+    node.expression.expression.text === 'Buffer' &&
+    node.arguments.length === 1 &&
+    !!(checker.getTypeAtLocation(node.arguments[0]!).flags & ts.TypeFlags.NumberLike)
+  );
+}
+
+/** The kind of a typed array that `new`, `Buffer.alloc` or `slice` makes in this expression. */
 function newViewOf(node: ts.Expression, checker: ts.TypeChecker): ViewName | undefined {
+  if (zeroBuffer(node, checker)) return 'Uint8Array';
   const call = viewCall(node, checker);
   if (call) return call.method === 'slice' || call.method === 'subarray' ? call.view : undefined;
   return ts.isNewExpression(node) &&
@@ -496,6 +545,8 @@ function indexedStore(fn: Callable, node: ts.Node, checker: ts.TypeChecker, proj
   if (!ts.isExpressionStatement(node.parent)) return false;
   const target = written(node);
   if (target && ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+    if (ts.isPropertyAccessExpression(target) && target.name.text === 'length')
+      return storesInto(fn, node, target.expression, checker, projected, false);
     if (ts.isElementAccessExpression(target)) {
       const row = unwrap(target.expression);
       if (ts.isElementAccessExpression(row) && ts.isIdentifier(row.expression)) {
@@ -603,7 +654,7 @@ export function objectChangers(
           fromParameter(node.arguments[0], fn, checker)
         )
           return true;
-        if (indexedStore(fn, node, checker, projected)) return true;
+        if (randomFill(node, checker) || indexedStore(fn, node, checker, projected)) return true;
         const target = written(node);
         // A typed array can share its elements with every other one, and a new one has an identity.
         if (ts.isExpression(node) && newViewOf(node, checker)) return true;
@@ -672,6 +723,8 @@ export class ObjectWrites {
   private readonly changing: Set<ts.Node>;
   /** The functions that a function of `changing` or of this set passes an object to, or that are in `changing`. */
   private readonly called = new Set<ts.Node>();
+  /** Read-only callees whose array arguments are references into the caller's heap. */
+  private readonly arrayReaders = new Set<ts.Node>();
   /** Those of `called` that change an object and can lead back to themselves. */
   private readonly recursive = new Set<ts.Node>();
   /** The fields in use. */
@@ -704,7 +757,25 @@ export class ObjectWrites {
           const type = checker.getTypeAtLocation(p);
           return isObject(type, checker) || !!viewOf(type);
         });
-        if (!this.changing.has(callee) && !takesObject) return false;
+        if (!this.changing.has(callee) && !takesObject) {
+          // Calls on ordinary local arrays already have a checked non-heap
+          // signature. Do not impose its element sort on an unrelated heap.
+          if (
+            !ts.isCallExpression(node) ||
+            !node.arguments.some((arg) => {
+              const declaration = ts.isIdentifier(arg) && checker.getSymbolAtLocation(arg)?.valueDeclaration;
+              return (
+                declaration &&
+                ts.isParameter(declaration) &&
+                declaration.parent === fn &&
+                checker.isArrayType(checker.getTypeAtLocation(declaration))
+              );
+            })
+          )
+            return false;
+          if (!callee.parameters.some((p) => checker.isArrayType(checker.getTypeAtLocation(p)))) return false;
+          this.arrayReaders.add(callee);
+        }
         this.called.add(callee);
         open.push(callee);
         return false;
@@ -760,6 +831,7 @@ export class ObjectWrites {
     const records: NonNullable<Fn['records']> = [];
     const arrayParams = new Map<string, ts.ParameterDeclaration>();
     let sharedArrays =
+      this.arrayReaders.has(node) ||
       async ||
       some(
         node.body,
@@ -789,7 +861,10 @@ export class ObjectWrites {
       const type = constrained?.type ?? checker.getTypeAtLocation(param);
       // An unknown input carries only a tag and scalar views. It contributes no
       // field facts to the heap, even when it aliases an object being updated.
-      if (type.flags & ts.TypeFlags.Unknown) {
+      if (
+        type.flags & ts.TypeFlags.Unknown ||
+        (type.flags & ts.TypeFlags.Any && node.parameters.some((p) => dictionary(p, checker) === 'unknown'))
+      ) {
         params.push({ name: id, sort: 'unknown' });
         continue;
       }
@@ -990,10 +1065,34 @@ export class ObjectWrites {
     const members = annotation && unionMembers(annotation);
     const nonNull = members?.length === 2 && members.includes('null') && members.find((m) => typeof m !== 'string');
     const arrayAnnotation = nonNull || annotation;
-    const output = !matrixResult && !async && sharedArrays && arraySort(arrayAnnotation, checker, policy, 'parameter');
-    // No object here holds an array, so none of them can refer to the result.
     const view = viewOf(result);
-    const newArray = !view && !async && !sharedArrays && arraySort(annotation, checker, policy, 'parameter');
+    const array =
+      !matrixResult &&
+      !view &&
+      !async &&
+      arraySort(sharedArrays ? arrayAnnotation : annotation, checker, policy, 'parameter');
+    // Keep results made from local literals in the value model. Any return
+    // that could expose an input still needs a shared heap reference.
+    const sharedResult =
+      array &&
+      sharedArrays &&
+      some(node.body, (part) => {
+        if (!ts.isReturnStatement(part) || !part.expression || ts.findAncestor(part, ts.isFunctionLike) !== node)
+          return false;
+        const value = unwrap(part.expression);
+        if (ts.isArrayLiteralExpression(value)) return false;
+        const binding = ts.isIdentifier(value) && checker.getSymbolAtLocation(value)?.valueDeclaration;
+        return !(
+          binding &&
+          ts.isVariableDeclaration(binding) &&
+          binding.parent.flags & ts.NodeFlags.Const &&
+          binding.initializer &&
+          ts.isArrayLiteralExpression(unwrap(binding.initializer)) &&
+          ts.findAncestor(binding, ts.isFunctionLike) === node
+        );
+      });
+    const output = sharedResult && array;
+    const newArray = !sharedResult && array;
     if (newArray && expanded)
       fail(node, 'It changes an object and returns an array, so another function cannot call it');
     const arrayResult = newArray || undefined;
@@ -1121,12 +1220,19 @@ export class ObjectWrites {
       this.oneType(at, pair);
       return pair;
     }
+    // Expand only named keys, using the same heap field as a fixed
+    // property of another parameter. A dynamic key could change any field.
+    const dictionaries = type
+      .getProperties()
+      .filter((p) => this.checker.getTypeOfSymbol(p).getStringIndexType()?.flags === ts.TypeFlags.String);
+    const keys = ts.isParameter(at) && dictionaries.length ? readKeys(at.name, this.checker) : undefined;
+    const nestedDictionary = keys && dictionaries.some((p) => keys.get(p.name)?.size);
     const shape = recordShape(
       annotation,
       this.checker,
       { ...policy, changes: true },
       {
-        ...reading(),
+        ...(nestedDictionary ? { ...reading(() => keys), all: true } : reading()),
         arrays: true,
         unions: (node) => {
           const field = this.checker.getTypeFromTypeNode(node);
@@ -1251,6 +1357,7 @@ export class ObjectWrites {
     shape: Shape,
     key: string,
     node: ts.Node,
+    write = false,
   ): { sort: Sort; refinement?: string; shape?: Shape; dense?: Sort } {
     if (this.mixedPresence.has(key))
       fail(
@@ -1262,7 +1369,8 @@ export class ObjectWrites {
       refuseKey(node, shape, key);
       return fail(node, `${key} is not a data field with a type that a checked function can read`);
     }
-    if (found.nil || found.indexed || found.tag || found.when || found.cases)
+    const store = write && found.indexed && found.sort === 'string|undefined';
+    if (found.nil || (found.indexed && !store) || found.tag || found.when || found.cases)
       fail(
         node,
         `The field ${key} can be missing or belongs to a union, which is unsupported in an object that can change. Declare it as a required field`,
@@ -1438,17 +1546,21 @@ export class ObjectWrites {
       };
     };
 
-    /** `every` and `some` of a typed array, as a quantifier over its elements. */
-    const viewTest = (lowering: Lowering, node: ts.CallExpression, scope: Scope, mode: Mode): Typed | undefined => {
+    /** `every` and `some` of typed arrays and dense array contracts, quantified over the visible cells. */
+    const arrayTest = (lowering: Lowering, node: ts.CallExpression, scope: Scope, mode: Mode): Typed | undefined => {
       const callee = node.expression;
       if (!ts.isPropertyAccessExpression(callee) || !/^(?:every|some)$/.test(callee.name.text)) return;
       const kind = viewOf(checker.getTypeAtLocation(callee.expression));
-      if (!kind || !refers(lowering, callee.expression, scope)) return;
+      if (!kind && !(mode.inContract && checker.isArrayType(checker.getTypeAtLocation(callee.expression)))) return;
+      if (!refers(lowering, callee.expression, scope)) return;
       if (node.questionDotToken || callee.questionDotToken) fail(node, 'Optional chaining is unsupported');
       const loc = location(node);
-      const { expr: owner } = object(lowering, callee.expression, scope, mode).value;
-      const { key, declared } = element(() => {}, kind);
-      const sort = arrayOf(declared.sort as Scalar);
+      const { expr: owner, object: reference } = object(lowering, callee.expression, scope, mode).value;
+      const view = kind && element(() => {}, kind);
+      const scalar = view?.declared.sort ?? (reference as Reference).dense;
+      if (!scalar) return;
+      const key = view?.key ?? denseElement;
+      const sort = arrayOf(scalar as Scalar);
       const { expr } = iterate(lowering, node, scope, mode, '#view', sort, callee.name.text);
       if (expr.kind !== 'iterate') return fail(node, 'Expected a callback');
       const name = expr.position ?? lowering.freshCallbackBinding();
@@ -1563,6 +1675,10 @@ export class ObjectWrites {
         }
         if (passed.includes(arg)) fail(arg, cannotPass(arg));
         if (isArray(sort) || isCollection(sort)) {
+          if (isArray(sort) && !target.fn.params[i]!.set) {
+            const literal = literalArgument(lowering, arg, scope, mode, sort);
+            if (literal) return literal;
+          }
           if (!ts.isIdentifier(arg) || scope.get(lowering.irName(arg)) !== sort)
             fail(arg, `Expected the name of a ${sort}${isArray(sort) ? ' array' : ''}`);
           if (lowering.mutable.has(lowering.irName(arg)))
@@ -1790,6 +1906,8 @@ export class ObjectWrites {
           if (ts.isPropertyAccessExpression(use)) return !/^(?:length|every|some)$/.test(use.name.text);
           return !ts.isElementAccessExpression(use) || use.expression !== node;
         }
+        // A Buffer slice can observe the bytes overwritten through the original view.
+        if (randomFill(node, checker)) return true;
         const target = written(node);
         if (target && ts.isElementAccessExpression(target) && shares(target.expression)) return true;
         const call = ts.isExpression(node) ? viewCall(node, checker) : undefined;
@@ -1807,6 +1925,7 @@ export class ObjectWrites {
       const zero: Expr = { kind: 'literal', value: 0, loc };
       const make = (size: Expr, shared?: { object: Expr; index: Expr }) =>
         newView(name, view, size, loc, (field, declared) => this.declareField(field, declared), shared);
+      if (zeroBuffer(node, checker)) return make(lowering.expected(node.arguments[0]!, scope, {}, 'number'));
       const call = viewCall(node, checker);
       if (call) {
         if (call.optional || call.node.arguments.length > 2) fail(node, 'Expected slice(start, end)');
@@ -1849,6 +1968,46 @@ export class ObjectWrites {
 
     /** `bytes.fill(value)` or `bytes.set(source)` as a statement. */
     const change = (lowering: Lowering, node: ts.Expression, scope: Scope): Stmt[] | undefined => {
+      if (randomFill(node, checker)) {
+        const given = node.arguments[0]!;
+        const view = viewOf(checker.getTypeAtLocation(given));
+        if (!ts.isIdentifier(given) || !view || !/^U?Int/i.test(view) || !refers(lowering, given, scope))
+          fail(given, 'Pass an integer typed array directly to randomFillSync');
+        const loc = location(node);
+        const target = object(lowering, given, scope, {}).value.expr;
+        const name = 'node:crypto.randomFillSync';
+        return [
+          {
+            kind: 'write',
+            object: target,
+            field: this.declareView(view).key,
+            index: { kind: 'literal', value: 0, loc },
+            count: lengthOf(target),
+            loc,
+          },
+          {
+            kind: 'external',
+            loc,
+            receiver: 'node:crypto',
+            args: [],
+            spec: {
+              name,
+              sort: 'void',
+              fields: new Set(),
+              float64: false,
+              params: [],
+              requires: [],
+              ensures: [],
+              throws: true,
+              declaration: {
+                name,
+                ...loc,
+                declaration: 'randomFillSync overwrites the view with arbitrary bytes or throws',
+              },
+            },
+          },
+        ];
+      }
       const call = viewCall(node, checker);
       if (!call || !/^(?:fill|set)$/.test(call.method)) return;
       const { view, optional } = call;
@@ -1932,6 +2091,15 @@ export class ObjectWrites {
       }
       if (dense) {
         if (
+          ts.isPropertyAccessExpression(target) &&
+          target.name.text === 'length' &&
+          !returning &&
+          !part &&
+          ts.isBinaryExpression(update) &&
+          update.operatorToken.kind === ts.SyntaxKind.EqualsToken
+        )
+          return shortenArray(lowering, scope, owner.expr, from);
+        if (
           !ts.isElementAccessExpression(target) ||
           !ts.isBinaryExpression(update) ||
           update.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
@@ -1961,7 +2129,9 @@ export class ObjectWrites {
       }
       const place = isPair(shape) && isCalculated(target) ? target.argumentExpression : undefined;
       const key = place ? '0' : keyOf(target);
-      const field = this.field(shape, key, target);
+      const simpleStore =
+        ts.isBinaryExpression(update) && update.operatorToken.kind === ts.SyntaxKind.EqualsToken && !returning;
+      const field = this.field(shape, key, target, simpleStore);
       if (place && (field.shape || !shape.every((f) => this.field(shape, f.name, target).sort === field.sort)))
         fail(target, sameElements);
       if (field.dense) fail(target, 'Assign one array element or use push instead of replacing the whole array');
@@ -2146,7 +2316,7 @@ export class ObjectWrites {
           return value;
         }
         if (ts.isCallExpression(node))
-          return viewTest(lowering, node, scope, mode) ?? call(lowering, node, scope, mode);
+          return arrayTest(lowering, node, scope, mode) ?? call(lowering, node, scope, mode);
         const made = newViewOf(node, checker);
         if (made) fail(node, `Give the new ${made} a name first, as in const bytes = ${node.getText()}`);
         const target = written(node);
@@ -2240,6 +2410,16 @@ export class ObjectWrites {
               const { value, shape } = object(lowering, assignment, scope, {});
               checkFields(assignment, shape, output.shape);
               return [{ kind: 'return', expr: value.expr, loc: location(node) }];
+            }
+            if (output.dense && ts.isArrayLiteralExpression(assignment) && !assignment.elements.length) {
+              const loc = location(assignment);
+              const name = '#empty' + this.temporaries++;
+              const object: Expr = { kind: 'var', name, loc };
+              return [
+                { kind: 'const', name, expr: { kind: 'new', loc }, loc },
+                { kind: 'write', object, field: 'length', value: { kind: 'literal', value: 0, loc }, loc },
+                { kind: 'return', expr: object, loc },
+              ];
             }
             const kind = newViewOf(assignment, checker);
             const wanted = output.view;

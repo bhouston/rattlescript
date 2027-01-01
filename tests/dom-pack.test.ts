@@ -313,6 +313,7 @@ const instances: Record<string, (i: number) => object> = {
   File: (i) => new File(['x'.repeat(int(1000))], 'f', { lastModified: [0, -1, 1, int(2 ** 40)][i % 4] }),
   URL: (i) => new URL(['https://u:p@a.test:81/b?c#d', 'about:blank', 'file:///x'][i % 3]!),
   URLSearchParams: () => new URLSearchParams(Array.from({ length: int(20) }, (_, i) => ['k' + i, 'v'])),
+  Request: (i) => new Request('https://example.org/', { method: i % 2 ? 'POST' : 'GET' }),
   Response: (i) => (i === 0 ? Response.error() : new Response(null, { status: 200 + int(400) })),
   Performance: () => performance,
   PerformanceMark: (i) => performance.mark('m' + i, { startTime: random() * 1e6 }),
