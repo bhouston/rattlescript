@@ -45,6 +45,37 @@ test('lowers each supported method from its source and leaves the others to the 
   expect((await check(cls(root))).messages).toEqual(['Precondition failed calling Math.sqrt']);
 });
 
+test('getTime on a Date field reads the same value in code and postconditions', async () => {
+  const source = `export class Day {
+  /** @param {number} time */
+  constructor(time) {
+    /** @type {Date} */
+    this.date = new Date(time);
+  }
+
+  /**
+   * @returns {number}
+   * @ensures Object.is(result, this.date.getTime())
+   */
+  valueOf() {
+    return this.date.getTime();
+  }
+}
+`;
+  const run = (s: string) => check({ 'day.js': s });
+  const right = await run(source);
+  expect(right.messages).toEqual([]);
+  expect(right.verified).toContain('Day.valueOf');
+  const bad = await run(source.replace('Object.is', '!Object.is'));
+  expect(bad.messages).toEqual(['Postcondition failed']);
+  const other = await run(source + '\nclass Other extends Date { getTime() { return Math.random(); } }');
+  expect(other.verified).not.toContain('Day.valueOf');
+  const replaced = await run(source + '\nDate.prototype.getTime = () => Math.random();');
+  expect(replaced.verified).not.toContain('Day.valueOf');
+  const mutation = await run(source.replace('return this.date', 'this.date.setTime(0); return this.date'));
+  expect(mutation.verified).not.toContain('Day.valueOf');
+});
+
 test('calls a function of another file', async () => {
   const files = (ensures: string) => ({
     'math.js': `/** @param {number} v @returns {number} @requires v >= 0 */
@@ -573,37 +604,6 @@ test('a caller cannot use the entry state it has overwritten to discharge a snap
  g() { this.n = 2; return this.f(); }`,
   );
   expect((await check(source, { isolated: true })).messages.join(' ')).toMatch(/Precondition failed/);
-});
-
-test('getTime on a Date field reads the same value in code and postconditions', async () => {
-  const source = `export class Day {
-  /** @param {number} time */
-  constructor(time) {
-    /** @type {Date} */
-    this.date = new Date(time);
-  }
-
-  /**
-   * @returns {number}
-   * @ensures Object.is(result, this.date.getTime())
-   */
-  valueOf() {
-    return this.date.getTime();
-  }
-}
-`;
-  const run = (s: string) => check({ 'day.js': s });
-  const right = await run(source);
-  expect(right.messages).toEqual([]);
-  expect(right.verified).toContain('Day.valueOf');
-  const bad = await run(source.replace('Object.is', '!Object.is'));
-  expect(bad.messages).toEqual(['Postcondition failed']);
-  const other = await run(source + '\nclass Other extends Date { getTime() { return Math.random(); } }');
-  expect(other.verified).not.toContain('Day.valueOf');
-  const replaced = await run(source + '\nDate.prototype.getTime = () => Math.random();');
-  expect(replaced.verified).not.toContain('Day.valueOf');
-  const mutation = await run(source.replace('return this.date', 'this.date.setTime(0); return this.date'));
-  expect(mutation.verified).not.toContain('Day.valueOf');
 });
 
 test('renaming a view in a binding pattern still checks the index', async () => {

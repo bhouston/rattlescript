@@ -376,6 +376,33 @@ ${head}  /** @requires items.every(i => !Number.isNaN(i.price))
   expect(messages.join('\n')).toContain('Postcondition failed');
 }, 200_000);
 
+test('a getter forwards a scalar property of the same name on its record field', async () => {
+  const source = `export class Proxy2D {
+  /** @param {{ x: number }} target */
+  constructor(target) {
+    /** @type {{ x: number }} */
+    this.target = target;
+  }
+
+  /**
+   * The plain object has a field with the same name as this getter.
+   * @return {number}
+   * @ensures Object.is(result, this.target.x)
+   */
+  get x() {
+    return this.target.x;
+  }
+}
+`;
+  const run = (s: string) => check(s, 'js', true);
+  expect(await run(source)).toEqual({ verified: ['Proxy2D.get.x'], messages: [] });
+  const wrong = await run(source.replace('Object.is', '!Object.is'));
+  expect(wrong.messages.join()).toContain('Postcondition failed');
+  const other = await run(source + '\nclass Unstable { get x() { return Math.random(); } }');
+  expect(other.verified).toEqual([]);
+  expect(other.messages.join()).toMatch(/accessor/);
+});
+
 test('elements that can have a getter, and a field with a numeric type', async () => {
   const text = `${head}  /** @requires items.length > 0
    * @ensures result */
@@ -448,31 +475,19 @@ export class Cart {
   200_000,
 );
 
-test('a getter forwards a scalar property of the same name on its record field', async () => {
-  const source = `export class Proxy2D {
-  /** @param {{ x: number }} target */
-  constructor(target) {
-    /** @type {{ x: number }} */
-    this.target = target;
-  }
-
-  /**
-   * The plain object has a field with the same name as this getter.
-   * @return {number}
-   * @ensures Object.is(result, this.target.x)
-   */
-  get x() {
-    return this.target.x;
-  }
-}
-`;
-  const run = (s: string) => check(s, 'js', true);
-  expect(await run(source)).toEqual({ verified: ['Proxy2D.get.x'], messages: [] });
-  const wrong = await run(source.replace('Object.is', '!Object.is'));
-  expect(wrong.messages.join()).toContain('Postcondition failed');
-  const other = await run(source + '\nclass Unstable { get x() { return Math.random(); } }');
-  expect(other.verified).toEqual([]);
-  expect(other.messages.join()).toMatch(/accessor/);
+test('a named export leaves one class declaration for the subclass check (#2954)', async () => {
+  const result = await check(`export class Clip { duration = 0 }
+    type Entry = { node: Clip; offset: number }
+    export class Track {
+      private entries: Entry[] = [];
+      /** @ensures implies(this.entries.length === 0, !result) */
+      has(node: Clip): boolean {
+        return this.entries.some(entry => entry.node === node);
+      }
+    }`);
+  expect(result.messages).toEqual([
+    expect.stringContaining('Cannot check whether a subclass of Clip replaces duration with an accessor'),
+  ]);
 });
 
 test('replacing a record list gives it a new length and keeps its entry length', async () => {
