@@ -235,6 +235,8 @@ A `let` local initialized with an array literal can take another literal, includ
 
 For an unannotated string local assigned in a loop, `lower-loops.ts` proposes membership in its inferred union of string literals. This goes through the usual candidate limit and the checks at entry and on each back edge.
 
+An array parameter of records with required scalar fields can hold a fresh record literal at a checked index. The element map stores identities. `recordLiteral` evaluates the fields in source order and writes them on a fresh identity. A synchronous function with no other object parameters or call expansion keeps this heap separate from differently typed arrays.
+
 A record parameter can contain an untouched array of records. `object-array-writes.ts` tracks these arrays across the functions sharing a heap and rejects a scalar array in that heap because an empty array could have both types. `ObjectWrites.field` refuses reads and writes of the array itself.
 
 In a `while` test such as `backwards ? i-- : ++i < xs.length`, `chosenStep` lowers the updates to an `if` before the first test and on every back edge. The test chooses the corresponding condition using the same boolean variable. The two numeric updates cannot change it. The engine tries the bounds `backwards ? i < xs.length : 0 <= i` by induction.
