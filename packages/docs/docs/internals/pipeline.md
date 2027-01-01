@@ -404,6 +404,8 @@ The frontend accepts a fixed set of syntax forms. Anything else calls `fail`, wh
 
 **Nullable callbacks.** A pure function parameter whose type admits null has both a callable signature in `Fn.functions` and an unknown input for its value. `parameterCall` checks that the value is a function on every path that calls it. A `typeof` comparison uses the input directly.
 
+**Callback effects.** `function-parameters.ts` lowers a statement calling a scalar-input `void` parameter without `@pure` to an external call named `#effectCallback`. Its arguments are evaluated once and the result is discarded. The call can throw. As for conversion of a function to text, `conversions.ts` checks that the surrounding function and its callees cannot observe changes to shared state. The engine refuses a call outside that set.
+
 **Pure predicate results.** `function-parameters.ts` accepts a predicate returning `boolean | undefined`. For a symbolic predicate, the engine uses two independent Boolean functions of the same arguments. One records whether the result is undefined and the other records its value when present. A checked function passed as the predicate still runs its own body.
 
 **Tagged elements in array fields.** `arrayField` passes the element type to the same union reader used for nested record fields. Each entry has its own tag. Reading a field that only one member declares requires establishing the tag at that index.
