@@ -1092,6 +1092,15 @@ export function wrongStores(
     types.set(target, paths);
     seen.set(value, types);
     const among = (one: ts.Expression, type = target) => pickedMismatch(one, type, path, seen);
+    // The primitive test applies to the stored constant itself, even if a predicate
+    // supplied the type of the object that its initializer read.
+    if (
+      !path.length &&
+      ts.isIdentifier(value) &&
+      isTested(value, checker) &&
+      checker.isTypeAssignableTo(typeAt(value, checker), target)
+    )
+      return;
     const before = beforeGuard(value, checker);
     if (before) {
       const possible = before.flags & ts.TypeFlags.Any ? checker.getUnknownType() : before;
@@ -1691,6 +1700,13 @@ export function wrongStores(
           ? { message: `${value!.getText()} has the type any` }
           : (same?.parts ?? [access]).map((type) => mismatchAt(type, target, from)).find((found) => found);
       if (!problem) continue;
+      if (
+        value &&
+        literal.properties.length === 1 &&
+        typeAt(index, checker).isTypeParameter() &&
+        isolatedResult(literal)
+      )
+        continue;
       const object = access.flags & ts.TypeFlags.IndexedAccess ? (access as ts.IndexedAccessType) : undefined;
       const isSame = object?.indexType === typeAt(index, checker);
       const union = keyUnion(index, isSame ? object?.objectType : undefined, key, target, (one) =>
@@ -2064,6 +2080,136 @@ export function wrongStores(
     ));
   const elsewhere = apart.length ? outsideStores(files, checker, generated, apart) : undefined;
   const outside = outsideStores(files, checker, generated, undefined, elsewhere);
+  /** The only escape of a fresh result is a direct return from an unreferenced generic builder.
+   * An explicit return type could supply a reader with that type even without a call in this file. */
+  const isolatedResult = memo((result: ts.Expression) => {
+    const ret = result.parent;
+    if (!ts.isReturnStatement(ret) || !ts.isBlock(ret.parent)) return false;
+    const fn = ret.parent.parent;
+    const source = result.getSourceFile();
+    if (
+      !ts.isFunctionDeclaration(fn) ||
+      !fn.name ||
+      !fn.typeParameters ||
+      fn.type ||
+      fn.parent !== source ||
+      !ts.isExternalModule(source) ||
+      fn.asteriskToken ||
+      ts.getCombinedModifierFlags(fn) & (ts.ModifierFlags.Default | ts.ModifierFlags.Async) ||
+      contractTag.test(source.text.slice(fn.pos, fn.getStart()))
+    )
+      return false;
+    const names = namesOf(source);
+    return !names.has('eval') && names.get(fn.name.text)?.length === 1 && !importedFiles().has(source);
+  });
+  /** A key union cannot put one member's value in another when Record<K, V> uses the same V for every K.
+   * The empty object must stay local until the return. In particular, a record assertion on an input is no allocation. */
+  const isolatedRecord = memo((node: ts.ElementAccessExpression) => {
+    const receiver = node.expression;
+    const d = constantBinding(receiver, checker)?.declaration;
+    const initial = d?.initializer && unwrap(d.initializer);
+    if (
+      !d ||
+      !initial ||
+      !ts.isIdentifier(d.name) ||
+      !ts.isObjectLiteralExpression(initial) ||
+      initial.properties.length ||
+      !assignedTo(node) ||
+      !ts.isExpressionStatement(node.parent.parent)
+    )
+      return false;
+    const type = typeAt(receiver, checker);
+    const index = typeAt(node.argumentExpression, checker);
+    if (
+      type.aliasSymbol?.name !== 'Record' ||
+      !type.aliasSymbol.declarations?.every((decl) => platformFile(decl.getSourceFile())) ||
+      !index.isTypeParameter() ||
+      type.aliasTypeArguments?.[0] !== index ||
+      !type.aliasTypeArguments[1] ||
+      hasTypeParameter(type.aliasTypeArguments[1], checker)
+    )
+      return false;
+    let returned = false;
+    for (const use of namesOf(node.getSourceFile()).get(d.name.text) ?? []) {
+      if (use === d.name || use === receiver) continue;
+      if (
+        !isolatedResult(use) ||
+        use.parent.parent !== d.parent.parent.parent ||
+        ts.findAncestor(node, ts.isFunctionLike) !== use.parent.parent.parent
+      )
+        return false;
+      returned = true;
+    }
+    return returned;
+  });
+  /** A spread makes a new object even when TypeScript gives it the type of the generic argument.
+   * A write to the copy cannot reach any caller if only the function itself uses its result. */
+  const isolatedCopy = memo((object: FieldChange['object']) => {
+    if (!ts.isIdentifier(object)) return false;
+    const d = constantBinding(object, checker)?.declaration;
+    const initial = d?.initializer && unwrap(d.initializer);
+    if (!d || !initial || !ts.isObjectLiteralExpression(initial) || initial.properties.length !== 1) return false;
+    const spread = initial.properties[0]!;
+    if (!ts.isSpreadAssignment(spread)) return false;
+    // A wider constraint such as T extends object accepts ordinary class and interface
+    // instances. A local Record annotation alone says nothing about those inputs.
+    const input = typeAt(spread.expression, checker);
+    if (!input.isTypeParameter()) return false;
+    const entry = checker.getBaseConstraintOfType(input)?.getStringIndexType();
+    if (!entry || !(entry.flags & ts.TypeFlags.Unknown)) return false;
+    if (!((typeAt(object, checker).getStringIndexType()?.flags ?? 0) & ts.TypeFlags.Unknown)) return false;
+    const source = object.getSourceFile();
+    const fn = ts.findAncestor(d, ts.isFunctionLike);
+    if (!fn || !ts.isFunctionDeclaration(fn) || !fn.name || fn.parent !== source || !ts.isExternalModule(source))
+      return false;
+    if (contractTag.test(source.text.slice(fn.pos, fn.getStart()))) return false;
+    const names = namesOf(source);
+    for (const use of names.get(object.text) ?? []) {
+      if (use === d.name || bindingOf(use) !== d.name) continue;
+      if (ts.findAncestor(use, ts.isFunctionLike) !== fn) return false;
+      const access = use.parent;
+      if (ts.isElementAccessExpression(access) && access.expression === use) {
+        // A method could keep the receiver.
+        if (ts.isCallExpression(outermost(access).parent)) return false;
+      } else if (!ts.isReturnStatement(outermost(use).parent)) return false;
+    }
+    // Only direct recursive calls, no aliases or other entry points in the project.
+    for (const use of names.get(fn.name.text) ?? []) {
+      if (use === fn.name) continue;
+      const call: ts.Node = use.parent;
+      if (!ts.isCallExpression(call) || call.expression !== use || ts.findAncestor(call, ts.isFunctionLike) !== fn)
+        return false;
+    }
+    return !importedFiles().has(source);
+  });
+  let imported: Set<ts.SourceFile> | undefined;
+  function importedFiles() {
+    if (imported) return imported;
+    const found = new Set<ts.SourceFile>();
+    let unknown = false;
+    for (const file of [...files, ...apart])
+      visitAll(file, (node) => {
+        if (!file.isDeclarationFile && ts.isIdentifier(node) && node.text === 'require') unknown = true;
+        if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+          const specifier = node.arguments[0];
+          if (!specifier || !ts.isStringLiteralLike(specifier) || !checker.getSymbolAtLocation(specifier))
+            unknown = true;
+        }
+        if (!ts.isStringLiteralLike(node)) return;
+        const parent = node.parent;
+        if (!(
+          ts.isImportDeclaration(parent) ||
+          ts.isExportDeclaration(parent) ||
+          ts.isExternalModuleReference(parent) ||
+          ts.isCallExpression(parent)
+        ))
+          return;
+        for (const d of checker.getSymbolAtLocation(node)?.declarations ?? []) if (ts.isSourceFile(d)) found.add(d);
+      });
+    if (unknown) for (const file of [...files, ...apart]) found.add(file);
+    imported = found;
+    return found;
+  }
   // A generic assertion erases the origin of a dictionary in the type of (this.table as any)[key].
   // Readonly alone is insufficient: a constructor, a subclass or an unchecked cast can replace the field.
   const privateTables = new Map<ts.Identifier, boolean>();
@@ -2993,7 +3139,8 @@ export function wrongStores(
         keepsGuards()
       )
         continue;
-      if (dynamic && (isUnread(store.object) || isPrivateTable(store.object))) continue;
+      if (store.key === undefined && ts.isElementAccessExpression(store.node) && isolatedRecord(store.node)) continue;
+      if (dynamic && (isUnread(store.object) || isPrivateTable(store.object) || isolatedCopy(store.object))) continue;
       if (!mayBe(store.object, dynamic)) {
         // A caller can pass a wider interface on to another one that no longer fits the class.
         if (!target || !cls || !widerStore(store, key, target)) continue;

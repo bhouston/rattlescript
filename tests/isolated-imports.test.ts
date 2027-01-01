@@ -796,3 +796,50 @@ export function warnAndReturn(count) {
   });
   expect((await run('return 1;', "import { __DEV__ } from './config.js';")).verified).toEqual([]);
 });
+
+test('an isolated compound guard checks both values of the build flag', async () => {
+  const run = (guard: string, claim = '!result || requested', extra = '') =>
+    check({
+      'main.js': `${extra}
+/** @param {boolean} requested
+ * @ensures target: ${claim}
+ */
+export function active(requested) {
+  if (${guard}) return true;
+  return false;
+}`,
+    });
+  expect(await run('__DEV__ && requested')).toMatchObject({ verified: ['active'], diagnostics: [] });
+  expect(await run('requested && !(__DEV__)')).toMatchObject({ verified: ['active'], diagnostics: [] });
+  expect(await run('!(__DEV__ || !requested)')).toMatchObject({ verified: ['active'], diagnostics: [] });
+  for (const claim of ['!result', '!requested || result']) {
+    expect((await run('__DEV__ && requested', claim)).diagnostics).toMatchObject([
+      { line: 3, clause: 'target', message: 'Postcondition failed', counterexample: { requested: 'true' } },
+    ]);
+  }
+  const hidden = await run('__DEV__ && requested', '!result || requested', "import { __DEV__ } from './config.js';");
+  expect(hidden.verified).toEqual([]);
+});
+
+test('the rest of a build guard is evaluated only when reached', async () => {
+  const run = (guard: string) =>
+    check({
+      'main.js': `/** @param {string|null} text
+ * @ensures !result || text !== null
+ */
+export function hasText(text) {
+  if (${guard}) return true;
+  return false;
+}`,
+    });
+  expect(await run('__DEV__ && text !== null && text.length > 0')).toMatchObject({
+    verified: ['hasText'],
+    diagnostics: [],
+  });
+  const wrong = await run('__DEV__ || (text !== null && text.length > 0)');
+  expect(wrong.diagnostics).toMatchObject([
+    { line: 2, message: 'Postcondition failed', counterexample: { text: 'null' } },
+  ]);
+  const unsupported = await run('Boolean(__DEV__) && text !== null');
+  expect(unsupported.diagnostics[0]?.message).toContain('if (__DEV__)');
+});

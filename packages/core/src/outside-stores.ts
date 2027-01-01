@@ -1062,6 +1062,9 @@ export function outsideStores(
       ts.forEachChild(node, (child) => void read(child));
       return undefined;
     };
+    // Inferred invariants appear only in the JavaScript projection.
+    const rewritten = generated.get(resolve(cls.getSourceFile().fileName) + '.js');
+    if (cls.name) for (const key of rewritten?.fixedViews.get(cls.name.text) ?? []) add(self, key);
     for (const { comment } of classInvariants(cls))
       read(
         ts.createSourceFile(

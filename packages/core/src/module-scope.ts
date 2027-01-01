@@ -225,8 +225,12 @@ export function mutableHelpers(d: ts.ExportAssignment, checker: ts.TypeChecker) 
     return 'An importer can replace a function on the default export. Use export default Object.freeze({ ... }) or export the functions by name';
 }
 
-/** A private table of named functions, or a frozen one shared with importers. */
-export function helperObject(d: ts.Declaration | undefined, checker: ts.TypeChecker) {
+/** A private table of named functions, a frozen export or a default with all consumers checked. */
+export function helperObject(
+  d: ts.Declaration | undefined,
+  checker: ts.TypeChecker,
+  consumers?: readonly ts.SourceFile[],
+) {
   if (!d || !(ts.isVariableDeclaration(d) || ts.isExportAssignment(d))) return;
   if (
     ts.isVariableDeclaration(d) &&
@@ -242,6 +246,19 @@ export function helperObject(d: ts.Declaration | undefined, checker: ts.TypeChec
   const helpers = helperFields(literal.node, checker);
   if (!helpers) return;
   if (literal.frozen) return helpers;
+  if (ts.isExportAssignment(d) && !d.isExportEquals && consumers?.includes(file)) {
+    const directCall = (use: ts.Node) => {
+      const access = use.parent;
+      return (
+        ts.isPropertyAccessExpression(access) &&
+        access.expression === use &&
+        helpers.has(access.name.text) &&
+        ts.isCallExpression(access.parent) &&
+        access.parent.expression === access
+      );
+    };
+    if (!otherUse(d, checker, consumers, directCall, true)) return helpers;
+  }
   if (
     !ts.isVariableDeclaration(d) ||
     !ts.isIdentifier(d.name) ||
@@ -669,7 +686,7 @@ function regexProblem(
 
 /** A use of a constant in any of the files that may be more than a read, also under a name that a module gives it. */
 function otherUse(
-  d: ts.VariableDeclaration,
+  d: ts.VariableDeclaration | ts.ExportAssignment,
   checker: ts.TypeChecker,
   files: readonly ts.SourceFile[],
   reads: (node: ts.Node) => boolean,
@@ -682,7 +699,11 @@ function otherUse(
     const module = checker.getSymbolAtLocation(node);
     return module && module.flags & ts.SymbolFlags.Module ? checker.getExportsOfModule(module).filter(isIt) : [];
   };
-  const names = new Set([d.name.getText(), ...files.flatMap(exportsOf).map((symbol) => symbol.name)]);
+  const nameOfDeclaration = ts.isVariableDeclaration(d) ? d.name : undefined;
+  const names = new Set([
+    nameOfDeclaration?.getText() ?? 'default',
+    ...files.flatMap(exportsOf).map((symbol) => symbol.name),
+  ]);
   const typeOnly = (node: ts.Node) =>
     !!ts.findAncestor(node, (n) => ts.isTypeNode(n) && !ts.isExpressionWithTypeArguments(n));
   for (const file of files) {
@@ -735,7 +756,7 @@ function otherUse(
       const { parent } = id;
       const isMember = ts.isPropertyAccessExpression(parent) && parent.name === id;
       if (
-        id === d.name ||
+        id === nameOfDeclaration ||
         typeOnly(id) ||
         ts.isImportSpecifier(parent) ||
         ts.isImportClause(parent) ||

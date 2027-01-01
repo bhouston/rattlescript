@@ -665,6 +665,12 @@ function indexedStore(fn: Callable, node: ts.Node, checker: ts.TypeChecker, proj
   );
 }
 
+// Every binary64 value fits a float64 element. Other numeric annotations can restrict the range.
+function restrictedElement(node: ts.TypeNode, checker: ts.TypeChecker) {
+  const numeric = numericAnnotationName(node, checker);
+  return !!numeric && numeric !== 'float64';
+}
+
 /** Whether the receiver of a store is a parameter with a dictionary, or a dense array without `readonly`. */
 function storesInto(
   fn: Callable,
@@ -691,7 +697,7 @@ function storesInto(
   if (assigned && dictionary(param, checker)) return true;
   const type = checker.getTypeAtLocation(param);
   const annotation = arrayType(parameterType(param, checker), checker);
-  if (!annotation || annotation.readonly || numericAnnotationName(annotation.element, checker)) return false;
+  if (!annotation || annotation.readonly || restrictedElement(annotation.element, checker)) return false;
   const element = checker.getIndexTypeOfType(type, ts.IndexKind.Number);
   if (element && element.flags & ts.TypeFlags.TypeParameter) return genericArrayWriter(fn, checker);
   return (
@@ -1201,7 +1207,7 @@ export class ObjectWrites {
           param,
           this.heap,
           dense,
-          !!numericAnnotationName(element, checker) || !!literalValues(checker.getTypeFromTypeNode(element)),
+          restrictedElement(element, checker) || !!literalValues(checker.getTypeFromTypeNode(element)),
         );
         known.set(input.name, { shape: [], path: input.name, dense } as Reference);
         input.sort = 'object';
