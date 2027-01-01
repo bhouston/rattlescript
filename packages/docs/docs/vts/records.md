@@ -545,4 +545,4 @@ export function size(xs: ArrayLike<number>): number {
 }
 ```
 
-The length is a number and can be negative, fractional or `NaN`. The type does not guarantee elements at any index, so use a readonly array parameter for indexed reads.
+The length is a number and can be negative, fractional or `NaN`. A function can return a literal-index read of an `ArrayLike<number>` parameter as `number | undefined`. Even a positive length does not guarantee that any particular index exists. Unions of `ArrayLike` types share a numeric length after checking for null or undefined.
