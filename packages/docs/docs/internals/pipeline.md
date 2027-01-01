@@ -442,6 +442,8 @@ For `Array.from(s.matchAll(/a+/g), m => m[0].length)`, `mappedMatchLengths` chec
 
 **The text of an array.** `listText` lowers an array in a template or in `String(x)` to a `joined` expression. For strings this uses the model of `join`. For numbers, booleans and bigints it is an unknown text for each length and content, and empty for no elements. The source does not name the methods that JavaScript calls here. The expression is therefore marked `implicit`, and a function that has one is refused if other code may replace `join` or `toString`.
 
+**A local alias of an arrow.** `localAlias` in `inner-functions.ts` follows one untyped `const` to an earlier `const` arrow by symbol. Both declarations must be directly in the same function body. The alias has its own declaration marker and calls use the original body with the captures in scope at the call.
+
 **Mixed union fields.** For a union parameter in a function without writes, `recordField` in `records.ts` can keep an outer field of type `any[] | null` or `unknown[] | null` as an unknown value. A field of type `any` on another member then shares that input. Testing for null needs no model of the elements.
 
 **Optional callback arguments.** `functionType` in `function-parameters.ts` records only the required parameters of a pure callback. Every application must pass exactly those arguments. When a caller forwards a callback, `functionArgument` in `local-functions.ts` compares the types at these positions. No proof depends on a supplied optional value.

@@ -222,7 +222,7 @@ export function clamp(n: bigint): bigint {
 **Limits.**
 
 - A call needs every argument. Parameters are simple names without defaults, and take numbers, bigints, booleans and strings.
-- Only calls and array method arguments use the name. A function cannot be returned, stored in a `let`, an array or a field, or get a second name.
+- A second untyped `const` can name a local `const` arrow declared earlier in the same function body, as in `const add = increment`. Use these names for calls or array method arguments. A function stored in a `let`, an array or a field is unsupported.
 - No function inside a function can write to a variable of the function around it. Return the new value and assign it at the call.
 - A body that is one expression cannot assign.
 - A body with statements reads only the numbers, bigints, booleans and strings of the function around it, and returns a number, a bigint, a boolean, a string or nothing. Declare the types of its parameters, as for a checked function.

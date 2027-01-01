@@ -32,6 +32,7 @@ import {
   noteCall,
   declared,
   declares,
+  localAlias,
   early,
   isFunctionValue,
   named,
@@ -727,7 +728,7 @@ export function localFunction(
  * a call takes other bodies than an array method does.
  */
 export function innerDeclaration(lowering: Lowering, d: ts.VariableDeclaration | ts.FunctionDeclaration, scope: Scope) {
-  const fn = declares(d);
+  const fn = declares(d) ?? localAlias(lowering, d);
   if (!fn) return false;
   if (lowering.projected)
     fail(d, 'A function inside a method or inside a function checked with --isolated is unsupported');
