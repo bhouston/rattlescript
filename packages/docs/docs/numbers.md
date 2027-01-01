@@ -328,6 +328,24 @@ Two tools state how far a floating-point result can be from the exact one. [Adva
 - Floating-point proofs can reach the solver limit, and the diagnostic is then inconclusive. Relating `x | 0` to a fractional `x`, as in `(x | 0) === Math.floor(x)`, and conversions between numeric types are common causes. Proofs about `Number(x)` and `BigInt(x)` are fastest for an `int` and after `Number.isSafeInteger(x)`.
 - Proofs about bits have no linear certificates, so `--require-certificates` rejects them.
 
+## Inverse angles on a known runtime
+
+Use `--inverse-trig-implementation "runtime and version"` with `vsc check` or set `inverseTrigImplementation` in the core API only if you have independent evidence of the following accuracy. The absolute error must be at most 2⁻⁴⁰ for `sin` and `cos` from zero through `Math.PI / 2` radians and for `asin` and `acos` on [0, 1]. VerifyScript records the name and bound in `inverseTrig` in the proof evidence. It does not measure the runtime.
+
+For example, reducing a first-quadrant cosine increases its inverse angle in real arithmetic. The accuracy assumption leaves room for both function errors and rounding in this calculation.
+
+```ts
+/**
+ * @requires 0 <= altitude && altitude <= 1000000 && 0 <= x && x <= 1.5707963
+ * @ensures result >= -0.001
+ */
+export function rise(altitude: number, x: number) {
+  return Math.acos((6371 * Math.cos(x)) / (6371 + altitude)) - x;
+}
+```
+
+For sine the direction reverses. The same lower bound holds for `x - Math.asin((6371 / (6371 + altitude)) * Math.sin(x))`.
+
 ## Small angles on a known runtime
 
 Set `smallAngleTrigImplementation` in the core API only if you have independent evidence that **both** sine and cosine on the named runtime differ from their real values by at most 2⁻⁵² in absolute value for inputs in `[−2⁻¹⁰, 2⁻¹⁰]` radians. Give the runtime and version as a string. The verifier trusts this claim and does not test the runtime. The assumption appears as `smallAngleTrig` in proof evidence.

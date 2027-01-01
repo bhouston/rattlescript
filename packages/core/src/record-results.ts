@@ -1277,6 +1277,30 @@ function picked(
   return made;
 }
 
+// A nested object held in a local could change through another reference.
+// No other statement can change a constant declared just before its return.
+function returnedImmediately(value: ts.ObjectLiteralExpression) {
+  const d = value.parent;
+  if (
+    !ts.isVariableDeclaration(d) ||
+    !ts.isIdentifier(d.name) ||
+    !ts.isVariableDeclarationList(d.parent) ||
+    d.parent.declarations.length !== 1 ||
+    !ts.isVariableStatement(d.parent.parent)
+  )
+    return false;
+  const statement = d.parent.parent;
+  const block = statement.parent;
+  if (!ts.isBlock(block) || block.statements.at(-2) !== statement) return false;
+  const last = block.statements.at(-1)!;
+  return (
+    ts.isReturnStatement(last) &&
+    !!last.expression &&
+    ts.isIdentifier(last.expression) &&
+    last.expression.text === d.name.text
+  );
+}
+
 /**
  * The value of `xs.filter(...)` or `xs.slice(...)`, or of a call that returns an element or an array of elements, under
  * a name. The methods run on the positions of the elements. The fields of the new array are those of the elements at
@@ -1314,7 +1338,9 @@ function created(
     const { array: _, ...path } = listed(lowering, [call], call, name, scope, naming, made, declared);
     if (
       lowering.methods &&
-      (typeof path.sort === 'string' || path.sort.some((field) => typeof field.sort !== 'string' || field.array))
+      (typeof path.sort === 'string' ||
+        path.sort.some(hasArray) ||
+        (path.sort.some((f) => typeof f.sort !== 'string') && !returnedImmediately(call)))
     )
       fail(call, 'A local object in a method needs scalar fields');
     return { path: { ...path, name: name + '[]', index: { kind: 'literal', value: 0, loc: location(call) } }, made };
@@ -1334,7 +1360,7 @@ function created(
   if (parse) return parse;
   if (!ts.isCallExpression(call)) return;
   const target = lowering.signatureOf(call.expression);
-  const { recordResult: result, object: one, trusted } = target?.fn ?? {};
+  const { recordResult: result = lowering.methods?.linkedRecords?.(call), object: one, trusted } = target?.fn ?? {};
   if (result || one) {
     const { expr } = lowering.expression(call, scope, executable, { bind: name });
     made.push({ kind: 'const', name, expr, loc: location(call) });

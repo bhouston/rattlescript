@@ -100,6 +100,8 @@ export interface Options {
   numericMode?: 'safe-integer' | 'float64' | 'mixed';
   /** Name a runtime whose sin and cos have absolute error at most 2^-52 for |x| <= 2^-10 radians. */
   smallAngleTrigImplementation?: string;
+  /** Name a runtime with absolute error at most 2^-40 for first-quadrant sin and cos and asin and acos on [0, 1]. */
+  inverseTrigImplementation?: string;
   /** Expand direct calls to verified functions without a decreases measure. */
   inlineCalls?: boolean;
   /** Assume all consumers of exported regular expressions are supplied and use static ES module imports. */
@@ -336,6 +338,7 @@ export function createVerificationSession() {
         queryTimeoutMs: config.queryTimeoutMs,
         numericMode: config.numericMode,
         smallAngleTrigImplementation: config.smallAngleTrigImplementation,
+        inverseTrigImplementation: config.inverseTrigImplementation,
         isolated: config.isolated,
         contractsOnly: config.contractsOnly,
         warnNumberTypes: config.warnNumberTypes,
