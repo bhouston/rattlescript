@@ -100,6 +100,23 @@ test('escapes GitHub annotations and resolves them from the repository root', ()
   }
 });
 
+test('counts verified functions with an explicit nontrivial postcondition without a review', () => {
+  const file = join(dir, 'counts.ts');
+  writeFileSync(
+    file,
+    `/** @requires n >= 0 */
+export function next(n: number) { return n + 1; }
+/** @ensures true */
+export function identity(b: boolean) { return b; }
+/** @ensures result === !b
+ * @ensures result !== b */
+export function invert(b: boolean) { return !b; }`,
+  );
+  const result = spawnSync(process.execPath, [...cli, 'check', '--no-config', file], { encoding: 'utf8' });
+  expect(result.status).toBe(0);
+  expect(result.stdout).toMatch(/3 verified, 1 with a nontrivial postcondition, 0 diagnostics\n$/);
+});
+
 test('names the files whose contracts were not checked and succeeds', () => {
   const a = join(dir, 'uses.ts');
   writeFileSync(

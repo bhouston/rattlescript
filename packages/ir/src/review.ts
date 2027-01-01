@@ -101,6 +101,7 @@ export interface ContractStrength {
 export interface Review {
   cases: ReviewCase[];
   strength: ContractStrength[];
+  onProgress?: (name: string, status: 'reviewing' | 'reviewed') => void;
   changes?: boolean;
 }
 

@@ -42,11 +42,15 @@ vsc check search.js
 
 [Diagnostics](diagnostics.md) explains each kind of result.
 
+A function can pass the built-in safety checks with only a precondition or a trivial postcondition such as `@ensures true`. When some verified functions lack a functional guarantee, the summary gives both counts. For example, `2 verified, 1 with a nontrivial postcondition, 0 diagnostics` means one function has at least one explicit postcondition other than literal `true`. This count uses the clause summaries alone. It can include other tautologies and loose guarantees such as `result >= 0`. Use `--review` to count independent exact contracts, which determine a single result without repeating the body.
+
 ### Follow a check
 
 In a terminal, `vsc check` shows the current function on one line and keeps the finished results. A green ✓ means the proof passed and a red ✗ means the function could not be verified. The final report has the source locations and counterexamples.
 
 `vsc check --reporter plain` prints an append-only log without colors or cursor movement. This is the default in CI and when the output is redirected. Set `NO_COLOR=1` to keep the live line without colors.
+
+For a long review, use `vsc check --review --progress --json > review.json`. The report stays on stdout. On stderr, `--progress` appends one line when each check or review starts and another when it ends. Each line names the function and gives the number completed in that phase. A failed proof counts as a completed check. The exit code stays the same. Leave off `--progress` for a quiet JSON check.
 
 ### Name files with globs
 

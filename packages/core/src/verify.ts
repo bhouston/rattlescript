@@ -395,6 +395,8 @@ export interface ReviewReport extends Report {
 
 /** Settings of {@link reviewContracts}. */
 export interface ReviewOptions {
+  /** Follow replacement and strength analysis after a group's proofs. Use Options.onProgress for the proofs. */
+  onProgress?: (name: string, status: 'reviewing' | 'reviewed') => void;
   /** Also make up to 20 small changes, one at a time, to each body whose contract is not exact. */
   changes?: boolean;
 }
@@ -412,9 +414,9 @@ export interface ReviewOptions {
 export async function reviewContracts(
   paths: string[],
   config: Options = {},
-  { changes }: ReviewOptions = {},
+  { changes, onProgress }: ReviewOptions = {},
 ): Promise<ReviewReport> {
-  const review: Review = { cases: [], strength: [], changes };
+  const review: Review = { cases: [], strength: [], changes, onProgress };
   const { outputs: _, ...report } = await analyze(paths, false, config, { review });
   return { ...report, review: review.cases, strength: review.strength };
 }
