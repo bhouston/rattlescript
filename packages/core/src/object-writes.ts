@@ -753,10 +753,30 @@ export class ObjectWrites {
     const returnsVoid = (result.flags & ts.TypeFlags.Void) !== 0;
     const annotation = async ? resultAnnotation(node, checker) : (node.type ?? commentReturnType(node));
     let sort: Sort = 'boolean';
-    const output = !async && sharedArrays && arraySort(annotation, checker, policy, 'parameter');
-    // No object here holds an array, so none of them can refer to the result.
     const view = viewOf(result);
-    const newArray = !view && !async && !sharedArrays && arraySort(annotation, checker, policy, 'parameter');
+    const array = !view && !async && arraySort(annotation, checker, policy, 'parameter');
+    // Keep results made from local literals in the value model. Any return
+    // that could expose an input still needs a shared heap reference.
+    const sharedResult =
+      array &&
+      sharedArrays &&
+      some(node.body, (part) => {
+        if (!ts.isReturnStatement(part) || !part.expression || ts.findAncestor(part, ts.isFunctionLike) !== node)
+          return false;
+        const value = unwrap(part.expression);
+        if (ts.isArrayLiteralExpression(value)) return false;
+        const binding = ts.isIdentifier(value) && checker.getSymbolAtLocation(value)?.valueDeclaration;
+        return !(
+          binding &&
+          ts.isVariableDeclaration(binding) &&
+          binding.parent.flags & ts.NodeFlags.Const &&
+          binding.initializer &&
+          ts.isArrayLiteralExpression(unwrap(binding.initializer)) &&
+          ts.findAncestor(binding, ts.isFunctionLike) === node
+        );
+      });
+    const output = sharedResult && array;
+    const newArray = !sharedResult && array;
     if (newArray && expanded)
       fail(node, 'It changes an object and returns an array, so another function cannot call it');
     const arrayResult = newArray || undefined;
@@ -1891,6 +1911,16 @@ export class ObjectWrites {
               const { value, shape } = object(lowering, assignment, scope, {});
               checkFields(assignment, shape, output.shape);
               return [{ kind: 'return', expr: value.expr, loc: location(node) }];
+            }
+            if (output.dense && ts.isArrayLiteralExpression(assignment) && !assignment.elements.length) {
+              const loc = location(assignment);
+              const name = '#empty' + this.temporaries++;
+              const object: Expr = { kind: 'var', name, loc };
+              return [
+                { kind: 'const', name, expr: { kind: 'new', loc }, loc },
+                { kind: 'write', object, field: 'length', value: { kind: 'literal', value: 0, loc }, loc },
+                { kind: 'return', expr: object, loc },
+              ];
             }
             const kind = newViewOf(assignment, checker);
             const wanted = output.view;
