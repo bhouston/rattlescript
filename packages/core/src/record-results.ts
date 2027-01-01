@@ -1,5 +1,6 @@
 import { checkArrayBinding } from './var-scope.js';
 import ts from 'typescript';
+import { builtIn } from './extensions.js';
 import { aliased, allKinds, arraySort, arrayType, nilOf, scalarSort, type Policy } from './declared-sorts.js';
 import { canRunFirst } from './evaluation-order.js';
 import { returnsOnly } from './module-writes.js';
@@ -14,6 +15,7 @@ import {
   identities,
   isArray,
   isGeneric,
+  isPair,
   newObject,
   nullable,
   presenceOf,
@@ -648,9 +650,79 @@ export function objectLocal(lowering: Lowering, d: ts.VariableDeclaration, scope
   ];
 }
 
+// A comment cast on Array.map is justified only by a checked, dense numeric tuple of the same length.
+export function tupleMapCast(node: ts.FunctionLikeDeclaration, checker: ts.TypeChecker) {
+  const body = node.body;
+  if (!body || !ts.isBlock(body) || !body.statements.length) return;
+  const statement = body.statements.at(-1)!;
+  const cast = ts.isReturnStatement(statement) && statement.expression;
+  if (!cast || !ts.isParenthesizedExpression(cast) || !ts.getJSDocTypeTag(cast)) return;
+  const call = cast.expression;
+  if (
+    !ts.isCallExpression(call) ||
+    call.questionDotToken ||
+    call.typeArguments ||
+    !ts.isPropertyAccessExpression(call.expression) ||
+    call.expression.questionDotToken ||
+    call.expression.name.text !== 'map' ||
+    !builtIn(checker.getResolvedSignature(call)?.declaration)
+  )
+    return;
+  const receiver = call.expression.expression;
+  if (!ts.isIdentifier(receiver)) return;
+  const declaration = checker.getSymbolAtLocation(receiver)?.valueDeclaration;
+  if (!declaration || !ts.isParameter(declaration) || declaration.parent !== node) return;
+  const tuple = (type: ts.TypeNode | undefined) =>
+    type && ts.isTupleTypeNode(type) && type.elements.every((t) => t.kind === ts.SyntaxKind.NumberKeyword)
+      ? type.elements.length
+      : undefined;
+  const width = tuple(commentReturnType(node));
+  if (!width || tuple(commentType(declaration)) !== width || tuple(ts.getJSDocType(cast)) !== width) return;
+  const arrow = call.arguments[0];
+  if (
+    call.arguments.length !== 1 ||
+    !arrow ||
+    !ts.isArrowFunction(arrow) ||
+    arrow.modifiers ||
+    arrow.parameters.length !== 1 ||
+    ts.isBlock(arrow.body)
+  )
+    return;
+  const [param] = arrow.parameters;
+  if (!param || param.dotDotDotToken || param.initializer || !ts.isIdentifier(param.name) || commentType(param)) return;
+  const symbol = checker.getSymbolAtLocation(param.name);
+  if (symbol) return { cast, receiver, symbol, body: arrow.body };
+}
+
 /** Return an object, or null or undefined. */
 export function returnedObject(lowering: Lowering, value: ts.Expression, scope: Scope, object: ObjectResult): Stmt[] {
   const { checker } = lowering;
+  const mappedTuple = tupleMapCast(lowering.declaration, checker);
+  if (mappedTuple?.cast === value) {
+    const source = recordPath(lowering, mappedTuple.receiver, scope, executable);
+    if (!source || !isPair(source.sort) || source.nil || source.array || source.sort.length !== object.sort.length)
+      return fail(value, 'Expected a numeric tuple parameter of the result length');
+    const loc = location(value);
+    const fields = source.sort.map((cell, i) => {
+      const desired = object.sort[i]!.sort;
+      if ((cell.sort !== 'float64' && cell.sort !== 'number') || (desired !== 'float64' && desired !== 'number'))
+        return fail(value, 'Expected a numeric tuple');
+      const callbackLocals = new Map([
+        [mappedTuple.symbol, { sort: cell.sort, expr: read(source.name + '.' + cell.name, undefined, loc) } as const],
+      ]);
+      return convert(
+        lowering.expression(mappedTuple.body, scope, {
+          ...executable,
+          inCallback: true,
+          quantified: true,
+          callbackLocals,
+        }),
+        desired,
+        mappedTuple.body,
+      );
+    });
+    return [{ kind: 'return', expr: { kind: 'literal', value: true, loc }, fields, loc }];
+  }
   let given = value;
   while (ts.isParenthesizedExpression(given) || (ts.isAsExpression(given) && ts.isConstTypeReference(given.type)))
     given = given.expression;
