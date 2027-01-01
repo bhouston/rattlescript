@@ -5,7 +5,7 @@ sidebar_label: Dates
 
 # Dates
 
-A top-level function can take a `Date`, read it, return it, and change one that it makes itself. A proof covers every time zone, so it knows exact times in UTC and only ranges for local time.
+A top-level function can take a `Date`, read it, return it, and change one that it makes itself or returns immediately after a setter. A proof covers every time zone, so it knows exact times in UTC and only ranges for local time.
 
 ## Read a Date
 
@@ -34,7 +34,8 @@ export function timeOf(date: Date | null): number {
 - **Tests.** `date instanceof Date`, `typeof date === 'number'` and `date === null` tell the types apart.
 - **Getters** such as `getMonth()`, `getUTCDay()` and `getTimezoneOffset()` give a result in [its range](https://github.com/bhouston/verifyscript/blob/main/packages/core/contracts/es/README.md#dates), which is `NaN` exactly if the time value is. For a `Date` you construct, UTC getters follow the time value exactly: `new Date('2024-02-29').getUTCDate()` is 29. Local getters of such a `Date` give the same result for the same time value. Nothing else relates them to it.
 - **`Date.UTC(year, ...)`** gives a whole time value or `NaN`. With a year from 1970 through 275759 and the other parts in their usual ranges, the result is nonnegative. The exact timestamp is unknown.
-- **`Date.now()`** gives a whole number of at most 8.64e15 in size. It can be negative, and a later call can give a smaller number. Keep it in a local to use the same time twice.
+- **ISO text.** `new Date(time).toISOString()` returns a nonempty string. Prove the date is valid first, for example with `@requires Number.isInteger(time) && Math.abs(time) <= 8.64e15`. Only executable code can use this method, on a date constructed here or stored in a local from `new Date`. The exact text is unknown.
+- **`Date.now()` and `new Date()`** read the host clock. The ES pack assumes the clock stays at least four days inside both time limits so that setting local midnight keeps the date valid. The time in milliseconds is a whole number that fits in an `int`. The result can be negative, and a later call can give a smaller number. Keep it in a local to use the same time twice.
 - **Strings.** A valid UTC date such as `'2024-02-29'` or `'2024-02-29T03:02:01.987Z'` has a known time, for up to four distinct literals in a function. Any other string gives `NaN` or any time value. Equal strings give the same time, because a proof [assumes](../verification.md#what-you-still-have-to-trust) that the time zone stays the same for a whole run.
 - **Results.** A function can return a `Date` from a parameter or a call, a `new Date(x)`, or one that it [makes and changes](#change-a-date). Declare the result type. The caller can change it only if the function has [`@fresh`](#return-a-new-date).
 - **Subtypes.** A type parameter whose constraint is `Date` counts as `Date`, as in `<D extends Date>(date: D | number): D`. The proof knows only what holds for every `Date`.
@@ -44,9 +45,14 @@ export function timeOf(date: Date | null): number {
 - A `Date` from a parameter or a call might be one of a subclass with a time zone of its own, such as `TZDate` of date-fns. Its getters are supported only in executable code and give independent results, so keep the result in a local.
 - A proof [assumes](../verification.md#what-you-still-have-to-trust) that a subclass does not override `getTime` or `valueOf`.
 - A module constant such as `const start = Date.parse('0001-01-01T00:00:00.000Z')` has its exact timestamp when the literal is in the UTC format that `toISOString()` produces.
-- Unsupported are `new Date()`, other uses of `Date.parse`, a `new Date(x)` as an argument, methods that give text, and `Date.now()` in contracts.
-- A `Date` is unsupported in an array or in a record without a [Zod schema](../contracts.md#zod-schemas), in a class method, for a type parameter without a `Date` constraint, and for a function of a package. Pass the time as a number there.
+- A function can change a `Date` that it [makes itself](#change-a-date) or [returns immediately after a setter](#change-a-date-parameter).
+- Unsupported are other uses of `Date.parse`, a `new Date(x)` as an argument, other methods that give text, and either clock read in contracts.
+- A `Date` is unsupported in an array or in a record without a [Zod schema](../contracts.md#zod-schemas), for a type parameter without a `Date` constraint, and for a function of a package. Pass the time as a number there.
 - Getters such as `getMonth()` are unsupported in a quantifier, an array callback and a `spec` function, and `new Date(year, month)` in the last two. `getTime()` and `+new Date(x)` work there.
+
+## Read a weekday
+
+With the `esnext` library, a top-level function can read `date.dayOfWeek` from a `Temporal.ZonedDateTime` parameter. Code and contracts see the same nonnegative integer. Other Temporal fields and methods are unsupported.
 
 ## Bound a UTC timestamp
 
@@ -84,7 +90,8 @@ export function startOfUTCDay(date: Date): number {
 
 **Limits.**
 
-- A second name for the local, a use in a nested function, a call to a trusted function and putting the date in another value are rejected. Pass `d.getTime()` instead.
+- A second name for the local, a use in a nested function and putting the date in another value are rejected. Pass `d.getTime()` instead.
+- A function returning a `Date` with `@fresh` can take a local date even after a setter. This includes trusted functions that neither retain nor change the argument. A call that returns a `Date` without this tag can share the same object. Use it directly in a final `return read(d)` outside a block such as `try`.
 - The result of a setter is unsupported.
 - In a `try` block, a setter can reach the handler, as [other calls](statements.md#try-catch-and-finally) can. The date keeps its previous time on that path.
 - Only the range of the new time is known for a year or a month above one million in size, and for another argument above one billion.

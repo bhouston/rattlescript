@@ -280,6 +280,8 @@ VerifyScript still proves each `@requires` at every call. Two calls with the sam
 
 **The body** can contain any code, also with `@ts-ignore`. VerifyScript rejects a direct write to a parameter in it, as in `m.id = 9`, `m.items.push(x)` or `date.setTime(0)`. It does not find a write in a function that the body calls or in a callback, so you trust that there is none.
 
+**Arguments.** A `Date`, array or collection that the caller makes itself is an error, except for a `Date` passed to a function returning a new `Date` with `@fresh`. So is an object that the caller [changes](vts/records.md#change-a-record), also inside a new object.
+
 **A returned `Date` or object** can be read but not changed by the caller, because other code can hold the same object. To use a setter on a `Date`, copy it, as in `const day = new Date(toDate(date))`, or add [`@fresh`](supported/dates.md#return-a-new-date) if each call makes a new object.
 
 **Trusted methods.** A synchronous instance method can have the tag. `@reads` and `@writes` describe its effects:

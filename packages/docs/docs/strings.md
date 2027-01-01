@@ -187,6 +187,8 @@ export function firstName(path: string): string {
 
 Of a part at a variable index, VerifyScript knows that it occurs in the string and has no match of the separator.
 
+For another use, give the array a name first, except in a checked call such as `count(text.split(' '))`, `for (const word of line.split(' '))`, a `return`, a spread and a chain that is returned or stored in a `const`, such as `return line.split(',').filter((part) => part !== '')`.
+
 ### Take parts off with shift
 
 `parts.shift()` removes the first part of a split that a `const` holds, and moves the others down by one:

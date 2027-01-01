@@ -35,7 +35,8 @@ On a string array, `words.filter(Boolean)` drops empty strings. It keeps whitesp
 - A callback is an arrow with one or two parameters and either an expression body or a block with scalar `const` locals, `if` statements and a return on every path. In TypeScript and JavaScript files it can also be the name of such an arrow [declared in the function](../supported/functions.md#functions-inside-functions). It can read captured bindings and other arrays, but cannot call executable functions or library methods.
 - The checks inside a callback must hold at every index. This is stricter than JavaScript, which stops `some`, `find` and `findIndex` at the first match.
 - A [numeric type](../numbers.md) on a callback parameter or result, as in `bytes.map((x: uint8) => x + 1)`, is an obligation: the proof has to show that every value fits.
-- Bind a `map` result or an array-returning call directly to a `const`, or return it.
+- Bind a `map` result or an array-returning call directly to a `const`, or return it. A callback can return a boolean, as in `lines.map(line => line !== "")`. You can also build a `boolean[]` with `push`.
+- A checked function can read a literal passed directly as an argument, as in `head([42])`, or a list of scalar literals frozen with `Object.freeze` in a module constant.
 - A proof can use that `filter` keeps the matching elements in their order. `xs.filter((x) => x > 0).length` counts the matches, but the exact number needs a loop or a fold invariant.
 - The result of `find` can be `undefined`. [Compare it or use `??`](../supported/values.md#values-that-can-be-null-or-undefined) before you use the value. Class methods cannot use `find`.
 - `find`, `findIndex`, `findLast`, `findLastIndex`, `indexOf`, `lastIndexOf`, `map` and `filter` cannot stand inside another callback or a quantifier. Array methods that this page does not list, function references, a `thisArg` and the third callback parameter are rejected.
@@ -47,6 +48,8 @@ You can destructure a slice or a freshly sorted array directly, as in `const [a,
 For a dense array of scalars, `Array.from(xs)` creates a shallow copy in order. A mapper can read the element and its index, as in `map`: `Array.from(['a', 'bbb'], s => s.length)` gives `[1, 3]`. Both forms assume the standard array iterator. Custom iterators, strings and a `thisArg` are unsupported.
 
 For a named array of strings, booleans or bigints, `Array.from(new Set(xs))` and `[...new Set(xs)]` keep the first occurrence of each value. The result is at most as long as the input. Proofs about exact positions among duplicates can exceed the solver budget.
+
+With `Array.from({ length: n }, (_, i) => i)`, the mapper gets `undefined` and the index at every position. The length must be a nonnegative integer no larger than 4294967295. The object literal must contain just the length property.
 
 ## Build an array with push
 

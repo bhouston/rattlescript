@@ -29,6 +29,8 @@ A function can read an array, use the common array methods and read a `Map`, a `
 
 A read of `xs[i]` needs a proof that the index is in bounds. For an `i` of type `number`, the precondition `Number.isInteger(i) && 0 <= i && i < xs.length` is enough.
 
+You can index a list of number or string literals directly, as in `[1, 2, 5][i % 3]`. The index must be in bounds.
+
 The read needs no proof if the code tests the value for a missing scalar element: a comparison with `undefined`, `typeof xs[i]`, `!xs[i]`, `xs[i] ?? fallback` or `xs[i] || fallback`.
 
 ```ts
@@ -259,6 +261,8 @@ A function can use `has`, `size`, `get(k) ?? fallback` and [updates to a local](
 ## Lookup tables
 
 A function can read a table that a top-level `const` lists in full, and the proof uses the contents.
+
+On a nonempty constant list of string literals, `some` and `every` check the callback in order. They stop at the first entry that decides the result. Use this form outside other callbacks.
 
 ```ts
 const NEWLINES = new Set([10, 13]);
