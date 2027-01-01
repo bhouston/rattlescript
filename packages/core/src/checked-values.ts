@@ -92,6 +92,43 @@ export function passed(node: ts.Node): [test: ts.Expression, outcome: boolean][]
   return found;
 }
 
+/** The `typeof` that a value has where a test gave `outcome`, if the test shows it. */
+function kindAfter(
+  given: ts.Expression,
+  outcome: boolean,
+  isValue: (node: ts.Expression) => boolean,
+): string | undefined {
+  const test = unwrap(given);
+  if (ts.isPrefixUnaryExpression(test))
+    return test.operator === ts.SyntaxKind.ExclamationToken ? kindAfter(test.operand, !outcome, isValue) : undefined;
+  if (!ts.isBinaryExpression(test)) return;
+  const { left, right, operatorToken } = test;
+  const { kind } = operatorToken;
+  if (kind === (outcome ? ts.SyntaxKind.AmpersandAmpersandToken : ts.SyntaxKind.BarBarToken))
+    return kindAfter(left, outcome, isValue) ?? kindAfter(right, outcome, isValue);
+  if (equal.get(kind)?.same !== outcome) return;
+  const sides = [unwrap(left), unwrap(right)];
+  for (const [value, other] of [sides, sides.toReversed()])
+    if (ts.isTypeOfExpression(value!) && isValue(unwrap(value.expression)) && ts.isStringLiteralLike(other!))
+      return other.text;
+}
+
+/**
+ * The `typeof` of a constant where the code reads it, if a test on every path to the read shows it. No other code can
+ * change the constant, and a primitive value has no members that could change.
+ */
+export function testedKind(read: ts.Identifier): string | undefined {
+  const variable = bindingOf(read);
+  const declaration = variable?.parent;
+  if (!declaration || !(ts.isVariableDeclaration(declaration) || ts.isBindingElement(declaration))) return;
+  if (!(ts.getCombinedNodeFlags(declaration) & ts.NodeFlags.Const)) return;
+  const isValue = (node: ts.Expression) => ts.isIdentifier(node) && bindingOf(node) === variable;
+  for (const [test, outcome] of passed(read)) {
+    const kind = kindAfter(test, outcome, isValue);
+    if (kind) return kind;
+  }
+}
+
 /** Whether a use of a variable does no more than read a member of its object or copy it, so nothing can change it. */
 function onlyReads(use: ts.Expression) {
   let node = use;
