@@ -49,3 +49,5 @@ The greedy estimate ranks additional distinct callers per day after subtracting 
 Append `--study-metrics` after the build ID for both runs to measure solver attempts, retries and resource use. The score reports the sum across complete batches, including existing contracts in the checked files. An uninstrumented run reports unknown solver cost. Compare builds with the same Node version. The default pilot ran without metrics.
 
 Each batch retains a first diagnostic and the reported number of unchecked functions. Treat dependency diagnostics as context, even if every candidate was skipped. A batch timeout emits unmeasured rows and the process exits with status 2 after saving the JSON to standard output. Other command failures stop the comparison.
+
+Diagnostics on the injected contract line belong to the candidate. When the verifier explicitly identifies the affected function by file, location and name, the replay also attributes a diagnostic in another file to that function. The `affectedBy` path and line then refer to the cause. Without this link, a dependency error remains batch context.

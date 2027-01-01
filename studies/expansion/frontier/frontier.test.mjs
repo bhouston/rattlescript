@@ -81,3 +81,25 @@ test('keep batch diagnostics separate from the candidate and retain solver costs
   });
   expect(batchContext({ diagnostics: [] }, '/repo').solver).toBeNull();
 });
+
+test('prefer a candidate contract or named dependency over an unrelated file diagnostic', () => {
+  const c = { file: 'graph.ts', name: 'lineRange', start: 14, end: 16 };
+  const elsewhere = { file: 'graph.ts', line: 50, message: 'unrelated' };
+  const cause = {
+    file: '/repo/library.ts',
+    line: 73,
+    message: 'nested type',
+    affected: [{ file: '/repo/graph.ts', line: 14, name: 'lineRange (graph.ts)' }],
+  };
+  const report = { summaries: [], verified: [], diagnostics: [elsewhere, cause] };
+  expect(classify(report, c, '/repo')).toEqual({
+    status: 'blocked',
+    affectedBy: 'library.ts',
+    line: 73,
+    message: 'nested type',
+  });
+  expect(classify(report, { ...c, name: 'different' }, '/repo').status).toBe('file blocker');
+  expect(classify(report, { ...c, file: 'other.ts' }, '/repo').status).toBe('unmeasured');
+  report.diagnostics.push({ ...elsewhere, line: 13, message: 'bad contract' });
+  expect(classify(report, c, '/repo')).toEqual({ status: 'blocked', line: 13, message: 'bad contract' });
+});

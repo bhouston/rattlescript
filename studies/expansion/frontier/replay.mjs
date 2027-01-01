@@ -34,23 +34,30 @@ export function instrument(file, source, cases) {
 }
 
 export function classify(report, c, cwd) {
-  const here = (d) => relative(cwd, resolve(cwd, d.file)) === c.file;
+  const location = (d) => relative(cwd, resolve(cwd, d.file)).replaceAll('\\', '/');
+  const here = (d) => location(d) === c.file;
   const inside = (d) => here(d) && d.line >= c.start && d.line <= c.end;
   const matches = report.summaries.filter((s) => inside(s) && s.name.split(' (')[0] === c.name);
-  const diagnostics = report.diagnostics.filter(inside);
+  // The injected one-line contract sits immediately above the declaration.
+  const direct = report.diagnostics.find((d) => inside(d) || (here(d) && d.line === c.start - 1));
+  const affected = report.diagnostics.find((d) =>
+    d.affected?.some((a) => inside(a) && a.name.split(' (')[0] === c.name),
+  );
   const summary = matches[0];
   if (
     matches.length === 1 &&
     summary.postconditions > summary.trivialPostconditions &&
     report.verified.includes(summary.name) &&
-    !diagnostics.length
+    !direct &&
+    !affected
   ) {
     return { status: 'proved', requires: summary.preconditions };
   }
-  const problem = diagnostics[0] ?? report.diagnostics.find(here);
+  const problem = direct ?? affected ?? report.diagnostics.find(here);
   if (!problem) return { status: 'unmeasured' };
   return {
-    status: diagnostics.length ? 'blocked' : 'file blocker',
+    status: direct || affected ? 'blocked' : 'file blocker',
+    ...(problem === affected && !direct ? { affectedBy: location(problem) } : {}),
     line: problem.line,
     message: problem.message.replaceAll(cwd + '/', ''),
   };
