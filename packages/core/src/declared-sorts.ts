@@ -1396,10 +1396,21 @@ export function collectionSort(
   };
 }
 
+export const symbolOrText = '<#symbolOrText>';
+
 /** The sort of the keys, or of the values if `i` is 1. */
 function collectionPart(a: ts.TypeNode, i: number, checker: ts.TypeChecker, policy: Policy, checked = false): Sort {
   if (policy.method) refuseNil(a, checker, i ? 'Map values in a method' : 'Map and Set keys in a method');
   const type = checker.getTypeFromTypeNode(a);
+  if (
+    i === 1 &&
+    !policy.method &&
+    type.isUnion() &&
+    type.types.some((t) => t.flags & ts.TypeFlags.ESSymbolLike) &&
+    type.types.some((t) => t.flags & ts.TypeFlags.String) &&
+    type.types.every((t) => t.flags & (ts.TypeFlags.String | ts.TypeFlags.ESSymbolLike))
+  )
+    return symbolOrText;
   const nil = nilIn(a, checker);
   let base: Sort;
   try {

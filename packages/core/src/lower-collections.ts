@@ -1,6 +1,6 @@
 import { builtIn } from './extensions.js';
 import ts from 'typescript';
-import { stringSetIdentity, allKinds, annotatedCollection, collectionSort } from './declared-sorts.js';
+import { stringSetIdentity, symbolOrText, allKinds, annotatedCollection, collectionSort } from './declared-sorts.js';
 import type { ArraySort, CollectionSort, Expr, Scalar, Shape, Sort, Stmt } from '@verifyscript/ir';
 import {
   elementSort,
@@ -611,6 +611,19 @@ export function collectionUpdate(lowering: Lowering, call: ts.CallExpression, sc
   // A delete only looks up its key. A set or add checks both annotations, even
   // on replacement, and evaluates each argument once in its original position.
   const argument = (at: ts.Expression, sort: Sort, i: number): Expr => {
+    if (sort === symbolOrText) {
+      const loc = location(at);
+      const slot = lowering.freshCallbackBinding();
+      const refinement = 'string|symbol';
+      return {
+        kind: 'binding',
+        name: slot,
+        value: lowering.expected(at, scope, executable, 'unknown'),
+        check: { expr: numericRefinement(refinement, slot, loc, false, 'unknown')!, refinement },
+        body: { kind: 'apply', name: '#entry', sort, args: [], fresh: true, loc },
+        loc,
+      };
+    }
     let value = lowering.expected(at, scope, executable, sort);
     if (method === 'delete') return value;
     const loc = location(at);
