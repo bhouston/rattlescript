@@ -316,6 +316,8 @@ An array parameter of records with required scalar fields can hold a fresh recor
 
 For a loop that appends a field of each record to a scalar array, `projectedRecords` supplies the unchanged record columns to `forOf`. The arrays can coincide only when both are empty, in which case the loop does no writes. The loop checks the invariant that the destination length is its entry length plus the number of records visited. The caller must provide enough capacity.
 
+For a full traversal that resets a field to a scalar literal, `record-resets.ts` lowers a `for...of` loop or a unit-step index loop to a heap write with a quantified invariant over the visited prefix. The engine checks that invariant after each write. The array maps each position to an object identity and a separate map gives the field value at each identity. Two positions can therefore share a record. In contracts, `every` and `some` can compare a field with a scalar literal by strict equality or inequality.
+
 A record parameter can contain an untouched array of records. `object-array-writes.ts` tracks these arrays across the functions sharing a heap and rejects a scalar array in that heap because an empty array could have both types. `ObjectWrites.field` refuses reads and writes of the array itself.
 
 In a `while` test such as `backwards ? i-- : ++i < xs.length`, `chosenStep` lowers the updates to an `if` before the first test and on every back edge. The test chooses the corresponding condition using the same boolean variable. The two numeric updates cannot change it. The engine tries the bounds `backwards ? i < xs.length : 0 <= i` by induction.
