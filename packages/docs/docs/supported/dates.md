@@ -5,6 +5,10 @@ sidebar_label: Dates
 
 # Dates
 
+## Read a weekday
+
+With the `esnext` library, a top-level function can read `date.dayOfWeek` from a `Temporal.ZonedDateTime` parameter. Code and contracts see the same nonnegative integer. Other Temporal fields and methods are unsupported.
+
 ## Read a Date
 
 A parameter of a top-level function can be a `Date`, alone or in a union with scalar types, `null` and `undefined`:

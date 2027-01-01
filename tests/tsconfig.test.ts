@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path';
 import { afterAll, expect, test, vi } from 'vitest';
 import ts from 'typescript';
 import { loadProject, type ProjectSettings } from '../packages/core/src/project.js';
+import { expectProofPair } from './proof-pair.js';
 import { verify, type Options } from '../packages/core/src/verify.js';
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'verifyscript-tsconfig-')));
@@ -585,10 +586,27 @@ export function f(x) { return x > 0 ? x : 0; }\n`;
     ['a.js', js],
   ] as const) {
     const report = await check({ [name]: text, 'tsconfig.json': config({ ...ts6, allowJs: true }) });
-    expect(report.verified).toEqual(['f']);
-    // Only the function that uses the type has a problem.
-    expect(report.messages.join()).toMatch(/^ZonedDateTime is a built-in object[^,]*$/);
+    expect(report.messages).toEqual([]);
+    expect(report.verified).toEqual(['f', 'isSunday']);
   }
+});
+
+test('Temporal.ZonedDateTime has a stable weekday', async () => {
+  const code = `/** @ensures target: result === (date.dayOfWeek === 6) */
+export function isSaturday(date: Temporal.ZonedDateTime): boolean { return date.dayOfWeek === 6; }`;
+  const run = (text: string) => check({ 'a.ts': text, 'tsconfig.json': config(ts6) });
+  await expectProofPair(
+    {
+      source: code,
+      name: 'isSaturday',
+      property: 'result === (date.dayOfWeek === 6)',
+      replacement: 'result === (date.dayOfWeek === 7)',
+      witness: {},
+    },
+    (files) =>
+      verify(files, { compilerOptions: { lib: ['lib.esnext.d.ts', 'lib.dom.d.ts'], target: ts.ScriptTarget.ESNext } }),
+  );
+  expect((await run(code.replaceAll('dayOfWeek', 'dayOfYear'))).verified).toEqual([]);
 });
 
 // A function with a false contract that reaches a type in different ways.
