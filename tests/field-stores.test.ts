@@ -22,6 +22,37 @@ async function check(code: string, others: Record<string, string> = {}) {
   return { verified, messages: diagnostics.map((d) => d.message) };
 }
 
+test('clearing a dictionary observes none of the old entries', async () => {
+  const source = `class Geometry {
+   /** @returns {number[]} */
+   getCoordinates() { return undefined; }
+ }
+ class Base {}
+ export class Renderer extends Base {
+   constructor() {
+     super();
+     /** @type {Object<string,{coordinates:number[]}>} */
+     this.cache = {};
+     /** @type {number} */
+     this.count = 0;
+   }
+   /** @param {Geometry} shape */
+   add(shape) { this.cache['id'] = { coordinates: shape.getCoordinates() }; this.count++; }
+   /** @private
+    * @ensures this.count === 0 */
+   clear() { this.cache = {}; this.count = 0; }
+ }`;
+  const result = await check(source);
+  expect(result.verified, JSON.stringify(result.messages)).toContain('Renderer.clear');
+  expect((await check(source.replace('count === 0', 'count === 1'))).messages[0]).toContain('ostcondition');
+  for (const bad of [
+    source.replace('count === 0', 'count === 0 && old(this.cache) === this.cache'),
+    source.replace('clear() {', 'clear() { const item = this.cache;'),
+    source.replace('class Base {}', '/** @invariant this.count >= 0 */ class Base {}'),
+  ])
+    expect((await check(bad)).verified).not.toContain('Renderer.clear');
+});
+
 /** What a reader of the field `f` returns and guarantees, for each type of the field. */
 const readers = {
   boolean: ['false', 'this.f', 'result === true || result === false'],
