@@ -219,6 +219,11 @@ function parameterProperty(cls: ts.ClassDeclaration): ts.Node | undefined {
   }
 }
 
+// A generic arrow would be read as JSX when the class is parsed again as JavaScript.
+function genericArrow(node: ts.Node): ts.ArrowFunction | undefined {
+  return ts.isArrowFunction(node) && node.typeParameters ? node : ts.forEachChild(node, genericArrow);
+}
+
 /** A member with no faithful translation to the JavaScript form of its class. */
 function unsupportedMember(cls: ts.ClassDeclaration) {
   const property = parameterProperty(cls);
@@ -229,6 +234,8 @@ function unsupportedMember(cls: ts.ClassDeclaration) {
         'Parameter properties are unsupported in checked classes. Declare a field, and assign it in the constructor',
     };
   for (const member of cls.members) {
+    const arrow = ts.forEachChild(member, genericArrow);
+    if (arrow) return { unsupported: arrow, message: 'A function inside a function cannot have type parameters' };
     // The value of `size? = 1` would hide that the field can hold undefined.
     if (ts.isPropertyDeclaration(member) && member.questionToken && !member.type)
       return { unsupported: member, message: 'Declare the type of this optional member' };
