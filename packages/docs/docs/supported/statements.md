@@ -106,7 +106,7 @@ export function truncate(s: string, n: int): string {
 - A function is on the list if it contains a `throw`, takes a [promise](async.md), or calls a function on the list or a [function of a package](../contracts.md#a-package-function-may-throw), even if no input reaches the `throw`. If callers must never see the error, state the condition with `@requires` as well.
 - A call that throws ends the caller too. After the call, the caller knows the postconditions of the callee.
 - A function can throw a new `Error`, `EvalError`, `RangeError`, `ReferenceError`, `SyntaxError`, `TypeError` or `URIError` with at most a message. `throw Error(message)` without `new` is the same. The message can be a string, or a template or sum with numbers, booleans, `null` and `undefined`. Its own checks apply, such as array bounds.
-- A named, undecorated, empty subclass of one of those errors is also supported, including a class imported from another project file, as in `export class InputError extends Error {}`. It needs `new`.
+- A named, undecorated, empty subclass of one of those errors is also supported, including a class imported from another project file, as in `export class InputError extends Error {}`. It needs `new`. A static method of an error subclass can also throw an instance of its own class if the class declares only plain static methods.
 - A standard error can get fields before it is thrown, as in the next example. In JavaScript, give the local a type such as `/** @type {Error & { code?: number }} */` on the line before it.
 
 ```ts

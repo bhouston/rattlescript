@@ -537,6 +537,9 @@ class Validator {
       case 'matchLengths':
         this.expect(e.operand, 'string', scope, 'a text');
         return e.floating ? 'float64[]' : 'number[]';
+      case 'segments':
+        this.expect(e.operand, 'string', scope, 'a text');
+        return 'unknown[]';
       case 'parts':
         this.expect(e.operand, 'string', scope, 'a text');
         return 'string[]';
