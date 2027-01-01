@@ -283,14 +283,27 @@ function shownTags(comment: string): number[] {
  */
 export function withoutExamples(source: ts.SourceFile): string | undefined {
   const { text } = source;
-  if (!/`|~~~/.test(text) || !directiveWord.test(text)) return;
+  const examples = /`|~~~/.test(text) && directiveWord.test(text);
+  const paths = text.includes('@/');
+  if (!examples && !paths) return;
+  const slashes = new Set<number>();
   const shown = new Set<number>();
   const comment = (start: number, end: number) => {
-    if (text.startsWith('/**', start)) for (const at of shownTags(text.slice(start, end - 2))) shown.add(start + at);
+    if (examples && text.startsWith('/**', start))
+      for (const at of shownTags(text.slice(start, end - 2))) shown.add(start + at);
   };
   const markup: ts.Node[] = [];
   (function visit(node: ts.Node) {
-    if (ts.isJSDoc(node)) return;
+    if (ts.isJSDoc(node)) {
+      // Keep a path on its own line separate from a preceding clause. Give the
+      // empty tag an inert name without changing a string or a type annotation.
+      if (paths)
+        for (const tag of node.tags ?? []) {
+          if (tag.tagName.text || !/^@\/[\w.-]/.test(text.slice(tag.pos, tag.pos + 3))) continue;
+          if (/(?:^\/\*\*|[\r\n\u2028\u2029])[ \t*]*$/.test(text.slice(node.pos, tag.pos))) slashes.add(tag.pos + 1);
+        }
+      return;
+    }
     if (ts.isJsxText(node)) markup.push(node);
     else if (ts.isToken(node)) {
       ts.forEachLeadingCommentRange(text, node.getFullStart(), comment);
@@ -299,8 +312,13 @@ export function withoutExamples(source: ts.SourceFile): string | undefined {
   })(source);
   // Text between two JSX tags has no comments.
   const offsets = [...shown].filter((at) => !markup.some(({ pos, end }) => pos <= at && at < end));
-  if (!offsets.length) return;
+  if (!offsets.length && !slashes.size) return;
   const chars = text.split('');
+  for (const at of slashes) {
+    chars[at] = '_';
+    // End the name here. Otherwise @/ensures would look like a misspelling.
+    chars[at + 1] = ' ';
+  }
   for (const at of offsets) chars[at] = ' ';
   return chars.join('');
 }
