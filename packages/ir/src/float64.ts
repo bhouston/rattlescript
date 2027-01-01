@@ -852,6 +852,16 @@ export const divisorSize = (divisor: FP) => {
 export const isExactDivisor = (divisor: number | undefined): divisor is number =>
   divisor !== undefined && divisor >= 2 ** -64 && divisor <= 2 ** 64 && 2 ** Math.round(Math.log2(divisor)) === divisor;
 
+// For a power of two up to 2^32 the low word decides divisibility, even for negative inputs.
+// A mask can then settle the test without converting its bits to an integer and taking a modulus.
+function divisibleByPowerOfTwo(base: IntegerTerm, divisor: bigint): Bool {
+  if (base.word?.native && divisor <= 2n ** 32n) {
+    const bits = base.word.bits();
+    return bits.and(bits.ctx.BitVec.val(divisor - 1n, 32)).eq(bits.ctx.BitVec.val(0, 32));
+  }
+  return base.z.mod(divisor).eq(0);
+}
+
 /**
  * The remainder of a division by anything but 1. JavaScript truncates the quotient, where fp.rem rounds it to nearest.
  * The exact remainder is always a binary64 value, and the sign of the divisor does not matter. This is exact for a power
@@ -876,7 +886,7 @@ function remainder(left: FloatTerm, right: FloatTerm): FloatTerm {
   if (isExactDivisor(literal)) {
     zeroCondition =
       left.integer && Number.isSafeInteger(literal)
-        ? left.integer.z.mod(literal).eq(0)
+        ? divisibleByPowerOfTwo(left.integer, BigInt(literal))
         : integer(x, Math.log2(literal));
     // Scaling by a power of two is exact here. The quotient is at least 1, so it does not underflow.
     const quotient = math(ctx, 'trunc', [size.mul(rounding, val(1 / literal))])!;
@@ -1359,7 +1369,7 @@ export function dividedInteger(path: Bool, x: FloatTerm): FloatTerm | undefined 
   if (!x.scaled || x.scaled.exponent >= 0) return;
   const { base, exponent } = x.scaled;
   const d = 2n ** BigInt(-exponent);
-  const divisible = base.z.mod(d).eq(0);
+  const divisible = divisibleByPowerOfTwo(base, d);
   for (const fact of conjuncts(path))
     if (fact.eqIdentity(divisible))
       return { ...x, integer: { sort: 'number', z: base.z.div(d), negativeZero: base.negativeZero } };

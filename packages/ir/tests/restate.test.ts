@@ -511,8 +511,12 @@ describe('the order of float64 values', () => {
     const at = (array: typeof xs, index: Arith) => array.select(index) as FP;
     const sum = x.add(rm, y);
     const [first, last] = [at(changed(sum), j), at(changed(x), i)];
+    // Reading through a conditional write only skips arithmetic at a provably different index.
+    const read = (index: Arith) => ctx.If(index.eq(2).and(c), sum, x) as FP;
     const answers: [Bool[], string][] = [
       [[i.gt(j), first.eq(at(xs, j)).not()], 'unsat'],
+      [[c, read(ctx.Int.val(2)).eq(x).not()], 'sat'],
+      [[c, read(i).eq(x).not()], 'sat'],
       [[first.eq(at(xs, j)).not()], 'sat'],
       [[c, last.eq(x).not()], 'unsat'],
       [[last.eq(x).not()], 'sat'],
@@ -728,6 +732,19 @@ test('a finite guard restricts only its own branch and operand', () => {
     max: Number.MAX_VALUE,
     mayNaN: false,
   });
+});
+
+test('a conditional gives only bounds that both arms require with the same polarity', () => {
+  const upper = x.le(4);
+  const lower = y.ge(0);
+  const yes = upper.and(lower);
+  const no = upper.and(lower.not());
+  const range = rangesOf(parts(ctx.If(c, yes, no) as Bool));
+  expect(range(x)).toEqual({ min: -Infinity, max: 4, mayNaN: false });
+  expect(range(y)).toEqual({ min: -Infinity, max: Infinity, mayNaN: true });
+  const negated = rangesOf(parts(ctx.If(c, upper.not().or(lower), upper.not().or(lower.not())) as Bool, false));
+  expect(negated(x)).toEqual(range(x));
+  expect(negated(y)).toEqual(range(y));
 });
 
 test('a range uses an implication only if the ranges decide its condition', () => {

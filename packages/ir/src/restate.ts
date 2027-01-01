@@ -454,7 +454,14 @@ export function rangesOf(facts: Part[]): (t: Z3Expr) => Binary64Range {
     given.set(t.id(), overlap(given.get(t.id()) ?? anything, range));
     if (kindOf(t) === Op.Z3_OP_FPA_ABS) add(t.arg(0), { min: -range.max, max: range.max, mayNaN: range.mayNaN });
   }
+  const partKey = ([part, holds]: Part) => (holds ? '' : '-') + part.id();
   function compared([part, holds]: Part) {
+    // A split on signed zero can leave a bound unchanged in both arms.
+    if (kindOf(part) === Op.Z3_OP_ITE) {
+      const yes = new Set(parts(part.arg(1) as Bool, holds).map(partKey));
+      for (const fact of parts(part.arg(2) as Bool, holds)) if (yes.has(partKey(fact))) compared(fact);
+      return;
+    }
     if (kindOf(part) === Op.Z3_OP_FPA_IS_ZERO && holds) add(part.arg(0), hull([-0, 0]));
     // An ordered comparison of abs(x) already implies !isNaN(x). Under negation,
     // the extra test from the engine must not hide the bound when NaN is possible.
@@ -500,11 +507,11 @@ export function rangesOf(facts: Part[]): (t: Z3Expr) => Binary64Range {
       add(t, { min: below ? -Infinity : bound, max: below ? bound : Infinity, mayNaN: !holds });
     }
   }
-  const stated = new Set(facts.map(([part, holds]) => (holds ? '' : '-') + part.id()));
+  const stated = new Set(facts.map(partKey));
   /** Whether the ranges or a fact say that a part of a formula cannot hold, or cannot fail. */
   function excluded([part, holds]: Part): boolean {
-    if (stated.has((holds ? '-' : '') + part.id())) return true;
-    const key = (holds ? '' : '-') + part.id();
+    if (stated.has(partKey([part, !holds]))) return true;
+    const key = partKey([part, holds]);
     let result = checked.get(key);
     if (result === undefined) checked.set(key, (result = excludes([part, holds])));
     return result;
@@ -703,6 +710,11 @@ export function ordered(ctx: Context, formulas: Bool[], abstract = false): Order
     terms.set(t.id(), result);
     return result;
   }
+  function unequalLiterals(part: Z3Expr): boolean {
+    if (kindOf(part) !== Op.Z3_OP_EQ) return false;
+    const [a, b] = [part.arg(0), part.arg(1)];
+    return ctx.isIntVal(a) && ctx.isIntVal(b) && a.value() !== b.value();
+  }
   function translate(t: Z3Expr): Z3Expr {
     if (ctx.isQuantifier(t)) {
       for (let i = 0; i < t.num_vars(); i++) if (!ctx.isIntSort(t.var_sort(i))) throw new Calculates();
@@ -727,6 +739,9 @@ export function ordered(ctx: Context, formulas: Bool[], abstract = false): Order
           return own;
         }
         case Op.Z3_OP_ITE:
+          // Avoid rounding facts for writes at indices that cannot match this read.
+          if (abstract && kindOf(t.arg(0)) === Op.Z3_OP_AND && t.arg(0).children().some(unequalLiterals))
+            return place(2);
           return ctx.If(visit(t.arg(0)) as Bool, place(1), place(2));
         case Op.Z3_OP_SELECT:
           if (t.numArgs() !== 2 || !ctx.isInt(t.arg(1))) throw new Calculates();
