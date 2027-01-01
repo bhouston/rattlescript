@@ -691,9 +691,72 @@ export function matchTest(
   return { sort: 'boolean', expr: sign === '=' ? { kind: 'unary', op: '!', operand: found, loc } : found };
 }
 
-/** `JSON.stringify(x)` of a value for which it runs no other code, such as `toJSON`, and always gives a string. */
+/** Parsing and user-defined toJSON can throw. On a normal return, keep the result opaque. */
+function jsonResult(name: string, sort: Sort, node: ts.CallExpression, args: Expr[]): Expr {
+  const loc = location(node);
+  return {
+    kind: 'external',
+    loc,
+    receiver: '',
+    args,
+    spec: {
+      name,
+      sort,
+      params: args.map(() => ({ name: 'text', sort: 'string' })),
+      fields: new Set(),
+      float64: true,
+      requires: [],
+      ensures: [],
+      throws: true,
+      declaration: {
+        ...loc,
+        name,
+        declaration:
+          name === 'JSON.parse'
+            ? 'Parsing text may throw or produce an unknown value.'
+            : 'Serialization may throw or return text or undefined.',
+      },
+    },
+  };
+}
+
 function jsonText(lowering: Lowering, node: ts.CallExpression, scope: Scope, mode: Mode): Typed {
   const [arg, ...others] = node.arguments;
+  if (arg && !node.questionDotToken && !node.typeArguments && !ts.isSpreadElement(arg)) {
+    const loc = location(node);
+    const type = lowering.checker.getTypeAtLocation(arg);
+    // Indentation only affects containers. Evaluate the spacing argument even for a scalar.
+    if (others.length === 2 && others[0]!.kind === ts.SyntaxKind.NullKeyword && stringType(type)) {
+      const value = lowering.expected(arg, scope, mode, 'string');
+      const spaces = lowering.expression(others[1]!, scope, mode);
+      if (numeric(spaces.sort) || spaces.sort === 'string')
+        return once(lowering, { sort: 'string', expr: value }, (text) =>
+          once(lowering, spaces, () => ({
+            sort: 'string',
+            expr: { kind: 'string', method: 'quote', args: [text.expr], loc },
+          })),
+        );
+    }
+    if (
+      !others.length &&
+      type.flags & ts.TypeFlags.Unknown &&
+      ts.isReturnStatement(node.parent) &&
+      lowering.fn.sort === optional &&
+      !lowering.proofContext(mode)
+    ) {
+      const value = lowering.expected(arg, scope, mode, 'unknown');
+      return {
+        sort: optional,
+        expr: {
+          kind: 'conditional',
+          test: { kind: 'binary', op: '===', left: value, right: { kind: 'literal', value: null, loc }, loc },
+          yes: convert({ sort: 'string', expr: { kind: 'literal', value: 'null', loc } }, optional, arg),
+          else: jsonResult('JSON.stringify', optional, node, []),
+          loc,
+        },
+      };
+    }
+  }
   if (!arg || others.length || ts.isSpreadElement(arg) || node.typeArguments || node.questionDotToken)
     return fail(node, 'Expected JSON.stringify(value) with one argument');
   return { sort: 'string', expr: jsonValue(lowering, arg, scope, mode) };
@@ -705,6 +768,16 @@ function jsonValue(lowering: Lowering, given: ts.Expression, scope: Scope, mode:
   const loc = location(arg);
   const literal = (value: string): Expr => ({ kind: 'literal', value, loc });
   if (arg.kind === ts.SyntaxKind.NullKeyword) return literal('null');
+  if (ts.isArrayLiteralExpression(arg)) {
+    let expr = literal('[');
+    for (const [i, item] of arg.elements.entries()) {
+      if (ts.isOmittedExpression(item) || ts.isSpreadElement(item))
+        return fail(item, 'JSON.stringify needs explicit array elements');
+      if (i) expr = { kind: 'binary', op: '+', left: expr, right: literal(','), loc };
+      expr = { kind: 'binary', op: '+', left: expr, right: jsonValue(lowering, item, scope, mode), loc };
+    }
+    return { kind: 'binary', op: '+', left: expr, right: literal(']'), loc };
+  }
   if (ts.isObjectLiteralExpression(arg)) {
     const names = new Set<string>();
     let expr = literal('{');
@@ -845,6 +918,18 @@ export function text(
     if (value.sort === 'float64' || value.sort === 'float32')
       return { sort: 'string', expr: { kind: 'string', loc, method: 'String', args: [value.expr] } };
     return { sort: 'string', expr: toText(value, arg!, fail) };
+  }
+  if (
+    ts.isCallExpression(node) &&
+    ts.isPropertyAccessExpression(node.expression) &&
+    node.expression.getText() === 'JSON.parse' &&
+    builtIn(checker.getSymbolAtLocation(node.expression.expression)?.valueDeclaration) &&
+    node.arguments.length === 1 &&
+    !node.questionDotToken &&
+    !lowering.proofContext(mode)
+  ) {
+    const input = lowering.expected(node.arguments[0]!, scope, mode, 'string');
+    return { sort: 'unknown', expr: jsonResult('JSON.parse', 'unknown', node, [input]) };
   }
   if (ts.isCallExpression(node) && node.expression.getText() === 'JSON.stringify') {
     const json = (node.expression as ts.PropertyAccessExpression).expression;
