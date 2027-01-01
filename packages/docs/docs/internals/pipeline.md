@@ -421,6 +421,8 @@ For a function with result type `any` that always returns an empty object litera
 
 **Defaults in object patterns.** `tableProblem` checks mutation and escape of the whole table before `defaultsPattern` selects fields from `options ?? DEFAULTS`. A nested literal or imported array can coexist with scalar fields. `tableIn` refuses to read its contents because an alias can mutate them independently.
 
+**Buffer inputs.** `platformBuffer` recognizes the standard alternatives of `ArrayBufferLike` and uses their common byte length. `bufferIdentity` adds an opaque integer input on demand, including at calls. `sameBuffer` compares both that identity and the length, so equal lengths alone do not imply identity. A buffer beside a typed array is opaque and supports runtime type tests.
+
 **Byte inputs.** `byteInput` in `lower-views.ts` replaces a `Uint8Array` parameter by an array of numbers, if the function only does what gives the same for both. The input is `typed`, so its length can be greater than that of an ordinary array, and its elements are from 0 to 255 without a union. Any other use, such as `Array.isArray(bytes)`, keeps the library object.
 
 **Typed array parameters.** `libraryOf` uses `viewOf` to resolve the platform declaration through a type alias before looking up the contract pack. A project interface with the same name keeps its own fields.
