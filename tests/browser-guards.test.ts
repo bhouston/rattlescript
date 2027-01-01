@@ -91,3 +91,18 @@ test('a document test still requires a guard on window', async () => {
     "window does not exist everywhere. Test typeof window !== 'undefined' first",
   );
 });
+
+test('an empty binding still evaluates a possibly missing globalThis', async () => {
+  const report = await fixture(
+    `/** @requires typeof globalThis === 'undefined'
+       * @ensures result */
+      export function subject(): boolean {
+        try { const {} = globalThis as {}; return true; }
+        catch { return false; }
+      }`,
+    { compilerOptions: dom },
+    'ts',
+  );
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics.map((d) => d.message)).toContain('An empty binding pattern on globalThis is unsupported');
+});

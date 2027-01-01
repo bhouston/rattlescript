@@ -245,6 +245,9 @@ export function globalPattern(lowering: Lowering, d: ts.VariableDeclaration, sco
     lowering.fn.lemma
   )
     return;
+  // Even an empty pattern throws if globalThis is absent. Without a member read,
+  // the lowering below would drop that path entirely.
+  if (!d.name.elements.length) fail(d.name, 'An empty binding pattern on globalThis is unsupported');
   return d.name.elements.map((item) => {
     if (
       item.initializer ||
