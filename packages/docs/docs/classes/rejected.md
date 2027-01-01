@@ -89,6 +89,8 @@ In a class with contracts, a method without one can store a constant in the rang
 
 TypeScript accepts `if (this.g !== null) { this.clear(); this.f = this.g; }`, although `clear` can set `this.g` to `null` again. VerifyScript rejects such a store if code that can change the field runs after its first use in the function. Copy the field to a constant, and check and store that: `const g = this.g; if (g !== null) { this.clear(); this.f = g; }`.
 
+A getter can also change the field. A property in an interface can be a getter that gives a different value on the next read, so copy it to a constant before the test. The same advice applies to a variable that another function can assign.
+
 The rule is stricter for a store in a field of type `number`. After `if (this.last !== null)`, the store `this.shown = this.last` has to follow without a call, an operator that converts a value, a read of another field or a loop in between, because each of these can run other code. A constant has no such restriction:
 
 ```ts
@@ -114,7 +116,7 @@ export class Meter {
 
 **Limits.**
 
-- Only a value that the function itself stores is found, and not one that it returns or passes on after such a call.
+- The check covers a direct store and a field or variable passed directly to a function that stores its parameter in the same file. Returning the value or passing it in a more complex expression can still hide the change.
 
 ## Objects of a class
 
@@ -150,7 +152,7 @@ A literal or another value is accepted if no checked method relies on the class,
 - The code has to show the class that a subclass extends. An object of a class that extends `registry.Rate`, `make()` or a constant typed `typeof Rate` is no `Rate`, and neither is an object of a class with a class decorator, because the decorator can replace the class.
 - VerifyScript usually trusts a cast. For a cast of a caught value, it also checks what the `try` block explicitly throws. For a type predicate such as `isRate(x)`, it compares the type of the argument with the asserted type.
 - An object inside another value is found, as in `const line: { rate: Rate } = other`, and so is a property copied with `Object.assign` or set with `Object.defineProperty`.
-- A value of type `any`, as from `JSON.parse`, `Reflect.construct` and a cast of a larger value, as in `other as { rate: Rate }`, are not found. See [what you still have to trust](../verification.md#what-you-still-have-to-trust).
+- In TypeScript a direct store of a value of type `any`, such as `this.x = JSON.parse(text)`, stops a proof that needs a narrower field type. Copy the value to a constant and test it first, as in `const n = JSON.parse(text); if (typeof n === 'number') this.x = n;`. This check does not cover JavaScript stores, where an unannotated parameter can have type `any`. A cast of a larger value, as in `other as { rate: Rate }`, can still hide a wrong value. See [what you still have to trust](../verification.md#what-you-still-have-to-trust).
 - For a very large type, VerifyScript looks only at the first 2000 pairs of members and at 100 levels, and it stops earlier if TypeScript has to make more than 200,000 types for it.
 - A default check looks at every file of the check, a project check also at [the other project files](../tsconfig.md#which-files-are-checked), and `--isolated` only at the checked file.
 
