@@ -1925,6 +1925,7 @@ function lowerWith(
     const objects = new Map<string, ObjectType>();
     const graphics: Libraries = expanded || part ? new Map() : graphicsInputs;
     const bothMissing = new Set<string>();
+    const textOrSelf = new Set<string>();
     const accesses: Access[] = [];
     let missingInput = false;
     const promises: NonNullable<Fn['functions']> = {};
@@ -2017,6 +2018,37 @@ function lowerWith(
           missingInput = true;
           continue;
         }
+      }
+      if (
+        isMethod &&
+        ts.isMethodDeclaration(method) &&
+        !expanded &&
+        !part &&
+        !trusted &&
+        !isAsync(method) &&
+        !fallback &&
+        !canBeOmitted(param) &&
+        note &&
+        ts.isUnionTypeNode(note) &&
+        note.types.length === 2 &&
+        note.types.some((t) => t.kind === ts.SyntaxKind.StringKeyword) &&
+        note.types.some((t) => {
+          const ref = namedType(t);
+          return ref && !ref.generic && !ref.element && methods.sameType(type, ref);
+        }) &&
+        !some(
+          declaration.body!,
+          (n) =>
+            ts.isIdentifier(n) &&
+            n.text === param.name.getText() &&
+            !(ts.isBinaryExpression(n.parent) && /^(===|!==)$/.test(n.parent.operatorToken.getText())),
+        )
+      ) {
+        const name = param.name.getText();
+        if (!textOrSelf.size) params.push({ name: '#receiver', sort: 'unknown', refinement: 'object' });
+        params.push({ name, sort: 'unknown' });
+        textOrSelf.add(name);
+        continue;
       }
       const original = commentType(param);
       const baseType = original && present(original);
@@ -4289,6 +4321,18 @@ function lowerWith(
         fallbackObject(lowering, node, scope, mode) ??
         chained(lowering, node, scope, mode, condition);
       if (chosen) return chosen;
+      // Only comparisons with a scalar union use the opaque identity. Field reads still need the heap.
+      if (
+        textOrSelf.size &&
+        !given &&
+        node.kind === ts.SyntaxKind.ThisKeyword &&
+        ts.isBinaryExpression(node.parent) &&
+        /^(===|!==)$/.test(node.parent.operatorToken.getText())
+      ) {
+        const other = node.parent.left === node ? node.parent.right : node.parent.left;
+        if (ts.isIdentifier(other) && textOrSelf.has(lowering.irName(other)))
+          return { sort: 'unknown', expr: { kind: 'var', name: '#receiver', loc } };
+      }
       if ((isMethod || getters.size) && node.kind === ts.SyntaxKind.ThisKeyword)
         return { ...self, expr: { ...self.expr, loc } };
       const shared = ts.isIdentifier(node) && !scope.has(lowering.irName(node)) && global(node, mode);
