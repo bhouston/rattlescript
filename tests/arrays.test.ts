@@ -54,13 +54,13 @@ test('reports the caller array length when the callee needs a nonempty array', a
   });
 });
 
-test('rejects computed array arguments', async () => {
+test('accepts literal array arguments', async () => {
   const result = await check(
     'literal',
     head +
       `
     function literal(): number { return head([42]); }`,
   );
-  expect(result.verified).toEqual(['head']);
-  expect(result.diagnostics[0]?.message).toMatch(/Expected the name of a \S+ array/);
+  expect(result.verified).toEqual(['head', 'literal']);
+  expect(result.diagnostics).toEqual([]);
 });

@@ -37,7 +37,7 @@ import { sortedNumbers } from './comparators.js';
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import type { Scope } from './loop-inference.js';
 import { frozenValue } from './constant-tables.js';
-import { namedConstant, resolveSymbol, valueSymbol } from './module-scope.js';
+import { constantTable, namedConstant, resolveSymbol, valueSymbol } from './module-scope.js';
 import {
   convert,
   nothing,
@@ -1055,6 +1055,23 @@ export function isArrayFrom(
     !!declarations?.length &&
     declarations.every(builtIn)
   );
+}
+
+export function literalArgument(lowering: Lowering, arg: ts.Expression, scope: Scope, mode: Mode, sort: ArraySort) {
+  if (ts.isArrayLiteralExpression(arg) && !arg.elements.some(ts.isSpreadElement))
+    return arrayValue(lowering, arg, scope, mode, sort)?.expr;
+  const table = constantTable(arg, lowering.checker, lowering.constants);
+  if (table?.kind !== 'array' || !table.frozen) return;
+  const init = namedConstant(arg, lowering.checker, lowering.constants)?.initializer;
+  const value = init && frozenValue(init)?.node;
+  if (
+    value &&
+    ts.isArrayLiteralExpression(value) &&
+    value.elements.every(
+      (e) => ts.isLiteralExpression(e) || e.kind === ts.SyntaxKind.TrueKeyword || e.kind === ts.SyntaxKind.FalseKeyword,
+    )
+  )
+    return arrayValue(lowering, value, new Map(), mode, sort)?.expr;
 }
 
 // Array-valued expressions: a binding, a dense literal, a literal with spreads, map, filter, slice or a call to a
