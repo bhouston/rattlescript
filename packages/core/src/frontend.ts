@@ -252,7 +252,7 @@ import { conversion, mathCall, moduleVariable, numberConstant } from './lower-ma
 import { switchStatement } from './lower-switch.js';
 import { dateArgument, dateUse, dateUpdate, dateValue, isResult, madeDate, refuseShared } from './lower-dates.js';
 import { dynamicConstruction, constructedValue, asksTypeof, known, typeTest, unknownRead } from './lower-unknown.js';
-import { byteInput, viewOf } from './lower-views.js';
+import { viewInput, viewOf } from './lower-views.js';
 import { elementSearch } from './record-search.js';
 import { search, searchLiteral } from './value-search.js';
 import { ranges } from './record-storage.js';
@@ -3514,7 +3514,7 @@ export function lower(
                       !!rowShape(present, checker, float64Policy) ||
                       // The fields and calls of a pack can have integers.
                       !!libraryOf(type) ||
-                      !!byteInput(p, checker) ||
+                      !!viewInput(p, checker) ||
                       readsFieldArray(p, type, checker) ||
                       ((present !== type || checker.isOptionalParameter(p)) && collectionParameter(present, checker))
                     );
@@ -3757,11 +3757,13 @@ export function lower(
             params.push(...arrayInputs(id, { sort }));
             continue;
           }
-          const bytes =
-            !external && !trusted && !isAsync(node) && numericPolicy.mixed ? byteInput(param, checker) : undefined;
-          if (bytes) {
+          const viewArray =
+            !external && !trusted && !isAsync(node) && (numericPolicy.mixed || !numericPolicy.floating)
+              ? viewInput(param, checker, numericPolicy.mixed)
+              : undefined;
+          if (viewArray) {
             const plain = numericPolicy.defaultSort === 'float64' ? 'float64[]' : 'number[]';
-            params.push({ name: id, sort: bytes.refinement ? 'number[]' : plain, ...bytes, typed: true });
+            params.push({ name: id, sort: viewArray.refinement ? 'number[]' : plain, ...viewArray, typed: true });
             continue;
           }
           // A browser object can also be null.
