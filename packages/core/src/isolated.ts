@@ -946,6 +946,52 @@ function project(
     checkNumericBindings(source.fileName, statement.getFullText(), [source, ...methods.sources()], packTypes);
     return [...bindings, { origin, text: statement.getFullText() + '\n' }];
   }
+  /** Check the initializer itself. A property access is never rewritten into a call of this function. */
+  function arrowField(cls: ts.Identifier, field: ts.PropertyDeclaration, arrow: ts.ArrowFunction) {
+    if (
+      !ts.isIdentifier(field.name) ||
+      isStaticMember(field) ||
+      field.type ||
+      field.questionToken ||
+      field.modifiers?.some((m) => ts.isDecorator(m)) ||
+      cls.text.includes('$') ||
+      field.name.text.includes('$')
+    )
+      fail(field, 'Expected an instance field with a plain name and an arrow initializer');
+    const name = cls.text + '$' + field.name.getText();
+    const writes = moduleWrites(source);
+    if (writes.properties.has(field.name.getText()) || writes.computed.length || writes.unnamed.length)
+      fail(field, 'A write could replace this arrow field');
+    if (reserved(field) || source.text.includes(name) || namesOf(source).has(name))
+      fail(field, 'The generated name of this arrow field is already in use');
+    if (trustedBody(field)) fail(field, 'Expected an implementation for an arrow field contract');
+    const check = (node: ts.Node): void => {
+      if (
+        node.kind === ts.SyntaxKind.ThisKeyword ||
+        node.kind === ts.SyntaxKind.SuperKeyword ||
+        ts.isPrivateIdentifier(node) ||
+        (ts.isIdentifier(node) && node.text === 'arguments')
+      )
+        fail(node, 'An arrow field contract needs a function independent of its receiver');
+      if (
+        ts.isIdentifier(node) &&
+        !(ts.isPropertyAccessExpression(node.parent) && node.parent.name === node) &&
+        bindingsOf(node).some((id) => id.pos < arrow.pos || id.end > arrow.end)
+      )
+        fail(node, 'An arrow field cannot capture a binding outside its initializer');
+      ts.forEachChild(node, check);
+    };
+    check(arrow);
+    standardCalls(arrow, writes.properties);
+    const lost = lostType(arrow);
+    if (lost) fail(lost.node, lost.message);
+    const origin = field.getFullStart();
+    pieces.push(
+      { origin, text: source.text.slice(origin, field.getStart()) },
+      { origin: field.getStart(), text: 'const ' + name + ' = ' },
+      { origin: arrow.getStart(), text: arrow.getText() + ';\n' },
+    );
+  }
   // Reporting counts the clauses of the source.
   const isolatedTags = new Map<string, ts.JSDocTag[]>();
   // Set `checked` for a function that is checked even without tags of its own.
@@ -1115,6 +1161,15 @@ function project(
     // Such a member is checked only because of the invariant.
     const unkept = 'Cannot check that this member keeps the class invariant. ';
     for (const method of statement.members) {
+      if (ts.isPropertyDeclaration(method) && method.initializer && ts.isArrowFunction(method.initializer)) {
+        if (!contracts(method).length) continue;
+        try {
+          arrowField(statement.name, method, method.initializer);
+        } catch (e) {
+          leaveOut(method, e);
+        }
+        continue;
+      }
       if (ts.isGetAccessorDeclaration(method) || ts.isSetAccessorDeclaration(method)) {
         const kept = invariants.length > 0 && !isStaticMember(method);
         const tags = contracts(method, kept);
