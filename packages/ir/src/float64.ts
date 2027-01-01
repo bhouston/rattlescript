@@ -834,7 +834,10 @@ function remainder(left: FloatTerm, right: FloatTerm): FloatTerm {
   let rest: FP;
   let zeroCondition: Bool | undefined;
   if (isExactDivisor(literal)) {
-    zeroCondition = integer(x, Math.log2(literal));
+    zeroCondition =
+      left.integer && Number.isSafeInteger(literal)
+        ? left.integer.z.mod(literal).eq(0)
+        : integer(x, Math.log2(literal));
     // Scaling by a power of two is exact here. The quotient is at least 1, so it does not underflow.
     const quotient = math(ctx, 'trunc', [size.mul(rounding, val(1 / literal))])!;
     rest = size.sub(rounding, quotient.mul(rounding, divisor));
@@ -1265,6 +1268,17 @@ function* conjuncts(path: Bool) {
     yield fact;
     if (fact.decl().kind() === Op.Z3_OP_AND) pending.push(...(fact.children() as Bool[]));
   }
+}
+
+/** A safe integer divided by a power of two on a path that tests divisibility. */
+export function dividedInteger(path: Bool, x: FloatTerm): FloatTerm | undefined {
+  if (!x.scaled || x.scaled.exponent >= 0) return;
+  const { base, exponent } = x.scaled;
+  const d = 2n ** BigInt(-exponent);
+  const divisible = base.z.mod(d).eq(0);
+  for (const fact of conjuncts(path))
+    if (fact.eqIdentity(divisible))
+      return { ...floating(x.z), integer: { sort: 'number', z: base.z.div(d), negativeZero: base.negativeZero } };
 }
 
 // A zero conjunct on the path fixes the input up to its sign.
