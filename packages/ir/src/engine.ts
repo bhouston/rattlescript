@@ -6055,6 +6055,19 @@ class Execution {
     }
     path = this.preconditions(spec, env, path, loc);
     if (spec.sort === 'void') return;
+    if (
+      this.quantifierDepth &&
+      spec.name === 'NumberConstructor.parseFloat' &&
+      spec.sort === 'float64' &&
+      spec.params.length === 1
+    ) {
+      const text = env.get(spec.params[0]!.name);
+      // One arbitrary number for the whole callback would wrongly make every input parse alike.
+      if (text?.sort === 'string')
+        return this.apply({ kind: 'apply', name: '#parseFloat', sort: 'float64', args: call.args, loc, fresh: true }, [
+          text,
+        ]);
+    }
     if (spec.name === 'Math.sqrt' && spec.sort === 'float64' && spec.params.length === 1) {
       this.hasExpensiveMath = true;
       const value = env.get(spec.params[0].name);
