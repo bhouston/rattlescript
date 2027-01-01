@@ -744,7 +744,7 @@ function chosenField(
   )
     fail(
       at,
-      'An unrestricted dictionary key can read an inherited property such as toString or __proto__. Narrow the key to a union of string literals before the optional read',
+      'An unrestricted dictionary key can read an inherited property such as toString or __proto__. Narrow the key to a union of string literals or store the read in a const of type unknown and check its type',
     );
   const fields = owner.sort.filter(({ name }) => !names || names.has(name));
   const sorts = fields.map(({ sort, array }) => (typeof sort === 'string' && !array ? sort : undefined));
@@ -1217,6 +1217,60 @@ export function recordLocal(lowering: Lowering, d: ts.VariableDeclaration, scope
         bindPath(lowering, d.name, root, scope);
         return [];
       }
+    }
+  }
+  // Do not use the index signature for a key that could name an inherited property.
+  if (
+    ts.isIdentifier(d.name) &&
+    d.type?.kind === ts.SyntaxKind.UnknownKeyword &&
+    d.parent.flags & ts.NodeFlags.Const &&
+    ts.isElementAccessExpression(init) &&
+    init.questionDotToken &&
+    ts.isIdentifier(init.expression) &&
+    ts.isIdentifier(init.argumentExpression)
+  ) {
+    const { checker } = lowering;
+    const owner = recordPath(lowering, init.expression, scope, executable);
+    if (
+      owner &&
+      !owner.array &&
+      !owner.index &&
+      typeof owner.sort !== 'string' &&
+      !lowering.isMap(owner) &&
+      checker.getIndexTypeOfType(
+        checker.getNonNullableType(checker.getTypeAtLocation(init.expression)),
+        ts.IndexKind.String,
+      )
+    ) {
+      const loc = location(init);
+      const read: Expr = {
+        kind: 'external',
+        receiver: '',
+        loc,
+        args: [lowering.expected(init.argumentExpression, scope, executable, 'string')],
+        spec: {
+          name: '',
+          params: [{ name: 'key', sort: 'string' }],
+          fields: new Set(),
+          float64: true,
+          sort: 'unknown',
+          requires: [],
+          ensures: [],
+        },
+      };
+      const missing = convert({ sort: 'undefined', expr: { kind: 'literal', value: undefined, loc } }, 'unknown', init);
+      const name = lowering.introduce(d.name, scope, true);
+      scope.set(name, 'unknown');
+      return [
+        {
+          kind: 'const',
+          name,
+          loc,
+          expr: owner.nil
+            ? { kind: 'conditional', test: there(lowering, owner, loc), yes: read, else: missing, loc }
+            : read,
+        },
+      ];
     }
   }
   const length = chosenLength(lowering, d, scope);
