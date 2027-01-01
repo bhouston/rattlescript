@@ -85,6 +85,8 @@ export function delta(d: 'up' | 'down' | 'left' | 'right'): number {
 
 ## Functions that throw
 
+A standalone synchronous function with primitive parameters can also use the result of a declared error or warning factory stored in a module `const`. Use `throw new LimitError()` for a factory returning `new () => Error`, or a statement such as `warnUnsafe(source);` for one returning `(detail: string) => void`. A warning can throw. Other checked code cannot call a function that uses these factories.
+
 A `throw` ends the function, so the code after a guard can rely on it, and postconditions hold whenever the function returns.
 
 ```ts

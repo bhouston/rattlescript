@@ -239,6 +239,8 @@ export interface ObjectForms {
 export type PageChange = 'state' | 'page';
 
 export interface Signature {
+  /** A warning or error factory supplies an opaque call. */
+  notification?: boolean;
   /** The global queue to which a strict function only appends its native arguments object. */
   nativeQueuePush?: string;
   /** Present only when the result is an opaque JSX element or null. */
@@ -1124,6 +1126,8 @@ export class Lowering {
         `${node.getText()} is an async generator. Read its values with for await (const item of ${node.getText()}(...))`,
       );
     if (signature?.fn.buckets && node) fail(node, 'Calls returning maps of arrays are unsupported');
+    if (signature?.notification && node)
+      fail(node, 'A warning or error factory can run arbitrary code. Checked code cannot call this function');
     if (signature?.fn.page && node)
       fail(
         node,
