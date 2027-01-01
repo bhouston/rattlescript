@@ -28,6 +28,7 @@ import {
   mapped,
   pathCandidates,
   relativePath,
+  urlScripts,
 } from './extensions.js';
 import { knownNumericType, lostConstantType } from './jsdoc-numeric.js';
 import type { LoweredMethod } from './method-lowering.js';
@@ -1555,6 +1556,35 @@ export function loadsNothing(node: ts.Node, verbatim: boolean) {
   return !clause.name && !!namedBindings && ts.isNamedImports(namedBindings) && all(namedBindings.elements);
 }
 
+// A worker loader supplies a constructor and runs the script in a separate global environment.
+function workerImport(
+  path: string,
+  clause: ts.ImportClause | undefined,
+  declared: ts.Declaration[] | undefined,
+  checker: ts.TypeChecker,
+) {
+  const module = declared?.[0];
+  if (
+    !/^[^%#!?\\]+\.worker(?:\.[cm]?[jt]s)?\?worker$/.test(path) ||
+    !clause?.name ||
+    clause.namedBindings ||
+    declared?.length !== 1 ||
+    !module ||
+    !ts.isModuleDeclaration(module) ||
+    module.name.text !== '*?worker'
+  )
+    return false;
+  const signatures = checker.getTypeAtLocation(clause.name).getConstructSignatures();
+  if (signatures.length !== 1) return false;
+  const worker = signatures[0]!.getReturnType().getSymbol();
+  if (worker?.name !== 'Worker' || !worker.declarations?.some(builtIn)) return false;
+  const from = clause.getSourceFile().fileName;
+  const [file, ...others] = new Set(urlScripts(path, from, {}));
+  if (!file || others.length || mapped(file, checker)) return false;
+  const base = resolve(dirname(from), path.slice(0, -'?worker'.length));
+  return file === base || !pathCandidates(base).rival(file, (name) => ts.sys.fileExists(name));
+}
+
 /** Whether declarations give the type of a file that is not code: `declare module '*.frag'`, or `a.d.frag.ts` for `a.frag`. */
 export function describesAsset(source: ts.SourceFile, path: string, declared: ts.Declaration[] = []) {
   if (path.endsWith('.json') && declared.length === 1) {
@@ -1596,6 +1626,7 @@ export function checkModule(
   if (!contracts && !relative && !alias && (!library || path.startsWith('/')))
     fail(node, 'Only @verifyscript/core, packages and relative imports are supported');
   if (relative) {
+    if (!isNative(source) && !proofImport(node) && workerImport(path, clause, declared, checker)) return;
     const requested = resolve(dirname(source.fileName), path);
     // TypeScript can prefer foo.ts even when an explicit ./foo.js exists.
     // Only accept extension substitution when the JS is still to be built.
