@@ -176,3 +176,23 @@ export function f(m: ReadonlyMap<string, { readonly count: number }>, k: string)
   expect(() => f(new Map([['a', { count: 'x' }]]), 'a')).toThrow('invalid argument m');
   expect(() => f(new Map([['a', null]]), 'a')).toThrow('invalid argument m');
 });
+
+test('an entry callback can read the key and an object value by index', async () => {
+  const source = `interface Interval { readonly low: number; readonly high: number }
+  /** @ensures empty: ranges.size > 0 || result */
+  export const isWithinRanges = (ranges: ReadonlyMap<string, Interval>, wider: ReadonlyMap<string, Interval>) =>
+    [...ranges].every((entry) => {
+      const range = wider.get(entry[0]);
+      return range !== undefined && range.low <= entry[1].low && entry[1].high <= range.high;
+    });`;
+  const good = await verify([save(source)]);
+  expect(good.diagnostics).toEqual([]);
+  expect(good.verified).toEqual(['isWithinRanges']);
+  expect((await verify([save(source.replace('|| result', '|| !result'))])).diagnostics).toMatchObject([
+    { line: 2, clause: 'empty', message: 'Postcondition failed', counterexample: expect.any(Object) },
+  ]);
+  const unguarded = source.replace('range !== undefined && ', '').replaceAll('range.', 'range!.');
+  expect((await verify([save(unguarded)])).diagnostics[0]?.message).toMatch(/undefined|bounds/);
+  const compared = source.replace('return range', 'return entry === entry && range');
+  expect((await verify([save(compared)])).diagnostics[0]?.message).toContain('Name the key and the value');
+});

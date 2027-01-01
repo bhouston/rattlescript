@@ -9,6 +9,8 @@ sidebar_label: Arrays, Map and Set
 
 ## Check array callbacks
 
+On a string array, `words.filter(Boolean)` drops empty strings. It keeps whitespace and the text `"0"`. The checker treats the global `Boolean` here as `word => word !== ""`.
+
 `every`, `some`, `find`, `findIndex`, `findLast`, `findLastIndex`, `map` and `filter` take inline arrow callbacks, in code and in contracts. [arrays.vts](https://github.com/bhouston/verifyscript/blob/main/examples/native/arrays.vts) uses three of them.
 
 ```ts
@@ -38,6 +40,8 @@ The checker models each method exactly as JavaScript defines it, so `every` is t
 - `find`, `findIndex`, `findLast`, `findLastIndex`, `indexOf`, `lastIndexOf`, `map` and `filter` cannot stand inside another callback or a quantifier. Array methods that this page does not list, function references, a `thisArg` and the trailing `array` callback parameter are rejected.
 
 ## Copy or map with Array.from
+
+For a named array of strings, booleans or bigints, `Array.from(new Set(xs))` and `[...new Set(xs)]` keep the first occurrence of each value. The result is at most as long as the input. Proofs about exact positions among duplicates can exceed the solver budget.
 
 For a dense array of scalars, `Array.from(xs)` creates a shallow copy in order. A mapper can read the element and its index, just as in `map`. For example, `Array.from(['a', 'bbb'], s => s.length)` gives `[1, 3]`. Both forms assume the standard array iterator. Custom iterators, strings and a `thisArg` are unsupported.
 
@@ -102,7 +106,7 @@ The invariant describes the accumulator before the element at index `i` is visit
 
 ## Search, copy and join arrays
 
-`includes`, `indexOf`, `lastIndexOf`, `slice`, `join` and spread work on arrays of scalars without changing the original array.
+`includes`, `indexOf`, `lastIndexOf`, `slice`, `join` and spread work on arrays of scalars without changing the original array. For two named arrays of the same scalar type, `a.concat(b)` makes the same copy as `[...a, ...b]`.
 
 ```ts
 export function replaceAt(xs: readonly int[], i: int, x: int): readonly int[]
@@ -118,7 +122,8 @@ Write `xs.slice(i)` and the checker reports that the result is one element too l
 
 **Limits.**
 
-- `includes`, `indexOf` and `lastIndexOf` treat `0` and `-0` as equal, `includes` finds `NaN` and the other two never do, as in JavaScript. A second argument is rejected.
+- `includes`, `indexOf` and `lastIndexOf` treat `0` and `-0` as equal, `includes` finds `NaN` and the other two never do, as in JavaScript. On a named scalar array, `indexOf(value, start)` accepts a safe integer. A negative start counts back from the end, stopping at the beginning.
+- On a TypeScript scalar array, `xs.at(i)` accepts a safe integer. It counts negative positions from the end and returns `undefined` outside the array.
 - `includes` and `indexOf` also work on an array literal without spreads, as in `['a', 'b'].includes(s)` and `['string', 'number'].includes(typeof x)`.
 - `xs.slice(start, end)` takes zero to two positions. A `number` parameter, also with an integer added as in `end + 1`, can have any value, and JavaScript cuts off its fraction. Any other position needs a proof that it is a safe integer.
 - `xs.join(separator)` works on an array of strings without `null` and `undefined`. It is exact for an array literal, for an array whose length is known to be at most 3, and for [the parts of a split](../strings.md#join-the-parts-of-a-split). For a longer array the checker knows only that the result contains each element and how it starts and ends. Convert the elements of a `bigint[]` or `int[]` first, as in `xs.map((x) => String(x)).join(', ')`.
@@ -333,7 +338,7 @@ Write `sum - value` in the loop and the checker reports that the invariant is no
 
 ### Read a Set parameter
 
-A function can visit the values of a `Set<T>` or `ReadonlySet<T>` parameter with `for...of`, and `[...set]` stands for these values in insertion order, in code and in contracts.
+A `Set<unknown>` parameter supports `size` and iteration over opaque elements. A function can visit the values of a `Set<T>` or `ReadonlySet<T>` parameter with `for...of`, and `[...set]` stands for these values in insertion order, in code and in contracts.
 
 ```ts
 /**
@@ -384,7 +389,7 @@ Leave out the test in the loop and the checker reports a map with an entry that 
 - The rules of a [`Set` parameter](#read-a-set-parameter) apply, with `map.set(k, v)` rejected and `get` also available to a class method and in `--isolated` mode.
 - The keys differ from each other by SameValueZero, and none of them is `-0`. The values can be equal.
 - A callback can use `map.get(k)`, as in `[...a].every(([k, v]) => b.get(k) === v)`.
-- Name the key and the value where an entry is visited, or read `[...map][i][0]` and `[...map][i][1]`. An entry itself has no name, and two entries cannot be compared, because each visit makes a new array.
+- A callback can destructure an entry or read `entry[0]` and `entry[1]` on a named entry. In a loop, destructure it as `[key, value]`. Two entries cannot be compared because each visit makes a new array.
 - To name the visited entries in an invariant, loop over `for (const [i, [key, value]] of [...map].entries())`.
 - `map.keys()`, `map.values()` and `map.entries()` work in a loop and in a spread, as in `[...map.values()]`.
 
@@ -416,6 +421,8 @@ export function countOf(terms: { readonly byName: ReadonlyMap<string, Term> }, n
 
 ### Return a collection or read one in a record
 
+An object parameter can expose an optional Set through a pattern, as in `function check({ starts }: File)`, or a nullable Map through a constant such as `const chunks = store.chunks`. Check that the collection exists before reading it.
+
 A synchronous top-level function can return an empty collection, a local or a parameter, and can read a collection field of a record parameter with `size`, `has` or, for a map, `get`.
 
 ```ts
@@ -436,5 +443,5 @@ A postcondition describes the entries at return. The result type can be mutable 
 
 **Limits.**
 
-- A returned parameter still refers to the caller's collection, so calls to functions that return collections are rejected. Calls to functions that read a collection field and checked exports with these fields or results are also unsupported.
+- A returned parameter still refers to the caller's collection, so calls to functions that return collections are rejected. A call can forward a record parameter with required Set fields of the same element type. Other collection fields in calls and checked exports with these fields or results are unsupported.
 - In an array of collections only the size is available, as in `sets[i].size`. To read entries, pass a collection separately.

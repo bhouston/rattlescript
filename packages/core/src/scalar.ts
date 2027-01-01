@@ -285,9 +285,7 @@ export const opaque = (operation: string, sort: Sort) =>
 const references = 'Objects support only === and !==';
 export const wordOperators = ['&', '|', '^', '<<', '>>', '>>>'];
 const wordOperands =
-  'Bitwise operators require number operands. A bigint supports & with a low-bit mask, and << and >> with a literal count';
-// The result has a numeral of this many bits. A variable count would need 2 ** n, which the solver cannot relate to n.
-const maxShift = 1024n;
+  'Bitwise operators require number operands. A bigint supports & with a low-bit mask, and << and >> with a count from 0n to 1024n';
 /** The result of a 32-bit operator, which is an integer. Without mixed arithmetic every number is binary64. */
 export function word(expr: Expr, floating: boolean): Typed {
   if (!floating) return { sort: 'number', expr };
@@ -592,16 +590,11 @@ export function binary(
         if (mask >= 0n && (mask & (mask + 1n)) === 0n)
           return { sort: 'bigint', expr: { loc, kind: 'binary', op, left: a.expr, right: b.expr } };
       }
-      if (op === '>>>') fail(node, '>>> throws a TypeError for a bigint. Use >>');
-      if (op === '<<' || op === '>>') {
-        const count = b.expr.kind === 'literal' ? b.expr.value : undefined;
-        if (typeof count !== 'bigint' || count > maxShift)
-          fail(
-            rightNode,
-            `A bigint can be shifted only by a literal count from 0n to ${maxShift}n. For another left shift, pass the power of two as a parameter and multiply by it`,
-          );
+      if (op === '|' || op === '^')
         return { sort: 'bigint', expr: { loc, kind: 'binary', op, left: a.expr, right: b.expr } };
-      }
+      if (op === '>>>') fail(node, '>>> throws a TypeError for a bigint. Use >>');
+      if (op === '<<' || op === '>>')
+        return { sort: 'bigint', expr: { loc, kind: 'binary', op, left: a.expr, right: b.expr } };
     }
     // Each operand converts from its own sort, so neither is widened first.
     if (!numeric(a.sort)) fail(leftNode, wordOperands);
