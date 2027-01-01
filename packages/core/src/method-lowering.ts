@@ -3707,6 +3707,9 @@ function lowerWith(
       return cls || fail(node, 'Cannot resolve the base class of ' + type.name);
     }
 
+    // A typed array passed by a method has the length of the view on the heap.
+    // Its cells are arbitrary values of its kind, independent of other reads.
+    const viewInputs = new Set<string>();
     /**
      * A call of a function that the ordinary pass has verified. The JavaScript form of a TypeScript file does not lead to
      * it. Only scalars, arrays of scalars that it reads and the values that an object has now go to the function, and only
@@ -3772,6 +3775,39 @@ function lowerWith(
           return convert(load(object, slot, declared, location(arg)), sort as Sort, arg);
         }
         if (isArray(sort)) {
+          if (param.typed && arg && ts.isPropertyAccessExpression(arg) && uses.includes(arg) && !waits) {
+            const key = arg.name.text;
+            const value = lowering.expression(arg, scope, mode);
+            const view = value.object?.view;
+            if (
+              !view ||
+              value.object?.nil ||
+              methods.fieldTypeNode(type, key)?.getText() !== view ||
+              param.refinement !== view + '[]' ||
+              value.expr.kind !== 'field' ||
+              value.expr.field !== key
+            )
+              return fail(arg, 'Expected a field holding a ' + param.refinement?.slice(0, -2));
+            const name = '#view.' + key;
+            if (!viewInputs.has(key)) {
+              viewInputs.add(key);
+              stableKeys.add(key);
+              stableKeys.add('size');
+              accesses.push({ root: 'this', key, kind: 'read', element: true });
+              lowering.fn.params.push({ name, sort, typed: true, refinement: param.refinement });
+              const domain = numericRefinement(view, name, loc, true, elementSort(sort));
+              if (domain) lowering.fn.requires.push(domain);
+              const length = use(value, 'length', arg);
+              lowering.fn.requires.push({
+                kind: 'binary',
+                op: '===',
+                left: load(value, 'length', length, loc).expr,
+                right: { kind: 'length', name, loc },
+                loc,
+              });
+            }
+            return { kind: 'var', name, loc: location(arg) };
+          }
           // An array parameter of the method or a local array. No code here can write to it through a field.
           if (!arg || arrayArgument(lowering, arg, scope) !== sort)
             return fail(
