@@ -53,7 +53,7 @@ import { pageObjects, timerFunctions } from './library.js';
 import { numberVariable, varProblem } from './var-scope.js';
 import { topLevel } from './untrusted.js';
 import { fail, findJsx, jsxUnsupported, location, Unsupported } from './unsupported.js';
-import { commentReturnType, commentType } from './syntax.js';
+import { flowSyntax, commentReturnType, commentType } from './syntax.js';
 
 /** Text of the projection, and where it comes from. */
 type Piece = {
@@ -1150,6 +1150,19 @@ function project(
     pieces.push({ origin: 0, text: "\nimport { assert as post$$assert } from '@verifyscript/core';\n" });
   // The functions share a lookup table, so it stays outside them.
   const words = new Set(pieces.flatMap(({ text }) => text.match(/\w+/g) ?? []));
+  if (flowSyntax(source)) {
+    const aliases = source.statements.filter(ts.isTypeAliasDeclaration);
+    const used = new Set<ts.TypeAliasDeclaration>();
+    const add = (references: Set<string>) => {
+      for (const alias of aliases) {
+        if (used.has(alias) || !references.has(alias.name.text)) continue;
+        used.add(alias);
+        add(wordsOf(alias.type.getText()));
+      }
+    };
+    add(words);
+    for (const alias of used) pieces.push({ origin: alias.getStart(), text: alias.getText() + '\n' });
+  }
   // A table needs the earlier ones that it spreads, so go backwards.
   const tables: Piece[] = [];
   for (const { declarationList } of source.statements.filter(ts.isVariableStatement).toReversed())
