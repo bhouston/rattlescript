@@ -147,7 +147,7 @@ import {
 import { setsField, structural } from './class-fields.js';
 import { constant, importsOne, type Constants } from './module-scope.js';
 import { memberKey, moduleWrites, wrapper } from './module-writes.js';
-import { builtinUse, privateCounter, staticChange, staticValue } from './patches.js';
+import { builtinUse, privateCounter, staticChange, staticStrings, staticValue } from './patches.js';
 import { arrayArgument, instantiation } from './lower-calls.js';
 import { recordResult, objectResult, resultFields } from './record-results.js';
 import {
@@ -706,17 +706,17 @@ function firstValue(body: ts.Node, name: string): ts.Expression | undefined {
   return declared.length === 1 ? (declared[0]!.initializer ?? assigned) : undefined;
 }
 
-/** `out ||= new C()` or `out ??= new C()`. */
+/** `out ||= new C()`, `out ??= new C()` or a projected structural output default. */
 const isObjectDefault = (
   node: ts.Node,
-): node is ts.BinaryExpression & { left: ts.Identifier; right: ts.NewExpression } =>
+): node is ts.BinaryExpression & { left: ts.Identifier; right: ts.NewExpression | ts.ObjectLiteralExpression } =>
   ts.isBinaryExpression(node) &&
   [ts.SyntaxKind.BarBarEqualsToken, ts.SyntaxKind.QuestionQuestionEqualsToken].includes(node.operatorToken.kind) &&
   ts.isIdentifier(node.left) &&
-  ts.isNewExpression(node.right);
+  (ts.isNewExpression(node.right) || ts.isObjectLiteralExpression(node.right));
 
 /** The default that a body gives a parameter before anything else reads it, also a contract. */
-function bodyDefault({ body }: Callable, name: string): ts.NewExpression | undefined {
+function bodyDefault({ body }: Callable, name: string): ts.NewExpression | ts.ObjectLiteralExpression | undefined {
   const first = body!.statements.find((node) => some(node, (at) => ts.isIdentifier(at) && at.text === name));
   const effect = first && ts.isExpressionStatement(first) && first.expression;
   return effect && isObjectDefault(effect) && effect.left.text === name ? effect.right : undefined;
@@ -2418,7 +2418,21 @@ function lowerWith(
         !(integers && fallback && ts.isNewExpression(fallback) && fallback.arguments?.length);
       const stands = nil && isNullByDefault(param);
       const empty = declared?.array && fallback && isEmptyArray(fallback);
-      if (fallback && !stands && !scalarDefault(param) && !readsField && !fresh && !empty)
+      // The TypeScript projection checked the fresh zero literal against the
+      // interface. An arbitrary object includes this case and every supplied
+      // argument, including one that aliases another parameter.
+      const projection = sources.generated?.get(resolve(file.fileName));
+      const zero =
+        fallback &&
+        ts.isObjectLiteralExpression(fallback) &&
+        !param.initializer &&
+        !expanded &&
+        !part &&
+        !isAsync(method) &&
+        ts.isMethodDeclaration(method) &&
+        projection?.outputDefaults.has(projection.origin(param.name.getStart())) &&
+        declared?.type;
+      if (fallback && !stands && !scalarDefault(param) && !readsField && !fresh && !empty && !zero)
         fail(param, 'Unsupported parameter default');
       if (fresh && !expanded) newDefaults.push(created);
       if (declared?.sort === 'object') objects.set(name, { ...reference(declared), path: name, ...(nil && { nil }) });
@@ -3086,6 +3100,12 @@ function lowerWith(
         type.typeArguments[0]!.kind === ts.SyntaxKind.StringKeyword &&
         type.typeArguments[1]!.getText() === owner.name
       );
+    }
+
+    function listAt(node: ts.Expression) {
+      if (!ts.isPropertyAccessExpression(node) || node.expression.kind !== ts.SyntaxKind.ThisKeyword) return;
+      const owner = staticOwner(node);
+      return owner && staticStrings(methods.statics(owner), node.name.text);
     }
 
     /** The static method that a call through the class runs, or one through `this`, which can be a subclass. */
@@ -5915,6 +5935,42 @@ function lowerWith(
         if (pass) return pass;
       }
       const loc = location(node);
+      if (ts.isReturnStatement(node) && node.expression && !expanded && !part) {
+        const value = node.expression;
+        const literal = (value: string): Expr => ({ kind: 'literal', value, loc });
+        if (
+          arrayResult === 'string[]' &&
+          ts.isArrayLiteralExpression(value) &&
+          value.elements.length === 1 &&
+          ts.isSpreadElement(value.elements[0]!)
+        ) {
+          const list = listAt(value.elements[0]!.expression);
+          if (list)
+            return [
+              { kind: 'return', expr: { kind: 'elements', values: list.map(literal), sort: arrayResult, loc }, loc },
+            ];
+        }
+        if (
+          fn.sort === 'boolean' &&
+          !fields &&
+          ts.isCallExpression(value) &&
+          ts.isPropertyAccessExpression(value.expression) &&
+          value.expression.name.text === 'includes' &&
+          value.arguments.length === 1 &&
+          ts.isIdentifier(value.arguments[0]!)
+        ) {
+          const list = listAt(value.expression.expression);
+          if (list) {
+            const arg = lowering.expression(value.arguments[0]!, scope, {});
+            if (arg.sort === 'string' && arg.expr.kind === 'var') {
+              const expr = list
+                .map((text): Expr => ({ kind: 'binary', op: '===', left: arg.expr, right: literal(text), loc }))
+                .reduce((left, right): Expr => ({ kind: 'binary', op: '||', left, right, loc }));
+              return [{ kind: 'return', expr, loc }];
+            }
+          }
+        }
+      }
       if (ts.isExpressionStatement(node)) {
         const updated = recordUpdate(lowering, node, scope);
         if (updated) return updated;

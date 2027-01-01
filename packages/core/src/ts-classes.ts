@@ -562,6 +562,11 @@ export function classesAsJavaScript(
     if (doc) edits.push({ start: doc.end - 2, end: doc.end - 2, text: '\n' + lines + ' ' });
     else edits.push({ start: node.getStart(), end: node.getStart(), text: '\n/**\n' + lines + ' */\n' });
   }
+  const literals = (node: ts.TypeNode | undefined) => {
+    if (!node) return;
+    const item = checker.getTypeFromTypeNode(node);
+    if (item.isUnion() && item.types.every((t) => t.isStringLiteral())) return item.types.map((t) => t.value);
+  };
   const classArrays = new Set<ts.TypeAliasDeclaration>();
   // A union of numeric literals can use the number heap. A read may give any number.
   function numericArray(same: ts.TypeNode | undefined) {
@@ -625,6 +630,95 @@ export function classesAsJavaScript(
     if (ts.isUnionTypeNode(element)) return `${readonly ? 'Readonly' : ''}Array<${name}>`;
     return readonly ? `readonly ${name}[]` : ts.isArrayTypeNode(array.type) ? `${name}[]` : `Array<${name}>`;
   }
+  const outputDefaults = new Set<number>();
+  // An optional output argument of type P is replaced with a fresh literal before use.
+  // Only the fields of its upper bound can be observed. Never assume that the cast
+  // established any extra properties of a particular instantiation of P.
+  function outputDefault(method: ts.MethodDeclaration) {
+    if (method.typeParameters?.length !== 1 || !method.body || !method.type) return;
+    const parameter = method.typeParameters[0]!;
+    const bound = parameter.constraint;
+    if (
+      !bound ||
+      !ts.isTypeReferenceNode(bound) ||
+      !ts.isIdentifier(bound.typeName) ||
+      bound.typeArguments ||
+      parameter.default?.getText() !== bound.getText() ||
+      method.type.getText() !== parameter.name.text
+    )
+      return;
+    const types = resolveSymbol(bound.typeName, checker)?.declarations;
+    const shape = types?.length === 1 && types[0]!;
+    if (
+      !shape ||
+      !ts.isInterfaceDeclaration(shape) ||
+      shape.getSourceFile() !== program ||
+      shape.heritageClauses ||
+      shape.typeParameters ||
+      !shape.members.length
+    )
+      return;
+    const first = method.body.statements[0];
+    if (!first || !ts.isExpressionStatement(first) || !ts.isBinaryExpression(first.expression)) return;
+    const { left, operatorToken, right } = first.expression;
+    if (
+      !ts.isIdentifier(left) ||
+      operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+      !ts.isAsExpression(right) ||
+      right.type.getText() !== parameter.name.text ||
+      !ts.isParenthesizedExpression(right.expression)
+    )
+      return;
+    const choice = right.expression.expression;
+    if (
+      !ts.isBinaryExpression(choice) ||
+      choice.operatorToken.kind !== ts.SyntaxKind.BarBarToken ||
+      !ts.isIdentifier(choice.left) ||
+      choice.left.text !== left.text ||
+      !ts.isObjectLiteralExpression(choice.right)
+    )
+      return;
+    const given = checker.getSymbolAtLocation(left)?.valueDeclaration;
+    if (
+      !given ||
+      !ts.isParameter(given) ||
+      given.parent !== method ||
+      !given.questionToken ||
+      given.type?.getText() !== parameter.name.text
+    )
+      return;
+    const names = new Set<string>();
+    for (const prop of choice.right.properties) {
+      if (
+        !ts.isPropertyAssignment(prop) ||
+        !ts.isIdentifier(prop.name) ||
+        !ts.isNumericLiteral(prop.initializer) ||
+        Number(prop.initializer.text) !== 0
+      )
+        return;
+      names.add(prop.name.text);
+    }
+    if (
+      names.size !== choice.right.properties.length ||
+      names.size !== shape.members.length ||
+      !shape.members.every(
+        (m) =>
+          ts.isPropertySignature(m) &&
+          ts.isIdentifier(m.name) &&
+          names.has(m.name.text) &&
+          m.name.text !== '__proto__' &&
+          !m.questionToken &&
+          m.type?.kind === ts.SyntaxKind.NumberKeyword,
+      )
+    )
+      return;
+    return {
+      given,
+      bound: bound.typeName.text,
+      expression: first.expression,
+      replacement: left.text + ' ||= ' + choice.right.getText(),
+    };
+  }
   const typeOnly = new Set([
     ts.SyntaxKind.PublicKeyword,
     ts.SyntaxKind.PrivateKeyword,
@@ -640,6 +734,20 @@ export function classesAsJavaScript(
   // JavaScript cannot parse type arguments in an expression, as in new Map<string, number>().
   // `same` is the node in the program, because only that one has types. The source can be another parse of the text.
   function typeSyntax(node: ts.Node, same: ts.Node) {
+    if (
+      ts.isAsExpression(node) &&
+      ts.isAsExpression(same) &&
+      ts.isIdentifier(same.expression) &&
+      ts.isCallExpression(same.parent) &&
+      ts.isPropertyAccessExpression(same.parent.expression) &&
+      same.parent.expression.name.text === 'includes' &&
+      ts.isReturnStatement(same.parent.parent) &&
+      ts.isPropertyAccessExpression(same.parent.expression.expression) &&
+      same.parent.expression.expression.expression.kind === ts.SyntaxKind.ThisKeyword &&
+      literals(same.type) &&
+      checker.getTypeAtLocation(same.expression).flags === ts.TypeFlags.String
+    )
+      remove(node, node.expression.end);
     if (ts.isNonNullExpression(node) && idle(same as ts.NonNullExpression, checker)) remove(node, node.expression.end);
     if (
       (ts.isCallOrNewExpression(node) ||
@@ -774,6 +882,10 @@ export function classesAsJavaScript(
       const tags: string[] = [];
       const original = twin.members[cls.members.indexOf(member)]!;
       const same = (ts.isPropertyDeclaration(original) ? original.initializer : original) as typeof method;
+      const output = ts.isMethodDeclaration(same) && outputDefault(same);
+      if (output) outputDefaults.add(output.given.name.getStart());
+      if (output)
+        edits.push({ start: output.expression.getStart(), end: output.expression.end, text: output.replacement });
       for (const [i, param] of method.parameters.entries()) {
         if (ts.isConstructorDeclaration(method) && ts.isParameterPropertyDeclaration(param, method)) {
           // Instance field initializers run before the constructor assigns these
@@ -797,13 +909,58 @@ export function classesAsJavaScript(
           }
           continue;
         }
-        const given = annotation(param.type, same.parameters[i]!.type);
+        const given =
+          output && output.given === same.parameters[i]
+            ? output.bound
+            : annotation(param.type, same.parameters[i]!.type);
         tags.push('@param {' + (optional ? `(${given})|undefined` : given) + '} ' + param.name.getText());
         remove(param.type, param.type.getFullStart() - 1);
       }
       if (method.type) {
-        const record = ts.isMethodDeclaration(same) ? freshResult(same, checker) : undefined;
-        tags.push('@returns {' + (record ?? numericArray(same.type) ?? annotation(method.type, same.type)) + '}');
+        const record = output ? output.bound : ts.isMethodDeclaration(same) ? freshResult(same, checker) : undefined;
+        const array = arrayType(same.type, checker);
+        const strings =
+          ts.isMethodDeclaration(same) && isStaticMember(same) && array?.readonly && literals(array.element);
+        const predicate =
+          ts.isMethodDeclaration(same) &&
+          isStaticMember(same) &&
+          same.body?.statements.length === 1 &&
+          ts.isReturnStatement(same.body.statements[0]!) &&
+          same.type &&
+          ts.isTypePredicateNode(same.type) &&
+          !same.type.assertsModifier &&
+          ts.isIdentifier(same.type.parameterName)
+            ? same.type
+            : undefined;
+        const types = predicate && literals(predicate.type);
+        if (
+          types &&
+          predicate &&
+          types.every((s) => /^[a-zA-Z0-9_-]+$/.test(s)) &&
+          same.parameters.some(
+            (p) =>
+              !p.initializer &&
+              !p.questionToken &&
+              p.name.getText() === predicate.parameterName.getText() &&
+              p.type?.kind === ts.SyntaxKind.StringKeyword,
+          )
+        ) {
+          tags.push(
+            '@returns {boolean}',
+            '@ensures result === (' +
+              types
+                .map((value) => 'old(' + predicate.parameterName.getText() + ') === ' + JSON.stringify(value))
+                .join(' || ') +
+              ')',
+          );
+        } else
+          tags.push(
+            '@returns {' +
+              (strings
+                ? 'readonly string[]'
+                : (record ?? numericArray(same.type) ?? annotation(method.type, same.type))) +
+              '}',
+          );
         remove(method.type, method.type.getFullStart() - 1);
       }
       document(member, tags);
@@ -866,6 +1023,7 @@ export function classesAsJavaScript(
   return {
     text,
     emitterBases: emitterBases(program, checker),
+    outputDefaults,
     problems,
     hasContracts: classes.some(contractClass) || callers.size > 0,
     origin(offset: number) {
