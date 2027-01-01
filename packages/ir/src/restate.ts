@@ -521,16 +521,15 @@ export function rangesOf(facts: Part[]): (t: Z3Expr) => Binary64Range {
       return safe ? { ...range, min: range.min || 0, mayNaN: false } : converted;
     }
     const values = (i: number) => corners(rangeOf(t.arg(i)));
-    const kind = kindOf(t)!;
-    if (kind === Op.Z3_OP_ITE) {
+    if (kindOf(t) === Op.Z3_OP_ITE && kindOf(t.arg(0)) === Op.Z3_OP_OR) {
       const args = [t.arg(1) as FP, t.arg(2) as FP];
-      if (kindOf(t.arg(0)) === Op.Z3_OP_OR)
-        for (const method of ['min', 'max'] as const) {
-          if (fp.math(t.ctx, method, args)?.eqIdentity(t))
-            return hull(values(1).flatMap((x) => values(2).map((y) => Math[method](x, y))));
-        }
-      return hull([...values(1), ...values(2)]);
+      for (const method of ['min', 'max'] as const) {
+        if (fp.math(t.ctx, method, args)?.eqIdentity(t))
+          return hull(values(1).flatMap((x) => values(2).map((y) => Math[method](x, y))));
+      }
     }
+    const kind = kindOf(t)!;
+    if (kind === Op.Z3_OP_ITE) return hull([...values(1), ...values(2)]);
     if (kind === Op.Z3_OP_FPA_ROUND_TO_INTEGRAL) {
       const toInteger = integral.get(kindOf(t.arg(0))!);
       if (toInteger) return hull(values(1).map(toInteger));
