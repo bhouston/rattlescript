@@ -215,15 +215,19 @@ test('a problem of the other file stops only the functions that need it', async 
  * @returns {number}
  * @ensures Object.is(result, x) */
 export function same(x) { return x; }`;
-  // The function is refused, a proof fails, or the whole file has a problem.
+  // The helper is refused, its proof fails or its own contract cannot be read.
   const broken = first.replace('return xs[0];', 'return eval("xs[0]");');
   const wrong = first.replace('return xs[0];', 'return 0;');
-  const file = first + '\n/** @ensurez true */\nfunction g() {}';
-  for (const text of [broken, wrong, file]) {
+  const malformed = first.replace('@ensures', '@ensurez');
+  for (const text of [broken, wrong, malformed]) {
     const { verified, diagnostics } = await check({ 'first.js': text, 'main.js': head + other });
     expect(verified).toEqual(['same']);
     expect(diagnostics.length).toBeGreaterThan(0);
   }
+  const file = first + '\n/** @ensurez true */\nfunction g() {}';
+  const unrelated = await check({ 'first.js': file, 'main.js': head + other });
+  expect(unrelated.verified.toSorted()).toEqual(['first', 'head', 'same']);
+  expect(unrelated.diagnostics).toMatchObject([{ message: expect.stringContaining('Unknown contract tag @ensurez') }]);
 });
 
 test('a file that only a call leads to is checked for the called functions', async () => {
