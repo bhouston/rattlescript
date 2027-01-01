@@ -256,6 +256,20 @@ test.each<[string, Options]>([
   await compare(sample([...number, ...integer]), options);
 });
 
+test('subtracting a comparison on either side matches Node', async () => {
+  await compare([
+    [
+      'x: number, y: number',
+      [
+        [2, 1],
+        [1, 2],
+        [-0, 0],
+      ],
+      ['x - (x > y)', '(x === y) - x'],
+    ],
+  ]);
+});
+
 test('safe-integer, bigint and boolean operations match Node', { timeout: 120000 }, async () => {
   const bigints = [
     [7n, 2n],

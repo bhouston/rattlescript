@@ -58,7 +58,8 @@ import { platformFile } from './library.js';
 import { builtIn } from './extensions.js';
 import { webType } from './patches.js';
 import { dateHint, fail as unsupported, location, Unsupported } from './unsupported.js';
-import { valueSymbol } from './module-scope.js';
+import { namedConstant, valueSymbol, type Constants } from './module-scope.js';
+import { frozenValue } from './constant-tables.js';
 import { asDeclared, sameForEachKey } from './property-origin.js';
 import { onlyArrays, readKeys, type Keys } from './read-keys.js';
 import { namesOf } from './scopes.js';
@@ -1582,6 +1583,17 @@ export function patternShape(
     const symbol = checker.getSymbolAtLocation(name);
     const uses = namesOf(name.getSourceFile()).get(name.text) ?? [];
     if (field.array && !uses.some((use) => use !== name && valueSymbol(use, checker) === symbol)) return [];
+    if (
+      initializer &&
+      field.array &&
+      field.sort === 'string' &&
+      ts.isArrayLiteralExpression(initializer) &&
+      initializer.elements.every(ts.isStringLiteralLike) &&
+      (!field.nil || !isNullable(field.nil)) &&
+      !(key in Object.prototype)
+    ) {
+      return [{ name: field.name, sort: field.sort, array: true }];
+    }
     if (initializer && (field.array || typeof field.sort !== 'string'))
       unsupported(initializer, 'Only number, bigint, boolean and string fields can have a default');
     return [field];
@@ -1618,9 +1630,17 @@ export function bindings(pattern: ts.ObjectBindingPattern, shape: Shape): [id: t
 }
 
 /** The object that a parameter with a name takes if the call gives none, as in `options = {}`. */
-export function objectLiteralDefault({ name, initializer }: ts.ParameterDeclaration) {
+export function objectLiteralDefault(
+  { name, initializer }: ts.ParameterDeclaration,
+  checker: ts.TypeChecker,
+  constants: Constants,
+) {
   const value = initializer && ts.isIdentifier(name) && strip(initializer);
-  return value && ts.isObjectLiteralExpression(value) ? value : undefined;
+  if (!value) return;
+  if (ts.isObjectLiteralExpression(value)) return value;
+  const declaration = namedConstant(value, checker, constants);
+  const frozen = declaration?.initializer && frozenValue(declaration.initializer);
+  if (frozen?.frozen && ts.isObjectLiteralExpression(frozen.node)) return frozen.node;
 }
 
 /** Empty binding patterns can repeat. Keep their record shapes and unnamed field inputs separate. */
@@ -1734,8 +1754,14 @@ export function elementShape(
  * The shape of the elements of a parameter that is an array of arrays, as in `ring: number[][]`: the length of each.
  * What a row holds follows from which array it is. See `cellOf`.
  */
-export function rowShape(type: ts.TypeNode | undefined, checker: ts.TypeChecker, policy: Policy): Shape | undefined {
-  const row = arrayType(type, checker)?.element;
+export function rowShape(
+  type: ts.TypeNode | undefined,
+  checker: ts.TypeChecker,
+  policy: Policy,
+  requireReadonly = false,
+): Shape | undefined {
+  const row = type && ts.isJSDocVariadicType(type) ? type.type : arrayType(type, checker)?.element;
+  if (requireReadonly && !arrayType(row, checker)?.readonly) return;
   if (row) {
     const given = checker.getTypeFromTypeNode(row);
     const nil = nilOf(given);

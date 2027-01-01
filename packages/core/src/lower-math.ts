@@ -140,10 +140,11 @@ export function aliasCall(lowering: Lowering, node: ts.CallExpression, scope: Sc
   if (math) {
     if ((mode.inContract && !mode.loopTest) || fn.spec || fn.lemma)
       fail(node, 'Calls inside contracts are unsupported');
-    return (
-      mathCall(lowering, node, math.receiver, math.method, scope, mode) ??
-      fail(node, 'Unsupported library method Math.' + math.method)
-    );
+    const known = mathCall(lowering, node, math.receiver, math.method, scope, mode);
+    if (known) return known;
+    const call = external(lowering, node, scope, mode, math.receiver, math.method);
+    if (!call || call.spec.sort === 'void') fail(node, 'Unsupported library method Math.' + math.method);
+    return { sort: call.spec.sort as Sort, expr: call };
   }
   let member = ts.isIdentifier(node.expression)
     ? namedConstant(node.expression, checker, constants)?.initializer
@@ -203,6 +204,62 @@ export function codeText(lowering: Lowering, call: ts.Expression, scope: Scope, 
     return method === 'fromCodePoint' && code.kind === 'convert' ? { ...code, message: wholeCodes } : code;
   });
   return { sort: 'string', expr: { kind: 'string', loc, method, args } };
+}
+
+const roundingMethods = ['floor', 'ceil', 'trunc', 'round'];
+
+/** The type suggests branches. A proof obligation checks the actual key before the argument runs. */
+export function indexedRounding(
+  lowering: Lowering,
+  node: ts.CallExpression,
+  scope: Scope,
+  mode: Mode,
+): Typed | undefined {
+  const access = node.expression;
+  if (
+    !ts.isElementAccessExpression(access) ||
+    ts.isOptionalChain(node) ||
+    !ts.isIdentifier(access.expression) ||
+    access.expression.text !== 'Math'
+  )
+    return;
+  const key = access.argumentExpression;
+  const type = lowering.checker.getTypeAtLocation(key);
+  const methods = (type.isUnion() ? type.types : [type]).map((t) => (t.isStringLiteral() ? t.value : ''));
+  const first = methods[0];
+  if (!first || methods.some((m) => !roundingMethods.includes(m))) return;
+  const value = lowering.expected(key, scope, mode, 'string');
+  // All four operations share argument conversions and the integer quotient rule.
+  const call = mathCall(lowering, node, access.expression, first, scope, mode);
+  if (call?.expr.kind !== 'math') return;
+  const { expr, sort } = call;
+  const loc = location(key);
+  const name = lowering.freshCallbackBinding();
+  const is = (method: string): Expr => ({
+    kind: 'binary',
+    op: '===',
+    left: { kind: 'var', name, loc },
+    right: { kind: 'literal', value: method, loc },
+    loc,
+  });
+  let body: Expr = expr;
+  let allowed = is(first);
+  for (const method of methods.slice(1)) {
+    const test = is(method);
+    body = { kind: 'conditional', test, yes: { ...expr, method }, else: body, loc };
+    allowed = { kind: 'binary', op: '||', left: allowed, right: test, loc };
+  }
+  return {
+    sort,
+    expr: {
+      kind: 'binding',
+      name,
+      value,
+      body,
+      loc,
+      check: { expr: allowed, message: 'Expected a rounding method of Math' },
+    },
+  };
 }
 
 // A call of a Math, Number or Object function that the engine models. Returns undefined for any other call.
@@ -274,7 +331,7 @@ export function mathCall(
   }
   let quotient = node.arguments[0];
   while (quotient && ts.isParenthesizedExpression(quotient)) quotient = quotient.expression;
-  const rounding = ['floor', 'ceil', 'trunc', 'round'].includes(method);
+  const rounding = roundingMethods.includes(method);
   const division =
     rounding &&
     node.arguments.length === 1 &&

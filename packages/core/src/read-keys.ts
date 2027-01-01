@@ -229,6 +229,18 @@ function isUnread(param: ts.ParameterDeclaration, checker: ts.TypeChecker): bool
     );
   let forwarded = false;
   const callable = members.some(isCallable);
+  // Reading the name of a function declaration in the same module cannot run code or precede initialization.
+  const initial =
+    param.initializer &&
+    ts.isIdentifier(param.initializer) &&
+    checker.getSymbolAtLocation(param.initializer)?.valueDeclaration;
+  const unusedFunction =
+    callable &&
+    initial &&
+    ts.isFunctionDeclaration(initial) &&
+    initial.body &&
+    ts.isSourceFile(initial.parent) &&
+    initial.getSourceFile() === param.getSourceFile();
   const uses = (part: ts.Node): boolean => {
     if (
       ts.isIdentifier(part) &&
@@ -243,7 +255,7 @@ function isUnread(param: ts.ParameterDeclaration, checker: ts.TypeChecker): bool
   };
   return (
     ts.isIdentifier(name) &&
-    !param.initializer &&
+    (!param.initializer || !!unusedFunction) &&
     !param.dotDotDotToken &&
     (callable || (trusted && unused) || instance) &&
     !pureParameters(parent).includes(name.text) &&
