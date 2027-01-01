@@ -1890,6 +1890,18 @@ function forwardsMessage(cls: ts.ClassDeclaration, call: ts.NewExpression, check
   );
 }
 
+// A literal name initializes an own data property without invoking user code.
+function errorName(member: ts.ClassElement) {
+  return (
+    ts.isPropertyDeclaration(member) &&
+    ts.isIdentifier(member.name) &&
+    member.name.text === 'name' &&
+    !!member.initializer &&
+    ts.isStringLiteral(member.initializer) &&
+    !member.modifiers?.some((m) => m.kind !== ts.SyntaxKind.OverrideKeyword && m.kind !== ts.SyntaxKind.ReadonlyKeyword)
+  );
+}
+
 // Plain static methods do not change the inherited constructor or run on the throw path.
 function inheritedError(node: ts.Identifier, checker: ts.TypeChecker) {
   const call = node.parent;
@@ -1904,10 +1916,11 @@ function inheritedError(node: ts.Identifier, checker: ts.TypeChecker) {
     (!forwardsMessage(cls, call, checker) &&
       cls.members.some(
         (m) =>
-          !ts.isMethodDeclaration(m) ||
-          !ts.isIdentifier(m.name) ||
-          !m.modifiers?.some((x) => x.kind === ts.SyntaxKind.StaticKeyword) ||
-          ts.getDecorators(m)?.length,
+          !errorName(m) &&
+          (!ts.isMethodDeclaration(m) ||
+            !ts.isIdentifier(m.name) ||
+            !m.modifiers?.some((x) => x.kind === ts.SyntaxKind.StaticKeyword) ||
+            ts.getDecorators(m)?.length),
       )) ||
     ts.getDecorators(cls)?.length ||
     cls.modifiers?.some((m) => m.kind === ts.SyntaxKind.DeclareKeyword)
