@@ -257,7 +257,7 @@ export function some<T>(xs: readonly T[], test: (x: T, i: number) => boolean): b
 - Arguments and results can be `number`, `int`, `bigint`, `boolean`, `string`, `unknown`, `any` or a type parameter. An argument can also be an array, if the call passes a parameter of the checked function by its name. A predicate can return `boolean | undefined`. A result can also be `void`, for a call as a statement.
 - A function parameter that can be `undefined` needs no `@pure` if the function does not use it, or only passes it on to a [trusted function](../contracts.md#trust-a-function-of-your-own) or to another such parameter. The same holds for a field of a parameter, as in `toDate(date, options?.in)`.
 - A parameter with a generic call signature such as `<T>(x: T) => T` can be tested as a function value without `@pure`. Calling it is unsupported.
-- `String(f)` and `` `${f}` `` give a text of which nothing is known, not even that two of them are equal. The conversion can throw. A contract cannot use it.
+- `String(f)` and `` `${f}` `` give a text of which nothing is known, not even that two of them are equal. The conversion can throw. A contract cannot use it. Even a pure function can have a `toString` that changes an array or another object. The check therefore refuses the conversion where the function or a caller relies on mutable state.
 - For a unary bigint callback you can also [put a contract on a TypeScript type alias](../vts/callbacks.md#define-your-own-callback-contract-in-typescript).
 
 **Limits.**

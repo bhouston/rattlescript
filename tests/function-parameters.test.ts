@@ -170,6 +170,21 @@ test.each([
   expect(messages).toContain(message);
 });
 
+test.each(['String(g)', '`${g}`', 'source(g)'])('refuses %s when a conversion can change an array', async (text) => {
+  // Calling g changes nothing. Its toString can still push an element into xs.
+  const result = await check(`/** @pure g */
+function source(g: () => number): string { return String(g); }
+/** @pure g
+ * @ensures result */
+export function unchanged(g: () => number, xs: number[]): boolean {
+  const before = xs.length;
+  const text = ${text};
+  return before === xs.length;
+}`);
+  expect(result.verified).toEqual(['source']);
+  expect(result.messages).toContain('Converting a function to text can change state');
+});
+
 test('checks what a call passes to a function that takes a function', async () => {
   const source = (argument: string) => `/** @pure g
  * @ensures result === g(1) */

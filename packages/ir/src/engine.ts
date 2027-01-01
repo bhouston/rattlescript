@@ -86,7 +86,7 @@ import {
 } from './collections.js';
 import { resultArrays } from './shapes.js';
 import { validate } from './validate.js';
-import { conversions, converts } from './conversions.js';
+import { conversions, converts, functionText, type Conversions } from './conversions.js';
 import type { ClauseGoal, EngineSettings } from './settings.js';
 import { decode } from './bytes.js';
 import type { ProofTape } from './certificates.js';
@@ -1086,7 +1086,7 @@ class Execution {
     /** Those that can throw without a conversion. */
     private throwing: ReadonlySet<string>,
     /** See `conversions`. */
-    private converting: ReadonlyMap<string, ReadonlySet<string>>,
+    private converting: ReadonlyMap<string, Conversions>,
     /** The functions whose proof needs the limit of a length, or undefined if this one may not use it. */
     private limited: ReadonlySet<string> | undefined,
     // Candidates dropped by earlier rounds. The lowered IR stays unchanged
@@ -2748,7 +2748,7 @@ class Execution {
 
   /** Whether a value can be an object whose own code runs here in a conversion. See `conversions`. */
   private runs(e: Expr): boolean {
-    return !!this.executing && e.kind === 'var' && !!this.converting.get(this.executing.name)?.has(e.name);
+    return !!this.executing && e.kind === 'var' && !!this.converting.get(this.executing.name)?.objects.has(e.name);
   }
 
   /** The text of a number that is not finite, or `text` for any other. */
@@ -3822,10 +3822,12 @@ class Execution {
       }
       if (this.quantifierDepth && !starting && !(proof && fn.lemma && !fn.trusted))
         throw new Unsupported(loc, 'Expected a specification function');
-      if (this.converting.has(fn.name))
+      const conversion = this.converting.get(fn.name);
+      if (conversion?.prints) this.checkFunctionText(loc);
+      if (conversion)
         fn.params.forEach(({ name }, i) => {
           const arg = args[i]!;
-          if (arg.sort !== 'unknown' || !this.converting.get(fn.name)!.has(name) || this.runs(e.args[i]!)) return;
+          if (arg.sort !== 'unknown' || !conversion.objects.has(name) || this.runs(e.args[i]!)) return;
           this.queries.push({
             loc: e.args[i]!.loc,
             message: `${named(e.args[i]!)} can be an object, whose own code runs in ${declaredName(fn.name)} and can change what the check relies on. ${testFirst}`,
@@ -6351,8 +6353,14 @@ class Execution {
     return term;
   }
 
+  private checkFunctionText(loc: Location) {
+    if (!this.executing || !this.converting.get(this.executing.name)?.prints)
+      throw new Unsupported(loc, 'Converting a function to text can change state that this proof relies on');
+  }
+
   private external(call: ExternalCall, caller: Env, path: Bool): AnyTerm | undefined {
     const { spec, receiver, loc } = call;
+    if (functionText(call)) this.checkFunctionText(loc);
     this.guard(call, caller, path);
     const env: Env = new Map();
     // Bind actuals once, in caller scope. Receiver fields and backing bytes
