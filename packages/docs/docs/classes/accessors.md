@@ -190,6 +190,7 @@ export class Grid {
 
 - The field needs a number, a string or a boolean as its initial value.
 - Declare the field `static readonly` or `private static` in TypeScript, or with a `@readonly` tag. VerifyScript rejects a method that reads the field if any code of the program can write to it.
+- In isolated JavaScript a class with no base or static members can also have a constant like `Scope.WORLD = "world";` immediately after it. Use an uppercase name and read it through the class. VerifyScript checks the files in the isolated run for other writes. Callers outside those files must leave the constant unchanged.
 - If a subclass has its own `size`, `this.size` is rejected, because `Child.scale(1)` runs `scale` with the subclass as `this`. `Grid.size` always means this class.
 - A static method can use `this` only in `this.name` and `this.name(...)`.
 - VerifyScript assumes that the class, or a subclass, is the `this` of a static method. `Grid.scale.call({ size: 5 }, 1)` runs it with another object, and its contract can be false there. The same holds for instance methods.

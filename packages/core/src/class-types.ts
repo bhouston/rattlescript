@@ -3,7 +3,7 @@ import { hasContractTag } from './contract-expression.js';
 import { builtIn, javascriptFile } from './extensions.js';
 import { placeValue } from './field-types.js';
 import { withNumericTypes } from './jsdoc-numeric.js';
-import { classInvariants } from './methods.js';
+import { classInvariants, fieldMixin } from './methods.js';
 import { isPattern, memberKey, reflected, storing, unwrap } from './module-writes.js';
 import { baseOf, classesIn, derives, mayDerive, replaced, unseenBase, type MemberUse } from './patches.js';
 import { commentType } from './syntax.js';
@@ -741,4 +741,23 @@ export function standInForClass(
       }
     }
   }
+}
+
+/** Whether the class projection consumes the arrow as a literal field mixin. */
+export function localFieldMixin(node: ts.ArrowFunction) {
+  return (
+    ts.isClassExpression(node.body) &&
+    node
+      .getSourceFile()
+      .statements.some(
+        (stmt) =>
+          ts.isClassDeclaration(stmt) &&
+          stmt.heritageClauses?.some(
+            (c) =>
+              c.token === ts.SyntaxKind.ExtendsKeyword &&
+              c.types[0] &&
+              fieldMixin(c.types[0].expression, stmt)?.arrow === node,
+          ),
+      )
+  );
 }

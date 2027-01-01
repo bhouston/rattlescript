@@ -94,7 +94,7 @@ import { genericField, resultField, projectedIdentity, indexedProjection } from 
 import { commonJs, commonJsUnsupported, replacedExports, standardCalls } from './isolated.js';
 import { getterCaller, classCaller, scalarClassCaller } from './ts-classes.js';
 import { classInvariants, contractClass, inert, uncheckedPart } from './methods.js';
-import { classStandIns, standInForClass } from './class-types.js';
+import { classStandIns, standInForClass, localFieldMixin } from './class-types.js';
 import {
   changes,
   foreignWrites,
@@ -4411,6 +4411,13 @@ export function lower(
           !statesContract(node, checker)
         ) {
           unsupported.add(owner!);
+          unread.add(file);
+          skipped++;
+          return;
+        }
+        // A local mixin is checked as part of the class projection. It has no scalar call signature.
+        if (!external && owner && ts.isArrowFunction(node) && localFieldMixin(node) && !statesContract(node, checker)) {
+          unsupported.add(owner);
           unread.add(file);
           skipped++;
           return;
