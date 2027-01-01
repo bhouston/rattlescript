@@ -1528,6 +1528,14 @@ function classInputs(
       for (const [i, cls] of source.statements.entries()) {
         if (!ts.isClassDeclaration(cls)) continue;
         for (const [j, member] of cls.members.entries()) {
+          if (ts.isPropertyDeclaration(member)) {
+            const annotation = (statements[i] as ts.ClassDeclaration).members[j] as ts.PropertyDeclaration;
+            const type = annotation.type;
+            const union = type && ts.isUnionTypeNode(type) ? type.types.find(ts.isTypeReferenceNode) : type;
+            if (union && ts.isTypeReferenceNode(union) && checker.getTypeFromTypeNode(union).isUnion())
+              named.set(member.name.getStart(), union);
+            continue;
+          }
           if (!ts.isMethodDeclaration(member)) continue;
           const original = (statements[i] as ts.ClassDeclaration).members[j] as ts.MethodDeclaration;
           for (const [k, param] of member.parameters.entries()) {

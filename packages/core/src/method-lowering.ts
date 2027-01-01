@@ -147,7 +147,7 @@ import { jsdocFields, maybeOf, members } from './records.js';
 import { isGlobal, isVoidZero } from './scopes.js';
 import { notNumber, nullableDomain, unreadable, unreadableResult, type NullableDomain } from './null-guard.js';
 import { isNotification, notification, notificationTag } from './notifications.js';
-import { checked as withCheck, elementsShape } from './tagged-unions.js';
+import { checked as withCheck, elementsShape, present as hasTag } from './tagged-unions.js';
 import { Scratch } from './scratch.js';
 import { binary, compoundOperator, numeric, truth, type ObjectType, type Typed } from './scalar.js';
 import { booleanOrLiterals, checkStringField, listedValues, stringDefault } from './string-tokens.js';
@@ -822,7 +822,40 @@ function lowerWith(
   }
 
   /** The type of a field, which can also be a map. A parameter with such a type is a value of its own. */
-  function fieldType(node: ts.TypeNode | undefined): Declared | undefined {
+  function fieldType(node: ts.TypeNode | undefined, owner: ClassRef, key: string): Declared | undefined {
+    const base = node && present(node);
+    if (base && ts.isTypeReferenceNode(base) && !base.typeArguments && !canBeUndefined(node)) {
+      const form = sources.generated?.get(resolve(owner.file.fileName));
+      const cls = form?.source.statements.find(
+        (s): s is ts.ClassDeclaration => ts.isClassDeclaration(s) && s.name?.text === owner.name,
+      );
+      const member = cls?.members.find((m) => ts.isPropertyDeclaration(m) && m.name.getText() === key);
+      const tagged =
+        member?.name &&
+        form?.tagged(member.name.getStart(), { mixed, floating: !integers, defaultSort: plainSort, method: true });
+      if (
+        tagged &&
+        tagged.every(
+          (f) =>
+            !f.optional &&
+            !f.cases &&
+            !f.array &&
+            (f.tag || !f.refinement) &&
+            typeof f.sort === 'string' &&
+            !isNullable(f.sort) &&
+            f.sort !== 'unknown',
+        )
+      ) {
+        for (const f of tagged) stableKeys.add(f.name);
+        return {
+          sort: 'object',
+          known: true,
+          nullable: !!nullableDomain(node)?.null,
+          type: { file: owner.file, name: base.getText(), record: new Map(), tagged },
+        };
+      }
+    }
+
     if (
       node &&
       ts.isTypeOperatorNode(node) &&
@@ -1279,6 +1312,11 @@ function lowerWith(
     // An accessor has no caller whose proof could show that another object has the field.
     if (ts.isAccessor(root) && object.object!.path !== 'this' && !cls.record && !methods.dataField(cls, key))
       fail(node, 'Expected a class without a base class that declares ' + key);
+    if (cls.tagged) {
+      const child = cls.tagged.find((f) => f.name === key);
+      if (!child) return fail(node, 'Expected a scalar field of this tagged union');
+      return { sort: child.sort as Sort };
+    }
     if (cls.record && !cls.record.has(key)) fail(node, 'Undeclared numeric record field ' + key);
     // No caller has to show that the object of an omitted argument has the field.
     if (newDefaults.some((type) => methods.sameType(type, cls)) && !methods.givesField(cls, key))
@@ -1290,10 +1328,10 @@ function lowerWith(
       if (typeof record === 'object') return { sort: 'object', type: record };
     }
     const domain = nullableDomain(annotation);
-    if (domain && !fieldType(annotation)) fail(node, domain.numeric ? notNumber : unreadable(key, annotation!));
+    const said = fieldType(annotation, cls, key);
+    if (domain && !said) fail(node, domain.numeric ? notNumber : unreadable(key, annotation!));
     const sequence = stated === 'sequence' && (!annotation || methods.arrayField(cls, key));
     const capacity = stated === 'capacity' && (!annotation || annotation.kind === ts.SyntaxKind.NumberKeyword);
-    const said = fieldType(annotation);
     // Nothing checks what other code stores in the array.
     const typed = said?.items ? undefined : said;
     // An object without a class can be any object that the program stores in the field.
@@ -2160,6 +2198,21 @@ function lowerWith(
     ): Typed {
       const { sort } = declared;
       const path = object.object?.path && object.object.path + '.' + key;
+      const when = object.object?.type?.tagged?.find((f) => f.name === key)?.when;
+      if (when) {
+        const tag = field(when.tag, { sort: when.sort }, method);
+        const test = hasTag(when, { kind: 'field', object: object.expr, field: tag, entry, loc });
+        return {
+          sort,
+          expr: withCheck(
+            '#hasTag' + temporaries++,
+            { kind: 'field', object: object.expr, field: key, entry, loc },
+            test,
+            'Check the tag before reading ' + key,
+            loc,
+          ),
+        };
+      }
       return {
         sort,
         expr: { kind: 'field', loc, object: object.expr, field: key, ...(index && { index }), ...(entry && { entry }) },
@@ -3128,7 +3181,7 @@ function lowerWith(
       const annotation = methods.fieldTypeNode(type, key);
       const stated = !annotation && views.nulls.has(path + '.' + key);
       const domain: NullableDomain | undefined = stated ? { null: true, undefined: false } : nullableDomain(annotation);
-      const whole = !domain?.numeric && !stated ? fieldType(annotation) : undefined;
+      const whole = !domain?.numeric && !stated ? fieldType(annotation, type, key) : undefined;
       if (!domain || whole) return;
       if (mode.quantified || mode.inCallback) fail(node, 'Fields are unsupported in a quantifier or a callback');
       if (methods.accessor(type, key) || (stated && (methods.stringFields(type)?.has(key) || methods.field(type, key))))
