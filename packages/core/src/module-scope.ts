@@ -30,7 +30,7 @@ import {
 import { knownNumericType, lostConstantType } from './jsdoc-numeric.js';
 import type { LoweredMethod } from './method-lowering.js';
 import type { LibraryImports } from './library-imports.js';
-import { viewOf } from './lower-views.js';
+import { viewOf } from './library.js';
 import { namedWrites, wrapper } from './module-writes.js';
 import { bindingOf, bindingsOf, namesOf } from './scopes.js';
 import { assigned } from './untrusted.js';

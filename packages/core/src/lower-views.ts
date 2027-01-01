@@ -6,7 +6,8 @@ import ts from 'typescript';
 import type { Expr, HeapField, Stmt } from '@verifyscript/ir';
 import { written } from './array-reads.js';
 import { arrayType } from './declared-sorts.js';
-import { packFile, platformFile } from './library.js';
+import { viewOf, type ViewName } from './library.js';
+export { viewOf, viewNamed, type ViewName } from './library.js';
 import type { Scope } from './loop-inference.js';
 import { marker, type Lowering, type Mode } from './lowering.js';
 import { resolveSymbol } from './module-scope.js';
@@ -34,19 +35,6 @@ const fields = {
   '#view start': { sort: 'bigint' },
 } satisfies Record<string, Omit<HeapField, 'name'>>;
 export const viewLength = fields.length;
-const viewNames = [
-  'Float64Array',
-  'Float32Array',
-  'Int8Array',
-  'Uint8Array',
-  'Uint8ClampedArray',
-  'Int16Array',
-  'Uint16Array',
-  'Int32Array',
-  'Uint32Array',
-] as const;
-export type ViewName = (typeof viewNames)[number];
-export const viewNamed = (name?: string) => viewNames.find((view) => view === name);
 export type Slot = (name: string, declared: Omit<HeapField, 'name'>) => void;
 /** Declare the fields of an element, and give the one with its value. */
 export function element(slot: Slot, view: ViewName) {
@@ -76,13 +64,6 @@ export function newView(name: string, view: ViewName, length: Expr, loc: Expr['l
     // Without an index, this writes every element.
     { kind: 'write', object, field: key, value: zero, loc },
   ];
-}
-
-/** The kind of typed array that a type is. The project can declare a type with such a name. */
-export function viewOf(type: ts.Type): ViewName | undefined {
-  const symbol = type.getSymbol();
-  const known = symbol?.declarations?.every((d) => platformFile(d.getSourceFile()) || packFile(d.getSourceFile()));
-  return known ? viewNamed(symbol?.name) : undefined;
 }
 
 /** The members of a parameter type that has `Uint8Array` and else only arrays of numbers, without `Uint8Array` itself. */
