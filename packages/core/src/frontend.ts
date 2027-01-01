@@ -1636,11 +1636,58 @@ const statement = (lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[]
   ...afterStatement(lowering, node),
 ];
 
+/** A standalone call to a local helper whose only action is throwing its string argument as an error. */
+function throwingStatement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt | undefined {
+  if (!ts.isExpressionStatement(node) || !ts.isCallExpression(node.expression)) return;
+  const call = node.expression;
+  if (!ts.isIdentifier(call.expression) || call.questionDotToken || call.arguments.length !== 1) return;
+  const { checker } = lowering;
+  const helper = checker.getSymbolAtLocation(call.expression)?.valueDeclaration;
+  if (
+    !helper ||
+    !ts.isFunctionDeclaration(helper) ||
+    helper.parent !== node.getSourceFile() ||
+    helper.asteriskToken ||
+    helper.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword) ||
+    helper.type?.kind !== ts.SyntaxKind.NeverKeyword ||
+    helper.parameters.length !== 1 ||
+    helper.body?.statements.length !== 1 ||
+    contracted(helper, checker) ||
+    foreignWrites(node.getSourceFile()).bindings.has(call.expression.text)
+  )
+    return;
+  const param = helper.parameters[0]!;
+  const stmt = helper.body.statements[0]!;
+  if (
+    !ts.isIdentifier(param.name) ||
+    param.initializer ||
+    param.dotDotDotToken ||
+    param.type?.kind !== ts.SyntaxKind.StringKeyword ||
+    !ts.isThrowStatement(stmt) ||
+    !ts.isNewExpression(stmt.expression)
+  )
+    return;
+  const error = stmt.expression;
+  if (
+    !standardError(error.expression, checker) ||
+    error.arguments?.length !== 1 ||
+    !ts.isIdentifier(error.arguments[0]!) ||
+    checker.getSymbolAtLocation(error.arguments[0]!)?.valueDeclaration !== param
+  )
+    return;
+  if (lowering.fn.lemma) fail(node, 'A lemma cannot throw. It has to prove its guarantee on every path');
+  const value = lowering.expression(call.arguments[0]!, scope, executable);
+  if (value.sort !== 'string') return;
+  return { kind: 'throw', values: [value.expr], loc: location(node) };
+}
+
 function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): Stmt[] {
   const { checker, returnsVoid, methods, unreachable } = lowering;
   const loc = location(node);
   const end = unreachable.get(node.parent);
   if (end && end.pos < node.pos) return [];
+  const thrownCall = throwingStatement(lowering, node, scope);
+  if (thrownCall) return [thrownCall];
   if (claimsNever(node, checker)) {
     if (ts.isBlock(node.parent) || ts.isCaseOrDefaultClause(node.parent)) unreachable.set(node.parent, node);
     return [{ kind: 'assert', expr: { kind: 'literal', value: false, loc }, refinement: 'never', loc }];

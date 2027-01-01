@@ -585,3 +585,21 @@ test('the CLI says which verified functions may throw', () => {
     mayThrow: ['positive', 'guard'],
   });
 });
+
+test('a standalone throwing helper ends the path after evaluating its argument', async () => {
+  const source = `function fail(reason:string):never { throw new Error(reason); }
+  /** @ensures result === value */
+  export function textOf(value:unknown):string {
+    if (typeof value !== 'string') fail('not a text');
+    return value;
+  }`;
+  expect(await check(source)).toEqual({ verified: ['textOf'], mayThrow: ['textOf'], messages: [] });
+  expect((await check(source.replace('return value;', "return '';"))).messages).toContain('Postcondition failed');
+  expect(
+    (
+      await check(
+        source.replace('value:unknown', 'value:unknown, messages:string[]').replace("'not a text'", 'messages[0]'),
+      )
+    ).messages,
+  ).toContain('Array index out of bounds');
+});

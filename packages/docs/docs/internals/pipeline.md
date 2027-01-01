@@ -404,6 +404,7 @@ For a function parameter or result that admits only `null`, `undefined` or both,
 
 **Exceptions.** A `throw` ends the path without a result.
 
+- For a standalone call to a local helper that only throws a standard error with its string parameter, `throwingStatement` checks the argument and emits a throw. A return of a throwing helper still asks for an exhaustiveness proof.
 - The caller may assume the guarantees only after the call. `inOrder` keeps the checks before a call from relying on them.
 - `mayThrow` finds the functions that the report names. A function from a package counts as one that may throw, because its contract does not say that it returns.
 - Inside a `try`, and at the root of a method, `Execution` has a `handler` that collects each path that throws, with its locals and fields. `begin` adds such a path before each statement with a call (`Stmt.calls`) or other work that can fail, and `run` adds those of an expanded method.
