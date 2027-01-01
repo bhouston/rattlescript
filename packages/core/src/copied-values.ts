@@ -1,8 +1,8 @@
 import ts from 'typescript';
 import { checksOf } from './checked-values.js';
-import { modifies } from './field-types.js';
+import { modifies, placesOf, placeValue } from './field-types.js';
 import { platformFile } from './library.js';
-import { isAccess, isPattern, literalKey, memberKey, storing, unwrap, wrapper } from './module-writes.js';
+import { isAccess, isPattern, literalKey, memberKey, reflected, storing, unwrap, wrapper } from './module-writes.js';
 import { derivedClasses, mayDerive } from './patches.js';
 import { bindingOf, namesOf } from './scopes.js';
 import { element, lostMembers, undefinedMembers } from './undone-checks.js';
@@ -28,6 +28,13 @@ type Flow = Given & {
   /** Whether the code copies only the members of the value, as `Object.assign` does. */
   members?: boolean;
   why?: Why | undefined;
+};
+/** A value that code puts in an object, without a key for an element or a calculated name. */
+type MemberStore = Given & {
+  object: ts.Expression | ts.ClassLikeDeclaration;
+  key: string | undefined;
+  /** Whether the code copies all members of the value, as `Object.assign` does. */
+  copies?: boolean;
 };
 /** Why a field, or what a path of members reads from the object in it, can have a value of another type. */
 type WrongField = (field: ts.Symbol, path: readonly string[]) => string | undefined;
@@ -131,6 +138,8 @@ export function copiedValues(
   placeOf: (node: ts.Node) => string,
   /** The problem of what a path of members reads from a value of a type that code gives a place of another type. */
   mismatchAt: (type: ts.Type, target: ts.Type, path: readonly string[]) => { message: string } | undefined,
+  /** Whether an object of one type may be one of the other. */
+  maySame: (type: ts.Type, other: ts.Type) => boolean = () => false,
 ) {
   const flows = new Map<ts.Declaration, Flow[]>();
   let count = 0;
@@ -693,8 +702,127 @@ export function copiedValues(
   };
   const covers = (prefix: string | Keys, key: string | Keys) =>
     prefix === key || (typeof key === 'string' ? allows(prefix, key) : key.every((name) => allows(prefix, name)));
+  /** What the code puts in the members and the elements of objects, under each name. */
+  const memberStores = () => {
+    const found = new Map<string | undefined, MemberStore[]>();
+    const put = (store: MemberStore) => {
+      const list = found.get(store.key);
+      if (list) list.push(store);
+      else found.set(store.key, [store]);
+    };
+    const visit = (node: ts.Node): void => {
+      ts.forEachChild(node, visit);
+      if (isAccess(node)) {
+        const key = ts.isPropertyAccessExpression(node) ? node.name.text : constantKey(node.argumentExpression);
+        // An index such as 0 is the place of an element.
+        for (const given of givenTo(node))
+          put({ ...given, object: node.expression, key: key && /^\d+$/.test(key) ? undefined : key });
+      }
+      if ((ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) && !isPattern(node.parent))
+        put({
+          value: placeValue({ node, object: node.parent })!,
+          from: [],
+          object: node.parent,
+          key: memberKey(node.name),
+        });
+      if (!ts.isCallExpression(node)) return;
+      const [target, ...rest] = node.arguments;
+      if (target && reflected(node) === 'assign')
+        for (const arg of rest) put({ value: spreadOf(arg), from: [], object: target, key: undefined, copies: true });
+      const callee = node.expression;
+      const first = ts.isPropertyAccessExpression(callee) ? adding.get(callee.name.text) : undefined;
+      if (first !== undefined && isAccess(callee) && holdsElements(checker.getTypeAtLocation(callee.expression)))
+        for (const arg of node.arguments.slice(first))
+          put({ value: spreadOf(arg), from: [], object: callee.expression, key: undefined });
+    };
+    for (const file of files) {
+      visit(file);
+      for (const [key, places] of placesOf(file))
+        for (const { node, object } of places) {
+          const value = placeValue({ node, object });
+          // The walk above finds the assignments and the members of literals.
+          if (value && (ts.isPropertyDeclaration(node) || ts.isCallExpression(node)))
+            put({ value, from: [], object, key });
+        }
+    }
+    return found;
+  };
+  const openType = ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.NonPrimitive | ts.TypeFlags.TypeParameter;
+  /** Whether a type says nothing about its object, as `any` and `{}` do. */
+  const isOpen = (type: ts.Type) =>
+    !!(type.flags & openType) ||
+    (!!(type.flags & ts.TypeFlags.Object) &&
+      !type.getProperties().length &&
+      !type.getCallSignatures().length &&
+      !checker.getIndexInfosOfType(type).length);
+  /** Whether an object of a type can have elements, or members that its type does not name. */
+  const holdsElements = (type: ts.Type): boolean =>
+    type.isUnionOrIntersection()
+      ? type.types.some(holdsElements)
+      : isOpen(type) || !!checker.getIndexInfosOfType(type).length || collection.test(type.symbol?.name);
+  const rootsByNode = new Map<ts.Node, Set<ts.Node>>();
+  /** The variables, the fields and the new objects that an expression can name. */
+  const rootsOf = (node: ts.Node) => {
+    const known = rootsByNode.get(node);
+    if (known) return known;
+    const found = new Set<ts.Node>();
+    for (const origin of ts.isExpression(node) ? findOrigins(node) : [node]) {
+      const name = ts.isPropertyAccessExpression(origin) ? origin.name : origin;
+      const own = ts.isIdentifier(name) ? declarationOf(name, checker) : undefined;
+      found.add(own ?? (origin.kind === ts.SyntaxKind.ThisKeyword ? thisOf(origin) : origin));
+    }
+    rootsByNode.set(node, found);
+    return found;
+  };
+  const thisOf = (node: ts.Node) => ts.findAncestor(node, ts.isClassLike) ?? node;
+  /** Whether two expressions can name the same object: by their types, or by the way of the object if a type is open. */
+  const mayAlias = (node: ts.Node, object: MemberStore['object']) => {
+    const [own, other] = [node, object].map((one) => {
+      const type = typeOf(one);
+      return checker.getBaseConstraintOfType(type) ?? type;
+    }) as [ts.Type, ts.Type];
+    if (!isOpen(own) && !isOpen(other)) return maySame(own, other);
+    const roots = rootsOf(node);
+    return [...rootsOf(object)].some((root) => roots.has(root));
+  };
+  let stored: ReturnType<typeof memberStores> | undefined;
+  /** What a path can read from an object because code puts it there, also under another name of the object. */
+  const putIn = (node: ts.Expression | ts.BindingPattern, path: Path<Keys>): Read<Keys>[] => {
+    stored ??= memberStores();
+    const [name, ...rest] = path;
+    const own = typeOf(node);
+    if (own.flags & nothing || (name === undefined && !holdsElements(own))) return [];
+    const keys =
+      name !== undefined
+        ? [name, undefined].flat()
+        : isOpen(own) || own.getStringIndexType()
+          ? stored.keys()
+          : [undefined];
+    return [...keys].flatMap((key) =>
+      (stored!.get(key) ?? [])
+        .filter(({ object }) => mayAlias(node, ts.isExpression(object) ? unwrap(object) : object))
+        .map(({ value, from, copies }): Read<Keys> =>
+          copies && name === undefined ? copiedRead(value) : [value, copies ? path : [...from, ...rest]],
+        ),
+    );
+  };
+  /** A copy of the members of an object is another object. Only what the members hold is still the same. */
+  const copiedRead = (value: ts.Expression): Read<Keys> => {
+    const keys = holdsElements(typeOf(value)) ? [] : keysOf(value);
+    return [value, keys.length ? [keys] : []];
+  };
+  const wholeSources = (node: ts.Node): Read<Keys>[] => {
+    if (ts.isCallExpression(node) && reflected(node) === 'assign') {
+      const [target, ...rest] = node.arguments;
+      return [...(target ? [[target, []] as const] : []), ...rest.map((arg) => copiedRead(spreadOf(arg)))];
+    }
+    const spreads = ts.isObjectLiteralExpression(node) ? node.properties.filter(ts.isSpreadAssignment) : [];
+    return sourcesOf<Keys>(node, [], grouped).map((read) =>
+      spreads.some(({ expression }) => expression === read[0]) ? copiedRead(read[0] as ts.Expression) : read,
+    );
+  };
   /** The expressions that give a value, on the way from its origin to a place. */
-  const findOrigins = (value: ts.Expression): ts.Expression[] => {
+  const findOrigins = (value: ts.Expression, aliased = false): ts.Expression[] => {
     const found: ts.Expression[] = [];
     const whole = new Set<ts.Node>();
     // Keep paths with different first names apart. A computed first key can cover
@@ -719,7 +847,9 @@ export function copiedValues(
           whole.add(node);
           visited.delete(node);
           if (ts.isExpression(node)) found.push(node);
-          pending.push(...sourcesOf<Keys>(node, path, grouped));
+          pending.push(
+            ...(aliased ? [...wholeSources(node), ...putIn(node, path)] : sourcesOf<Keys>(node, path, grouped)),
+          );
           continue;
         }
 
@@ -745,6 +875,7 @@ export function copiedValues(
           if (keys.length !== first.length) checked = [keys, ...path.slice(1)];
         }
 
+        if (aliased) pending.push(...putIn(node, checked));
         // Literals and variable assignments consume path components. Other reads
         // only prepend names. Resolve those prefixes once per node and search.
         if (ts.isObjectLiteralExpression(node) || ts.isIdentifier(node)) {
@@ -765,6 +896,8 @@ export function copiedValues(
   do {
     before = count;
     calls.forEach(pass);
+    // The calls can have given a container another name.
+    rootsByNode.clear();
     // Many origins can have the very same member. Only a new method or initializer
     // can change the functions that hiddenMethods finds for this access.
     for (const [receiver, { name, members }] of receivers) {
@@ -780,7 +913,7 @@ export function copiedValues(
         }
       };
       const types = new Set<ts.Type>();
-      for (const origin of findOrigins(receiver))
+      for (const origin of findOrigins(receiver, true))
         if (!isAny(origin)) for (const part of partsOf(typeOf(origin))) types.add(part);
       for (const type of types) {
         if (name !== undefined) addMember(checker.getPropertyOfType(type, name));
@@ -789,10 +922,11 @@ export function copiedValues(
       count += members.size - size;
     }
   } while (count > before);
+  rootsByNode.clear();
 
   const origins = new Map<ts.Expression, ts.Expression[]>();
   const originsOf = (value: ts.Expression) => {
-    const found = origins.get(value) ?? findOrigins(value);
+    const found = origins.get(value) ?? findOrigins(value, true);
     origins.set(value, found);
     return found;
   };
