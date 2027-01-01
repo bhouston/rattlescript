@@ -2994,9 +2994,9 @@ export function lower(
       // `typeof limit` as a type only reads the type.
       if (
         d &&
+        !writeOnlyMap(node, checker) &&
         sources.includes(d.getSourceFile()) &&
         isModuleValue(d) &&
-        !writeOnlyMap(node, checker) &&
         !constants.has(d) &&
         numberVariable(d, checker) !== undefined
       )

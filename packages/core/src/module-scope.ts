@@ -1,6 +1,7 @@
 import { isEntryDeclaration } from './entry-value.js';
 import { basename, dirname, resolve } from 'node:path';
 import ts from 'typescript';
+import { mapEntries } from './module-maps.js';
 import { proofImport } from './proof-imports.js';
 import { arrowIn, frozenValue, onlyTested, tableOf, tableProblem, unwrap, type Table } from './constant-tables.js';
 import {
@@ -20,7 +21,6 @@ import { knownNumericType, lostConstantType } from './jsdoc-numeric.js';
 import type { LoweredMethod } from './method-lowering.js';
 import type { LibraryImports } from './library-imports.js';
 import { wrapper } from './module-writes.js';
-import { mapEntries } from './module-maps.js';
 import { bindingOf, bindingsOf, namesOf } from './scopes.js';
 import { assigned } from './untrusted.js';
 import { isNative, proofOnly, commentType } from './syntax.js';
