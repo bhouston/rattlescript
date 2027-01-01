@@ -280,7 +280,7 @@ test.each([
   [`throw new AggregateError([], 'n');`, only],
   [`throw new Date();`, only],
   [`const RangeError = n; throw new RangeError('n');`, /TS2351|TS18046|not constructable/],
-  [`throw new Error('n'.toLocaleLowerCase());`, 'String method toLocaleLowerCase is unsupported'],
+  [`throw new Error('n'.big());`, 'String method big is unsupported'],
   [
     `const m = n; requires(m > 0);`,
     'Unsupported statement: ExpressionStatement. Put requires, ensures and decreases first.',
@@ -584,6 +584,24 @@ test('the CLI says which verified functions may throw', () => {
     verified: ['positive', 'guard', 'id'],
     mayThrow: ['positive', 'guard'],
   });
+});
+
+test('a standalone throwing helper ends the path after evaluating its argument', async () => {
+  const source = `function fail(reason:string):never { throw new Error(reason); }
+  /** @ensures result === value */
+  export function textOf(value:unknown):string {
+    if (typeof value !== 'string') fail('not a text');
+    return value;
+  }`;
+  expect(await check(source)).toEqual({ verified: ['textOf'], mayThrow: ['textOf'], messages: [] });
+  expect((await check(source.replace('return value;', "return '';"))).messages).toContain('Postcondition failed');
+  expect(
+    (
+      await check(
+        source.replace('value:unknown', 'value:unknown, messages:string[]').replace("'not a text'", 'messages[0]'),
+      )
+    ).messages,
+  ).toContain('Array index out of bounds');
 });
 
 test('the text of an exhaustive throw can stringify the excluded string', async () => {
