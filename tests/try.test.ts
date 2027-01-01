@@ -954,3 +954,18 @@ export function read(n: bigint | null): bigint {
     'Defaults of a destructured parameter must be constant',
   ]);
 });
+
+test('a catch can replace a standard error or rethrow the caught value', async () => {
+  const source = `/** @ensures target: result === path */
+export const checkPath = (path:string):string => {
+ try { if(path==='') throw new Error('empty'); return path; }
+ catch(e){ throw e instanceof RangeError ? new Error('range') : e; }
+}`;
+  expect(await check(source)).toMatchObject({ verified: ['checkPath'], mayThrow: ['checkPath'], messages: [] });
+  const file = join(dir, 'conditional-error.ts');
+  writeFileSync(file, source.replace('=== path', '!== path'));
+  expect((await verify([file])).diagnostics).toMatchObject([
+    { message: 'Postcondition failed', clause: 'target', line: 1, counterexample: { path: expect.any(String) } },
+  ]);
+  expect((await check(source.replace("'range'", 'String(e)'))).messages.join()).toContain('caught value is unknown');
+});

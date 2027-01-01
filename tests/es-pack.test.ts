@@ -237,12 +237,22 @@ test('reads a string as a number only in code, from a string, with the global fu
   for (const [params, code] of [
     ['s: unknown', 'return parseFloat(s as string);'],
     ['s: string | undefined', 'return parseFloat(s as string);'],
-    ['s: string | null', 'return Number(s);'],
     ['s: string, r: string', 'return parseInt(s, r as unknown as number);'],
   ] as const) {
     const report = await check(body('@ensures true', code, params));
     expect(report.verified, code).toEqual([]);
     expect(report.messages, code).not.toEqual([]);
+  }
+
+  // A string that can be missing converts as in JavaScript: null gives 0 and undefined gives NaN.
+  for (const [type, claim, wrong] of [
+    ['string | null', 's !== null || result === 0', 's !== null || result !== 0'],
+    ['string | undefined', 's !== undefined || result !== result', 's !== undefined || result === 0'],
+  ] as const) {
+    expect((await check(body('@ensures ' + claim, 'return Number(s);', 's: ' + type))).verified, type).toEqual(['f']);
+    const bad = await check(body('@ensures ' + wrong, 'return Number(s);', 's: ' + type));
+    expect(bad.verified, type).toEqual([]);
+    expect(bad.messages, type).toEqual(['Postcondition failed']);
   }
 
   // Another function of the same name is that function, with its own result.

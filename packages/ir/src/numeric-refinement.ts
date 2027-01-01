@@ -70,7 +70,7 @@ function oneOf(type: string, value: Expr): Expr | undefined {
       ];
       return checks.reduce((left, right) => ({ kind: 'binary', op: '&&', left, right, loc }));
     }
-    if (text === 'Date' || text === 'RegExp') {
+    if (text === 'Date' || text === 'RegExp' || text === 'Error') {
       const object: Expr = { kind: 'test', test: 'typeof', of: 'object', operand: value, loc };
       const right: Expr = { kind: 'test', test: 'instanceof', of: text, operand: value, loc };
       return { kind: 'binary', op: '&&', left: object, right, loc };

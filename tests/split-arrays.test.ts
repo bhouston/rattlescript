@@ -234,7 +234,6 @@ test.each<[...Case, message: string]>([
   // JavaScript reads the length before the shift, or does not always shift.
   ['number', 'true', "const p = s.split('/'); return p.length + p.shift()!.length;", value],
   ['number', 'true', "const p = s.split('/'); const x = i > 0 && p.shift() === ''; return p.length;", value],
-  ['number', 'true', "const p = s.split('/', 2); p.shift(); return p.length;", 'without a limit'],
   ['number', 'true', "const p = s.split('/'); p.shift(); p.push('a'); return p.length;", ''],
   ['number', 'true', "const p = ['a', s]; p.shift(); return p.length;", 'Unsupported array method shift'],
 ])('rejects shift in %s, %s: %s', async (result, ensures, body, message) => {
@@ -252,15 +251,13 @@ export function line(s: string): Line { const parts = s.split(','); return { par
   expect(await check(code(2))).toEqual({ verified: [], messages: [wrong] });
 });
 
-const separator = 'split needs a string literal or a regular expression as the separator, without a limit';
 test.each([
-  ["const p = s.split(',', 2); return p[i];", separator],
-  ['const p = s.split(s); return p[i];', separator],
-  ["for (const x of s.split(',', 2)) return x; return '';", separator],
-  ["const [a] = s.split(',', 1); return a;", separator],
+  ["const p = s.split(',', 2); return p[i];", outside],
+  ['const p = s.split(s); return p[i];', outside],
+  ["const [a, b] = s.split(',', 2); return b;", 'b can be undefined'],
   ['const p = s.split(/a*/); return p[i];', 'a pattern that can match an empty string'],
   ["const p = s.split(',').filter((x) => x !== ''); return p[0];", outside],
-  ["return s.split(',').some((x) => x === 'a') ? 'a' : '';", 'give it a name, as in const parts'],
+  ["return s.split(',').at(i) ?? '';", 'give it a name, as in const parts'],
   ["const p = s.split(','); return p.at(i) ?? '';", 'test the length and use parts[index]'],
   ["const p = s.split(','); p.shift(); return p[i];", outside],
   ["const p = s.split(','); const q = p; q.push('a'); return p[i];", 'array literal'],

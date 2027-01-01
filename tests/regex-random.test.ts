@@ -1,8 +1,8 @@
 import { expect, test } from 'vitest';
-import { parseRegex, type Regex } from '../packages/ir/src/regex.js';
+import { matchBounds, type Regex } from '../packages/ir/src/regex.js';
 
 // Random patterns, compared with the regular expressions of Node.js on every short string. A small matcher for the
-// languages of `parseRegex` replaces the solver, so that thousands of comparisons take seconds.
+// languages of `matchBounds` replaces the solver, so that thousands of comparisons take seconds.
 
 /** Whether a string is in the language of a pattern. */
 function member(regex: Regex, s: string): boolean {
@@ -53,14 +53,36 @@ function strings(units: string[], length: number): string[] {
   return all;
 }
 
+/** Both bounds are the same language, unless the pattern has a large property. */
+const agrees = ({ surely, maybe }: ReturnType<typeof matchBounds>, regex: RegExp, s: string) =>
+  regex.test(s) ? member(maybe, s) : !member(surely, s);
+
+test.each(['\\p{L}', '\\P{L}', '\\p{Lu}', '\\p{M}', '[^\\p{L}\\p{N}]', '\\p{Emoji}', '\\p{C}', '\\p{Script=Han}'])(
+  'the bounds of %s hold for each character',
+  (source) => {
+    const regex = new RegExp(`^${source}$`, 'u');
+    const bounds = matchBounds(String(regex));
+    expect(bounds.surely).not.toBe(bounds.maybe);
+    const wrong: number[] = [];
+    // Every character up to U+07FF, and then a sample.
+    for (let code = 0; code <= 0x10ffff; code += code < 0x800 ? 1 : 37) {
+      const s = String.fromCodePoint(code);
+      if (!agrees(bounds, regex, s) || (code <= 0xff && member(bounds.surely, s) !== regex.test(s))) wrong.push(code);
+    }
+    expect(wrong).toEqual([]);
+  },
+);
+
 const quantifiers = ['', '', '', '?', '*', '+', '{2}', '{1,2}', '{2,}', '*?'];
 test.each([
   {
+    name: 'no flag',
     unicode: '',
     leaves: ['a', 'b', '-', '.', '[^a]', '\\w', '\\W', '\\n', '1', '[ab]'],
     inputs: strings(['a', 'b', '-', '\n', '1'], 4),
   },
   {
+    name: 'code points',
     unicode: 'u',
     leaves:
       'a|-|.|[^a]|[^-]|\\ud83d|\\ude00|😀|\\w|\\W|\\p{White_Space}|\\P{White_Space}|[a-\\u{1f600}]|[^😀]|\\u{1d400}'.split(
@@ -68,8 +90,14 @@ test.each([
       ),
     inputs: strings(['a', '-', '\ud83d', '\ude00', '\u{1d400}'], 4),
   },
+  {
+    name: 'large properties',
+    unicode: 'u',
+    leaves: ['a', '-', '\\p{L}', '\\P{L}', '[^\\p{L}\\d]', '[\\p{Lu}-]', '\\p{Ll}', '.', '\\w'],
+    inputs: strings(['a', '-', 'Ā', '日', '\ud83d', '\u{1d400}'], 4),
+  },
 ])(
-  'random patterns with the flag "$unicode" match what they match in Node.js',
+  'random patterns ($name) match what they match in Node.js',
   ({ unicode, leaves, inputs }) => {
     let state = 2239;
     const next = (n: number) => {
@@ -101,17 +129,17 @@ test.each([
     let count = 0;
     for (let k = 0; k < 700; k++) {
       const regex = new RegExp(pattern(2), unicode + pick(['', '', 'm', 's', 'i']));
-      let language: Regex;
+      let bounds: ReturnType<typeof matchBounds>;
       try {
-        language = parseRegex(String(regex));
+        bounds = matchBounds(String(regex));
       } catch (error) {
         expect((error as Error).message).toMatch(
-          /in a repeated group|more than one character after another part|can match an empty string, with the u flag/,
+          /in a repeated group|more than one character after another part|can match an empty string, with the u flag|in a negative lookahead/,
         );
         continue;
       }
       count++;
-      expect({ regex: String(regex), wrong: inputs.filter((s) => member(language, s) !== regex.test(s)) }).toEqual({
+      expect({ regex: String(regex), wrong: inputs.filter((s) => !agrees(bounds, regex, s)) }).toEqual({
         regex: String(regex),
         wrong: [],
       });
