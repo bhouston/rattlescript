@@ -93,8 +93,8 @@ import { genericField, resultField, projectedIdentity, indexedProjection } from 
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { commonJs, commonJsUnsupported, replacedExports, standardCalls } from './isolated.js';
 import { classCaller, staticCaller } from './ts-classes.js';
-import { classInvariants, fieldMixin, contractClass, inert, uncheckedPart } from './methods.js';
-import { classStandIns, standInForClass } from './class-types.js';
+import { classInvariants, contractClass, inert, uncheckedPart } from './methods.js';
+import { classStandIns, standInForClass, localFieldMixin } from './class-types.js';
 import {
   changes,
   foreignWrites,
@@ -4250,23 +4250,7 @@ export function lower(
           return;
         }
         // A local mixin is checked as part of the class projection. It has no scalar call signature.
-        if (
-          !external &&
-          owner &&
-          ts.isArrowFunction(node) &&
-          ts.isClassExpression(node.body) &&
-          !statesContract(node, checker) &&
-          file.statements.some(
-            (stmt) =>
-              ts.isClassDeclaration(stmt) &&
-              stmt.heritageClauses?.some(
-                (c) =>
-                  c.token === ts.SyntaxKind.ExtendsKeyword &&
-                  c.types[0] &&
-                  fieldMixin(c.types[0].expression, stmt)?.arrow === node,
-              ),
-          )
-        ) {
+        if (!external && owner && ts.isArrowFunction(node) && localFieldMixin(node) && !statesContract(node, checker)) {
           unsupported.add(owner);
           unread.add(file);
           skipped++;
