@@ -83,10 +83,11 @@ Start at `lower` near the end of `frontend.ts`. It calls `lowerBody` for each fu
 | `value-search`                   | The search for an equal value in an array or in the keys of a `Map`                  |
 | `comparators`                    | The order that a comparator such as `(a, b) => a - b` gives to `sort` and `toSorted` |
 | `lower-collections`              | `Map` and `Set`                                                                      |
-| `lower-strings`, `lower-math`    | String operations, and `Math` with its contracts                                     |
+| `lower-strings`, `lower-math`    | String operations and direct or destructured `Math` calls with their contracts       |
 | `lower-records`, `lower-objects` | Records, and objects of a library                                                    |
 | `page-state`                     | What a function forgets after it changes a library object                            |
-| `lower-matches`                  | Local iterators of `matchAll` and array parameters, and reads of matches             |
+| `lower-matches`                  | Matches, their groups and loops, and iterators of arrays and `matchAll`              |
+| `lower-replacements`             | The functions that `replace` and `replaceAll` call for each match                    |
 | `lower-dates`                    | Dates and unary plus on unions of dates, numbers and strings                         |
 | `lower-calls`                    | Calls                                                                                |
 | `lower-await`                    | Async functions and generators. A promise parameter is a function in the IR          |

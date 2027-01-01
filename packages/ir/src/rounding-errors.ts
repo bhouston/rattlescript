@@ -1,5 +1,16 @@
 import { Z3_decl_kind as Op, type Arith, type Bool, type Context, type Expr as Z3Expr, type FP } from 'z3-solver';
-import { arithmetic, comparisons, isDouble, kindOf, nearest, parts, rangesOf, withoutFloats } from './restate.js';
+import * as fp from './float64.js';
+import {
+  arithmetic,
+  comparisons,
+  integral,
+  isDouble,
+  kindOf,
+  nearest,
+  parts,
+  rangesOf,
+  withoutFloats,
+} from './restate.js';
 
 // The third way to state a query about rounded calculations, next to their bits and their order: as real numbers. A
 // result with a finite range differs from the exact result by at most half the distance between two float64 values of
@@ -23,12 +34,29 @@ export function fraction(value: number, down = 0): Fraction {
  * everything else that is calculated from a float. That only adds models, so `unsat` is a proof.
  */
 export function approximate(ctx: Context, formulas: Bool[]): Bool[] | undefined {
-  const rangeOf = rangesOf(formulas.flatMap((formula) => parts(formula)));
+  const split = formulas.flatMap((formula) => parts(formula));
+  const rangeOf = rangesOf(split);
+  const integers = new Set(split.flatMap(([part, holds]) => (holds && fp.integerInput(part)?.id()) || []));
   const facts: Bool[] = [];
   let rounded = false;
   const reals = new Map<number, Arith | undefined>();
   const real = (value: number, down?: number) => ctx.Real.val(fraction(value, down)) as unknown as Arith;
   type Visit = (t: Z3Expr) => Z3Expr;
+
+  const wholes = new Map<number, boolean>();
+  /** Whether a finite value is a whole number for sure. */
+  function isWhole(t: Z3Expr): boolean {
+    let whole = wholes.get(t.id());
+    if (whole === undefined) wholes.set(t.id(), (whole = findWhole(t)));
+    return whole;
+  }
+  function findWhole(t: Z3Expr): boolean {
+    const kind = kindOf(t)!;
+    const op = arithmetic.get(kind);
+    // Every float64 from 2^52 is whole, so rounding a whole number gives one.
+    if (op === '+' || op === '-' || op === '*') return nearest(t) && isWhole(t.arg(1)) && isWhole(t.arg(2));
+    return kind === Op.Z3_OP_FPA_ROUND_TO_INTEGRAL || integers.has(t.id()) || Number.isInteger(fp.constant(t as FP));
+  }
 
   function realOf(t: FP, visit: Visit): Arith | undefined {
     if (!reals.has(t.id())) reals.set(t.id(), findReal(t, visit));
@@ -50,9 +78,20 @@ export function approximate(ctx: Context, formulas: Bool[]): Bool[] | undefined 
       const [yes, no] = [of(1), of(2)];
       if (yes && no) return ctx.If(visit(t.arg(0)) as Bool, yes, no) as Arith;
     }
-    const value = ctx.FreshConst(ctx.Real.sort(), '#real') as unknown as Arith;
+    const whole = isWhole(t);
+    const value = (whole
+      ? ctx.ToReal(ctx.FreshConst(ctx.Int.sort(), '#whole') as Arith)
+      : ctx.FreshConst(ctx.Real.sort(), '#real')) as unknown as Arith;
     facts.push(value.ge(real(min)), value.le(real(max)));
     const op = arithmetic.get(kind);
+    if (kind === Op.Z3_OP_FPA_ROUND_TO_INTEGRAL) {
+      rounded = true;
+      const [mode, x] = [integral.get(kindOf(t.arg(0))!), of(1)];
+      if (!mode || !x) return value;
+      const down = mode === Math.floor ? ctx.Bool.val(true) : mode === Math.ceil ? ctx.Bool.val(false) : x.ge(0);
+      facts.push(ctx.If(down, value.le(x).and(x.lt(value.add(1))), value.ge(x).and(x.gt(value.sub(1)))) as Bool);
+      return value;
+    }
     if (!op || op === 'sqrt' || !nearest(t)) return value;
     const [x, y] = [of(1), of(2)];
     const exact = x && y && exactly(op, t, x, y);
@@ -74,8 +113,19 @@ export function approximate(ctx: Context, formulas: Bool[]): Bool[] | undefined 
       // The exact result has at most the size of the largest result, 2^e <= size < 2^(e + 1). There two neighbors have the
       // distance 2^(e - 52). A sum of subnormal numbers is exact, and any other subnormal result is off by at most 2^-1075.
       const size = Math.max(Math.abs(min), Math.abs(max));
-      const error = real(size, 53).add(op === '*' || op === '/' ? real(Number.MIN_VALUE, 1) : 0);
+      // Below 2^53, a sum, difference or product of whole numbers is exact. A quotient may
+      // have rounded to a whole number, even if a test says the result is whole.
+      const error =
+        op !== '/' && whole && size < 2 ** 53
+          ? real(0)
+          : real(size, 53).add(op === '*' || op === '/' ? real(Number.MIN_VALUE, 1) : 0);
       facts.push(value.sub(exact).le(error), exact.sub(value).le(error));
+      // A factor below 1 is at most 1 - 2^-53, and y - y * 2^-53 rounds to a value below y if y is a normal number.
+      if (op === '*') {
+        const [a, b] = [rangeOf(t.arg(1)), rangeOf(t.arg(2))];
+        if (a.max < 1 && b.min >= 1) facts.push(value.lt(y));
+        if (b.max < 1 && a.min >= 1) facts.push(value.lt(x));
+      }
     }
     return value;
   }
@@ -101,6 +151,8 @@ export function approximate(ctx: Context, formulas: Bool[]): Bool[] | undefined 
   }
 
   function known(t: Z3Expr, visit: Visit): Z3Expr | undefined {
+    const tested = ctx.isBool(t) && fp.integerInput(t);
+    if (tested && isWhole(tested) && realOf(tested, visit)) return ctx.Bool.val(true);
     if (!ctx.isApp(t) || !t.numArgs() || !isDouble(t.arg(0))) return;
     const x = realOf(t.arg(0) as FP, visit);
     if (!x) return;

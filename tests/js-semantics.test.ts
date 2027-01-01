@@ -256,6 +256,20 @@ test.each<[string, Options]>([
   await compare(sample([...number, ...integer]), options);
 });
 
+test('subtracting a comparison on either side matches Node', async () => {
+  await compare([
+    [
+      'x: number, y: number',
+      [
+        [2, 1],
+        [1, 2],
+        [-0, 0],
+      ],
+      ['x - (x > y)', '(x === y) - x'],
+    ],
+  ]);
+});
+
 test('safe-integer, bigint and boolean operations match Node', { timeout: 120000 }, async () => {
   const bigints = [
     [7n, 2n],
@@ -511,9 +525,11 @@ test('operations outside the model never verify', async () => {
     ['x: int, y: int', 'x === 1 && y === 0', 'Math.floor(x / y)'],
     ['x: bigint, y: bigint', 'x === 1n && y === 0n', 'x / y'],
     ...['g', 'y', 'd'].map((flag): [string, string, string] => ['x: string', 'x === "a"', `/a/${flag}.test(x)`]),
-    ...['/(?:a\\b)*/', '/a(?<=ba)/', '/(?<n>a)/', '/\\cJ/', '/[\\d-z]/', '/(?:^a)*/'].map(
-      (regex): [string, string, string] => ['x: string', 'x === "a"', regex + '.test(x)'],
-    ),
+    ...['/(?:a\\b)*/', '/a(?<=ba)/', '/\\cJ/', '/[\\d-z]/', '/(?:^a)*/'].map((regex): [string, string, string] => [
+      'x: string',
+      'x === "a"',
+      regex + '.test(x)',
+    ]),
   ];
   const type = (body: string) =>
     body.includes('.test(')
