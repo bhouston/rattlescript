@@ -63,6 +63,8 @@ export interface Parsed {
   flow?: boolean;
   imports?: string[];
   isolatedTags?: Map<string, ts.JSDocTag[]>;
+  /** A malformed contract whose implementation remains available for type checking alone. */
+  invalidContract?: { name: string; problem: Diagnostic };
   /** Names that the file imports, if the rewritten text leaves its imports out. */
   imported?: ReadonlySet<string>;
   /** Functions that the contracts of files read outside the program call by name. */

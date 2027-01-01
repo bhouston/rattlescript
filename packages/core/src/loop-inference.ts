@@ -420,6 +420,20 @@ export function guess(
       if (weak.kind === 'quantifier') add({ kind: 'unary', op: '!', operand: weak, loc }, to);
     }
   }
+  // A scan of adjacent pairs can wrap from the last element to the first.
+  // For `j = i, i++`, guess that j is the preceding index, including at entry.
+  if (sort === 'number' && limit.kind === 'length')
+    for (const item of body)
+      if (
+        item.kind === 'assign' &&
+        item.expr.kind === 'var' &&
+        item.expr.name === index &&
+        item.name !== index &&
+        scope.get(item.name) === 'number'
+      ) {
+        const next: Expr = { kind: 'conditional', test: bin('===', i, num(0)), yes: limit, else: i, loc };
+        add(bin('===', ref(item.name), bin('-', next, num(1))));
+      }
   // Bounds on counters and accumulators, scaled by constants from the contract.
   const constants = new Set<number>([1]);
   const collect = (e: Expr) => {

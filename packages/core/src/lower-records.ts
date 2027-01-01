@@ -53,7 +53,16 @@ import {
 } from './lowering.js';
 import { isFunctionValue, strip } from './inner-functions.js';
 import { search } from './value-search.js';
-import { extraCast, missingField, mixedElement, maybeOf, padding, propertyKey, refuseKey } from './records.js';
+import {
+  dataName,
+  extraCast,
+  missingField,
+  mixedElement,
+  maybeOf,
+  padding,
+  propertyKey,
+  refuseKey,
+} from './records.js';
 import { canBe, checked, onlyIf, present, tagValues } from './tagged-unions.js';
 import { builtIn } from './extensions.js';
 import { platformFile, platformGlobal } from './library.js';
@@ -1469,12 +1478,7 @@ function mappedSpread(node: ts.ObjectLiteralExpression) {
 const returnedSpread = (node: ts.ObjectLiteralExpression) =>
   ts.isReturnStatement(node.parent) && node.properties.some(ts.isSpreadAssignment);
 const namedField = (p: ts.ObjectLiteralElementLike): [name: string, value: ts.Expression] => {
-  if (
-    (!ts.isPropertyAssignment(p) && !ts.isShorthandPropertyAssignment(p)) ||
-    !ts.isIdentifier(p.name) ||
-    // The object would inherit from the value.
-    p.name.text === '__proto__'
-  )
+  if ((!ts.isPropertyAssignment(p) && !ts.isShorthandPropertyAssignment(p)) || !dataName(p.name))
     return fail(p, 'Expected a named data field, as in { x: p.x }. Spread, methods and computed names are unsupported');
   return [p.name.text, ts.isPropertyAssignment(p) ? p.initializer : p.name];
 };
