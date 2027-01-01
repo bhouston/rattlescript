@@ -71,3 +71,28 @@ test.each(['// @trusted', '// true */ throw 1; /*', '// true @param {number} x']
     expect(report.diagnostics.length).toBeGreaterThan(0);
   },
 );
+
+test.each(['js', 'isolated'])('prose with the signature preserves types and later clauses in %s', async (mode) => {
+  const source = `/**
+ * @author Example
+ * @param {string} x
+ * @returns {string}
+ * @example f('a')
+ */
+// @ensures result === x
+export function f(x){return x;}`;
+  const good = await check(source, mode);
+  expect(good.diagnostics).toEqual([]);
+  expect(good.verified).toEqual(['f']);
+  const bad = await check(source.replace('===', '!=='), mode);
+  expect(bad.verified).toEqual([]);
+  expect(bad.diagnostics[0]).toMatchObject({
+    line: 7,
+    column: 13,
+    message: 'Postcondition failed',
+    counterexample: expect.any(Object),
+  });
+  const wrong = await check(source.replace('return x;', 'return 42;'), mode);
+  expect(wrong.verified).toEqual([]);
+  expect(wrong.diagnostics[0]?.message).toMatch(/number.*string|string.*number/);
+});
