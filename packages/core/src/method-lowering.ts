@@ -146,7 +146,7 @@ import { constant, importsOne, type Constants } from './module-scope.js';
 import { memberKey, moduleWrites, wrapper } from './module-writes.js';
 import { builtinUse, staticChange, staticValue } from './patches.js';
 import { arrayArgument, instantiation } from './lower-calls.js';
-import { recordResult } from './record-results.js';
+import { recordResult, objectResult, resultFields } from './record-results.js';
 import { jsdocFields, maybeOf, members, presentType } from './records.js';
 import { isGlobal, isVoidZero } from './scopes.js';
 import { notNumber, nullableDomain, unreadable, unreadableResult, type NullableDomain } from './null-guard.js';
@@ -1894,8 +1894,20 @@ function lowerWith(
         method,
         'An async method that gives an array of objects cannot use other arrays of objects, because other code can change the objects in them before the caller goes on',
       );
-    const fields =
-      !constructs && !isAsync(method) && !expanded && !part && !elements && !ts.isAccessor(method)
+    const standalone = !constructs && !isAsync(method) && !expanded && !part && !elements && !ts.isAccessor(method);
+    const structured =
+      standalone &&
+      ts.isMethodDeclaration(method) &&
+      returned &&
+      (ts.isTupleTypeNode(returned) ||
+        (ts.isUnionTypeNode(returned) &&
+          returned.types.some(ts.isTypeLiteralNode) &&
+          returned.types.some((t) => ts.isLiteralTypeNode(t) && t.literal.kind === ts.SyntaxKind.NullKeyword)))
+        ? objectResult(declaration, checker, policy, false)
+        : undefined;
+    const fields = structured
+      ? resultFields(structured)
+      : standalone
         ? jsdocFields(returned, policy.defaultSort)
         : undefined;
     const typed = constructs || elements || fields || optionalArray ? undefined : annotated(method);
@@ -2159,11 +2171,12 @@ function lowerWith(
         arrayResult || elements
           ? 'number'
           : returnsVoid || fields
-            ? 'boolean'
+            ? (structured?.nil ?? 'boolean')
             : returned && !missing && result?.sort !== 'object' && result?.sort !== 'unknown'
               ? declaredSort(primitive(checker.getTypeFromTypeNode(returned), returned), returned, checker, policy)
               : result!.sort,
       ...(fields && { fields }),
+      ...(structured && { object: structured }),
       ...(arrayResult && { arrayResult }),
       ...(presence && { missing: presence, fields: [{ name: presenceOf(''), sort: presence }] }),
       ...(Object.keys(promises).length > 0 && { functions: promises }),
