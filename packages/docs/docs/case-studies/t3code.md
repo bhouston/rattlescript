@@ -5,7 +5,7 @@ sidebar_label: T3 Code
 
 # Formal Verification of T3 Code
 
-[T3 Code](https://github.com/pingdotgg/t3code) is a graphical interface for AI coding agents, such as Codex and Claude Code. We verified contracts on **254 of 4,185 functions and methods** in its shared package and found that a duration of almost one second shows `1000ms`.
+[T3 Code](https://github.com/pingdotgg/t3code) is a graphical interface for AI coding agents, such as Codex and Claude Code. We verified contracts on **259 of 4,185 functions and methods** in its shared package and found three bugs. One removes accents from Greek words even though the function promises to change only Latin letters.
 
 ## Run it yourself
 
@@ -16,7 +16,7 @@ pnpm install --frozen-lockfile
 pnpm verify
 ```
 
-The check verifies the contracts of 254 functions. Its count of 260 includes 6 functions without a claim. Last checked with VerifyScript 0.0.24.
+We checked all three groups with VerifyScript 0.0.25. The checks verify contracts on 259 functions. Their combined count of 265 includes 6 functions without a claim. The release helpers and version parser form one group, the mobile theme helpers another, and the remaining files a third. When checked together, VerifyScript treats writes to unrelated dictionaries as possible changes to a release helper’s environment variables or a theme identifier. Each function counts once.
 
 ## Example contract
 
@@ -34,9 +34,42 @@ The check verifies the contracts of 254 functions. Its count of 260 includes 6 f
 
 ## Bugs found
 
-| Bug                                                                                                                          | Affected         |
-| ---------------------------------------------------------------------------------------------------------------------------- | ---------------- |
-| **A duration of almost one second shows 1000 milliseconds.** 999.5 to 999.9 milliseconds give `1000ms`, and 1,000 give `1s`. | `formatDuration` |
+| Bug                                                                                                                                                                              | Affected                                                                                                                                                                                         |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Folding Latin accents changes other scripts.** The Greek word `άλφα` loses its accent.                                                                                         | `foldLatinDiacritics`                                                                                                                                                                            |
+| **Equivalent spellings of a Latin letter give different folder and branch names.** The letter `Ǣ` gives the folder `project`, but `Æ` followed by a combining macron gives `ae`. | `foldLatinDiacritics`, `foldLatinLowercase`, `foldSearchText`, `newProjectFolderName`, `sanitizeBranchFragment`, `formatGeneratedBranchName`, `sanitizeFeatureBranchName`, `branchNameFromTitle` |
+| **A duration of almost one second shows 1000 milliseconds.** 999.5 to 999.9 milliseconds give `1000ms`, and 1,000 give `1s`.                                                     | `formatDuration`                                                                                                                                                                                 |
+
+### Folding Latin accents changes other scripts
+
+**The contract.** The comment on [`foldLatinDiacritics`](https://github.com/bhouston/t3code/blob/verifyscript-contracts/packages/shared/src/path.ts) says that “other scripts pass through.”
+
+**The error.** VerifyScript generates the Greek word `άλφα`. The function decomposes every letter in the text and removes combining marks. That turns the accented Greek alpha into a plain alpha.
+
+```ts
+foldLatinDiacritics('άλφα'); // "αλφα"
+```
+
+**The correct behavior.** Keep `"άλφα"` unchanged.
+
+### Two spellings of one letter give different names
+
+**The contract.** `foldLatinDiacritics` promises to turn accented Latin letters into ASCII. The table in [`path.ts`](https://github.com/bhouston/t3code/blob/verifyscript-contracts/packages/shared/src/path.ts) maps `Æ` to `AE`. Adding a macron should still give `AE`.
+
+**The error.** VerifyScript generates `Ǣ`, the single character for `Æ` with a macron. The function looks up letters in the table before it separates accents. By the time it sees `Æ`, the lookup is over.
+
+```ts
+foldLatinDiacritics('Ǣ'); // "Æ"
+foldLatinDiacritics('Æ\u0304'); // "AE"
+newProjectFolderName('Ǣ'); // "project"
+newProjectFolderName('Æ\u0304'); // "ae"
+branchNameFromTitle('Ǣ'); // null
+branchNameFromTitle('Æ\u0304'); // "ae"
+```
+
+The [branch name helpers](https://github.com/bhouston/t3code/blob/verifyscript-contracts/packages/shared/src/git.ts) drop the remaining non-ASCII letter or reject the title. The search helpers compose both spellings before folding, so both give `æ`.
+
+**The correct behavior.** Both spellings should fold to `AE` and give `ae` in searches, folder names and branch titles.
 
 ### A duration of almost one second shows 1000 milliseconds
 
@@ -64,7 +97,7 @@ formatDuration(1000); // "1s"
 
 This package describes the messages between the server and the apps with schemas of Effect 4, and much of the rest runs inside Effect generators. VerifyScript reads neither. It checks the functions below that level, which take texts, numbers and small objects. Support for schemas of Effect 4 and for generators would extend coverage the most.
 
-The table lists all 3,931 functions that are not verified. Each counts once, under the first message that VerifyScript reports for it with a contract. Callbacks and local functions without a message of their own count with the function around them. The last three rows are not limits of the language: these functions call a function from another row, have no claim that says more than their code, or need more than VerifyScript decides.
+The table lists all 3,926 functions that are not verified. Each counts once, under the first message that VerifyScript reports for it with a contract. Callbacks and local functions without a message of their own count with the function around them. The last three rows are not limits of the language: these functions call a function from another row, have no claim that says more than their code, or need more than VerifyScript decides.
 
 | Limitation                                                                                                                           | Functions | Example                              | Issue                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | ------------------------------------------------------------------------------------------------------------------------------------ | --------- | ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -77,12 +110,12 @@ The table lists all 3,931 functions that are not verified. Each counts once, und
 | Addresses, page elements, streams, bytes and other built-in objects                                                                  | 146       | `codexCallbackUrl`                   | [#2448](https://github.com/bhouston/verifyscript/issues/2448), [#2592](https://github.com/bhouston/verifyscript/issues/2592), [#2706](https://github.com/bhouston/verifyscript/issues/2706), [#2710](https://github.com/bhouston/verifyscript/issues/2710)                                                                                                                                                                                                                                                             |
 | Functions that take a function which can change something, return no value or have a generic type                                    | 144       | `replaceReviewBlocks`                | [#491](https://github.com/bhouston/verifyscript/issues/491), [#2694](https://github.com/bhouston/verifyscript/issues/2694), [#2696](https://github.com/bhouston/verifyscript/issues/2696)                                                                                                                                                                                                                                                                                                                              |
 | Functions in an object, a list or a call at the top level instead of a declaration                                                   | 144       | `forward`                            | [#2601](https://github.com/bhouston/verifyscript/issues/2601)                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| Regular expressions with the `u` flag, lookaround, word boundaries, repeated groups or a function as the replacement                 | 143       | `canonicalPathSegment`               | [#2239](https://github.com/bhouston/verifyscript/issues/2239), [#2415](https://github.com/bhouston/verifyscript/issues/2415), [#2421](https://github.com/bhouston/verifyscript/issues/2421), [#2432](https://github.com/bhouston/verifyscript/issues/2432), [#2468](https://github.com/bhouston/verifyscript/issues/2468), [#2564](https://github.com/bhouston/verifyscript/issues/2564), [#2565](https://github.com/bhouston/verifyscript/issues/2565), [#2570](https://github.com/bhouston/verifyscript/issues/2570) |
+| Regular expressions with lookaround or repeated groups, and limits on reasoning about the text left by a replacement                 | 139       | `canonicalPathSegment`               | [#2239](https://github.com/bhouston/verifyscript/issues/2239), [#2415](https://github.com/bhouston/verifyscript/issues/2415), [#2421](https://github.com/bhouston/verifyscript/issues/2421), [#2432](https://github.com/bhouston/verifyscript/issues/2432), [#2468](https://github.com/bhouston/verifyscript/issues/2468), [#2564](https://github.com/bhouston/verifyscript/issues/2564), [#4140](https://github.com/bhouston/verifyscript/issues/4140), [#2570](https://github.com/bhouston/verifyscript/issues/2570) |
 | Fields that hold a function, or a list whose elements hold lists or unions                                                           | 119       | `usageLimitNoticeResetAt`            | [#2633](https://github.com/bhouston/verifyscript/issues/2633), [#2639](https://github.com/bhouston/verifyscript/issues/2639), [#2644](https://github.com/bhouston/verifyscript/issues/2644)                                                                                                                                                                                                                                                                                                                            |
 | Values and functions of Effect, Node and other packages without a contract                                                           | 115       | `asConstruct`                        | [On purpose](../unsupported.md), [#2927](https://github.com/bhouston/verifyscript/issues/2927), [#3000](https://github.com/bhouston/verifyscript/issues/3000)                                                                                                                                                                                                                                                                                                                                                          |
 | Array methods on objects, such as `flatMap`, `sort` and `find`, and `Array.from`                                                     | 113       | `findNamedThreadPullRequest`         | [#2540](https://github.com/bhouston/verifyscript/issues/2540), [#2636](https://github.com/bhouston/verifyscript/issues/2636), [#2637](https://github.com/bhouston/verifyscript/issues/2637), [#2638](https://github.com/bhouston/verifyscript/issues/2638)                                                                                                                                                                                                                                                             |
 | Regular expressions in a module constant that a function uses for more than a test                                                   | 111       | `parseCloneUrl`                      | [#2572](https://github.com/bhouston/verifyscript/issues/2572), [#2622](https://github.com/bhouston/verifyscript/issues/2622), [#2786](https://github.com/bhouston/verifyscript/issues/2786), [#2853](https://github.com/bhouston/verifyscript/issues/2853)                                                                                                                                                                                                                                                             |
-| Default values that are an object, a list, a function or a calculated value                                                          | 101       | `cliReleaseAssetUrl`                 | [#2410](https://github.com/bhouston/verifyscript/issues/2410), [#2532](https://github.com/bhouston/verifyscript/issues/2532), [#2647](https://github.com/bhouston/verifyscript/issues/2647)                                                                                                                                                                                                                                                                                                                            |
+| Default values that are an object, a list, a function or a calculated value                                                          | 100       | `cliReleaseAssetUrl`                 | [#2410](https://github.com/bhouston/verifyscript/issues/2410), [#2532](https://github.com/bhouston/verifyscript/issues/2532), [#2647](https://github.com/bhouston/verifyscript/issues/2647)                                                                                                                                                                                                                                                                                                                            |
 | Unions of objects inside another type, values of the type `unknown`, and type predicates                                             | 74        | `findDiffExcerptInRows`              | [#2644](https://github.com/bhouston/verifyscript/issues/2644), [#2645](https://github.com/bhouston/verifyscript/issues/2645), [#2770](https://github.com/bhouston/verifyscript/issues/2770)                                                                                                                                                                                                                                                                                                                            |
 | Values of a recursive type, a class or a generic type of the project                                                                 | 66        | `rtfFontDecoder`                     | [#2634](https://github.com/bhouston/verifyscript/issues/2634), [#2770](https://github.com/bhouston/verifyscript/issues/2770)                                                                                                                                                                                                                                                                                                                                                                                           |
 | Object and array patterns in a declaration, and `let` with an object                                                                 | 62        | `withoutRemoteUrlCredentials`        | [#2733](https://github.com/bhouston/verifyscript/issues/2733), [#2765](https://github.com/bhouston/verifyscript/issues/2765), [#2808](https://github.com/bhouston/verifyscript/issues/2808)                                                                                                                                                                                                                                                                                                                            |
@@ -105,25 +138,35 @@ The table lists all 3,931 functions that are not verified. Each counts once, und
 
 The row for page elements includes 30 functions in plain JavaScript that run inside a page, which the check does not read.
 
-VerifyScript cannot verify `formatDuration`, because it does not know the text of a number with decimals ([#2433](https://github.com/bhouston/verifyscript/issues/2433)). It also reports a counterexample for some true claims about a group of a match, such as the claim that `[^/]+` holds no slash in `/^\/home\/([^/]+)/` ([#3203](https://github.com/bhouston/verifyscript/issues/3203)). With `$` at the end of the pattern, it verifies the claim.
+VerifyScript proves that [`lettersAndDigits`](https://github.com/bhouston/t3code/blob/verifyscript-contracts/packages/shared/src/markdownTaskList.ts) never makes text longer. It cannot yet show that the function keeps the letters and digits. For `"a 1!"`, it suggests an empty result. Replaying the call gives `"a1"` ([#4140](https://github.com/bhouston/verifyscript/issues/4140)).
+
+VerifyScript cannot verify `formatDuration` because it does not know the text of a number with decimals ([#2433](https://github.com/bhouston/verifyscript/issues/2433)). It also reports a counterexample for some true claims about a group of a match, such as the claim that `[^/]+` holds no slash in `/^\/home\/([^/]+)/` ([#3203](https://github.com/bhouston/verifyscript/issues/3203)). With `$` at the end of the pattern, it verifies the claim.
 
 ## Scope
 
 We studied `packages/shared/src`, the package with most of the calculation and parsing that the server and the apps share. The total counts the functions of this folder. We did not study the rest of the project, such as the apps, the providers, the terminal and the client runtime.
 
-The contracts cover paths, Markdown links and code fences, Git remotes and branch names, release versions, composer triggers, citations, the search in the command palette, keyboard shortcuts, pinned order keys and usage figures. Of the 254 contracts, 42 allow only one result for each permitted input, and 12 of these repeat the body. 185 allow more than one result. For the other 27, the review of VerifyScript gives no answer. Many of the contracts for texts are weak. They name the results of a few typical inputs, or only say that a text without special characters stays the same.
+The contracts cover paths, Markdown links and code fences, Git remotes and branch names, release versions, composer triggers, citations, the search in the command palette, keyboard shortcuts, pinned order keys, usage figures, heading slugs and relay configuration text. Of the 259 contracts, 42 allow only one result and 12 of those repeat the body. Another 197 allow more than one result. The review is inconclusive for 8 and does not support the other 12. Many of the contracts for texts are weak. They name the results of a few typical inputs, or only say that a text without special characters stays the same.
 
-Most `@requires` clauses say that a position is a whole number inside the text. `countBelow` needs a sorted list. Code without a contract calls functions with a `@requires` clause in 108 places, and nothing checks these calls. Three contracts assume that a function parameter changes nothing. The check runs without the compiler option `noUncheckedIndexedAccess`, because VerifyScript itself proves that each index is inside the list.
+Most `@requires` clauses say that a position is a whole number inside the text. `countBelow` needs a sorted list. Code without contracts calls a function with a `@requires` clause in 108 places. VerifyScript does not check those calls. Three contracts assume that a function parameter changes nothing. The check runs without the compiler option `noUncheckedIndexedAccess`, because VerifyScript itself proves that each index is inside the list.
 
-The branch rewrites some code without a change in behavior:
+The branch assumes that the read-only fields of a thread stay stable while the command palette matches a query. The [search code](https://github.com/bhouston/t3code/blob/verifyscript-contracts/packages/shared/src/paletteSearch.ts) saves the project title and environment label in local variables before testing and using them. A getter that changes its result between reads could make a difference.
+
+The branch also makes these changes.
 
 - Parameters and locals that hold whole numbers have the type `int`, which is another name for `number`.
 - Reads of one character use `charAt`, and optional chaining on the result of a match becomes a comparison with `null`.
 - Patterns that need no `u` flag lose it, and four calls of `exec` use `match`.
 - Two loops over the parts of a text use an index. The version parser and `lastPathSegment` split a text in separate steps.
 - `shiftedBracketKey` and `ctrlShiftPunctuationKey` name their result types, and one parameter spells out a union type.
+- [`setMembership`](https://github.com/bhouston/t3code/blob/verifyscript-contracts/packages/shared/src/setMembership.ts) lives in its own module. The settings code imports it, so the proof can run without loading the generic object merger.
+- [`sourceForNode`](https://github.com/bhouston/t3code/blob/verifyscript-contracts/packages/shared/src/codexMarkdownDirectives.ts) takes the two offsets of the node directly. It returns an empty string if either offset is missing.
+- The text clipping helper [returns early](https://github.com/bhouston/verifyscript/issues/4150) when it sees a high surrogate at the cut.
+- In the contracts package, one [spread](https://github.com/bhouston/verifyscript/issues/4149) uses `Object` to box its input, and a schema builds a [computed key](https://github.com/bhouston/verifyscript/issues/4147) with `Object.fromEntries`. VerifyScript otherwise treats these writes as changes to unrelated objects.
+- [`readMcpAppReference`](https://github.com/bhouston/t3code/blob/verifyscript-contracts/packages/shared/src/mcpApp.ts) [names the object as a record](https://github.com/bhouston/verifyscript/issues/4151) with unknown values before it checks the type of the resource address.
+- The check for a structural tag returns a boolean. Its caller states the type of the accepted tag.
 - Two constants are frozen, a private field of the trace recorder has another name, and two imports are relative.
 
-We ran the tests of `packages/shared` before and after these changes, with the same results: 1,919 tests pass and 4 are skipped. The type check of the package passes too. We did not run the other tests of the project.
+We ran the tests of `packages/shared` before and after these changes, with the same results: 1,919 tests pass and 4 are skipped. The type check of the package passes too, as do 25 tests of settings and base schemas in the contracts package. We did not run the other tests of the project.
 
-[`verifyscript.test.mjs`](https://github.com/bhouston/t3code/blob/verifyscript-contracts/verifyscript.test.mjs) calls 53 properties with generated inputs, mostly for functions that VerifyScript cannot verify. It finds no failure, which proves nothing. Its property for `formatDuration` starts at one second, so it leaves out the bug above.
+[`verifyscript.test.mjs`](https://github.com/bhouston/t3code/blob/verifyscript-contracts/verifyscript.test.mjs) checks 56 properties with generated inputs, mostly for functions that VerifyScript cannot verify. Run `node verifyscript.test.mjs --find-bugs` to include nine properties that fail on the two accent bugs. The property for `formatDuration` starts at one second, so it leaves out the rounding bug.

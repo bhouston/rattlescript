@@ -78,3 +78,38 @@ test('folds identity comparisons between private scratch objects and the receive
   const changed = await check(body.replace('===', '!=='), 'result === 2');
   expect(changed.diagnostics[0]?.message).toBe('Postcondition failed');
 });
+
+test.each([
+  ['return tmp.set(1).add(2).x;', 3, 'verified'],
+  ['return tmp.set(1).add(2).x;', 1, 'Postcondition failed'],
+  ['return tmp.add(2).x;', 2, 'can be undefined'],
+  ['tmp.set(1).add(2); return other.add(2).x;', 3, 'can be undefined'],
+  ['return tmp.set(1).add(2).x;', 3, 'can be undefined', 'if (x > 1) this.x = x;'],
+  ['return tmp.set(1).add(2).x;', 3, 'can have no value', 'this.y = x;'],
+] as const)(
+  'initializes a scratch field in %s expecting %s (%s)',
+  async (body, expected, outcome, store: string = 'this.x = x;') => {
+    const path = join(directory, 'chain' + ++index + '.js');
+    writeFileSync(
+      path,
+      `
+class P {
+  /** @param {number} x */
+  set(x) { ${store} return this; }
+  /** @param {number} d */
+  add(d) { this.x += d; return this; }
+}
+/** @scratch */
+const tmp = new P();
+/** @scratch */
+const other = new P();
+export class H {
+  /** @ensures result === ${expected} */
+  value() { ${body} }
+}`,
+    );
+    const report = await verify([path], { isolated: true });
+    if (outcome === 'verified') expect(report).toEqual({ verified: ['H.value'], diagnostics: [] });
+    else expect(report.diagnostics[0]?.message).toContain(outcome);
+  },
+);

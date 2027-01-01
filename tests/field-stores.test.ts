@@ -521,6 +521,47 @@ async function run(files: Record<string, string>, roots = [Object.keys(files)[0]
   const { verified, diagnostics } = await verify(roots.map((name) => join(folder, name)));
   return { verified, messages: diagnostics.map((d) => d.message).filter((message) => message.startsWith('Field ')) };
 }
+test('a generic spread into an unused dictionary cannot change the original', async () => {
+  const source = `export function patch<T extends Record<string, unknown>>(data: T, field: string, name: string){
+  const copy: Record<string, unknown> = { ...data };
+  copy[field] = { ...(copy[field] as object), [name]: "x" };
+  return copy;
+}
+interface Shape { width: string }
+/** @ensures result >= 0 */
+export function width(shape: Shape): number { return shape.width.length; }`;
+  expect(await run({ 'main.ts': source })).toEqual({ verified: ['width'], messages: [] });
+  const alias = source.replace('{ ...data }', 'data');
+  expect((await run({ 'main.ts': alias })).messages.join()).toContain('Field width');
+  const escaped = source.replace('return copy;', 'width(copy as unknown as Shape); return copy;');
+  expect((await run({ 'main.ts': escaped })).messages.join()).toContain('Field width');
+});
+
+test('a recursive dictionary merge has no external caller in the project', async () => {
+  const source = `type Patch<T> = T extends object ? { [K in keyof T]?: Patch<T[K]> } : T;
+export function merge<T extends Record<string, unknown>>(object: T, change: Patch<T>): T {
+  if (typeof change !== 'object' || !change) return change as T;
+  const copy = {...object} as Record<string, unknown>;
+  for (const [key, value] of Object.entries(change)) {
+    const prev = copy[key];
+    copy[key] = prev && value ? merge(prev as Record<string, unknown>, value as Record<string, unknown>) : value;
+  }
+  return copy as T;
+}
+interface Item { name: string }
+/** @ensures result >= 0 */
+export function size(item: Item): number { return item.name.length; }`;
+  expect(await run({ 'main.ts': source })).toEqual({ verified: ['size'], messages: [] });
+
+  const call = "size(merge({name:'a'}, {name:2} as any));";
+  expect((await run({ 'main.ts': source + '\n' + call })).messages.join()).toContain('Field name');
+  const nested = source.replace('return copy as T;', 'if (object.recurse) ' + call + ' return copy as T;');
+  expect((await run({ 'main.ts': nested })).messages.join()).toContain('Field name');
+  const importer = "import {size, merge} from './main'; " + call;
+  const files = { 'main.ts': source, 'caller.ts': importer };
+  expect((await run(files, Object.keys(files))).messages.join()).toContain('Field name');
+});
+
 test.each<[string, boolean, string?, string?]>([
   ['if (m.runs && m.runs.length > 0) use(m, p);', true],
   ['if (m.runs) return; use(m, p);', true],
@@ -565,6 +606,26 @@ export function split(p: Point, flag: boolean) {
     }
   },
 );
+
+test('an array spread reads the private field of its own class', async () => {
+  const source = `interface Item { name: string }
+interface Graph { nodes: Item[] }
+class GraphBuilder {
+  private nodes: Item[] = [];
+  build(): Graph { return {nodes: [...this.nodes]}; }
+}
+class Index {
+  private nodes = new Map<string, Item>();
+  reset() { this.nodes = new Map<string, Item>(); }
+}
+/** @ensures result >= 0 */
+export function size(graph: Graph): number { return graph.nodes.length; }`;
+  expect(await run({ 'main.ts': source })).toEqual({ verified: ['size'], messages: [] });
+  const broken = source.replace('build():', 'reset() { this.nodes = new Map<string, Item>() as any; }\n  build():');
+  const result = await run({ 'main.ts': broken });
+  expect(result.verified).not.toContain('size');
+  expect(result.messages.join()).toContain('Field nodes');
+});
 
 test.each([
   ['intersects(line.extent())', true, 'const', '==='],
@@ -947,6 +1008,50 @@ test.each([
     export ${put}`,
   });
   expect(verified).toEqual(safe ? ['claim'] : []);
+});
+
+test('a loop over a fresh namespace only copies the members it contains (#3853)', async () => {
+  const check = (members: string, change = '', comparison = '===') => {
+    const folder = fieldFiles({
+      'main.ts': `interface Texture { format: number }
+/** @ensures format: result ${comparison} true */
+export function channels(texture: Texture): boolean { return typeof texture.format === 'number'; }
+export function setup(texture: Texture) {
+  const global = { ${members} };
+  ${change}
+  if (!globalThis["Needle"]) globalThis["Needle"] = global;
+  else {
+    for (const key in global) texture[key] = global[key];
+  }
+}`,
+    });
+    return verify([join(folder, 'main.ts')], { contractsOnly: true });
+  };
+  const members = 'progressive: { setup: 1 }';
+  const safe = await check(members);
+  expect(safe.verified, JSON.stringify(safe.diagnostics)).toContain('channels');
+  const negative = await check(members, '', '!==');
+  expect(negative.diagnostics).toContainEqual(
+    expect.objectContaining({
+      line: 2,
+      clause: 'format',
+      message: 'Postcondition failed',
+      counterexample: expect.anything(),
+    }),
+  );
+  for (const [source, change] of [
+    ["format: 'bad'", ''],
+    ["...{ format: 'bad' }", ''],
+    [members, "const alias: any = global; alias.format = 'bad';"],
+    [members, "(Object.prototype as any).format = 'bad';"],
+  ] as const) {
+    const bad = await check(source, change);
+    expect(bad.verified).not.toContain('channels');
+    expect(
+      bad.diagnostics.some((d) => d.message.includes('Field format is given a value of another type')),
+      JSON.stringify(bad.diagnostics),
+    ).toBe(true);
+  }
 });
 
 test('counts a store through a base interface for a function that reads a derived one', async () => {
@@ -1808,6 +1913,53 @@ function fieldProject(files: Record<string, string>) {
   const project = loadProject([], { project: folder });
   return verify(project.files, { compilerOptions: project.compilerOptions });
 }
+
+test('a fresh object made for a list of schema branches cannot change another optional field (#3421)', async () => {
+  const read = `/** @ensures numeric: result === undefined || typeof result === 'number' */
+export function readCreatedAt(entry: { createdAt?: number }): number | undefined {
+  return entry.createdAt;
+}`;
+  const schema = `export function expand(schema: Record<string, unknown>): Record<string, unknown> {
+  const { type, ...rest } = schema;
+  const types = Array.isArray(type) ? [...type] : [type];
+  const branch = Object.fromEntries(Object.entries(rest));
+  return { anyOf: types.map((entry) => Object.assign({}, branch, { type: entry })) };
+}`;
+  const check = (use = '', reader = read) =>
+    fieldProject({
+      'main.ts': reader + "\nimport './use.js';\nimport './schema.js';",
+      'schema.ts': schema,
+      'use.ts': use,
+    });
+  const safe = await check();
+  expect(safe.verified, JSON.stringify(safe.diagnostics)).toContain('readCreatedAt');
+  expect((await check('', read + '\nreadCreatedAt({ createdAt: 1 });')).verified).toContain('readCreatedAt');
+  const negative = await check(
+    '',
+    read.replace("result === undefined || typeof result === 'number'", 'result !== undefined'),
+  );
+  expect(negative.diagnostics).toContainEqual(
+    expect.objectContaining({
+      line: 1,
+      clause: 'numeric',
+      message: 'Postcondition failed',
+      counterexample: expect.anything(),
+    }),
+  );
+  for (const [imports, invoke] of [
+    ["import { readCreatedAt } from './main.js';", 'readCreatedAt'],
+    ["import * as readers from './main.js';", "readers['readCreatedAt']"],
+    ['', "(await import('./main.js'))['readCreatedAt']"],
+  ]) {
+    const bad = await check(`${imports}
+import { expand } from './schema.js';
+export async function change() { return ${invoke}((expand({ createdAt: 'bad' }).anyOf as any)[0]); }`);
+    expect(bad.verified, invoke + JSON.stringify(bad.diagnostics)).not.toContain('readCreatedAt');
+    expect(bad.diagnostics.some((d) => d.message.includes('Field createdAt is given a value of another type'))).toBe(
+      true,
+    );
+  }
+});
 
 test.each(["''", '42', '42 as unknown as string'])(
   'checks a write of %s to an instantiated generic field (#2291)',

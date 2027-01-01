@@ -317,7 +317,13 @@ export function mathCall(
     const values = node.arguments.map((arg) => lowering.expression(arg, scope, mode));
     const [one, two] = values.map(({ sort, kinds }) => (kinds ? undefined : sortParts(sort).base));
     // Only NaN and -0 make a difference between Object.is and ===.
-    if (one === two && (one === 'string' || one === 'bigint' || one === 'boolean')) {
+    if (
+      one === two &&
+      (one === 'string' ||
+        one === 'bigint' ||
+        one === 'boolean' ||
+        (one === 'object' && values.every(({ object }) => object?.type?.name === '<object>' && !object.nil)))
+    ) {
       const [a, b] = node.arguments as unknown as [ts.Expression, ts.Expression];
       return scalarBinary(node, loc, '===', a, values[0]!, b, values[1]!, float64, mixed, fail);
     }

@@ -219,3 +219,53 @@ function checkFixed(cls: ts.ClassDeclaration, fixed: string[], decl: ts.Variable
   };
   visit(decl.getSourceFile(), false);
 }
+
+/** A two-statement fluent update. The normal lowering checks the field and the argument type. */
+export function fluentField(method: ts.MethodDeclaration, previous?: string) {
+  const statements = method.body?.statements;
+  const param = method.parameters[0];
+  if (
+    !statements ||
+    statements.length !== 2 ||
+    method.parameters.length !== 1 ||
+    !param ||
+    param.initializer ||
+    param.dotDotDotToken ||
+    !ts.isIdentifier(param.name)
+  )
+    return;
+  const [first, last] = statements;
+  if (
+    !ts.isReturnStatement(last!) ||
+    last!.expression?.kind !== ts.SyntaxKind.ThisKeyword ||
+    !ts.isExpressionStatement(first!) ||
+    !ts.isBinaryExpression(first!.expression)
+  )
+    return;
+  const { left, right, operatorToken } = first!.expression;
+  if (
+    !ts.isPropertyAccessExpression(left) ||
+    left.expression.kind !== ts.SyntaxKind.ThisKeyword ||
+    !ts.isIdentifier(left.name) ||
+    !ts.isIdentifier(right) ||
+    right.text !== param.name.text
+  )
+    return;
+  const field = left.name.text;
+  const cls = method.parent;
+  if (
+    field === '__proto__' ||
+    method.asteriskToken ||
+    !ts.isClassDeclaration(cls) ||
+    cls.heritageClauses ||
+    cls.members.some(
+      (m) => m.name && (ts.isComputedPropertyName(m.name) || (!ts.isPropertyDeclaration(m) && m.name.text === field)),
+    )
+  )
+    return;
+  if (
+    operatorToken.kind === ts.SyntaxKind.EqualsToken ||
+    (field === previous && operatorToken.kind === ts.SyntaxKind.PlusEqualsToken)
+  )
+    return field;
+}

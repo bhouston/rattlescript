@@ -184,7 +184,7 @@ const featureDocs = {
   'Suggests pre- and postconditions': '/docs/cli-guide#suggest-a-contract',
   'Reads Zod and Effect 3 schemas': '/docs/contracts#zod-schemas',
   'Handwritten lemmas': '/docs/jsdoc#state-and-use-a-lemma',
-  'null and undefined': '/docs/supported/values#arrays-and-objects-that-can-be-missing',
+  'null and undefined': '/docs/supported/values#optional-dictionaries',
   throw: '/docs/supported/statements#functions-that-throw',
   'try, catch and finally': '/docs/supported/statements#try-catch-and-finally',
   'Arrays of objects': '/docs/supported/arrays#arrays-of-objects',
@@ -206,11 +206,11 @@ const featureLinks = {
   'Floating-point rounding': [
     ['Rounding near powers of two', '/docs/case-studies/threeify#rounding-near-powers-of-two'],
   ],
-  'null and undefined': [issue(2698, 'Optional dictionaries with arbitrary keys')],
+  'null and undefined': [issue(2698, 'Unguarded reads with arbitrary dictionary keys')],
   'Generic functions': [issue(2767, 'Mapped results and overlapping fields')],
   Classes: [issue(3110, 'Sharing partially initialized instances'), issue(3322, 'Early reads in imported classes')],
   'Proofs checked without the solver': [issue(503, 'Rounded arithmetic')],
-  'Writes to object parameters': [issue(2919, 'Object unions'), issue(3108, 'Unrelated writes')],
+  'Writes to object parameters': [issue(3108, 'Unrelated writes'), issue(4017, 'Fields preserved across loops')],
   'Arrays of objects': [issue(2679, 'Unions of array types')],
   'Closures and function parameters': [issue(491, 'Writes to captured variables')],
 };
@@ -315,7 +315,7 @@ export default function Home() {
           <h2 id="case-studies">Bugs found in open-source projects</h2>
           <p>
             We used VerifyScript to check 67 open-source projects. We found{' '}
-            <strong>561 bugs affecting 847 functions and methods</strong> in 60 of them.
+            <strong>569 bugs affecting 855 functions and methods</strong> in 60 of them.
           </p>
           <ul className={`${styles.projects} ${styles.studies}`}>
             {siteConfig.customFields.studies.map(({ name, slug, bugs }) => (

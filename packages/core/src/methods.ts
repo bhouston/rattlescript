@@ -288,6 +288,98 @@ export const inert = (node: ts.Node) =>
 export const plainClass = (node: ts.Node): node is ts.ClassDeclaration =>
   ts.isClassDeclaration(node) && !uncheckedPart(node);
 
+/** A computed field can use the plain name of an earlier literal const in the same module. */
+export function constantFieldName(member: ts.ClassElement) {
+  if (
+    !ts.isPropertyDeclaration(member) ||
+    !ts.isComputedPropertyName(member.name) ||
+    !ts.isIdentifier(member.name.expression) ||
+    isStaticMember(member)
+  )
+    return;
+  const name = member.name.expression;
+  const source = bindingOf(name)?.parent;
+  const value = constantValue(name);
+  if (
+    !source ||
+    !ts.isVariableDeclaration(source) ||
+    source.parent.parent.parent !== member.getSourceFile() ||
+    source.end >= member.pos ||
+    !ts.isStringLiteralLike(value) ||
+    !/^[a-zA-Z_]\w*$/.test(value.text) ||
+    ['constructor', '__proto__', 'prototype'].includes(value.text)
+  )
+    return;
+  return value.text;
+}
+// A local mixin with only literal fields has no constructor effects besides defining those
+// fields, immediately before the subclass fields. Preserve that order in the projection.
+export function fieldMixin(base: ts.Expression, child: ts.ClassDeclaration) {
+  if (
+    !ts.isCallExpression(base) ||
+    base.questionDotToken ||
+    !ts.isIdentifier(base.expression) ||
+    base.arguments.length !== 1 ||
+    !ts.isIdentifier(base.arguments[0]!) ||
+    child.members.some(ts.isConstructorDeclaration)
+  )
+    return;
+  const arg = base.arguments[0]!;
+  const parent = bindingOf(arg)?.parent;
+  const arrow = constantValue(base.expression);
+  if (
+    !parent ||
+    !plainClass(parent) ||
+    parent.parent !== child.parent ||
+    parent.heritageClauses ||
+    parent.end > child.pos ||
+    moduleWrites(child.getSourceFile()).bindings.has(arg.text) ||
+    !ts.isArrowFunction(arrow) ||
+    arrow.modifiers ||
+    arrow.parameters.length !== 1 ||
+    !ts.isClassExpression(arrow.body) ||
+    arrow.body.name ||
+    arrow.body.modifiers ||
+    arrow.end > child.pos
+  )
+    return;
+  const param = arrow.parameters[0]!;
+  const clause = arrow.body.heritageClauses?.[0];
+  const extended = clause?.types[0]?.expression;
+  if (
+    !ts.isIdentifier(param.name) ||
+    param.dotDotDotToken ||
+    param.initializer ||
+    clause?.token !== ts.SyntaxKind.ExtendsKeyword ||
+    !extended ||
+    !ts.isIdentifier(extended) ||
+    extended.text !== param.name.text
+  )
+    return;
+  const seen = new Set([...parent.members, ...child.members].map((m) => m.name && memberKey(m.name)));
+  let fields = '';
+  for (const m of arrow.body.members) {
+    if (
+      !ts.isPropertyDeclaration(m) ||
+      !ts.isIdentifier(m.name) ||
+      m.modifiers ||
+      !m.initializer ||
+      seen.has(m.name.text) ||
+      ['__proto__', 'constructor'].includes(m.name.text) ||
+      !(
+        ts.isStringLiteralLike(m.initializer) ||
+        ts.isNumericLiteral(m.initializer) ||
+        m.initializer.kind === ts.SyntaxKind.TrueKeyword ||
+        m.initializer.kind === ts.SyntaxKind.FalseKeyword
+      )
+    )
+      return;
+    seen.add(m.name.text);
+    fields += m.name.getText() + ' = ' + m.initializer.getText() + ';\n';
+  }
+  return { name: arg.getText(), fields, parent, arrow };
+}
+
 /** What the default check does not support in a class, in words that follow "because it". */
 export function uncheckedPart(cls: ts.ClassDeclaration) {
   if (ts.getDecorators(cls)) return 'has a decorator';
@@ -306,7 +398,7 @@ export function uncheckedPart(cls: ts.ClassDeclaration) {
       continue;
     if (ts.isClassStaticBlockDeclaration(m)) return 'has a static block';
     if (ts.isIndexSignatureDeclaration(m)) return 'has an index signature';
-    if (m.name && ts.isComputedPropertyName(m.name) && !registrySymbol(m.name))
+    if (m.name && ts.isComputedPropertyName(m.name) && !symbolKey(m.name) && !constantFieldName(m))
       return 'has the computed member name ' + m.name.getText();
     if (ts.canHaveDecorators(m) && ts.getDecorators(m)) return 'has a decorator on ' + m.name?.getText();
     if (!ts.isPropertyDeclaration(m) && !ts.isFunctionLike(m)) return 'has a semicolon after a member';
@@ -342,7 +434,20 @@ export function iteratorKey(name: ts.ComputedPropertyName) {
 }
 
 // Only literal arguments exclude user-defined conversions during class definition.
-function registrySymbol(name: ts.ComputedPropertyName) {
+export function freshSymbol(call: ts.Expression) {
+  return (
+    ts.isCallExpression(call) &&
+    !call.questionDotToken &&
+    ts.isIdentifier(call.expression) &&
+    call.expression.text === 'Symbol' &&
+    isGlobal(call.expression) &&
+    (call.arguments.length === 0 || (call.arguments.length === 1 && ts.isStringLiteralLike(call.arguments[0]!))) &&
+    !foreignWrites(call.getSourceFile()).bindings.has('Symbol')
+  );
+}
+
+function symbolKey(name: ts.ComputedPropertyName) {
+  if (ts.isIdentifier(name.expression) && freshSymbol(constantValue(name.expression))) return true;
   const call = name.expression;
   if (
     !ts.isCallExpression(call) ||
@@ -363,6 +468,43 @@ function registrySymbol(name: ts.ComputedPropertyName) {
     return false;
   const writes = foreignWrites(name.getSourceFile());
   return !writes.properties.has('for') && !writes.bindings.has('Symbol');
+}
+
+function forwardsListener(member: ts.ClassElement) {
+  if (
+    !ts.isMethodDeclaration(member) ||
+    !ts.isIdentifier(member.name) ||
+    !['addEventListener', 'removeEventListener'].includes(member.name.text) ||
+    member.parameters.some((p) => !ts.isIdentifier(p.name) || p.initializer || p.dotDotDotToken) ||
+    member.body?.statements.length !== 1 ||
+    hasContractTag(member)
+  )
+    return false;
+  let line = member.body.statements[0]!;
+  if (ts.isIfStatement(line)) {
+    const test = line.expression;
+    if (
+      line.elseStatement ||
+      !ts.isBinaryExpression(test) ||
+      test.operatorToken.kind !== syntax.ExclamationEqualsEqualsToken ||
+      !ts.isIdentifier(test.left) ||
+      test.left.text !== member.parameters[1]?.name.getText() ||
+      test.right.kind !== syntax.NullKeyword
+    )
+      return false;
+    line = line.thenStatement;
+  }
+  if (ts.isBlock(line) && line.statements.length === 1) line = line.statements[0]!;
+  const call = ts.isExpressionStatement(line) && line.expression;
+  return (
+    !!call &&
+    ts.isCallExpression(call) &&
+    ts.isPropertyAccessExpression(call.expression) &&
+    call.expression.expression.kind === syntax.SuperKeyword &&
+    call.expression.name.text === member.name.text &&
+    call.arguments.length === member.parameters.length &&
+    call.arguments.every((arg, i) => ts.isIdentifier(arg) && arg.text === member.parameters[i]!.name.getText())
+  );
 }
 
 function freshObject(target: ts.Expression) {
@@ -419,7 +561,7 @@ export const accessorAdvice =
 function couldBe(name: ts.PropertyName, key: string) {
   const own = memberKey(name);
   return own === undefined
-    ? !iteratorKey(name as ts.ComputedPropertyName) && !registrySymbol(name as ts.ComputedPropertyName)
+    ? !iteratorKey(name as ts.ComputedPropertyName) && !symbolKey(name as ts.ComputedPropertyName)
     : own === key;
 }
 
@@ -431,7 +573,12 @@ function duplicate(cls: ts.ClassDeclaration, member: ts.MethodDeclaration | ts.A
       m !== member &&
       m.name &&
       isStaticMember(m) === isStaticMember(member) &&
-      couldBe(m.name, memberKey(member.name)!) &&
+      (couldBe(m.name, memberKey(member.name)!) ||
+        (ts.isComputedPropertyName(m.name) &&
+          ts.isComputedPropertyName(member.name) &&
+          ts.isIdentifier(m.name.expression) &&
+          ts.isIdentifier(member.name.expression) &&
+          m.name.expression.text === member.name.expression.text)) &&
       !(ts.isAccessor(member) && ts.isAccessor(m) && m.kind !== member.kind),
   );
 }
@@ -1473,7 +1620,19 @@ export class Methods {
     const find = (cls: ts.ClassDeclaration) =>
       this.symbols
         .members(cls, name)
-        .find((m) => m.name && (ts.isIdentifier(m.name) || ts.isPrivateIdentifier(m.name)));
+        .find((m) => m.name && (ts.isIdentifier(m.name) || ts.isPrivateIdentifier(m.name))) ??
+      // A fresh symbol has no string key in the checker.
+      (!inherited && name.startsWith('[')
+        ? cls.members.find(
+            (member) =>
+              member.name &&
+              ts.isComputedPropertyName(member.name) &&
+              ts.isIdentifier(member.name.expression) &&
+              symbolKey(member.name) &&
+              member.name.getText() === name &&
+              !isStaticMember(member),
+          )
+        : undefined);
     const [above, ...others] = user ? [...this.chain(user)].slice(1) : [];
     if (user && !above) throw new Error('Expected a base class of ' + user.name?.text);
     const from = above ? [above, ...others] : inherited ? [...this.chain(own)] : [];
@@ -1767,6 +1926,8 @@ export class Methods {
         for (const child of seen)
           for (const member of child.members) {
             if (isStaticMember(member)) continue;
+            // A listener override can forward to the same host operation without touching instance state.
+            if (base.text === 'EventTarget' && forwardsListener(member)) continue;
             const fields = ts.isConstructorDeclaration(member)
               ? member.parameters.filter((p) => ts.isParameterPropertyDeclaration(p, member))
               : [member];
@@ -2311,7 +2472,7 @@ export class Methods {
   overriding<T extends Overridable>(receiver: ts.ClassDeclaration, member: T, literals = false): T[] {
     if (ts.isPrivateIdentifier(member.name)) return [];
     const cls = member.parent as ts.ClassDeclaration;
-    const key = memberKey(member.name)!;
+    const key = memberKey(member.name) ?? member.name.getText();
     const label = `${cls.name?.text ?? 'class'}.${key}`;
     const declares = (m: ts.ClassElement) => !!m.name && !isStaticMember(m) && couldBe(m.name, key);
     const all = [...this.subclasses(cls, ({ members }) => members.some(declares), receiver)];
@@ -2367,7 +2528,7 @@ export class Methods {
     above = false,
   ) {
     rejectLostType(member);
-    const key = memberKey(member.name)!;
+    const key = memberKey(member.name) ?? member.name.getText();
     const label = (cls.name?.text ?? 'class') + '.' + key;
     const accessor = !ts.isMethodDeclaration(member);
     if (duplicate(cls, member)) throw new Error('Duplicate or potentially shadowed method in isolated class');
@@ -2549,7 +2710,7 @@ export class Methods {
     // objects that the enclosing class stores may.
     if (type?.field && (type.record || !this.classDeclaration(type)))
       for (const value of this.stored(type.field.owner, type.field.key))
-        if (value !== 'unseen') this.plainValue(value, key, false, type.record?.get(key));
+        if (value !== 'unseen') this.plainValue(value, key, false, type.record?.get(key), type.field.key);
     if (type?.record) {
       this.accessorOfObject(type, key);
       const field = type.field;
@@ -2619,7 +2780,7 @@ export class Methods {
   // Whether reading `key` from a stored value yields plain data. Null and
   // undefined have no fields, so no read of one completes. Unless `strict`, a
   // value of unknown origin is taken to match the declared type of its field.
-  private plainValue(value: ts.Expression, key: string, strict: boolean, expected?: ts.TypeNode): void {
+  private plainValue(value: ts.Expression, key: string, strict: boolean, expected?: ts.TypeNode, field?: string): void {
     for (const node of results(value)) {
       const text = node.getText();
       if (isAbsent(node) || holdsSize(containerOf(node) ?? '', key)) continue;
@@ -2630,7 +2791,7 @@ export class Methods {
         const record = variants.length === 1 && fieldType(variants[0], true);
         const member = record && typeof record === 'object' && record.record?.get(key);
         if (member && sameSpelling(member, expected)) {
-          this.checkRecordField(key);
+          this.checkRecordField(key, undefined, field);
           continue;
         }
       }
@@ -2871,13 +3032,45 @@ export class Methods {
     }
   }
 
+  /** A getter that only forwards this.target.x to its own x cannot change the value
+   * between reads. Other accessors with the same name still need checking. */
+  private forwardingGetter(key: string, field: string | undefined) {
+    const getter = this.checking;
+    if (
+      !field ||
+      field === key ||
+      inherited.has(key) ||
+      !getter ||
+      !ts.isGetAccessorDeclaration(getter) ||
+      memberKey(getter.name) !== key ||
+      getter.body?.statements.length !== 1 ||
+      ts.getJSDocTags(getter).some((t) => t.tagName.text === 'requires')
+    )
+      return;
+    const line = getter.body.statements[0]!;
+    const value = ts.isReturnStatement(line) && line.expression;
+    if (
+      value &&
+      ts.isPropertyAccessExpression(value) &&
+      value.name.text === key &&
+      !value.questionDotToken &&
+      ts.isPropertyAccessExpression(value.expression) &&
+      !value.expression.questionDotToken &&
+      value.expression.name.text === field &&
+      value.expression.expression.kind === ts.SyntaxKind.ThisKeyword
+    )
+      return getter;
+  }
+
   /** A structural argument can be any object, including an object literal. */
-  checkRecordField(key: string, parameter?: ts.ParameterDeclaration) {
+  checkRecordField(key: string, parameter?: ts.ParameterDeclaration, field?: string) {
     const problem = parameter && this.checked?.wrongStore?.(parameter, key);
     if (problem) throw new Error(problem);
-    this.accessor(undefined, key);
+    const forwarding = this.forwardingGetter(key, field);
+    if (!forwarding) this.accessor(undefined, key);
     function visit(node: ts.Node) {
-      if (ts.isAccessor(node) && couldBe(node.name, key)) throw new Error(key + ' may be an accessor');
+      if (node !== forwarding && ts.isAccessor(node) && couldBe(node.name, key))
+        throw new Error(key + ' may be an accessor');
       ts.forEachChild(node, visit);
     }
     for (const file of new Set([...this.roots, ...this.files.values()])) {
@@ -3022,8 +3215,38 @@ export class Methods {
       if (isAccess(v)) this.checkRecordField(accessKey(v)?.text ?? key);
       return canMiss(v) && keepsTest(v);
     };
+    // A field with no written type cannot rely on a type error to rule out undefined.
+    // Check the guard on the store itself and require a stable parameter.
+    const guarded = (v: ts.Expression) => {
+      if (!ts.isIdentifier(v) || !ts.isBinaryExpression(v.parent) || v.parent.right !== v) return false;
+      const statement = v.parent.parent;
+      if (!ts.isExpressionStatement(statement)) return false;
+      const branch = ts.isBlock(statement.parent) ? statement.parent : statement;
+      if (!ts.isIfStatement(branch.parent) || branch.parent.thenStatement !== branch) return false;
+      const test = branch.parent.expression;
+      if (
+        !ts.isBinaryExpression(test) ||
+        test.operatorToken.kind !== ts.SyntaxKind.ExclamationEqualsEqualsToken ||
+        !ts.isIdentifier(test.left) ||
+        !ts.isIdentifier(test.right) ||
+        test.right.text !== 'undefined' ||
+        !isGlobal(test.right)
+      )
+        return false;
+      const binding = bindingOf(v);
+      if (!binding || !ts.isParameter(binding.parent) || bindingOf(test.left) !== binding || !keepsTest(v))
+        return false;
+      const type = commentType(binding.parent);
+      return (
+        !!type &&
+        unionMembers(type).every((t) => t === 'undefined' || this.numeric(t)) &&
+        this.origins(v).every(({ types }) => types?.every((t) => t === 'undefined' || this.numeric(t)))
+      );
+    };
     const value = [...own, ...held].find((v) =>
-      node ? this.origins(v).some(wrong) && !results(v).every(isTested) : notNumber(v) || this.origins(v).some(wrong),
+      node
+        ? this.origins(v).some(wrong) && !results(v).every(isTested)
+        : notNumber(v) || (this.origins(v).some(wrong) && !guarded(v)),
     );
     if (value && node && canMiss(value))
       throw new Error(
@@ -3069,8 +3292,8 @@ export class Methods {
     return mixed;
   }
 
-  /** Refuse a field for a built-in map if it can hold an object of a class that extends it, or another object. */
-  checkMap(type: ClassRef, key: string, name: string) {
+  /** Refuse a field for a built-in type if it can hold an object of a class that extends it, or another object. */
+  checkBuiltinField(type: ClassRef, key: string, name: string) {
     const cls = this.classDeclaration(type)!;
     const values = [...this.chain(cls)].flatMap((c) => storedValues(c, key)).flatMap(results);
     const other = values.map(containerOf).find((found) => found && found !== name);
