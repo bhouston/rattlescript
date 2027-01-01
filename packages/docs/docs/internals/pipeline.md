@@ -781,7 +781,7 @@ For `Array.from(s.matchAll(/a+/g), m => m[0].length)`, `mappedMatchLengths` chec
 
 **Raw templates.** `text` in `lower-strings.ts` checks that the tag resolves to the built-in `String.raw`. It reads the original text of each template segment, normalizes physical line endings to LF and lowers substitutions in source order.
 
-**The text of an array.** `listText` lowers an array in a template or in `String(x)` to a `joined` expression. For strings this uses the model of `join`. For numbers, booleans and bigints it is an unknown text for each length and content, and empty for no elements. The source does not name the methods that JavaScript calls here. The expression is therefore marked `implicit`, and a function that has one is refused if other code may replace `join` or `toString`.
+**The text of an array.** `listText` lowers an array in a template or in `String(x)` to a `joined` expression. Explicit `join` accepts strings or numbers and supplies its own separator to the same model. For numbers, booleans and bigints it is an unknown text for each length and content, and empty for no elements. The source does not name the methods that JavaScript calls here. The expression is therefore marked `implicit`, and a function that has one is refused if other code may replace `join` or `toString`.
 
 **A local alias of an arrow.** `localAlias` in `inner-functions.ts` follows one untyped `const` to an earlier `const` arrow by symbol. Both declarations must be directly in the same function body. The alias has its own declaration marker and calls use the original body with the captures in scope at the call.
 
