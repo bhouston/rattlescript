@@ -137,6 +137,7 @@ function structural(name: string, node: ts.Declaration, local: boolean, checker:
     ts.isToken(t) ||
     ts.isLiteralTypeNode(t) ||
     (ts.isUnionTypeNode(t) && t.types.every(simple)) ||
+    (ts.isArrayTypeNode(t) && universal(t.elementType)) ||
     (ts.isTypeReferenceNode(t) && !!knownNumericType(t.getText()));
   let text = '';
   for (const m of members) {
