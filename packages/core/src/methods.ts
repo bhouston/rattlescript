@@ -332,6 +332,43 @@ function registrySymbol(name: ts.ComputedPropertyName) {
   return !writes.properties.has('for') && !writes.bindings.has('Symbol');
 }
 
+function forwardsListener(member: ts.ClassElement) {
+  if (
+    !ts.isMethodDeclaration(member) ||
+    !ts.isIdentifier(member.name) ||
+    !['addEventListener', 'removeEventListener'].includes(member.name.text) ||
+    member.parameters.some((p) => !ts.isIdentifier(p.name) || p.initializer || p.dotDotDotToken) ||
+    member.body?.statements.length !== 1 ||
+    hasContractTag(member)
+  )
+    return false;
+  let line = member.body.statements[0]!;
+  if (ts.isIfStatement(line)) {
+    const test = line.expression;
+    if (
+      line.elseStatement ||
+      !ts.isBinaryExpression(test) ||
+      test.operatorToken.kind !== syntax.ExclamationEqualsEqualsToken ||
+      !ts.isIdentifier(test.left) ||
+      test.left.text !== member.parameters[1]?.name.getText() ||
+      test.right.kind !== syntax.NullKeyword
+    )
+      return false;
+    line = line.thenStatement;
+  }
+  if (ts.isBlock(line) && line.statements.length === 1) line = line.statements[0]!;
+  const call = ts.isExpressionStatement(line) && line.expression;
+  return (
+    !!call &&
+    ts.isCallExpression(call) &&
+    ts.isPropertyAccessExpression(call.expression) &&
+    call.expression.expression.kind === syntax.SuperKeyword &&
+    call.expression.name.text === member.name.text &&
+    call.arguments.length === member.parameters.length &&
+    call.arguments.every((arg, i) => ts.isIdentifier(arg) && arg.text === member.parameters[i]!.name.getText())
+  );
+}
+
 function freshObject(target: ts.Expression) {
   if (!ts.isIdentifier(target) || target.text === 'prototype') return false;
   const decl = bindingOf(target)?.parent;
@@ -1640,6 +1677,8 @@ export class Methods {
         for (const child of seen)
           for (const member of child.members) {
             if (isStaticMember(member)) continue;
+            // A listener override can forward to the same host operation without touching instance state.
+            if (base.text === 'EventTarget' && forwardsListener(member)) continue;
             const fields = ts.isConstructorDeclaration(member)
               ? member.parameters.filter((p) => ts.isParameterPropertyDeclaration(p, member))
               : [member];

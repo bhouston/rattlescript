@@ -1014,6 +1014,8 @@ For a class field with a numeric inline record type, `checkRecordRange` in `meth
 
 When a class has numeric constructor properties, `untrusted.ts` can isolate checked getters and methods from conflicting declarations behind unrelated fields. It checks every contracted member's body and postconditions. A rectangle method can return a fresh record of numeric literals and direct property reads. The engine evaluates fields in declaration order, so `recordValues` permits numeric literals to move past reads while preserving the relative order of other initializers.
 
+For an `EventTarget` subclass, `forwardsListener` in `methods.ts` permits an unchecked listener override that forwards the parameters unchanged to the corresponding operation on `super`. It may skip a null listener. This lets methods on the subclass check their own state without giving the host operation a contract.
+
 The class lookup in `methods.ts` stops at the global `Error` and `EventTarget` constructors and, in TypeScript, at a named import of `EventEmitter` from `node:events`. For the last of these, `emitterBases` in `ts-classes.ts` checks the declaration against `@types/node` and records its instance members and internal state names in the projection. The lookup assumes they preserve the receiver, excludes collisions with their instance members and supplies no facts about inherited fields.
 
 Locations of methods carry a marked file name (`methodFile` in `extensions.ts`), because the text at those positions is the original and not the projection. [Objects in the intermediate representation](https://github.com/bhouston/verifyscript/blob/main/docs/design/object-ir.md) explains how objects are modeled.
