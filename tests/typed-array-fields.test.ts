@@ -233,3 +233,25 @@ test('a typed array field fill converts the value and reaches the last element',
     'Use fill(value) on a typed array field',
   );
 });
+
+test('a linked function receives a typed array field with the right length and element type', async () => {
+  const source = `/** @requires bytes.length > 0
+    * @ensures result >= 0 && result <= 255 */
+  function first(bytes: Uint8Array): number { return bytes[0]!; }
+  export class Reader {
+    constructor(bytes: Uint8Array) { this.bytes = bytes; }
+    private readonly bytes: Uint8Array;
+    /** @requires this.bytes.length > 0
+     * @ensures result >= 0 && result <= 255 */
+    peek(): number { return first(this.bytes); }
+  }`;
+  expect(await check(source)).toEqual({ verified: ['first', 'Reader.peek'], messages: [] });
+  expect((await check(source.replace('result <= 255 */\n    peek', 'result < 255 */\n    peek'))).messages).toEqual([
+    failed,
+  ]);
+  expect((await check(source.replace('this.bytes.length > 0', 'true'))).messages).toEqual([
+    'Precondition failed calling first',
+  ]);
+  const written = source.replace('return first(this.bytes);', 'this.bytes[0] = 0; return first(this.bytes);');
+  expect((await check(written)).messages).toEqual([expect.stringContaining('changes this.bytes')]);
+});

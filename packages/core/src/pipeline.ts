@@ -1413,7 +1413,16 @@ function linkedFunctions({ loaded, groups, names }: NonNullable<Checked['checked
     const { parameters } = (ts.isVariableDeclaration(declaration) ? declaration.initializer : declaration) as
       | ts.FunctionDeclaration
       | ts.ArrowFunction;
-    const other = Object.entries(fn).some(([key, value]) => value && !scalarParts.has(key));
+    const freshRecords =
+      !fn.records?.length &&
+      fn.newArray &&
+      fn.recordResult?.array &&
+      !fn.recordResult.optional &&
+      fn.recordResult.sort.every(isScalarField);
+    const other = Object.entries(fn).some(
+      ([key, value]) =>
+        value && !scalarParts.has(key) && !(freshRecords && (key === 'newArray' || key === 'recordResult')),
+    );
     // An object parameter stands for one input for each of its fields.
     const flat = fn.records?.every(
       ({ sort, nil, array }) => !nil && !array && typeof sort !== 'string' && sort.every(isScalarField),
@@ -1443,7 +1452,7 @@ function linkedFunctions({ loaded, groups, names }: NonNullable<Checked['checked
       fn.params.some((param, i) => param.name !== inputs[i]) ||
       parameters.some((param) => param.dotDotDotToken)
     )
-      return `A method can call ${name} only if its result is a number, bigint, string, boolean, null, undefined or unknown, and each parameter is one too, a readonly array of them or an object with such fields that the function does not change`;
+      return `A method can call ${name} only if its result is a number, bigint, string, boolean, null, undefined, unknown or a fresh list of scalar records, and each parameter is a scalar, a readonly array of them or an object with such fields that the function does not change`;
     for (const each of needed.values()) if (!each.trusted) each.fn.linked = true;
     return { target: signature, needed: [...needed.values()], parameters };
   };

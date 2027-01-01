@@ -397,7 +397,7 @@ function duplicate(cls: ts.ClassDeclaration, member: ts.MethodDeclaration | ts.A
     (m) =>
       m !== member &&
       m.name &&
-      !isStaticMember(m) &&
+      isStaticMember(m) === isStaticMember(member) &&
       couldBe(m.name, memberKey(member.name)!) &&
       !(ts.isAccessor(member) && ts.isAccessor(m) && m.kind !== member.kind),
   );
@@ -2260,11 +2260,13 @@ export class Methods {
     const label = type.name + '.' + key;
     if (
       !ts.isMethodDeclaration(member) ||
-      !ts.isIdentifier(member.name) ||
+      !(ts.isIdentifier(member.name) || ts.isPrivateIdentifier(member.name)) ||
       !member.body ||
       member.asteriskToken ||
       member.modifiers?.some(({ kind }) => kind !== ts.SyntaxKind.StaticKeyword) ||
-      cls.members.some((m) => m !== member && m.name && couldBe(m.name, key)) ||
+      cls.members.some(
+        (m) => m !== member && (isStaticMember(m) || !ts.isMethodDeclaration(m)) && m.name && couldBe(m.name, key),
+      ) ||
       cls.members.some(ts.isClassStaticBlockDeclaration) ||
       ts.getDecorators(cls)?.length ||
       reserved(member) ||
@@ -3789,8 +3791,8 @@ function outerName(node: ts.LiteralExpression | ts.MemberName, code: ts.Node): b
 }
 
 /**
- * Whether code has a member name with a `$`, or an escape in a name or a comment. The paths of fields use only word
- * characters, the name of a method in a proof uses `$`, and an escape can spell any name. The names of locals and
+ * Whether a name can collide with a generated one. A leading dollar on a method or a direct
+ * receiver member is distinct from the separator in a method name and from an accessor prefix. The names of locals and
  * parameters are resolved by symbol. In the text of a string, a template or a regular expression both are harmless,
  * unless a string names a member.
  */
@@ -3800,7 +3802,17 @@ export function reserved(code: ts.Node): boolean {
   let found = generatedName.test(code.getFullText());
   const visit = (node: ts.Node): void => {
     const key = (ts.isLiteralExpression(node) || ts.isMemberName(node)) && outerName(node, code);
-    if (key && node.text.includes('$')) found = true;
+    if (key && node.text.includes('$')) {
+      const receiver =
+        ts.isPropertyAccessExpression(node.parent) && node.parent.expression.kind === ts.SyntaxKind.ThisKeyword;
+      if (
+        !ts.isMethodDeclaration(code) ||
+        !ts.isIdentifier(node) ||
+        !/^\$\w+$/.test(node.text) ||
+        !(receiver || code.name === node)
+      )
+        found = true;
+    }
     if ((ts.isLiteralExpression(node) && !key) || ts.isTemplateMiddleOrTemplateTail(node) || ts.isTemplateHead(node))
       chars.fill('', node.getStart() - start, node.end - start);
     ts.forEachChild(node, visit);

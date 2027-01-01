@@ -1,3 +1,4 @@
+import { expectProofPair } from './proof-pair.js';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -213,4 +214,34 @@ test('a checked function reads current array field cells and length (#2035)', as
   expect(await f('Object.is(result, this.items[0])', '@requires this.items.length > 0')).toEqual(proved);
   expect(await f('result === 0', '@requires this.items.length > 0')).toEqual(refuted);
   expect(await f('true', '')).toEqual({ ok: false, messages: ['Precondition failed calling first'] });
+});
+
+test('a method can bind a fresh array of records returned by a checked function', async () => {
+  const source = `interface Entry { name: string; line: number }
+  /** @ensures result.length === lines.length */
+  function entries(lines: string[]): Entry[] {
+    return lines.map((name, i) => ({ name, line: i + 1 }));
+  }
+  export class Parser {
+    /** @ensures target: result === lines.length */
+    count(lines: string[]): number {
+      const found = entries(lines);
+      return found.length;
+    }
+  }`;
+  await expectProofPair({
+    source,
+    name: 'Parser.count',
+    property: 'result === lines.length',
+    replacement: 'result !== lines.length',
+    witness: {},
+  });
+  const file = join(dir, 'use-result.ts');
+  writeFileSync(
+    file,
+    source
+      .replace('const found = entries(lines);', 'entries(lines);')
+      .replace('return found.length;', 'return lines.length;'),
+  );
+  expect((await verify([file])).diagnostics[0]?.message).toContain('Bind a record list result');
 });

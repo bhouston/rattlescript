@@ -114,8 +114,14 @@ export function folder(path) { return path.split('/').slice(0, -1).join('/'); }
   expect(report.verified).not.toContain('Path.wrong');
 }, 60_000);
 
+test('joining numbers gives empty text for no elements', async () => {
+  await check([
+    ['format', 'xs: number[]', "return xs.join(',');", "xs.length !== 0 || result === ''", [[]]],
+    ['wrongFormat', 'xs: number[]', "return xs.join(',');", "result === ''", [[1, 2]]],
+  ]);
+});
+
 test.each([
-  ['xs: readonly number[]', "return xs.join(',');", 'join needs an array of strings'],
   ['xs: readonly (string | null)[]', "return xs.join(',');", 'join needs an array of strings'],
   ['xs: readonly string[], t?: string', 'return xs.join(t);', 'Expected string, got string|undefined'],
 ])('refuses %s with %s', async (params, body, message) => {
