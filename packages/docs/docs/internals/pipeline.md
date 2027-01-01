@@ -621,6 +621,8 @@ A quotient of safe integers with a nonzero divisor rounds to an integer exactly 
 
 A rounded float64 is a whole number, an infinity or NaN, and so are sums, differences and products of such values (`FloatTerm.integral`). In the attempt that can only prove, `Number.isInteger` of a sum of a few rounded values and literals then asks only whether it is finite, and `sizeFacts` in `float64.ts` bounds the rounded quotients in it. In the same attempt, `quotientOrder` gives the sign of `a / k - b / k` for a constant `k` from the order of `a` and `b`.
 
+For a nonzero safe integer scale `k`, `Math.round(x * k) / k` equals an integer input `x` when the product is safe. The product and the division are then exact. `roundTrip` computes the largest such input magnitude by integer division. Outside that bound the original binary64 operations still decide the comparison.
+
 A safe integer plus a quotient equals the original integer under `===` if the dividend is zero and the divisor is a finite nonzero literal. `unchangedInteger` in `float64.ts` tests the dividend and compares the two integers before promotion. This condition is sufficient. A nonzero fraction can also disappear in rounding. `Object.is` still needs the exact sum because adding zero can change its sign.
 
 The test of an integer remainder by a positive literal against zero does not go through the sign of the remainder. Z3 then sees that a multiple of 400 is a multiple of 4 without the bits of a converted float64.

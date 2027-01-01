@@ -61,6 +61,8 @@ export interface FloatTerm {
   z: FP;
   /** The original argument of Math.round. */
   roundedFrom?: FP;
+  /** Rounding a scaled input and dividing by the same scale preserves whole inputs within this magnitude. */
+  roundTrip?: { input: FP; limit: number };
   /** The original argument of Math.floor. */
   floorOf?: FP;
   nonnegativeOrNaN?: boolean;
@@ -547,10 +549,29 @@ export function roundUnit(method: 'floor' | 'ceil' | 'trunc' | 'round' | 'sign',
   return scaledUnit && { ...scaledUnit, range: hull(corners(scaledUnit.range).map((x) => Math[method](x))) };
 }
 
+// A safe integer product is exact. Rounding leaves it unchanged, and dividing by its nonzero scale
+// gives the original input exactly. Compute the bound by integer division to avoid rounding it up.
+function roundTrip(product: FP | undefined, scale: number | undefined) {
+  if (!product || !roundedProduct(product) || !scale || !Number.isSafeInteger(scale)) return;
+  for (const i of [1, 2])
+    if (constant(product.arg(i) as FP) === scale)
+      return {
+        input: product.arg(3 - i) as FP,
+        limit: Number(BigInt(Number.MAX_SAFE_INTEGER) / BigInt(Math.abs(scale))),
+      };
+}
+
 // Adding either signed zero preserves strict equality with an integer. A
 // nonzero offset can round away too, so this only suffices for equality.
 export function unchangedInteger(op: string, a: FloatTerm, b: FloatTerm): Bool | undefined {
   if (op !== '===') return;
+  for (const [term, input] of [
+    [a, b],
+    [b, a],
+  ] as const) {
+    const round = term.roundTrip;
+    if (round?.input.eqIdentity(input.z)) return classify('isInteger', input).and(input.z.abs().le(round.limit));
+  }
   const [sum, other] = a.shiftedInteger ? [a.shiftedInteger, b.integer] : [b.shiftedInteger, a.integer];
   if (!sum || !other) return;
   return sum.dividend.eq(0).and(sum.base.eq(other.z));
@@ -749,6 +770,7 @@ export function arithmetic(ctx: Context, op: string, left: FloatTerm, right: Flo
       // Keep the actual rounded quotient for every value-dependent query.
       return {
         ...floating(a.div(rounding, b)),
+        roundTrip: roundTrip(left.roundedFrom, divisor),
         nonnegativeOrNaN: positive && left.nonnegativeOrNaN,
         atMostOneOrNaN: positive && left.upperBoundOrNaN !== undefined && left.upperBoundOrNaN <= divisor,
         nanCondition: classify('isNaN', left)
