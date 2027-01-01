@@ -1480,6 +1480,28 @@ function returned(lowering: Lowering, value: ts.Expression, scope: Scope, loc: L
     );
     return [{ loc, kind: 'return', expr: { kind: 'literal', loc, value: true }, fields }];
   }
+  if (
+    fn.sort === 'unknown' &&
+    ts.isCallExpression(value) &&
+    !ts.isOptionalChain(value) &&
+    !value.arguments.length &&
+    ts.isPropertyAccessExpression(value.expression) &&
+    value.expression.name.text === 'values' &&
+    ts.isIdentifier(value.expression.expression) &&
+    lowering.checker.isArrayType(lowering.checker.getTypeAtLocation(value.expression.expression)) &&
+    builtIn(lowering.checker.getResolvedSignature(value)?.declaration) &&
+    isArray(scope.get(lowering.irName(value.expression.expression)))
+  ) {
+    // A values iterator can keep the input alive. Its contents are opaque,
+    // and no claim about consuming the iterator follows from construction.
+    return [
+      {
+        kind: 'return',
+        loc,
+        expr: { kind: 'apply', name: '#iteratorObject', args: [], sort: 'unknown', fresh: true, loc },
+      },
+    ];
+  }
   if (fn.fresh) refuseShared(lowering, value, scope);
   return [{ loc, kind: 'return', expr: lowering.expected(value, scope, executable, fn.sort) }];
 }
@@ -3817,6 +3839,15 @@ export function lower(
           const id = parameterName(param, true).text;
           if (param.dotDotDotToken) {
             firstOrder(param, 'Rest parameters');
+            // Rest collects the supplied iterators into a dense list. It does
+            // not advance them. Keep each iterator opaque.
+            const listType = checker.getTypeAtLocation(param);
+            const item =
+              checker.isArrayType(listType) && checker.getIndexTypeOfType(listType, ts.IndexKind.Number)?.getSymbol();
+            if (!external && !trusted && item && item.name === 'Iterator' && builtIn(item.declarations?.[0])) {
+              params.push({ name: id, sort: 'unknown[]' });
+              continue;
+            }
             const rows =
               !external &&
               ts.isFunctionDeclaration(node) &&
@@ -4288,8 +4319,20 @@ export function lower(
           result.types.every(
             (t) => t.flags & (ts.TypeFlags.UniqueESSymbol | ts.TypeFlags.String | ts.TypeFlags.Undefined),
           );
+        const iteratorResult =
+          plain &&
+          !external &&
+          !trusted &&
+          !givesPromise(node) &&
+          result.getSymbol()?.name === 'IteratorObject' &&
+          builtIn(result.getSymbol()?.declarations?.[0]);
         const whole =
-          sentinel || !!projection || identityResult || !!scalarOrArray || !!scalarUnion(result, undefined, true);
+          iteratorResult ||
+          sentinel ||
+          !!projection ||
+          identityResult ||
+          !!scalarOrArray ||
+          !!scalarUnion(result, undefined, true);
         const object = plain && !whole ? objectResult(node, checker, numericPolicy) : undefined;
         // With 'results', a claim about the array changes the mode.
         const refused = float64 && !numericPolicy.mixed && !uncallable && !trusted;
@@ -4450,7 +4493,7 @@ export function lower(
               ? 'number'
               : returnsVoid || fields
                 ? (object?.nil ?? 'boolean')
-                : sentinel || scalarOrArray || lookup
+                : iteratorResult || sentinel || scalarOrArray || lookup
                   ? 'unknown'
                   : projection
                     ? scalarSort(checker.getTypeFromTypeNode(projection), node, projection, checker, numericPolicy)
