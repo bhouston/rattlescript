@@ -1968,9 +1968,92 @@ function lowerWith(
     const bothMissing = new Set<string>();
     const accesses: Access[] = [];
     let missingInput = false;
+    // A listener can run arbitrary code. A single statement in a leaf
+    // method can discard its effects only if nothing observes object state.
+    const listenerOperation = () => {
+      if (
+        !isMethod ||
+        !ts.isMethodDeclaration(method) ||
+        !returnsVoid ||
+        receiverClass ||
+        part ||
+        expanded ||
+        trusted ||
+        isAsync(method) ||
+        method.body?.statements.length !== 1 ||
+        !ts.isClassDeclaration(method.parent) ||
+        method.parent.heritageClauses
+      )
+        return;
+      const stmt = method.body.statements[0]!;
+      if (!ts.isExpressionStatement(stmt) || !ts.isCallExpression(stmt.expression)) return;
+      const call = stmt.expression;
+      const member = call.expression;
+      if (
+        !ts.isPropertyAccessExpression(member) ||
+        !ts.isPropertyAccessExpression(member.expression) ||
+        member.expression.expression.kind !== ts.SyntaxKind.ThisKeyword ||
+        !ts.isPrivateIdentifier(member.expression.name) ||
+        call.arguments.length !== 1 ||
+        ts.isOptionalChain(call)
+      )
+        return;
+      const key = member.expression.name.text;
+      const cls = sources.generated
+        ?.get(resolve(file.fileName))
+        ?.source.statements.find(
+          (c): c is ts.ClassDeclaration => ts.isClassDeclaration(c) && c.name?.text === type.name,
+        );
+      const list = cls?.members.find((m) => m.name?.getText() === key);
+      if (
+        !list ||
+        !ts.isPropertyDeclaration(list) ||
+        !list.type ||
+        !ts.isArrayTypeNode(list.type) ||
+        !list.initializer ||
+        !isEmptyArray(list.initializer)
+      )
+        return;
+      const listener = (n?: ts.TypeNode) =>
+        !!n && ts.isFunctionTypeNode(n) && !n.parameters.length && n.type.kind === ts.SyntaxKind.VoidKeyword;
+      const item = list.type.elementType;
+      if (!listener(ts.isParenthesizedTypeNode(item) ? item.type : item)) return;
+      const arg = call.arguments[0]!;
+      const param = method.parameters[0];
+      if (
+        member.name.text === 'push' &&
+        method.parameters.length === 1 &&
+        param &&
+        listener(commentType(param)) &&
+        !param.questionToken &&
+        !param.initializer &&
+        !param.dotDotDotToken &&
+        ts.isIdentifier(arg) &&
+        arg.text === param.name.getText()
+      )
+        return 'push';
+      if (
+        member.name.text === 'forEach' &&
+        !method.parameters.length &&
+        ts.isArrowFunction(arg) &&
+        !isAsync(arg) &&
+        arg.parameters.length === 1 &&
+        ts.isCallExpression(arg.body) &&
+        ts.isIdentifier(arg.body.expression) &&
+        !arg.body.arguments.length &&
+        arg.body.expression.text === arg.parameters[0]!.name.getText() &&
+        !arg.parameters[0]!.initializer
+      )
+        return 'forEach';
+    };
+    const listeners = listenerOperation();
     const promises: NonNullable<Fn['functions']> = {};
     const kept: Body['kept'] = new Set();
     for (const [i, param] of method.parameters.entries()) {
+      if (listeners === 'push') {
+        params.push({ name: param.name.getText(), sort: 'unknown' });
+        continue;
+      }
       const promise = promiseType(declaration.parameters[i]!, checker, policy);
       if (promise) {
         if (expanded) fail(param, 'A method cannot pass a promise to a method or function. Await it first');
@@ -5156,6 +5239,39 @@ function lowerWith(
       if (ts.isBinaryExpression(effect))
         return declare(lowering, effect, scope, node.parent) ?? store(lowering, effect, scope);
       if (!ts.isCallExpression(effect)) return;
+      if (listeners && node === declaration.body!.statements.at(-1)) {
+        fn.standaloneEffect = 'uses a private listener list';
+        const name = 'Array.' + listeners;
+        return [
+          {
+            kind: 'const',
+            name: '#listeners',
+            loc,
+            expr: {
+              kind: 'external',
+              receiver: '',
+              spec: {
+                name,
+                declaration: {
+                  ...loc,
+                  name,
+                  declaration:
+                    'A listener operation can throw or return normally. No mutable state is observed after the call.',
+                },
+                throws: true,
+                params: [],
+                fields: new Set(),
+                float64: true,
+                sort: 'boolean',
+                requires: [],
+                ensures: [],
+              },
+              args: [],
+              loc,
+            },
+          },
+        ];
+      }
       if (
         !marker(checker, effect) &&
         (isHelper(effect) || (ts.isPropertyAccessExpression(effect.expression) && staticOwner(effect.expression)))
@@ -5488,6 +5604,8 @@ function lowerWith(
       locals,
     );
     if (again) throw new Again();
+    if (listeners && (accesses.length || heap.length || globals.length))
+      fail(method, 'A listener can change object state');
     if (fn.standaloneEffect && (expanded || part || trusted))
       fail(method, `A method that ${fn.standaloneEffect} must be checked on its own`);
     const ranged = (e: Expr): boolean => ('name' in e && kept.has(String(e.name))) || children(e).some(ranged);
