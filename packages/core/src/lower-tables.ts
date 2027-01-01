@@ -19,7 +19,7 @@ import {
   resolveSymbol,
 } from './module-scope.js';
 import { propertyKey as fieldKey } from './records.js';
-import { common, numeric, type Typed } from './scalar.js';
+import { common, either, numeric, type Typed } from './scalar.js';
 import { checked } from './tagged-unions.js';
 import { fail, location } from './unsupported.js';
 import { commentType } from './syntax.js';
@@ -190,9 +190,14 @@ export function tableRead(
   const argumentOf = (at: ts.Expression) => lowering.expression(unwrap(at), scope, mode);
 
   /** The last entry with a key is the one that counts. */
-  const lookup = ({ entries, value }: Found, missing: Typed, matches: (entry: Table['entries'][number]) => Expr) => {
+  const lookup = (
+    { kind, entries, value }: Found,
+    missing: Typed,
+    matches: (entry: Table['entries'][number]) => Expr,
+  ) => {
     const values = entries.map((entry) => [entry, value(entry.value, entry.part)] as const);
-    const sort = values.reduce<Sort>((all, [{ value: at }, one]) => common(all, one.sort, at, fail), missing.sort);
+    const combine = kind === 'array' ? either : common;
+    const sort = values.reduce<Sort>((all, [{ value: at }, one]) => combine(all, one.sort, at, fail), missing.sort);
     return {
       sort,
       expr: values.reduce<Expr>(

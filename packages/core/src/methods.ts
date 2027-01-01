@@ -1,6 +1,6 @@
 import { tableOf } from './constant-tables.js';
 import { integerInRange } from './verified-es.js';
-import { integerDomain } from '@verifyscript/ir';
+import { integerDomain, type Shape } from '@verifyscript/ir';
 import type { MethodSources, Misfit } from './method-source.js';
 import type { ViewName } from './lower-views.js';
 import {
@@ -102,6 +102,7 @@ export type ClassRef = {
   hidden?: string;
   element?: ClassRef;
   record?: ReadonlyMap<string, ts.TypeNode>;
+  tagged?: Shape;
   generic?: boolean;
   field?: { owner: ClassRef; key: string };
   made?: boolean;

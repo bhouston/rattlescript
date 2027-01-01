@@ -516,6 +516,10 @@ class Validator {
         const element = e.of === 'key' ? key : value;
         return element && arrayOf(element as Exclude<Sort, 'object'>);
       }
+      case 'rowCopy':
+        this.expect(e.length, 'number', scope, 'a row length');
+        this.expect(e.identity, 'bigint', scope, 'a row identity');
+        return e.sort;
       case 'elements':
       case 'fresh':
         for (const x of e.values) this.expect(x, elementSort(e.sort), scope, 'an element');
@@ -595,7 +599,12 @@ class Validator {
         return sort;
       }
       case 'null':
+        return 'object';
       case 'new':
+        if (e.shared) {
+          this.expect(e.shared.object, 'object', scope, 'a backing store');
+          this.expect(e.shared.index, 'number', scope, 'a view offset');
+        }
         return 'object';
       case 'field':
         this.expect(e.object, 'object', scope, 'an object');

@@ -34,7 +34,25 @@ export function matchTest(s: Seq, literal: string, assume: Assume): Bool {
   const { ctx } = s;
   const { surely, maybe } = matchBounds(literal);
   const within = (regex: Regex) => ctx.InRe(s, regexTerm(ctx, regex));
-  if (surely === maybe) return within(maybe);
+  if (surely === maybe) {
+    const test = within(maybe);
+    // For a fixed unit beside an unbounded run, expose its position without asking the solver to unfold the run.
+    const match = exactMatch(literal);
+    if (match?.start && match.end && match.runs.length === 2) {
+      const first = match.runs[0]!;
+      const last = match.runs[1]!;
+      if (first.min === 1 && first.max === 1 && last.max === Infinity && first.units.ranges.every((r) => r.max < 128)) {
+        const nonempty = s.length().gt(0);
+        assume(test.implies(nonempty.and(ascii(s.at(0)))));
+      }
+      if (first.max === Infinity && last.min === 1 && last.max === 1 && last.units.ranges.length === 1) {
+        const { min, max } = last.units.ranges[0]!;
+        const code = s.at(s.length().sub(1)).toCode();
+        assume(test.implies(s.length().gt(0).and(code.ge(min)).and(code.le(max))));
+      }
+    }
+    return test;
+  }
   // oxlint-disable-next-line unicorn/no-array-sort
   const test = ctx.Function.declare('#string.test ' + literal, ctx.String.sort(), ctx.Bool.sort()).call(s) as Bool;
   assume(within(surely).implies(test));

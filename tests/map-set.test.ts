@@ -604,6 +604,59 @@ test.each([
   expect(bad.diagnostics[0]?.message).toContain(type);
 });
 
+test.each(['new Set(names)', '{ const out = new Map(names.map((name, position) => [name, position])); return out; }'])(
+  'infer collection built from a string array: %s',
+  async (body) => {
+    const code = `/** @ensures empty: names.length > 0 || result.size === 0
+ * @ensures names.length === 0 || result.size > 0
+ * @ensures result.size <= names.length */
+export const build = (names:readonly string[]) => ${body};`;
+    expect(await check(code, 'ts')).toMatchObject({ verified: ['build'], diagnostics: [] });
+    for (const wrong of [code.replace('===', '!=='), code.replace('names.length > 0 || ', '')])
+      expect((await check(wrong, 'ts')).diagnostics).toMatchObject([
+        {
+          clause: 'empty',
+          message: expect.stringMatching(/^Postcondition failed/),
+          counterexample: expect.any(Object),
+        },
+      ]);
+  },
+);
+
+test('a returned set parameter has the identity of its argument', async () => {
+  const code = `/** @ensures same: result === names */
+export const keep = (names:ReadonlySet<string>) => names;`;
+  expect(await check(code, 'ts')).toMatchObject({ verified: ['keep'], diagnostics: [] });
+  expect((await check(code.replace('===', '!=='), 'ts')).diagnostics).toMatchObject([
+    { clause: 'same', message: 'Postcondition failed', counterexample: expect.any(Object) },
+  ]);
+  const changed = code.replace('=> names;', '=> { if(names.size) return new Set<string>(); return names; };');
+  expect((await check(changed, 'ts')).verified).not.toContain('keep');
+});
+test('a symbol sentinel can replace a string without inserting a new key', async () => {
+  const code = `const MANY:unique symbol=Symbol('many');
+/** @ensures empty: implies(names.length === 0, result.size === 0) */
+export function byName(names: readonly string[]): Map<string, string | typeof MANY> {
+  const all = new Map<string, string | typeof MANY>();
+  for (const name of names) all.set(name, all.has(name) ? MANY : name);
+  return all;
+}`;
+  expect(await check(code, 'ts')).toMatchObject({ verified: ['byName'], diagnostics: [] });
+  expect((await check(code.replace('size ===', 'size !=='), 'ts')).diagnostics).toMatchObject([
+    { clause: 'empty', message: expect.stringMatching(/^Postcondition failed/), counterexample: expect.any(Object) },
+  ]);
+  const twice = code
+    .replace(
+      'for (const name of names) all.set(name, all.has(name) ? MANY : name);',
+      "all.set('a','a'); all.set('a', MANY);",
+    )
+    .replace('implies(names.length === 0, result.size === 0)', "result.size === 1 && result.has('a')");
+  expect(await check(twice, 'ts')).toMatchObject({ verified: ['byName'], diagnostics: [] });
+  const invalid = twice.replace("all.set('a', MANY);", "all.set('a', 3 as any);");
+  expect((await check(invalid, 'ts')).diagnostics[0]?.message).toMatch(/string|symbol|any/);
+  const bad = twice.replace("all.set('a', MANY);", "all.set('a', names[0]);");
+  expect((await check(bad, 'ts')).diagnostics[0]?.message).toMatch(/bounds|index|length/);
+});
 test('a local Set accepts a fixed list, with inferred or declared element type', async () => {
   const source = (type: string, claim: string) => `/** @ensures target: ${claim} */
 export function isEnd(from: string, to: string, id: string): boolean {

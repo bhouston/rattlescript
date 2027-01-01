@@ -19,6 +19,7 @@ import { builtIn } from './extensions.js';
 import { promiseAll, refuseStarted, startedMap } from './lower-await.js';
 import type { ArrayMethod, ArraySort, Expr, Fn, Scalar, Sort, Stmt } from '@verifyscript/ir';
 import {
+  identities,
   instantiateSort,
   arrayOf,
   children,
@@ -67,6 +68,7 @@ import {
   fieldOf,
   readField,
   objectKeys,
+  rowSort,
   recordPath,
   refuseUnclaimed,
   there,
@@ -736,6 +738,9 @@ export function reduce(
     arrow.parameters.length > 3
   )
     return fail(node, 'Expected reduce((acc, x) => e, init) or reduce((acc, x, i) => e, init) with an inline arrow');
+  // Without the position, induction over every element is independent of the traversal order.
+  const right = ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'reduceRight';
+  if (right && arrow.parameters.length !== 2) fail(arrow, 'Use a reduceRight callback without an index');
   let init = lowering.expression(initial, scope, mode);
   if (floating) init = { sort: 'float64', expr: convert(init, 'float64', initial) };
   if (isNullable(init.sort)) fail(initial, 'The accumulator of reduce cannot be null or undefined');
@@ -780,6 +785,15 @@ export function reduce(
     return reduce(lowering, node, scope, mode, name, sort, records, true);
   const next = convert(result, init.sort, arrow.body);
   const checked = check({ sort: init.sort, expr: next });
+  if (
+    right &&
+    ts.isNumericLiteral(initial) &&
+    Number.isInteger(Number(initial.text)) &&
+    ts.isBinaryExpression(arrow.body) &&
+    ['|', '&', '^', '<<', '>>', '>>>'].includes(arrow.body.operatorToken.getText())
+  ) {
+    invariants.push({ kind: 'math', method: 'isInteger', args: [{ kind: 'var', name: acc, loc }], loc });
+  }
   // For a contract sum, define the exact left fold at the array length.
   // Loop inference can replace that length with the number of visited items.
   const body = (typed.check?.(checked) ?? checked).expr;
@@ -1422,6 +1436,36 @@ export function arrayValue(
     ['map', 'flatMap', 'filter', 'slice', 'sort', 'toSorted'].includes(node.expression.name.text)
   ) {
     const method = node.expression.name.text;
+    const row = plainName(node.expression.expression);
+    if (
+      method === 'slice' &&
+      !node.arguments.length &&
+      !node.typeArguments &&
+      ts.isElementAccessExpression(row) &&
+      !ts.isOptionalChain(row) &&
+      ts.isIdentifier(row.expression)
+    ) {
+      const rows = recordPath(lowering, row.expression, scope, mode);
+      const cell = rows?.array && rowSort(rows.sort);
+      if (rows && cell && !rows.nil && !rows.when && !rows.index) {
+        const index = lowering.expected(row.argumentExpression, scope, mode, 'number');
+        if (index.kind !== 'literal' && !(index.kind === 'var' && !index.guard))
+          fail(row.argumentExpression, 'Bind the row index to a constant before copying a row');
+        const sort = arrayOf(cell);
+        const at = (name: string): Expr => ({ kind: 'index', name, index, loc });
+        if (target && target !== sort) fail(node, 'The copy must keep the row element type');
+        return {
+          sort,
+          expr: {
+            kind: 'rowCopy',
+            loc,
+            sort,
+            length: at(rows.name + '[].length'),
+            identity: at(identities(rows.name)),
+          },
+        };
+      }
+    }
     const owner = node.expression.expression;
     if (method === 'map' && ts.isIdentifier(owner) && target && (target === 'number[]' || target === 'float64[]')) {
       const column = projectedColumn(owner);
@@ -1567,9 +1611,18 @@ export function isNewArray(lowering: Lowering, expr: Expr): boolean {
     case 'external':
       return isArray(expr.spec.sort as Sort);
     default:
-      return ['elements', 'join', 'slice', 'matchLengths', 'matches', 'parts', 'keys', 'pick', 'sorted'].includes(
-        expr.kind,
-      );
+      return [
+        'rowCopy',
+        'elements',
+        'join',
+        'slice',
+        'matchLengths',
+        'matches',
+        'parts',
+        'keys',
+        'pick',
+        'sorted',
+      ].includes(expr.kind);
   }
 }
 

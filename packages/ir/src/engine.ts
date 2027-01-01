@@ -1313,6 +1313,7 @@ class Execution {
     });
     // An ordinary array has no backing buffer. Two accesses alias exactly when both keys and owners agree.
     if (cells) return { ...value, key: { sort: 'number', z: at } };
+    if (!this.heap!.knownStorage(value)) throw new Unsupported(index.loc, 'A shared view needs a known backing store');
     return this.heap!.element(value, at);
   }
 
@@ -1412,7 +1413,7 @@ class Execution {
         ];
       }
       // A position such as `i` in `test(xs[i], i)` stays an integer, because the solver cannot search for a binary64 one.
-      const { value } = given[i] as { value?: number };
+      const value = (given[i] as { value?: number } | undefined)?.value;
       const literal = Number.isSafeInteger(value) && ({ sort: 'number', z: this.ctx.Int.val(value!) } as const);
       const whole = arg.sort === 'float64' && !this.fractional.has(`${i} ${name}`) && (arg.integer ?? literal);
       const input = whole || arg;
@@ -3138,7 +3139,7 @@ class Execution {
     if (e.kind === 'array' || e.kind === 'call' || (e.kind === 'iterate' && e.same)) return given;
     const array = { ...given };
     // Each of these gives an array that nothing has yet. Parameters have no negative number.
-    if (e.kind === 'elements' || e.kind === 'join' || e.kind === 'slice')
+    if (e.kind === 'rowCopy' || e.kind === 'elements' || e.kind === 'join' || e.kind === 'slice')
       this.identities.set(array, this.ctx.Int.val(-1 - this.identities.size));
     return array;
   }
@@ -3251,7 +3252,6 @@ class Execution {
       owner.ge(0),
       owner.lt(source.length),
       input.contains(part),
-      part.contains(separator).not(),
       input.contains(separator).not().implies(part.eq(input)),
     );
     this.queries.push({
@@ -3259,6 +3259,8 @@ class Execution {
         length.ge(ctx.If(source.length.le(maxLength), source.length, ctx.Int.val(maxLength))),
         length.le(maxLength),
         source.length.eq(0).implies(length.eq(0)),
+        // A proof about the separator alone needs no information about owner strings.
+        ctx.ForAll([at], inside.implies(part.contains(separator).not())),
         ctx.ForAll([at], inside.implies(facts)),
       ),
     });
@@ -3483,6 +3485,7 @@ class Execution {
       (e.kind === 'record' && !!e.elements) ||
       (e.kind === 'conditional' && this.isArrayExpr(e.yes)) ||
       e.kind === 'array' ||
+      e.kind === 'rowCopy' ||
       e.kind === 'elements' ||
       e.kind === 'join' ||
       e.kind === 'slice' ||
@@ -3666,6 +3669,18 @@ class Execution {
         const inside = index.ge(0).and(index.lt(ids.length));
         this.queries.push({ assume: this.ctx.ForAll([index], inside.implies(facts)) });
         return { length: ids.length, sort: e.sort, read };
+      }
+      case 'rowCopy': {
+        const length = this.expr(e.length, env, path).z as Arith;
+        const identity = this.expr(e.identity, env, path);
+        const sort = elementSort(e.sort);
+        // Use the same cell function as a direct read of rows[i][j].
+        return {
+          length,
+          sort,
+          read: (z) =>
+            this.apply({ kind: 'apply', name: '#cell', args: [], sort, loc: e.loc }, [identity, { sort: 'number', z }]),
+        };
       }
       case 'elements': {
         const sort = elementSort(e.sort);
@@ -4473,6 +4488,13 @@ class Execution {
         if (!this.heap) throw new Unsupported(loc, 'Expected a method');
         // ponytail: after a loop nothing would say which fields an object of an earlier iteration has.
         if (this.jumps.length) throw new Unsupported(loc, 'A new object in a loop is unsupported');
+        if (e.shared) {
+          const owner = this.object(e.shared.object, env, path);
+          const index = this.expr(e.shared.index, env, path).z as Arith;
+          const made = this.heap.make(this.heap.element(owner, index));
+          if (!this.heap.knownStorage(owner)) throw new Unsupported(loc, 'A shared view needs a known backing store');
+          return made;
+        }
         return this.heap.make();
       case 'field': {
         const object = this.place(e, env, path);
@@ -5874,6 +5896,7 @@ class Execution {
         return this.concat(z, path);
       }
       case 'array':
+      case 'rowCopy':
       case 'elements':
       case 'join':
       case 'slice':

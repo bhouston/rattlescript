@@ -1281,14 +1281,19 @@ function scalarField(
  * The fields 0, 1, … of an array with a fixed length, such as `readonly [number, number]`. Undefined for any other type.
  * No other object has a field with such a name.
  */
-export function pairShape(type: ts.TypeNode | undefined, checker: ts.TypeChecker, policy: Policy): Shape | undefined {
+export function pairShape(
+  type: ts.TypeNode | undefined,
+  checker: ts.TypeChecker,
+  policy: Policy,
+  result = false,
+): Shape | undefined {
   if (!type) return;
   if (
     ts.isParenthesizedTypeNode(type) ||
     (ts.isTypeOperatorNode(type) && type.operator === ts.SyntaxKind.ReadonlyKeyword)
   )
-    return pairShape(type.type, checker, policy);
-  if (!ts.isTupleTypeNode(type)) return pairShape(aliased(type, checker), checker, policy);
+    return pairShape(type.type, checker, policy, result);
+  if (!ts.isTupleTypeNode(type)) return pairShape(aliased(type, checker), checker, policy, result);
   if (!type.elements.length) unsupported(type, 'An array that is always empty is unsupported');
   return type.elements.map((element, i) => {
     const named = ts.isNamedTupleMember(element);
@@ -1307,6 +1312,15 @@ export function pairShape(type: ts.TypeNode | undefined, checker: ts.TypeChecker
     const numericType = numericAnnotationName(value, checker);
     const sort = numericSort(numericType);
     if (sort) return { name, sort: admit(sort), ...refined(numericType) };
+    if (result && !policy.method && !policy.changes) {
+      if (ts.isFunctionTypeNode(own)) return { name, sort: [], callback: true };
+      const list = !names && arraySort(own, checker, policy, 'parameter');
+      if (list) return { name, sort: elementSort(list), array: true };
+      if (value && members(value, checker)) {
+        const nested = recordShape(value, checker, policy, reading());
+        if (nested) return { name, sort: nested, ...(names && { nil: admit('boolean') as Nullable }) };
+      }
+    }
     return scalarField(name, own, {}, { written: value, names, admit }, checker, policy);
   });
 }
@@ -1332,6 +1346,11 @@ function arrayField(
   const item = arrayType(written, checker)?.element;
   const tagged = item && reading.unions?.(item, { open: reading.open, budget: reading.budget }, false);
   if (tagged) return { sort: elementFields(tagged, item!) };
+  if (reading.keys && item && item !== written && arrayType(item, checker) && !policy.method && !policy.changes) {
+    const nil = nilOf(checker.getTypeFromTypeNode(item));
+    if (!nil.null && !nil.undefined)
+      return { sort: [{ name: 'length', sort: 'number', refinement: 'NonNegativeInteger' }] };
+  }
   const shape = elementShape(written, checker, policy);
   if (shape) return { sort: shape };
   const array = arraySort(written, checker, policy, 'parameter');
@@ -1759,8 +1778,13 @@ export function rowShape(
   checker: ts.TypeChecker,
   policy: Policy,
   requireReadonly = false,
+  allowLengths = false,
 ): Shape | undefined {
-  const row = type && ts.isJSDocVariadicType(type) ? type.type : arrayType(type, checker)?.element;
+  const outer = arrayType(type, checker);
+  // Bare JSDoc Array and unions of array kinds use their own type node as a placeholder.
+  // It gives no evidence that the elements are themselves arrays.
+  if (outer && outer.type === outer.element) return;
+  const row = type && ts.isJSDocVariadicType(type) ? type.type : outer?.element;
   if (requireReadonly && !arrayType(row, checker)?.readonly) return;
   if (row) {
     const given = checker.getTypeFromTypeNode(row);
@@ -1782,6 +1806,11 @@ export function rowShape(
     unsupported(element, `The numbers in an array of arrays need the type number or int, not ${range}`);
   const sort = arraySort(row, checker, policy, 'parameter');
   const of = sort && (elementSort(sort) as Exclude<Sort, 'object'>);
+  // Rows of unknown values and records still have a length. Without a row sort
+  // the checker cannot lower an indexed cell read.
+  const item = checker.getTypeFromTypeNode(element);
+  if (allowLengths && (of === 'unknown' || (!of && !checker.isArrayType(item) && item.flags & ts.TypeFlags.Object)))
+    return [{ name: 'length', sort: 'number', refinement: 'NonNegativeInteger' }];
   if (!of || of === 'unknown' || of === 'float32' || isNullable(of)) return;
   return [{ name: 'length', sort: 'number', refinement: 'NonNegativeInteger', row: of }];
 }
