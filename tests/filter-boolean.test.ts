@@ -17,10 +17,10 @@ export const subject = (words: readonly string[]): string[] => words.filter(Bool
 test('a shadowing predicate is not the global Boolean', async () => {
   const report = await check(
     `function Boolean(word:string): boolean { return true; }
-/** @ensures result.length === 0 */
+/** @ensures implies(words.length === 1 && words[0] === "", result.length === 0) */
 export const subject = (words: readonly string[]): string[] => words.filter(Boolean);`,
     {},
     'ts',
   );
-  expect(report.diagnostics.map((d) => d.message)).toContainEqual(expect.stringContaining('Expected filter'));
+  expect(report.diagnostics.map((d) => d.message)).toContainEqual(expect.stringContaining('Postcondition failed'));
 });

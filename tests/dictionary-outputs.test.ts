@@ -40,3 +40,55 @@ test('a conditional write cannot establish a read on the skipped branch', async 
     'written before',
   );
 });
+
+test('store an opaque dictionary value without a type assumption', async () => {
+  const code = `/**
+ * @param {Record<string, any>} object
+ * @param {string} key
+ * @param {any} value
+ * @returns {boolean}
+ * @requires key !== '__proto__'
+ * @ensures stored: result
+ */
+export function assign(object, key, value) {
+  object[key] = value;
+  return true;
+}`;
+  const run = (s: string) => {
+    const path = join(dir, 'case' + ++i + '.js');
+    writeFileSync(path, s);
+    return verify([path]);
+  };
+  expect(await run(code)).toMatchObject({ verified: ['assign'], diagnostics: [] });
+  const read = code.replace('stored: result', 'stored: result && typeof object[key] === typeof value');
+  expect(await run(read)).toMatchObject({ verified: ['assign'], diagnostics: [] });
+  expect((await run(code.replace('stored: result', 'stored: !result'))).diagnostics).toMatchObject([
+    { line: 7, clause: 'stored', message: 'Postcondition failed', counterexample: expect.any(Object) },
+  ]);
+  expect((await run(code.replace("key !== '__proto__'", 'true'))).diagnostics[0]?.message).toContain('__proto__');
+});
+
+test('write one named key of a dictionary field', async () => {
+  const code = `/**
+ * @param {{ type: string, parameters: Record<string, string> }} parsed
+ * @param {string} charset
+ * @returns {void}
+ * @ensures original: parsed.type === old(parsed.type)
+ */
+export function setCharset(parsed, charset) {
+  parsed.parameters.charset = charset;
+}`;
+  const run = (s: string) => {
+    const path = join(dir, 'case' + ++i + '.js');
+    writeFileSync(path, s);
+    return verify([path]);
+  };
+  expect(await run(code)).toMatchObject({ verified: ['setCharset'], diagnostics: [] });
+  expect((await run(code.replace('=== old', '!== old'))).diagnostics).toMatchObject([
+    { line: 5, clause: 'original', message: 'Postcondition failed', counterexample: expect.any(Object) },
+  ]);
+  expect(
+    (await run(code.replace('parameters.charset', 'parameters[charset]').replace('old(parsed.type)', 'parsed.type')))
+      .diagnostics[0]?.message,
+  ).toContain('can only read it');
+});

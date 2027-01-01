@@ -356,7 +356,13 @@ export function external(
     fail(call, 'Expected the global ' + receiver + ' object');
   if (!mixed && spec.float64 !== float64)
     fail(call, spec.name + ' requires ' + (spec.float64 ? 'float64' : 'safe-integer') + ' mode');
-  if (lowering.proofContext(mode) || mode.quantified)
+  const parsed =
+    mode.inCallback &&
+    !lowering.proofContext(mode) &&
+    !object &&
+    spec.name === 'NumberConstructor.parseFloat' &&
+    spec.sort === 'float64';
+  if (!parsed && (lowering.proofContext(mode) || mode.quantified))
     fail(call, 'External methods are only supported in executable code');
   const required = spec.params.filter((p) => !p.optional).length;
   if (call.typeArguments || call.arguments.length < required || call.arguments.length > spec.params.length)

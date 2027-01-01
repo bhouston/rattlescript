@@ -46,7 +46,7 @@ import {
 } from './declared-sorts.js';
 import { unionMembers } from './field-types.js';
 import { checked } from './tagged-unions.js';
-import { iterate } from './lower-arrays.js';
+import { iterate, literalArgument } from './lower-arrays.js';
 import {
   arrayChange,
   arrayFields,
@@ -161,6 +161,9 @@ function dictionary(param: ts.ParameterDeclaration, checker: ts.TypeChecker): So
   const actual = checker.getTypeAtLocation(param);
   if (!actual.getStringIndexType() || actual.getProperties().length) return;
   switch (type.typeArguments[1]!.kind) {
+    case ts.SyntaxKind.AnyKeyword:
+    case ts.SyntaxKind.UnknownKeyword:
+      return 'unknown';
     case ts.SyntaxKind.NumberKeyword:
       return 'float64';
     case ts.SyntaxKind.StringKeyword:
@@ -940,7 +943,10 @@ export class ObjectWrites {
       const type = constrained?.type ?? checker.getTypeAtLocation(param);
       // An unknown input carries only a tag and scalar views. It contributes no
       // field facts to the heap, even when it aliases an object being updated.
-      if (type.flags & ts.TypeFlags.Unknown) {
+      if (
+        type.flags & ts.TypeFlags.Unknown ||
+        (type.flags & ts.TypeFlags.Any && node.parameters.some((p) => dictionary(p, checker) === 'unknown'))
+      ) {
         params.push({ name: id, sort: 'unknown' });
         continue;
       }
@@ -1312,12 +1318,19 @@ export class ObjectWrites {
       this.oneType(at, pair);
       return pair;
     }
+    // Expand only named keys, using the same heap field as a fixed
+    // property of another parameter. A dynamic key could change any field.
+    const dictionaries = type
+      .getProperties()
+      .filter((p) => this.checker.getTypeOfSymbol(p).getStringIndexType()?.flags === ts.TypeFlags.String);
+    const keys = ts.isParameter(at) && dictionaries.length ? readKeys(at.name, this.checker) : undefined;
+    const nestedDictionary = keys && dictionaries.some((p) => keys.get(p.name)?.size);
     const shape = recordShape(
       annotation,
       this.checker,
       { ...policy, changes: true },
       {
-        ...reading(),
+        ...(nestedDictionary ? { ...reading(() => keys), all: true } : reading()),
         arrays: true,
         heapView: viewOf,
         unions: (node) => {
@@ -1447,6 +1460,7 @@ export class ObjectWrites {
     shape: Shape,
     key: string,
     node: ts.Node,
+    write = false,
   ): { sort: Sort; refinement?: string; shape?: Shape; dense?: Sort; view?: ViewName; optional?: true } {
     if (this.mixedPresence.has(key))
       fail(
@@ -1465,7 +1479,8 @@ export class ObjectWrites {
       this.declareField(key, { sort: 'object', nullable: !!found.optional });
       return { sort: 'object', shape: [], view, optional: found.optional };
     }
-    if (found.nil || found.indexed || found.tag || found.when || found.cases)
+    const store = write && found.indexed && found.sort === 'string|undefined';
+    if (found.nil || (found.indexed && !store) || found.tag || found.when || found.cases)
       fail(
         node,
         `The field ${key} can be missing or belongs to a union, which is unsupported in an object that can change. Declare it as a required field`,
@@ -1783,6 +1798,10 @@ export class ObjectWrites {
         }
         if (passed.includes(arg)) fail(arg, cannotPass(arg));
         if (isArray(sort) || isCollection(sort)) {
+          if (isArray(sort) && !target.fn.params[i]!.set) {
+            const literal = literalArgument(lowering, arg, scope, mode, sort);
+            if (literal) return literal;
+          }
           if (!ts.isIdentifier(arg) || scope.get(lowering.irName(arg)) !== sort)
             fail(arg, `Expected the name of a ${sort}${isArray(sort) ? ' array' : ''}`);
           if (lowering.mutable.has(lowering.irName(arg)))
@@ -2298,7 +2317,9 @@ export class ObjectWrites {
       }
       const place = isPair(shape) && isCalculated(target) ? target.argumentExpression : undefined;
       const key = place ? '0' : keyOf(target);
-      const field = this.field(shape, key, target);
+      const simpleStore =
+        ts.isBinaryExpression(update) && update.operatorToken.kind === ts.SyntaxKind.EqualsToken && !returning;
+      const field = this.field(shape, key, target, simpleStore);
       if (place && (field.shape || !shape.every((f) => this.field(shape, f.name, target).sort === field.sort)))
         fail(target, sameElements);
       if (field.view) fail(target, 'Write to an element instead of replacing a typed array field');

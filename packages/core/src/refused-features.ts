@@ -15,6 +15,30 @@ import {
 const arrayUnsupported =
   'The Array constructor is unsupported, because Array(3) makes an array with holes. List the elements, as in [1, 2], or push them to an empty array';
 
+export function denseFill(node: ts.Expression, checker: ts.TypeChecker) {
+  if (
+    !ts.isCallExpression(node) ||
+    ts.isOptionalChain(node) ||
+    !ts.isPropertyAccessExpression(node.expression) ||
+    node.expression.name.text !== 'fill' ||
+    node.arguments.length !== 1 ||
+    ts.isSpreadElement(node.arguments[0]!) ||
+    !builtIn(checker.getResolvedSignature(node)?.declaration)
+  )
+    return;
+  const array = node.expression.expression;
+  if (
+    !ts.isCallOrNewExpression(array) ||
+    !ts.isIdentifier(array.expression) ||
+    array.expression.text !== 'Array' ||
+    !builtIn(checker.getSymbolAtLocation(array.expression)?.valueDeclaration) ||
+    array.arguments?.length !== 1 ||
+    ts.isSpreadElement(array.arguments[0]!)
+  )
+    return;
+  return { length: array.arguments[0]!, value: node.arguments[0]! };
+}
+
 /** A preallocated local must be filled before the array itself can be observed. */
 export function fillLoop(node: ts.Expression, checker: ts.TypeChecker) {
   if (
@@ -80,7 +104,13 @@ export function refuseFeatures(node: ts.Node, checker: ts.TypeChecker, forwarded
       ts.isCallOrNewExpression(parent) &&
       parent.expression === node &&
       builtIn(declaration) &&
-      !fillLoop(parent, checker)
+      !fillLoop(parent, checker) &&
+      !(
+        ts.isPropertyAccessExpression(parent.parent) &&
+        parent.parent.expression === parent &&
+        ts.isCallExpression(parent.parent.parent) &&
+        denseFill(parent.parent.parent, checker)
+      )
     )
       fail(parent, arrayUnsupported);
     // This is for the methods of a TypeScript class. `checkNames` finds what a function uses.

@@ -166,7 +166,7 @@ test.each([
     'Expected a unary bigint callback',
   ],
   [
-    'function g(a:readonly number[]):number{return a.length;} function run():number{return g([]);}',
+    'function g(a:readonly number[]):number{return a.length;} function run():number{return g(1);}',
     'Expected the name of a number[] array',
   ],
   [

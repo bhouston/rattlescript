@@ -54,7 +54,8 @@ import { collectionFields, objectLiteralDefault, parameterKey } from './records.
 import { numericAnnotationName } from './jsdoc-numeric.js';
 import { entryOnly, entryScalars, isEntryCall } from './entry-value.js';
 import type { Scope } from './loop-inference.js';
-import { joined, widened } from './lower-arrays.js';
+import { splitArray } from './lower-strings.js';
+import { joined, literalArgument, widened } from './lower-arrays.js';
 import { typedParameter } from './typed-callbacks.js';
 import { aliasCall } from './lower-math.js';
 import { bufferIdentity, guardOf, matchInput, nestedPath, objectPath } from './lower-objects.js';
@@ -787,8 +788,71 @@ export function functionCall(
       fail(node, 'Specifications can only reference earlier specifications');
   } else if (started && !mode.inContract) {
     // The statement of the `await` checks what the call needs, for each element of an array.
-  } else if (mode.inCallback) fail(node, 'Array callbacks can only call specification functions in contracts');
-  else if ((mode.inContract && !mode.loopTest) || mode.quantified || fn.spec || fn.lemma)
+  } else if (mode.inCallback) {
+    const helper = target.fn;
+    const [input] = helper.params;
+    const [arg] = node.arguments;
+    const source = target.declaration;
+    // A closed primitive transformation can be opaque to the caller.
+    // Check the helper independently and keep the dependency in the call graph.
+    if (
+      !mode.inContract &&
+      !mode.inAssertion &&
+      ts.isArrowFunction(source) &&
+      ts.isIdentifier(node.expression) &&
+      helper.body.length &&
+      !helper.requires.length &&
+      !helper.trusted &&
+      !helper.promise &&
+      !helper.generator &&
+      helper.sort === 'string' &&
+      helper.params.length === 1 &&
+      input?.sort === 'string' &&
+      !input.refinement &&
+      !input.range &&
+      source.parameters.length === 1 &&
+      !source.parameters[0]!.dotDotDotToken &&
+      ts.isIdentifier(source.parameters[0]!.name) &&
+      node.arguments.length === 1 &&
+      arg &&
+      !ts.isSpreadElement(arg)
+    ) {
+      const unsafe = (n: ts.Node): boolean => {
+        if (ts.isIdentifier(n) && !(ts.isPropertyAccessExpression(n.parent) && n.parent.name === n)) {
+          const binding = checker.getSymbolAtLocation(n)?.valueDeclaration;
+          if (
+            !binding ||
+            binding.getSourceFile() !== source.getSourceFile() ||
+            binding.pos < source.pos ||
+            binding.end > source.end
+          )
+            return true;
+        }
+        return (
+          n.kind === ts.SyntaxKind.ThisKeyword ||
+          ts.isThrowStatement(n) ||
+          ts.isNewExpression(n) ||
+          ts.isAwaitExpression(n) ||
+          (ts.isCallExpression(n) &&
+            (!ts.isPropertyAccessExpression(n.expression) ||
+              !['charCodeAt', 'toString'].includes(n.expression.name.text))) ||
+          !!ts.forEachChild(n, unsafe)
+        );
+      };
+      if (!unsafe(source.body)) {
+        const value = lowering.expression(arg, scope, mode);
+        if (value.sort === 'string') {
+          const site = location(node);
+          ((lowering.outer ?? lowering).fn.passes ??= []).push({ name: helper.name, loc: site, called: true });
+          return {
+            sort: 'string',
+            expr: { kind: 'apply', name: '#mappedText', fresh: true, args: [value.expr], sort: 'string', loc: site },
+          };
+        }
+      }
+    }
+    fail(node, 'Array callbacks can only call specification functions in contracts');
+  } else if ((mode.inContract && !mode.loopTest) || mode.quantified || fn.spec || fn.lemma)
     fail(node, 'Calls inside contracts are unsupported');
   if (target.changedMap) fail(node, 'Calls to functions that change a Map parameter are unsupported');
   if (hasIdentityMap(target.fn)) fail(node, 'Calls to functions with object map parameters are unsupported');
@@ -997,6 +1061,12 @@ export function functionCall(
     const given = lowered.get(arg);
     if (given && `${given.sort}[]` === sort) return given.expr;
     if (ts.isTaggedTemplateExpression(arg.parent) && arg.parent.template === arg) return templateTexts(arg.parent);
+    if (!target.fn.params.some((p) => p.name === input && p.set)) {
+      const literal = literalArgument(lowering, arg, scope, mode, sort);
+      if (literal) return literal;
+      const split = sort === 'string[]' && splitArray(lowering, arg, scope, mode);
+      if (split) return split.expr;
+    }
     const own = arrayArgument(lowering, arg, scope);
     const wide = own !== sort && isArray(own) && widened(lowering, arg, lowering.nameOf(arg), own, sort);
     if (own !== sort && !wide)

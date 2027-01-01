@@ -230,6 +230,7 @@ import {
   textReplacedHere,
   isNewArray,
   iterate,
+  tablePredicate,
   noteArrays,
   push,
   recordCall,
@@ -273,7 +274,7 @@ import {
   sameElement,
   unnamed,
 } from './record-results.js';
-import { doLoop, forLoop, forOf, measure, whileLoop } from './lower-loops.js';
+import { doLoop, forLoop, forEachLoop, forOf, measure, whileLoop } from './lower-loops.js';
 import { functionCall, isSnapshot, rangedParameters, taggedCall, unlikeEntry } from './lower-calls.js';
 import { tableRead, wholeTable } from './lower-tables.js';
 import { conversion, indexedRounding, mathCall, moduleVariable, numberConstant } from './lower-math.js';
@@ -639,7 +640,7 @@ function optionalIndex(
 
 /** A read that gives undefined if there is nothing to read, although its type may not say so. */
 const maybeMissing = (...read: Parameters<typeof optionalRead>) =>
-  tableRead(...read) ?? optionalRead(...read) ?? mapEntry(...read);
+  tablePredicate(...read) ?? tableRead(...read) ?? optionalRead(...read) ?? mapEntry(...read);
 
 /** Whether a name can be undefined where TypeScript says it is not, because of its type or its first value. */
 function hidesUndefined(symbol: ts.Symbol, checker: ts.TypeChecker): boolean {
@@ -2399,6 +2400,8 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
   if (assigned) return changes;
   if (ts.isExpressionStatement(node) && ts.isCallExpression(node.expression)) {
     const call = node.expression;
+    const iteration = forEachLoop(lowering, node, call, scope);
+    if (iteration) return iteration;
     // A `@lemma` comment is a call of the marker with the call of the lemma.
     const comment = !call.questionDotToken && generated(call) && marker(checker, call) === 'lemma';
     const use = comment ? call.arguments.at(0) : call;

@@ -38,6 +38,14 @@ export function search(
           : `Expected ${method}(value) on an array with one argument. A start position is unsupported`,
     );
   return once(lowering, lowering.expression(argument!, scope, mode), (wanted) => {
+    // Nested indexOf must not introduce a first-match assumption about a
+    // free callback variable. Keep the search dependent on the string sought.
+    if (mode.inCallback && method === 'indexOf' && !keys && !from && sort === 'string[]' && wanted.sort === 'string') {
+      return {
+        sort: 'number',
+        expr: { kind: 'apply', name: '#nestedIndex', sort: 'number', fresh: true, args: [wanted.expr], loc },
+      };
+    }
     const element = lowering.freshCallbackBinding();
     const found: Typed = { sort: elementSort(sort), expr: { kind: 'var', loc, name: element } };
     const body =
