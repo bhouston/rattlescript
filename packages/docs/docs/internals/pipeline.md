@@ -1046,11 +1046,15 @@ The program of the run does not exist yet at that point, so [method-source.ts](h
 
 For a readonly array of a type parameter in a generic class, `annotated` in `method-lowering.ts` accepts length reads. It checks uses in the copy of the method that includes the contracts, so a clause cannot rely on an element that the method itself never reads.
 
+`ts-classes.ts` keeps named exports on class declarations. It adds a named export for a local class or a named default class so imports in other files can refer to it. Exporting the same name twice would give TypeScript a second declaration and hide the check for subclass accessors in `class-fields.ts`.
+
 `context` in `ts-classes.ts` retains top-level numeric constants for TypeScript methods, including static methods. Their initializers can use literals and closed arithmetic, the same expressions accepted for helper defaults. A copied initializer cannot depend on a name that the projection drops.
 
 For a TypeScript field or method result written as `Array<D>`, `numericArray` in `ts-classes.ts` uses `Array<number>` if TypeScript resolves `D` to a union of numeric literals. This keeps the identity and length of the array. A read may give any number, so a proof cannot rely on membership in the union.
 
 For a class field with a numeric inline record type, `checkRecordRange` in `methods.ts` checks the literal initializers and possible stores to each narrow numeric property before the method can rely on its range. The check uses property names across files because a plain record may have aliases.
+
+**Inline record fields.** In `method-lowering.ts`, `assign` saves the receiver before creating an object for a literal. It writes each required boolean or numeric member in source order, then replaces the field. An initializer can still read the previous object. A method whose only statement returns `{}` as `Object` gives a fresh identity with no readable data fields.
 
 **Private static methods.** `Methods.staticMethod` accepts a private identifier. In `method-lowering.ts`, `ownStatic` requires the declaring class for a private static call. An inherited caller can receive a subclass as `this`, and that subclass lacks the private member.
 
@@ -1159,6 +1163,8 @@ For a function parameter that names a type through JSDoc `@import`, `Methods.imp
 `objectFunctions` selects a function that directly calls a static method of a class imported from a relative script. `staticOwner` checks the binding again, and `staticChange` guards the call against replacement before the method checker runs its body. When that body throws a new error, `inheritedError` allows plain static methods on the subclass because they never run during construction.
 
 For a direct throw of an imported error, `Methods.importedError` checks the original module for a stable, empty subclass of the global `Error`. The projection keeps that class under its imported name. The ordinary throw checker still checks the message and constructor.
+
+For a write such as `this.limits.count = count`, `narrowerField` in `methods.ts` checks the stores to `limits` before ruling out a field of an unrelated class. Each store must give it a new object literal with plain properties. A computed store, a copied object or a hidden write can still connect the two fields. A narrower member of another record still counts.
 
 An isolated function that writes to an object parameter without a class takes the ordinary path through `ObjectWrites`. No class is known there, so `keepClasses` in `isolated.ts` first refuses writes to a field that a class invariant of the run reads, or that a class of the run declares with a narrower type (`narrowerField` in `methods.ts`). A function with a class parameter, and its callers, go to `lowerMethod`, which checks the invariants itself and calls `narrowerField` for each write to an object without a class. For TypeScript interfaces and object aliases, it reads the field type from the generated structural class. An optional field includes `undefined` in that type.
 
