@@ -241,6 +241,7 @@ import {
   returnedArms,
   returnedMissing,
   returnedObject,
+  tupleMapCast,
   returnedRecords,
   returnsArray,
   sameElement,
@@ -4611,7 +4612,13 @@ export function lower(
       const lost = script && !entry.fn.trusted && lostType(declaration);
       if (lost) fail(lost.node, lost.message);
       for (const part of readParts(declaration)) refuseFeatures(part, checker, !!entry.nativeQueuePush);
-      if (!projected && !entry.fn.trusted) checkClaims(declaration, checker, !entry.fn.spec, entry.filled?.cast);
+      if (!projected && !entry.fn.trusted)
+        checkClaims(
+          declaration,
+          checker,
+          !entry.fn.spec,
+          entry.filled?.cast ?? (entry.fn.object ? tupleMapCast(declaration, checker)?.cast : undefined),
+        );
       wider.set(entry.fn, inferNumbers(entry, environment));
     }, entry.declaration);
     underWay.delete(entry);
