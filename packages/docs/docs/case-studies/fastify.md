@@ -1,9 +1,9 @@
 ---
-title: Verifying Fastify with VerifyScript
+title: Formal Verification of Fastify
 sidebar_label: Fastify
 ---
 
-# Verifying Fastify with VerifyScript
+# Formal Verification of Fastify
 
 [Fastify](https://github.com/fastify/fastify) builds HTTP routes from plugins. We checked how it joins route prefixes, selects a forwarded header value and detects a closed HTTP/2 stream. We verified **20 of 533 functions and methods** on the study branch.
 
@@ -17,6 +17,18 @@ npm run verify
 ```
 
 The check verifies 20 functions. Last checked with VerifyScript 0.0.24.
+
+## Example contract
+
+### Joining route prefixes
+
+The [plugin loader](https://github.com/bhouston/fastify/blob/verifyscript-contracts/lib/plugin-override.js) joins two strings. An empty plugin prefix leaves the parent path alone. The result always starts with the parent prefix. If the child is nonempty and neither side supplies a slash at the join, the loader inserts one.
+
+```js
+// @ensures implies(pluginPrefix !== "" && !instancePrefix.endsWith("/") && !pluginPrefix.startsWith("/"), result === instancePrefix + "/" + pluginPrefix)
+```
+
+For example, mounting `users` under `/api` yields `/api/users`. These properties allow repeated slashes already present inside either string.
 
 ## Bugs found
 
@@ -43,16 +55,6 @@ app
 ```
 
 The handler sees 200.5 while the injected response reports 200. Fastify's [own tests](https://github.com/fastify/fastify/blob/main/test/reply-code.test.js) expect a fractional code to be accepted and truncated, so we do not count this as a bug.
-
-## Joining route prefixes
-
-The [plugin loader](https://github.com/bhouston/fastify/blob/verifyscript-contracts/lib/plugin-override.js) joins two strings. An empty plugin prefix leaves the parent path alone. The result always starts with the parent prefix. If the child is nonempty and neither side supplies a slash at the join, the loader inserts one.
-
-```js
-// @ensures implies(pluginPrefix !== "" && !instancePrefix.endsWith("/") && !pluginPrefix.startsWith("/"), result === instancePrefix + "/" + pluginPrefix)
-```
-
-For example, mounting `users` under `/api` yields `/api/users`. These properties allow repeated slashes already present inside either string.
 
 ## Request and response checks
 

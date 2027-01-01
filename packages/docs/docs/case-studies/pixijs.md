@@ -1,9 +1,9 @@
 ---
-title: Verifying PixiJS with VerifyScript
+title: Formal Verification of PixiJS
 sidebar_label: PixiJS
 ---
 
-# Verifying PixiJS with VerifyScript
+# Formal Verification of PixiJS
 
 [PixiJS](https://github.com/pixijs/pixijs) is a 2D rendering library for the web that uses shapes such as rectangles to describe the space objects occupy. We verified contracts on **105 of 2,763 functions and methods** and found that a matrix multiplied by itself comes out wrong and that a dot in a query string can make the resolver choose the wrong file.
 
@@ -19,6 +19,14 @@ npm run verify
 The check verifies 103 functions and reports `Rectangle.containsRect`, which another module can replace. Last checked with VerifyScript 0.0.24.
 
 Some of the contracts are [in the VerifyScript repository](https://github.com/bhouston/verifyscript/tree/main/studies/expansion/pixijs). The [study workflow](https://github.com/bhouston/verifyscript/tree/main/studies/expansion) checks them together with the branch.
+
+## Example contract
+
+The `containsRect` contract uses `implies` to specify one case. If either dimension of the outer rectangle is zero or negative, the method must return `false`. This clause leaves positive dimensions open.
+
+```ts
+/** @ensures empty: implies(this.width <= 0 || this.height <= 0, !result) */
+```
 
 ## Bugs found
 
@@ -49,10 +57,6 @@ m.append(m); // 7, 22, 15, 46, 28, 86
 ### An empty rectangle contains another rectangle
 
 **The contract.** The [documentation for `containsRect`](https://github.com/pixijs/pixijs/blob/dev/src/maths/shapes/Rectangle.ts) says that a rectangle with zero area cannot contain anything. The fork states this as a contract on the method.
-
-```ts
-/** @ensures empty: implies(this.width <= 0 || this.height <= 0, !result) */
-```
 
 **The error.** After `math-extras` is imported, an empty rectangle contains another one.
 

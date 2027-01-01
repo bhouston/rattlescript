@@ -1,9 +1,9 @@
 ---
-title: Verifying Express with VerifyScript
+title: Formal Verification of Express
 sidebar_label: Express
 ---
 
-# Verifying Express with VerifyScript
+# Formal Verification of Express
 
 [Express](https://github.com/expressjs/express) routes HTTP requests. We extracted fifteen decisions from its requests, responses, view engines and utilities. We verified **15 of 124 functions and methods** on the study branch.
 
@@ -18,11 +18,9 @@ npm run verify
 
 The check verifies 15 functions. Last checked with VerifyScript 0.0.24.
 
-## Bugs found
+## Example contract
 
-We found no bugs.
-
-## When can a response be fresh?
+### When can a response be fresh?
 
 The [request getters](https://github.com/bhouston/express/blob/verifyscript-contracts/lib/request.js) check the method and status before comparing cache validators. The first check accepts exactly `GET`, `HEAD` and `QUERY`. The second accepts every integer from 200 through 299 and the single status 304.
 
@@ -38,6 +36,10 @@ function allowsFreshResponse(status) {
 ```
 
 In the [response setter](https://github.com/bhouston/express/blob/verifyscript-contracts/lib/response.js), `isInvalidStatus` rejects exactly the integers outside 100 through 999. The setter checks integrality separately.
+
+## Bugs found
+
+We found no bugs.
 
 ## Header parsing
 

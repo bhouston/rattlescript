@@ -1,9 +1,9 @@
 ---
-title: Verifying TradingAgents with VerifyScript
+title: Formal Verification of TradingAgents
 sidebar_label: TradingAgents
 ---
 
-# Verifying TradingAgents with VerifyScript
+# Formal Verification of TradingAgents
 
 [TradingAgents](https://github.com/TauricResearch/TradingAgents) lets AI agents research a stock and calculate returns, risk and indicators from its prices. We verified contracts on **136 of 3,156 functions and methods** and found that it cannot combine a currency pair and a stock in dollars, that Bollinger bands show a position for prices that do not move, and that a citation such as `[e7-e7]` makes the program hang.
 
@@ -17,6 +17,29 @@ npm run verify
 ```
 
 The check verifies 136 functions. Last checked with VerifyScript 0.0.24.
+
+## Example contract
+
+A list with a filter shows eight options at a time. This function chooses the first one to show:
+
+```ts
+/**
+ * The first of `count` matches to show with `selected` in view: `offset` when it already holds it, else
+ * moved just enough.
+ *
+ * @requires 0 <= count && count <= 1e9 && 0 <= selected && selected < Math.max(1, count)
+ * @requires 0 <= offset && offset <= 1e9
+ * @ensures shown: result <= selected && selected < result + PICKER_ROWS
+ * @ensures full: result === 0 || result + PICKER_ROWS <= count
+ */
+function offsetFor(count: int, selected: int, offset: int): number {
+  let first = Math.min(offset, selected);
+  if (selected >= first + PICKER_ROWS) first = selected - PICKER_ROWS + 1;
+  return Math.max(0, Math.min(first, Math.max(0, count - PICKER_ROWS)));
+}
+```
+
+The selected option is always visible, and the list shows no empty rows while there are more options above.
 
 ## Bugs found
 
@@ -172,29 +195,6 @@ Other limitations made us change code or drop a claim:
 - `filter(Boolean)` has to become an arrow function ([#2419](https://github.com/bhouston/verifyscript/issues/2419)).
 - `closeOf` needs the time zone of New York from `Intl.DateTimeFormat` ([#2888](https://github.com/bhouston/verifyscript/issues/2888)). The branch moves the rule for days that close early to its own function.
 - The solver does not decide that `outputLimit` returns at most a quarter of the context window. Its contract says only that there is a limit when the size of the window is known.
-
-## Example contract
-
-A list with a filter shows eight options at a time. This function chooses the first one to show:
-
-```ts
-/**
- * The first of `count` matches to show with `selected` in view: `offset` when it already holds it, else
- * moved just enough.
- *
- * @requires 0 <= count && count <= 1e9 && 0 <= selected && selected < Math.max(1, count)
- * @requires 0 <= offset && offset <= 1e9
- * @ensures shown: result <= selected && selected < result + PICKER_ROWS
- * @ensures full: result === 0 || result + PICKER_ROWS <= count
- */
-function offsetFor(count: int, selected: int, offset: int): number {
-  let first = Math.min(offset, selected);
-  if (selected >= first + PICKER_ROWS) first = selected - PICKER_ROWS + 1;
-  return Math.max(0, Math.min(first, Math.max(0, count - PICKER_ROWS)));
-}
-```
-
-The selected option is always visible, and the list shows no empty rows while there are more options above.
 
 ## Scope
 

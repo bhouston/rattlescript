@@ -1,9 +1,9 @@
 ---
-title: Verifying yargs-file-commands with VerifyScript
+title: Formal Verification of yargs-file-commands
 sidebar_label: yargs-file-commands
 ---
 
-# Verifying yargs-file-commands with VerifyScript
+# Formal Verification of yargs-file-commands
 
 [yargs-file-commands](https://github.com/bhouston/yargs-file-commands) builds a yargs command-line interface from a directory of files, where files define commands and subdirectories group them. We verified contracts on **5 of 25 functions** and found that hidden files and test fixtures became commands and that array exports lost their handlers.
 
@@ -17,6 +17,16 @@ pnpm verify
 ```
 
 The check verifies 5 functions. Last checked with VerifyScript 0.0.24.
+
+## Example contract
+
+The scanner uses `isHiddenEntry` to decide which names to skip. The equality checks both directions. A name like `.config` must count as hidden, and a name like `config.js` must count as visible.
+
+```ts
+/**
+ * @ensures result === name.startsWith('.')
+ */
+```
 
 ## Bugs found
 
@@ -32,12 +42,6 @@ The check verifies 5 functions. Last checked with VerifyScript 0.0.24.
 ### Hidden files become commands
 
 **The contract.** A hidden entry satisfies `name.startsWith('.')`. The scanner must skip it before loading a command or descending into a directory. This is the contract of [`isHiddenEntry`](https://github.com/bhouston/yargs-file-commands/blob/main/packages/yargs-file-commands/src/lib/scanDirectory.ts).
-
-```ts
-/**
- * @ensures result === name.startsWith('.')
- */
-```
 
 **The error.** A dot-prefixed JavaScript file or a command inside a hidden directory could be loaded. A global ignore expression could skip every other match because `RegExp.test` advances `lastIndex`. An absolute command root ending in `/./` could produce a command named after an ancestor. Array exports also lost aliases and handlers.
 

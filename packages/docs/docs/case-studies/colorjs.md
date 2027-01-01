@@ -1,9 +1,9 @@
 ---
-title: Verifying Color.js with VerifyScript
+title: Formal Verification of Color.js
 sidebar_label: Color.js
 ---
 
-# Verifying Color.js with VerifyScript
+# Formal Verification of Color.js
 
 [Color.js](https://github.com/color-js/color.js) converts, interpolates and serializes colors. We verified **28 of 388 functions and methods** across the [numeric utilities](https://github.com/bhouston/color.js/blob/verifyscript-contracts/src/util.js), color spaces and contrast functions.
 
@@ -17,6 +17,22 @@ npm run verify
 ```
 
 The check verifies 28 functions. Last checked with VerifyScript 0.0.24.
+
+## Example contract
+
+The `copySign` helper takes the magnitude from `to` and the sign from `from`. The second precondition excludes both signs of zero as the source of the sign.
+
+```js
+/**
+ * @requires !Number.isNaN(to)
+ * @requires from < 0 || from > 0
+ * @ensures Math.abs(result) === Math.abs(to)
+ * @ensures from > 0 || result <= 0
+ * @ensures from < 0 || result >= 0
+ */
+```
+
+`copySign` preserves magnitude and puts the result on the correct side of zero under these assumptions. The inequalities allow either sign of a zero result.
 
 ## Bugs found
 
@@ -58,17 +74,7 @@ The array is sparse outside the search interval. The expression `(lo + hi) >> 1`
 
 ## What the contracts establish
 
-```js
-/**
- * @requires !Number.isNaN(to)
- * @requires from < 0 || from > 0
- * @ensures Math.abs(result) === Math.abs(to)
- * @ensures from > 0 || result <= 0
- * @ensures from < 0 || result >= 0
- */
-```
-
-`copySign` preserves magnitude and puts the result on the correct side of zero under these assumptions. The inequalities allow either sign of a zero result. `clamp` keeps a non-NaN value within ordered bounds and preserves values already in range. `isNone` recognizes exactly `null`, and `skipNone` replaces it with zero while preserving numbers. `zdiv` returns positive zero for either zero divisor and otherwise agrees with JavaScript division.
+`clamp` keeps a non-NaN value within ordered bounds and preserves values already in range. `isNone` recognizes exactly `null`, and `skipNone` replaces it with zero while preserving numbers. `zdiv` returns positive zero for either zero divisor and otherwise agrees with JavaScript division.
 
 For [APCA contrast](https://github.com/bhouston/color.js/blob/verifyscript-contracts/src/contrast/APCA.js), the black-level correction never lowers a normalized input and leaves values at or above 0.022 unchanged. Linearization maps the interval from −1 to 1 back into itself. The [HCT lightness helpers](https://github.com/bhouston/color.js/blob/verifyscript-contracts/src/spaces/hct.js) preserve zero on their normalized domains. Other contracts cover missing coordinates, signed powers, dot products, the shape and values of the two Okhsl slopes, selected polynomial endpoints, the distances that limit the chroma in HSLuv and HPLuv, and the unit of a coordinate type. Inverse interpolation gives exactly 0 at the start and exactly 1 at the end of an interval with bounds up to one million.
 

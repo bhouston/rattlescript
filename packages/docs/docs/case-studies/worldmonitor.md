@@ -1,9 +1,9 @@
 ---
-title: Verifying World Monitor with VerifyScript
+title: Formal Verification of World Monitor
 sidebar_label: World Monitor
 ---
 
-# Verifying World Monitor with VerifyScript
+# Formal Verification of World Monitor
 
 [World Monitor](https://github.com/koala73/worldmonitor) is a dashboard that shows news, markets and infrastructure on a live map. We verified contracts on **314 of 3,581 functions and methods** in its shared code and utilities. We found 10 bugs. For example, in a brief with several bold words, the bold and the plain text change places.
 
@@ -17,6 +17,19 @@ npm run verify
 ```
 
 The check verifies 314 functions. Last checked with VerifyScript 0.0.24.
+
+## Example contract
+
+`wrapLon` in [`map-point-offset.ts`](https://github.com/bhouston/worldmonitor/blob/verifyscript-contracts/src/utils/map-point-offset.ts) brings a longitude into the range of a map after it was moved. The contract says that the result is always in this range and that good values stay as they are.
+
+```ts
+/**
+ * @requires -1000000 <= lon && lon <= 1000000
+ * @ensures inRange: -180 <= result && result < 180
+ * @ensures goodValueIsKept: implies(lon === 0 || lon === -180 || lon === 90, result === lon)
+ */
+const wrapLon = (lon: number) => ((((lon + 180) % 360) + 360) % 360) - 180;
+```
 
 ## Bugs found
 
@@ -156,19 +169,6 @@ Other limitations made us rewrite code or drop a claim:
 - The contents of a `Set` that is built from a list are unknown ([#2686](https://github.com/bhouston/verifyscript/issues/2686)). The branch searches the frozen list instead.
 - A default value cannot be `Date.now()` ([#2447](https://github.com/bhouston/verifyscript/issues/2447)). The branch makes the parameter optional and reads the time in the function.
 - A comment in a JavaScript file cannot contain a path such as `@/services` at the start of a line ([#3156](https://github.com/bhouston/verifyscript/issues/3156)).
-
-## Example contract
-
-`wrapLon` in [`map-point-offset.ts`](https://github.com/bhouston/worldmonitor/blob/verifyscript-contracts/src/utils/map-point-offset.ts) brings a longitude into the range of a map after it was moved. The contract says that the result is always in this range and that good values stay as they are.
-
-```ts
-/**
- * @requires -1000000 <= lon && lon <= 1000000
- * @ensures inRange: -180 <= result && result < 180
- * @ensures goodValueIsKept: implies(lon === 0 || lon === -180 || lon === 90, result === lon)
- */
-const wrapLon = (lon: number) => ((((lon + 180) % 360) + 360) % 360) - 180;
-```
 
 ## Scope
 

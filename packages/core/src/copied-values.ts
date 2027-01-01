@@ -1,4 +1,5 @@
 import ts from 'typescript';
+import { typeAt } from './class-types.js';
 import { checksOf } from './checked-values.js';
 import { modifies, placesOf, placeValue } from './field-types.js';
 import { platformFile } from './library.js';
@@ -93,7 +94,7 @@ function rootOf(value: ts.Expression, checker: ts.TypeChecker) {
   let node = unwrap(value);
   for (; isAccess(node); node = unwrap(node.expression)) {
     const field = ts.isPropertyAccessExpression(node) && checker.getSymbolAtLocation(node.name)?.valueDeclaration;
-    if (field && collection.test(checker.getTypeAtLocation(node).symbol?.name)) return { d: field, at };
+    if (field && collection.test(typeAt(node, checker).symbol?.name)) return { d: field, at };
     if (ts.isPropertyAccessExpression(node)) at.unshift(node.name.text);
     else if (ts.isStringLiteralLike(node.argumentExpression)) at.unshift(node.argumentExpression.text);
   }
@@ -113,7 +114,7 @@ function declarationOf(name: ts.Identifier, checker: ts.TypeChecker) {
 function isGeneric(type: ts.Node | undefined, checker: ts.TypeChecker): boolean {
   if (!type) return true;
   if ([ts.SyntaxKind.AnyKeyword, ts.SyntaxKind.UnknownKeyword, ts.SyntaxKind.ThisType].includes(type.kind)) return true;
-  if (ts.isTypeReferenceNode(type) && checker.getTypeAtLocation(type).flags & ts.TypeFlags.TypeParameter) return true;
+  if (ts.isTypeReferenceNode(type) && typeAt(type, checker).flags & ts.TypeFlags.TypeParameter) return true;
   return !!ts.forEachChild(type, (child) => ts.isTypeNode(child) && isGeneric(child, checker));
 }
 
@@ -152,6 +153,8 @@ export function copiedValues(
   mismatchAt: (type: ts.Type, target: ts.Type, path: readonly string[]) => { message: string } | undefined,
   /** Whether an object of one type may be one of the other. */
   maySame: (type: ts.Type, other: ts.Type) => boolean = () => false,
+  /** One type for all the object literals with the same members. */
+  shapeOf: (type: ts.Type) => ts.Type = (type) => type,
 ) {
   const flows = new Map<ts.Declaration, Flow[]>();
   let count = 0;
@@ -182,7 +185,7 @@ export function copiedValues(
   let hasOwnMap = false;
   const isOwnMap = (node: ts.Node) => {
     if (!ts.isClassLike(node) && !ts.isObjectLiteralExpression(node)) return false;
-    const members = checker.getPropertiesOfType(checker.getTypeAtLocation(node));
+    const members = checker.getPropertiesOfType(typeAt(node, checker));
     return (
       // TypeScript asks for this member in each object of type Map or WeakMap.
       members.some(({ name }) => name.startsWith('__@toStringTag')) &&
@@ -195,7 +198,7 @@ export function copiedValues(
     if (hasOwnMap || !ts.isCallExpression(node)) return;
     const [map] = receiverOf(node);
     if (!map || !['get', 'values'].includes(methodOfMap(calledBy(node).library) ?? '')) return;
-    const type = checker.getNonNullableType(checker.getTypeAtLocation(map));
+    const type = checker.getNonNullableType(typeAt(map, checker));
     // A union and a subclass have no type arguments of a Map.
     if (!/^(Weak)?Map$/.test(type.symbol?.name) || !declaredInPlatform(type.symbol)) return;
     const value = checker.getTypeArguments(type as ts.TypeReference)[1];
@@ -203,7 +206,7 @@ export function copiedValues(
     const open = ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.TypeParameter;
     return value && !(value.flags & open) ? unwrap(map) : undefined;
   };
-  const isAny = (node: ts.Node) => !!(checker.getTypeAtLocation(node).flags & ts.TypeFlags.Any);
+  const isAny = (node: ts.Node) => !!(typeAt(node, checker).flags & ts.TypeFlags.Any);
   /** A method and the ones of subclasses that replace it. */
   const withOverrides = (method: Code, name: string) => {
     const cls = method.parent;
@@ -234,7 +237,7 @@ export function copiedValues(
     });
   };
   const constantKey = (key: ts.Expression) => {
-    const type = checker.getTypeAtLocation(key);
+    const type = typeAt(key, checker);
     return type.isStringLiteral() ? type.value : literalKey(key);
   };
 
@@ -287,7 +290,7 @@ export function copiedValues(
   };
 
   const typeOfParameter = (p: ts.ParameterDeclaration) => {
-    const type = checker.getTypeAtLocation(p);
+    const type = typeAt(p, checker);
     return p.dotDotDotToken ? (type.getNumberIndexType() ?? type) : type;
   };
   /** The same as `mismatchAt` for the type of a value, member by member for an object or an array that is written there. */
@@ -300,7 +303,7 @@ export function copiedValues(
     if (ts.isParenthesizedExpression(value)) return misfit(value.expression, target, path, isDefined);
     if (ts.isConditionalExpression(value))
       return misfit(value.whenTrue, target, path, isDefined) ?? misfit(value.whenFalse, target, path, isDefined);
-    const given = checker.getTypeAtLocation(value);
+    const given = typeAt(value, checker);
     // The code can show what a value of type `any` is.
     if (given.flags & ts.TypeFlags.Any) {
       const known = findOrigins(value).filter((origin) => origin !== value && !isAny(origin));
@@ -362,7 +365,7 @@ export function copiedValues(
       }
       // A fixed tuple slot supplies only its own type. An ordinary array or a rest
       // parameter can supply any element of the list.
-      const list = checker.getTypeAtLocation(value);
+      const list = typeAt(value, checker);
       const slot =
         position !== undefined && checker.isTupleType(list) && checker.getPropertyOfType(list, String(position));
       const item = slot ? checker.getTypeOfSymbol(slot) : list.getNumberIndexType();
@@ -375,7 +378,7 @@ export function copiedValues(
     return why;
   };
   const hasTypeParameter = (node: ts.Node): boolean =>
-    (ts.isTypeReferenceNode(node) && !!(checker.getTypeAtLocation(node).flags & ts.TypeFlags.TypeParameter)) ||
+    (ts.isTypeReferenceNode(node) && !!(typeAt(node, checker).flags & ts.TypeFlags.TypeParameter)) ||
     !!ts.forEachChild(node, hasTypeParameter);
   /** The function, the arguments and the list of arguments of a call such as `f.call(o, 1)` and `Reflect.apply(f, o, xs)`. */
   const appliedBy = (node: ts.CallExpression | ts.NewExpression) => {
@@ -487,7 +490,7 @@ export function copiedValues(
     const [first, second] = [a, b].map((type) => checker.getBaseTypeOfLiteralType(type));
     return checker.isTypeAssignableTo(first!, second!) || checker.isTypeAssignableTo(second!, first!);
   };
-  const typeOf = (node: ts.Node) => checker.getNonNullableType(checker.getTypeAtLocation(node));
+  const typeOf = (node: ts.Node) => checker.getNonNullableType(typeAt(node, checker));
   const nothing =
     ts.TypeFlags.StringLike |
     ts.TypeFlags.NumberLike |
@@ -508,6 +511,8 @@ export function copiedValues(
     return found;
   };
   const maxMemberDepth = 4;
+  /** The fewest expressions in a search that is worth sharing. */
+  const minHub = 500;
   /** How many members a path can read from a value of a type: none if the type shows that the first one is not there. */
   const memberDepth = (type: ts.Type, name: string, level = 0): number => {
     if (type.isUnion()) return Math.max(...type.types.map((part) => memberDepth(part, name, level)));
@@ -610,6 +615,13 @@ export function copiedValues(
     return !!initializer && value !== initializer && !modifies(value.parent);
   };
   const allows = (key: string | Keys, name: string) => (typeof key === 'string' ? key === name : key.includes(name));
+  const variables = new Map<ts.Node, ts.Declaration | undefined>();
+  /** The declaration that a name refers to. The searches ask for the same names again and again. */
+  const variableOf = (node: ts.Node) => {
+    if (!ts.isIdentifier(node)) return;
+    if (!variables.has(node)) variables.set(node, declarationOf(node, checker));
+    return variables.get(node);
+  };
   /** What a declaration gives the variable of a name, and what other code does. */
   const givenToVariable = <K extends Keys>(d: ts.Declaration, path: Path<K>, keys = true): Read<K>[] => {
     const own = (flows.get(d) ?? [])
@@ -652,7 +664,7 @@ export function copiedValues(
       const operator = node.operatorToken.getText();
       if (operator === ',' || storing.has(operator)) return all(node.right);
       // A sum with a text is a text whatever the other value is.
-      const isText = !!(checker.getTypeAtLocation(node).flags & ts.TypeFlags.StringLike);
+      const isText = !!(typeAt(node, checker).flags & ts.TypeFlags.StringLike);
       return ['??', '||', '&&'].includes(operator) || (operator === '+' && !isText) ? all(node.left, node.right) : [];
     }
     if (ts.isArrayLiteralExpression(node)) return all(...node.elements);
@@ -697,7 +709,7 @@ export function copiedValues(
     }
     if (ts.isNewExpression(node)) return calledBy(node).library ? all(...(node.arguments ?? [])) : [];
     if (ts.isIdentifier(node)) {
-      const d = declarationOf(node, checker);
+      const d = variableOf(node);
       return d ? givenToVariable(d, path, keys) : [];
     }
     if (!isAccess(node)) return [];
@@ -773,7 +785,7 @@ export function copiedValues(
         for (const arg of rest) put({ value: spreadOf(arg), from: [], object: target, key: undefined, copies: true });
       const callee = node.expression;
       const first = ts.isPropertyAccessExpression(callee) ? adding.get(callee.name.text) : undefined;
-      if (first !== undefined && isAccess(callee) && holdsElements(checker.getTypeAtLocation(callee.expression)))
+      if (first !== undefined && isAccess(callee) && holdsElements(typeAt(callee.expression, checker)))
         for (const arg of node.arguments.slice(first))
           put({ value: spreadOf(arg), from: [], object: callee.expression, key: undefined });
     };
@@ -804,13 +816,15 @@ export function copiedValues(
       : isOpen(type) || !!checker.getIndexInfosOfType(type).length || collection.test(type.symbol?.name);
   const rootsByNode = new Map<ts.Node, Set<ts.Node>>();
   /** The variables, the fields and the new objects that an expression can name. */
-  const rootsOf = (node: ts.Node) => {
+  const rootsOf = (expression: ts.Node) => {
+    // All the mentions of a variable name the same objects.
+    const node = variableOf(expression) ?? expression;
     const known = rootsByNode.get(node);
     if (known) return known;
     const found = new Set<ts.Node>();
-    for (const origin of ts.isExpression(node) ? findOrigins(node) : [node]) {
+    for (const origin of ts.isExpression(expression) ? findOrigins(expression) : [expression]) {
       const name = ts.isPropertyAccessExpression(origin) ? origin.name : origin;
-      const own = ts.isIdentifier(name) ? declarationOf(name, checker) : undefined;
+      const own = variableOf(name);
       found.add(own ?? (origin.kind === ts.SyntaxKind.ThisKeyword ? thisOf(origin) : origin));
     }
     rootsByNode.set(node, found);
@@ -823,22 +837,31 @@ export function copiedValues(
     let type = limits.get(node);
     if (!type) {
       type = typeOf(node);
-      limits.set(node, (type = checker.getBaseConstraintOfType(type) ?? type));
+      limits.set(node, (type = shapeOf(checker.getBaseConstraintOfType(type) ?? type)));
     }
     return type;
   };
   const objectOf = ({ object }: MemberStore) => (ts.isExpression(object) ? unwrap(object) : object);
   const sameTyped = new Map<ts.Type, Map<MemberStore[], number[]>>();
+  const typesOfStores = new Map<MemberStore[], Map<ts.Type, number[]>>();
   /** The stores of a list to an object of a type that can be the given one. Neither type is open. */
   const storesByType = (own: ts.Type, list: MemberStore[]) => {
     let lists = sameTyped.get(own);
     if (!lists) sameTyped.set(own, (lists = new Map()));
     let places = lists.get(list);
     if (!places) {
-      places = list.flatMap((store, i) => {
-        const other = limitOf(objectOf(store));
-        return !isOpen(other) && maySame(own, other) ? [i] : [];
-      });
+      let byType = typesOfStores.get(list);
+      if (!byType) {
+        typesOfStores.set(list, (byType = new Map()));
+        for (const [i, store] of list.entries()) {
+          const other = limitOf(objectOf(store));
+          if (isOpen(other)) continue;
+          const same = byType.get(other);
+          if (same) same.push(i);
+          else byType.set(other, [i]);
+        }
+      }
+      places = [...byType].flatMap(([other, same]) => (maySame(own, other) ? same : [])).sort((a, b) => a - b);
       lists.set(list, places);
     }
     return places;
@@ -877,24 +900,33 @@ export function copiedValues(
   };
   const noStores: MemberStore[] = [];
   let stored: ReturnType<typeof memberStores> | undefined;
-  let everyStore: MemberStore[] | undefined;
+  // The copies of all the members of an object are in a list of their own.
+  let unnamed: MemberStore[][] = [];
+  let everyStore: MemberStore[][] = [];
   /** The types and the origins whose stores one search already has, for each list and path. */
   type Searched = Map<MemberStore[], Map<string, Set<ts.Type | ts.Node>>>;
   /** What a path can read from an object because code puts it there, also under another name of the object. */
   const putIn = (node: ts.Expression | ts.BindingPattern, path: Path<Keys>, searched: Searched): Read<Keys>[] => {
-    stored ??= memberStores();
+    if (!stored) {
+      stored = memberStores();
+      const apart = (list: MemberStore[]) => [list.filter((one) => !one.copies), list.filter((one) => one.copies)];
+      unnamed = apart(stored.get(undefined) ?? noStores);
+      everyStore = apart([...stored.values()].flat());
+    }
     const [name, ...rest] = path;
     const own = typeOf(node);
     if (own.flags & nothing || (name === undefined && !holdsElements(own))) return [];
     const lists =
       name !== undefined
-        ? [name, undefined].flat().map((key) => stored!.get(key) ?? noStores)
+        ? [...[name].flat().map((key) => stored!.get(key) ?? noStores), ...unnamed]
         : isOpen(own) || own.getStringIndexType()
-          ? [(everyStore ??= [...stored.values()].flat())]
-          : [stored.get(undefined) ?? noStores];
-    const place = JSON.stringify([isOpen(limitOf(node)), path]);
+          ? everyStore
+          : unnamed;
+    const open = isOpen(limitOf(node));
     return lists.flatMap((list) => {
-      // Many expressions have the same type or the same origin, and one search needs their stores once.
+      // Many expressions have the same type or the same origin, and one search needs their stores once. Only a copy
+      // of all the members depends on the name that the path asks for.
+      const place = JSON.stringify([open, list[0]?.copies ? path : rest]);
       let places = searched.get(list);
       if (!places) searched.set(list, (places = new Map()));
       let had = places.get(place);
@@ -920,54 +952,92 @@ export function copiedValues(
       spreads.some(({ expression }) => expression === read[0]) ? copiedRead(read[0] as ts.Expression) : read,
     );
   };
-  /** The expressions that give a value, on the way from its origin to a place. */
-  const findOrigins = (value: ts.Expression, aliased = false): ts.Expression[] => {
+  // Keep paths with different first names apart. A computed first key can cover
+  // several names, so check it too. An empty path covers every member.
+  type Visits = {
+    type: ts.Type;
+    named: Map<string, Path<Keys>[]>;
+    computed: Path<Keys>[];
+    prefixes?: Read<Keys>[];
+  };
+  const isCovered = ({ named, computed }: Visits, path: Path<Keys>) => {
+    const coversPath = (prefix: Path<Keys>) =>
+      prefix.length <= path.length && prefix.every((key, i) => covers(key, path[i]!));
+    const [first] = path;
+    return computed.some(coversPath) || (typeof first === 'string' && !!named.get(first)?.some(coversPath));
+  };
+  /** One search. `from` is the step that led to a read, and `hits` counts how often a value is found again. */
+  type Step = { node: ts.Node; isWhole: boolean; from: Step | undefined; leads?: true };
+  type Walk = { found: ts.Expression[]; whole: Set<ts.Node>; visited: Map<ts.Node, Visits>; hub?: Hub | undefined };
+  /**
+   * A search that others share. Values of type `any` connect thousands of expressions, and almost each search gets to
+   * all of them. An expression in `core` leads to the start of this search and the start leads to it, so both have the
+   * same origins.
+   */
+  type Hub = Walk & { start: ts.Expression; core: Set<ts.Node>; types?: Set<ts.Type> };
+  let hub: Hub | undefined;
+  let hubTries = 0;
+  const walkFrom = (value: ts.Expression, aliased: boolean, own?: Hub, hits?: Map<ts.Node, number>): Walk => {
     const found: ts.Expression[] = [];
     const whole = new Set<ts.Node>();
+    const expanded = new Set<ts.Node>();
     const searched: Searched = new Map();
-    // Keep paths with different first names apart. A computed first key can cover
-    // several names, so check it too. An empty path covers every member.
-    type Visits = {
-      type: ts.Type;
-      named: Map<string, Path<Keys>[]>;
-      computed: Path<Keys>[];
-      prefixes?: Read<Keys>[];
-    };
     const visited = new Map<ts.Node, Visits>();
-    let pending: Read<Keys>[] = [[value, []]];
+    const shared = aliased && !own ? hub : undefined;
+    const target = own ?? shared;
+    let joined: Hub | undefined;
+    // All the steps that lead to an expression in the core lead to the start of the hub.
+    const leadsToHub = (from: Step | undefined) => {
+      for (let step = from; step && target && !step.leads; step = step.from) {
+        step.leads = true;
+        if (step.isWhole && (own ? whole : target.whole).has(step.node)) target.core.add(step.node);
+      }
+    };
+    let pending: [read: Read<Keys>, from: Step | undefined][] = [[[value, []], undefined]];
     while (pending.length) {
       const reads = pending;
       pending = [];
-      for (const [given, path] of reads) {
+      for (const [[given, path], from] of reads) {
         if (path.length > maxMemberDepth) continue;
         const node = ts.isExpression(given) ? unwrap(given) : given;
-        if (whole.has(node)) continue;
         const first = path[0];
+        if (first === undefined && target?.core.has(node)) {
+          leadsToHub(from);
+          if (shared) joined = shared;
+        }
+        if (whole.has(node) || joined?.whole.has(node)) {
+          hits?.set(node, (hits.get(node) ?? 0) + 1);
+          continue;
+        }
+        const step: Step | undefined = target && { node, isWhole: first === undefined, from };
+        const add = (next: Read<Keys>[]) => {
+          for (const read of next) pending.push([read, step]);
+        };
         if (first === undefined) {
           whole.add(node);
           visited.delete(node);
           if (ts.isExpression(node)) found.push(node);
-          pending.push(
-            ...(aliased
-              ? [...wholeSources(node), ...putIn(node, path, searched)]
-              : sourcesOf<Keys>(node, path, grouped)),
-          );
+          // All the mentions of a variable get the same values, and many stores can give it one.
+          const variable = variableOf(node);
+          if (!variable || !expanded.has(variable))
+            add(aliased ? wholeSources(node) : sourcesOf<Keys>(node, path, grouped));
+          if (variable) expanded.add(variable);
+          if (aliased) add(putIn(node, path, searched));
           continue;
         }
 
+        const other = joined?.visited.get(node);
+        if (other && isCovered(other, path)) continue;
         let seen = visited.get(node);
         if (!seen) {
           seen = { type: typeOf(node), named: new Map(), computed: [] };
           visited.set(node, seen);
         }
-        const coversPath = (prefix: Path<Keys>) =>
-          prefix.length <= path.length && prefix.every((key, i) => covers(key, path[i]!));
-        if (seen.computed.some(coversPath)) continue;
+        if (isCovered(seen, path)) continue;
         let checked = path;
         if (typeof first === 'string') {
           if (path.length > depthOf(seen.type, first)) continue;
           const named = seen.named.get(first);
-          if (named?.some(coversPath)) continue;
           if (named) named.push(path);
           else seen.named.set(first, [path]);
         } else {
@@ -977,20 +1047,40 @@ export function copiedValues(
           if (keys.length !== first.length) checked = [keys, ...path.slice(1)];
         }
 
-        if (aliased) pending.push(...putIn(node, checked, searched));
+        if (aliased) add(putIn(node, checked, searched));
         // Literals and variable assignments consume path components. Other reads
         // only prepend names. Resolve those prefixes once per node and search.
         if (ts.isObjectLiteralExpression(node) || ts.isIdentifier(node)) {
-          pending.push(...sourcesOf<Keys>(node, checked, grouped));
+          add(sourcesOf<Keys>(node, checked, grouped));
           continue;
         }
         const prefixes = (seen.prefixes ??= sourcesOf<Keys>(node, [], grouped));
-        for (const [next, prefix] of prefixes)
-          if (prefix.length + checked.length <= maxMemberDepth)
-            pending.push([next, prefix.length ? [...prefix, ...checked] : checked]);
+        add(
+          prefixes
+            .filter(([, prefix]) => prefix.length + checked.length <= maxMemberDepth)
+            .map(([next, prefix]) => [next, prefix.length ? [...prefix, ...checked] : checked]),
+        );
       }
     }
-    return found;
+    return { found, whole, visited, hub: joined };
+  };
+  /** The expressions that give a value, on the way from its origin to a place. */
+  const findOrigins = (value: ts.Expression) => walkFrom(value, false).found;
+  /** The origins of a value, also through another name of an object. Searches can share a part. */
+  const aliasedOrigins = (value: ts.Expression): Walk => {
+    const hits = hub || hubTries > 2 ? undefined : new Map<ts.Node, number>();
+    const walk = walkFrom(value, true, undefined, hits);
+    if (!hits || walk.whole.size < minHub) return walk;
+    // Most searches get to the value without a known type that this one found most often.
+    hubTries++;
+    let start: ts.Expression | undefined;
+    for (const [node, n] of hits)
+      if (ts.isExpression(node) && isOpen(limitOf(node)) && n > (start ? hits.get(start)! : 0)) start = node;
+    if (!start) return walk;
+    const own: Hub = { start, core: new Set([start]), found: [], whole: new Set(), visited: new Map() };
+    Object.assign(own, walkFrom(start, true, own));
+    if (own.whole.size >= minHub) hub = own;
+    return walk;
   };
   files.forEach(collect);
   let countedRoots = -1;
@@ -1000,7 +1090,11 @@ export function copiedValues(
     countedRoots = count;
     rootsByNode.clear();
     storesByRoot.clear();
+    hub = undefined;
+    hubTries = 0;
   };
+  const typesOf = (found: ts.Expression[]) =>
+    new Set(found.flatMap((origin) => (isAny(origin) ? [] : partsOf(typeOf(origin)))));
   let before: number;
   // A function that a parameter holds is known only after the calls that pass it.
   do {
@@ -1022,9 +1116,9 @@ export function copiedValues(
           if (!members.has(key)) members.set(key, { declaration, name: symbol.name });
         }
       };
-      const types = new Set<ts.Type>();
-      for (const origin of findOrigins(receiver, true))
-        if (!isAny(origin)) for (const part of partsOf(typeOf(origin))) types.add(part);
+      const { found, hub: shared } = aliasedOrigins(receiver);
+      const own = typesOf(found);
+      const types = shared ? new Set([...own, ...(shared.types ??= typesOf(shared.found))]) : own;
       for (const type of types) {
         if (name !== undefined) addMember(checker.getPropertyOfType(type, name));
         else checker.getPropertiesOfType(type).forEach(addMember);
@@ -1034,11 +1128,15 @@ export function copiedValues(
   } while (count > before);
   forgetRoots();
 
-  const origins = new Map<ts.Expression, ts.Expression[]>();
-  const originsOf = (value: ts.Expression) => {
-    const found = origins.get(value) ?? findOrigins(value, true);
-    origins.set(value, found);
-    return found;
+  const origins = new Map<ts.Expression, Walk>();
+  /** Whether a test holds for an origin of a value, also through another name of an object. */
+  const someOrigin = (value: ts.Expression, test: (origin: ts.Expression) => boolean) => {
+    let walk = origins.get(value);
+    if (!walk) {
+      const { found, hub: shared } = aliasedOrigins(value);
+      origins.set(value, (walk = { found, whole: new Set(), visited: new Map(), hub: shared }));
+    }
+    return walk.found.some(test) || !!walk.hub?.found.some(test);
   };
 
   const isAnyType = (type: ts.Type | undefined) => !!type && !!(type.flags & ts.TypeFlags.Any);
@@ -1053,6 +1151,15 @@ export function copiedValues(
     });
   /** Whether a path of members, or an element before it, leads through elements of the type any. */
   const readsAnyElement = (type: ts.Type, path: readonly string[], isElement: boolean): boolean => {
+    let known = anyElementReads.get(type);
+    if (!known) anyElementReads.set(type, (known = new Map()));
+    const key = JSON.stringify([isElement, path]);
+    let reads = known.get(key);
+    if (reads === undefined) known.set(key, (reads = findsAnyElement(type, path, isElement)));
+    return reads;
+  };
+  const anyElementReads = new Map<ts.Type, Map<string, boolean>>();
+  const findsAnyElement = (type: ts.Type, path: readonly string[], isElement: boolean): boolean => {
     if (isElement && hasAnyElements(type)) return true;
     const [name, ...rest] = path;
     if (name === undefined) return false;
@@ -1070,11 +1177,11 @@ export function copiedValues(
     if (ts.isBindingElement(d)) {
       const key = ts.isObjectBindingPattern(d.parent) && !d.dotDotDotToken ? (d.propertyName ?? d.name) : undefined;
       const name = key && memberKey(key as ts.PropertyName);
-      return readsAnyElement(checker.getTypeAtLocation(d.parent), name === undefined ? [] : [name], !key);
+      return readsAnyElement(typeAt(d.parent, checker), name === undefined ? [] : [name], !key);
     }
     if (ts.isVariableDeclaration(d)) {
       const loop = d.parent.parent;
-      return ts.isForOfStatement(loop) && hasAnyElements(checker.getTypeAtLocation(loop.expression));
+      return ts.isForOfStatement(loop) && hasAnyElements(typeAt(loop.expression, checker));
     }
     // `xs.forEach((x) => ...)`
     const call = ts.isParameter(d) && !d.type && !ts.getJSDocType(d) ? outer(d.parent) : undefined;
@@ -1092,7 +1199,7 @@ export function copiedValues(
   };
   /** Whether a call runs a built-in method of an object with such elements, as `xs.pop()` and `map.get(key)` do. */
   const readsPlatform = (call: ts.CallExpression) =>
-    !!calledBy(call).library && receiverOf(call).some((node) => hasAnyElements(checker.getTypeAtLocation(node)));
+    !!calledBy(call).library && receiverOf(call).some((node) => hasAnyElements(typeAt(node, checker)));
   /** The reads without such an element. */
   const typed = new Set<string>();
   /**
@@ -1108,7 +1215,7 @@ export function copiedValues(
       const id = [idOf(node), ...path, isElement].join();
       if (visited.has(id) || typed.has(id) || path.length > maxMemberDepth) continue;
       visited.add(id);
-      const type = checker.getTypeAtLocation(node);
+      const type = typeAt(node, checker);
       const named = ts.isIdentifier(node) ? declarationOf(node, checker) : undefined;
       // The name in `import * as other` stands for a file, which has no type of its own.
       const d = named && !ts.isSourceFile(named) ? named : undefined;
@@ -1122,9 +1229,9 @@ export function copiedValues(
       }
       // A use with another type than an `any` or `unknown` variable comes after a test.
       const open = ts.TypeFlags.Any | ts.TypeFlags.Unknown;
-      if (d && !(type.flags & open) && checker.getTypeAtLocation(d).flags & open) continue;
+      if (d && !(type.flags & open) && typeAt(d, checker).flags & open) continue;
       // A cast says what the value is. The check trusts it, as in every other store.
-      const shown = checker.getTypeAtLocation(given);
+      const shown = typeAt(given, checker);
       if (
         node !== given &&
         (type.flags & open ? !(shown.flags & open) : hasAnyElements(type) && !hasAnyElements(shown))
@@ -1135,8 +1242,7 @@ export function copiedValues(
         if (d && namesAnyElement(d)) return node;
         if (ts.isCallExpression(node) && readsPlatform(node)) return node;
         const key = isAccess(node) ? keyOfAccess(node) : undefined;
-        if (isAccess(node) && readsAnyElement(checker.getTypeAtLocation(node.expression), key ? [key] : [], !key))
-          return node;
+        if (isAccess(node) && readsAnyElement(typeAt(node.expression, checker), key ? [key] : [], !key)) return node;
       }
       // What a built-in function makes of a list has the type that TypeScript finds from the functions in the call.
       const isMade = ts.isCallExpression(node) && !!calledBy(node).library;
@@ -1262,5 +1368,5 @@ export function copiedValues(
       for (const id of visited) clean.add(id);
     };
   };
-  return { copied, originsOf, uncheckedElement, hasAnyElements };
+  return { copied, someOrigin, uncheckedElement, hasAnyElements };
 }

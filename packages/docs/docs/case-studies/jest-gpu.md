@@ -1,9 +1,9 @@
 ---
-title: Verifying jest-gpu with VerifyScript
+title: Formal Verification of jest-gpu
 sidebar_label: jest-gpu
 ---
 
-# Verifying jest-gpu with VerifyScript
+# Formal Verification of jest-gpu
 
 [jest-gpu](https://github.com/bhouston/jest-gpu) provides Jest environments for testing WebGL and WebGPU in Node.js, so tests can read pixels from a canvas without a browser window. We verified contracts on **6 of 24 functions and accessors** and found that a failed unmapping leaked a staging buffer.
 
@@ -17,6 +17,16 @@ pnpm verify
 ```
 
 The check verifies 6 functions. Last checked with VerifyScript 0.0.24.
+
+## Example contract
+
+The [canvas getter contracts](https://github.com/bhouston/jest-gpu/pull/88/files) require `clientWidth` to return `this.width` and `clientHeight` to return `this.height`.
+
+```ts
+/** @ensures result === this.width */
+```
+
+When we changed the width getter to return the height, VerifyScript found a canvas with width 1 and height 0.
 
 ## Bugs found
 
@@ -63,7 +73,7 @@ The table lists all 18 functions that are not verified. Some have more than one 
 
 We wrote the contracts in JSDoc and installed `verifyscript` as a development dependency. The `verify` script runs `vsc` against `packages/jest-environment-webgpu-node`. GitHub Actions checks pull requests.
 
-The [helper contracts](https://github.com/bhouston/jest-gpu/pull/83/files) cover three functions. The [canvas getter contracts](https://github.com/bhouston/jest-gpu/pull/88/files) require `clientWidth` to return `this.width` and `clientHeight` to return `this.height`. When we changed the width getter to return the height, VerifyScript found a canvas with width 1 and height 0.
+The [helper contracts](https://github.com/bhouston/jest-gpu/pull/83/files) cover three functions.
 
 ## Additional study guarantees
 

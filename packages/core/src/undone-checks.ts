@@ -1,4 +1,5 @@
 import ts from 'typescript';
+import { typeAt } from './class-types.js';
 import { checksOf, passed as passedTests } from './checked-values.js';
 import { marker } from './lowering.js';
 import { setsField } from './class-fields.js';
@@ -91,12 +92,12 @@ function wayOut(value: ts.Expression, name: string, before: readonly ts.Node[], 
     ts.isIdentifier(node) ||
     (ts.isPropertyAccessExpression(node) && (isThis(node.expression) || short(node.expression)));
   const has = (part: ts.Node) => {
-    const member = checker.getPropertyOfType(checker.getTypeAtLocation(part), name);
+    const member = checker.getPropertyOfType(typeAt(part, checker), name);
     return short(part) && !!member && !(member.flags & ts.SymbolFlags.Optional);
   };
   const other = before.findLast(has);
   if (!/^[\w$]+$/.test(name) || !short(value)) return `Write the member ${name} after it, with a default`;
-  const type = checker.getTypeAtLocation(value);
+  const type = typeAt(value, checker);
   const given = `${value.getText()}${checker.getNonNullableType(type) === type ? '.' : '?.'}${name}`;
   return other
     ? `Write ${name}: ${given} ?? ${other.getText()}.${name} after it`
@@ -130,7 +131,7 @@ export function lostMembers(
         return invocation.call.arguments[index] ?? part;
       })
     : source;
-  const own = checker.getTypeAtLocation(invocation?.call ?? object);
+  const own = typeAt(invocation?.call ?? object, checker);
   const place = checker.getContextualType(invocation?.call ?? object) ?? own;
   /** The type that the object says its member has. A pattern such as `const { size } = object` says nothing. */
   const declared = (name: string) => {
@@ -169,7 +170,7 @@ export function lostMembers(
     // A later member replaces one before it. That of `test ? { size: 1 } : {}` does not, and its type has `undefined`.
     const names = ts.isExpression(part)
       ? checker
-          .getPropertiesOfType(checker.getTypeAtLocation(part))
+          .getPropertiesOfType(typeAt(part, checker))
           .filter((m) => !(m.flags & ts.SymbolFlags.Optional) && !canBeUnset(checker.getTypeOfSymbol(m), checker))
           .map(({ name }) => name)
       : [memberKey(part.name!) ?? []].flat();
@@ -196,7 +197,7 @@ function writtenArguments(use: ts.Identifier, checker: ts.TypeChecker): ts.Expre
   const isWritten = (node: ts.Expression): boolean => {
     if (ts.isParenthesizedExpression(node)) return isWritten(node.expression);
     if (ts.isConditionalExpression(node)) return isWritten(node.whenTrue) && isWritten(node.whenFalse);
-    const members = ts.isObjectLiteralExpression(node) && checker.getTypeAtLocation(node).getProperties();
+    const members = ts.isObjectLiteralExpression(node) && typeAt(node, checker).getProperties();
     return !!members && !members.some((member) => isAny(checker.getTypeOfSymbol(member))) && !hides(node);
   };
   const isRead = (one: ts.Identifier) =>
@@ -232,7 +233,7 @@ export function undefinedMembers(
   const isAdded = (member: ts.Symbol) =>
     checker.getTypeOfSymbol(member) === checker.getUndefinedType() &&
     !!member.declarations?.some((d) => ts.isObjectLiteralElementLike(d));
-  const given = checker.getTypeAtLocation(node);
+  const given = typeAt(node, checker);
   for (const part of given.isUnion() ? given.types : [given]) {
     for (const member of checker.getPropertiesOfType(part)) {
       if (isAdded(member)) continue;
@@ -380,7 +381,7 @@ function isText(given: ts.Expression, checker: ts.TypeChecker): boolean {
     const owner = method && ts.isInterfaceDeclaration(method.parent) && method.parent.name.text;
     return (
       !ts.isOptionalChain(value) &&
-      !!(checker.getTypeAtLocation(value).flags & ts.TypeFlags.String) &&
+      !!(typeAt(value, checker).flags & ts.TypeFlags.String) &&
       builtIn(method) &&
       !!owner &&
       ['String', 'Number', 'Array', 'ReadonlyArray'].includes(owner)
@@ -468,7 +469,7 @@ export function heldArray(value: ts.Expression, checker: ts.TypeChecker) {
   if (ts.isElementAccessExpression(access)) {
     const { expression: list, argumentExpression: index } = access;
     if (ts.isNumericLiteral(index) && items(list, checker)) return;
-    return checker.getTypeAtLocation(list).getNumberIndexType() ? list : undefined;
+    return typeAt(list, checker).getNumberIndexType() ? list : undefined;
   }
   const d = ts.isIdentifier(access) && nameSymbol(access, checker)?.valueDeclaration;
   if (!d || !(ts.isVariableDeclaration(d) || ts.isBindingElement(d)) || d.initializer) return;
@@ -596,7 +597,7 @@ function plainValue(
 ): ts.Type | undefined {
   if (seen.has(value)) return;
   seen.add(value);
-  const type = checker.getTypeAtLocation(value);
+  const type = typeAt(value, checker);
   if (standsForObject(type, target, checker)) return type;
   const among = (...values: ts.Expression[]) => {
     for (const inner of values) {
@@ -615,8 +616,7 @@ function plainValue(
   const variable = ts.isIdentifier(value) && nameSymbol(value, checker)?.valueDeclaration;
   if (!variable || !ts.isVariableDeclaration(variable) || !variable.initializer) return;
   // A check can exclude some of the values that the variable gets, and the type any is trusted.
-  if (!(type.flags & ts.TypeFlags.Any) && checker.getTypeAtLocation(variable) === type)
-    return among(variable.initializer);
+  if (!(type.flags & ts.TypeFlags.Any) && typeAt(variable, checker) === type) return among(variable.initializer);
 }
 
 /** The field that an expression reads, also as `o['x']` and through a pattern such as `{ x }`. */
@@ -627,7 +627,7 @@ function fieldRead(read: ts.Expression, checker: ts.TypeChecker) {
     key === undefined ? undefined : checker.getPropertyOfType(type, key);
   if (ts.isElementAccessExpression(read) && ts.isStringLiteralLike(read.argumentExpression))
     return {
-      symbol: property(checker.getTypeAtLocation(read.expression), read.argumentExpression.text),
+      symbol: property(typeAt(read.expression, checker), read.argumentExpression.text),
       object: read.expression,
     };
   const at = ts.isIdentifier(read) ? nameSymbol(read, checker)?.valueDeclaration : undefined;
@@ -636,7 +636,7 @@ function fieldRead(read: ts.Expression, checker: ts.TypeChecker) {
   const { parent: holder } = at.parent;
   const root = ts.findAncestor(at, (n) => ts.isVariableDeclaration(n) || ts.isParameter(n));
   return {
-    symbol: property(checker.getTypeAtLocation(at.parent), memberKey((at.propertyName ?? read) as ts.PropertyName)),
+    symbol: property(typeAt(at.parent, checker), memberKey((at.propertyName ?? read) as ts.PropertyName)),
     object: ts.isVariableDeclaration(holder) ? holder.initializer : root && ts.isParameter(root) ? root : undefined,
   };
 }
@@ -655,7 +655,7 @@ function stored(
     const items = literal && ts.isArrayLiteralExpression(literal) ? literal.elements : undefined;
     return target.elements.flatMap((to, i) => {
       const item = items?.[i];
-      const given = item ? checker.getTypeAtLocation(item) : type.getNumberIndexType();
+      const given = item ? typeAt(item, checker) : type.getNumberIndexType();
       return given ? stored(to, given, item, checker) : [];
     });
   }
@@ -751,7 +751,7 @@ function takesElement(call: ts.CallExpression, checker: ts.TypeChecker, target: 
   const method = checker.getResolvedSignature(call)?.declaration;
   if (!method || !builtIn(method) || !ts.isPropertyAccessExpression(callee) || call.questionDotToken) return false;
   if (!['pop', 'shift'].includes(callee.name.text) || callee.questionDotToken) return false;
-  const list = checker.getTypeAtLocation(callee.expression);
+  const list = typeAt(callee.expression, checker);
   // The element itself can be undefined, as in an array of `number | undefined`.
   const item = checker.isArrayType(list) ? list.getNumberIndexType() : undefined;
   if (!item || !target || !checker.isTypeAssignableTo(item, target)) return false;
@@ -883,7 +883,7 @@ function assertedMissing(
   if (ts.isIdentifier(source) && hasAlternative(source, checker)) return;
   if (ts.isCallExpression(source) && takesElement(source, checker, checker.getContextualType(read) ?? to)) return;
   // TypeScript has already narrowed the operand if a test before the assertion ruled out null or undefined.
-  const type = checker.getTypeAtLocation(source);
+  const type = typeAt(source, checker);
   const parts = type.isUnion() ? type.types : [type];
   for (const part of parts) {
     if (!(part.flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined)) || (to && checker.isTypeAssignableTo(part, to)))
@@ -1095,7 +1095,7 @@ export function unsetNames(
         (ts.isIdentifier(arg) || ts.isObjectLiteralExpression(arg)) &&
         typescriptFile.test(arg.getSourceFile().fileName)
       ) {
-        const type = checker.getTypeAtLocation(arg);
+        const type = typeAt(arg, checker);
         const cls = type.symbol?.valueDeclaration;
         // A diagnostic on put(box, { n: 'a' }) can be outside the code that stores o.n.
         if (cls && ts.isObjectLiteralExpression(cls)) {
@@ -1213,11 +1213,11 @@ function unsetStores(node: ts.Node, context: Context) {
   const target = loop ? (loop.initializer as ts.Expression) : assignment ? assignment.left : undefined;
   if (!target) return [];
   const value = assignment ? assignment.right : undefined;
-  const type = checker.getTypeAtLocation(value ?? (loop as ts.ForOfStatement).expression);
+  const type = typeAt(value ?? (loop as ts.ForOfStatement).expression, checker);
   const given = value ? type : type.getNumberIndexType();
   return (given ? stored(target, given, value, checker) : []).flatMap((place) => {
     const message = place.value
-      ? (unsetSource(place.value, context, checker.getTypeAtLocation(place.target)) ??
+      ? (unsetSource(place.value, context, typeAt(place.target, checker)) ??
         (place.target.parent === node || context.wrong ? undefined : voidSource(place.value, context)))
       : unsetField({ symbol: place.symbol, object: value }, place.target, context);
     return message ? [{ target: place.target, message }] : [];
@@ -1366,7 +1366,7 @@ function wrongResult(
     const fits = (type: ts.Type) => checker.isTypeAssignableTo(type, target);
     const wrong = (result: ts.Expression | undefined): string | undefined => {
       if (!result && defined) return;
-      const given = result ? typeOf(checker.getTypeAtLocation(result)) : checker.getUndefinedType();
+      const given = result ? typeOf(typeAt(result, checker)) : checker.getUndefinedType();
       // Reading the call result rules out a missing object, not missing members or a promise's fulfillment.
       const type = defined || (dereferenced && !awaits) ? checker.getNonNullableType(given) : given;
       if (!fits(type) || standsForObject(type, target, checker)) return checker.typeToString(type);
@@ -1437,7 +1437,7 @@ function convertsObject(value: ts.Expression, checker: ts.TypeChecker): boolean 
     }
     return !(type.symbol?.name === 'Date' && type.symbol.declarations?.every(builtIn));
   };
-  return object(checker.getTypeAtLocation(value));
+  return object(typeAt(value, checker));
 }
 
 /** Whether an iteration over a value can run an iterator that is not built in. */
@@ -1449,7 +1449,7 @@ function iteratesObject(value: ts.Node, checker: ts.TypeChecker): boolean {
         checker.isArrayType(type) ||
         checker.isTupleType(type) ||
         (/^(?:Readonly)?(?:Map|Set)$/.test(type.symbol?.name ?? '') && !!type.symbol.declarations?.every(builtIn));
-  return !known(checker.getTypeAtLocation(value));
+  return !known(typeAt(value, checker));
 }
 
 /** Whether an operator or a statement without a call runs code of an object: a conversion, an iterator or `hasInstance`. */
@@ -1480,7 +1480,7 @@ function runsHidden(node: ts.Node, checker: ts.TypeChecker): boolean {
       .some((p) => p.name.startsWith('__@hasInstance') && !p.declarations?.every(builtIn));
   if (/^(?:[!=]==|&&=?|\|\|=?|\?\?=?|,)$/.test(operator)) return false;
   const isMissing = (value: ts.Expression) =>
-    !(checker.getTypeAtLocation(value).flags & ~(ts.TypeFlags.Null | ts.TypeFlags.Undefined));
+    !(typeAt(value, checker).flags & ~(ts.TypeFlags.Null | ts.TypeFlags.Undefined));
   if (/^[!=]=$/.test(operator) && (isMissing(left) || isMissing(right))) return false;
   return converts(left) || converts(right);
 }
@@ -1492,7 +1492,7 @@ function runsCode(node: ts.Node, checker: ts.TypeChecker) {
   if (!ts.isCallExpression(node) && !ts.isNewExpression(node)) return false;
   if (ts.isCallExpression(node) && marker(checker, node)) return false;
   const passesCode = node.arguments?.some(
-    (arg) => !ts.isFunctionLike(arg) && checker.getTypeAtLocation(arg).getCallSignatures().length,
+    (arg) => !ts.isFunctionLike(arg) && typeAt(arg, checker).getCallSignatures().length,
   );
   const declared = checker.getResolvedSignature(node)?.declaration;
   // The types of Node.js declare this one, too. Others there, such as `emit`, can run any code.
@@ -1600,7 +1600,7 @@ function undoing(read: ts.PropertyAccessExpression, checker: ts.TypeChecker): ts
 function inherited(target: ts.Expression, checker: ts.TypeChecker) {
   if (!ts.isPropertyAccessExpression(target) || target.expression.kind !== ts.SyntaxKind.ThisKeyword) return;
   const cls = ts.findAncestor(target, ts.isClassLike);
-  const own = cls && checker.getTypeAtLocation(cls);
+  const own = cls && typeAt(cls, checker);
   const base = own?.isClassOrInterface() ? checker.getBaseTypes(own)[0] : undefined;
   const field = base && checker.getPropertyOfType(base, target.name.text);
   return field && checker.getTypeOfSymbolAtLocation(field, target);
@@ -1615,8 +1615,8 @@ function targetType(node: ts.Expression, checker: ts.TypeChecker): ts.Type | und
   const symbol = checker.getSymbolAtLocation(ts.isPropertyAccessExpression(node) ? node.name : node);
   if (symbol) return checker.getTypeOfSymbol(symbol);
   if (!ts.isElementAccessExpression(node)) return;
-  const object = checker.getTypeAtLocation(node.expression);
-  const key = checker.getTypeAtLocation(node.argumentExpression);
+  const object = typeAt(node.expression, checker);
+  const key = typeAt(node.argumentExpression, checker);
   const property = key.isStringLiteral() && checker.getPropertyOfType(object, key.value);
   return property ? checker.getTypeOfSymbol(property) : checker.getIndexTypeOfType(object, ts.IndexKind.Number);
 }
@@ -1711,7 +1711,7 @@ export function hiddenIn(
     if (!symbol) continue;
     const declared = checker.getTypeOfSymbol(symbol);
     if (checker.isTypeAssignableTo(declared, target)) continue;
-    if (!checker.isTypeAssignableTo(checker.getTypeAtLocation(read), target)) continue;
+    if (!checker.isTypeAssignableTo(typeAt(read, checker), target)) continue;
     const by = undoing(read as ts.PropertyAccessExpression, checker);
     if (!by) continue;
     const rest = (declared.isUnion() ? declared.types : [declared]).filter(({ flags }) => !(flags & ts.TypeFlags.Null));
@@ -1749,14 +1749,14 @@ export function hiddenMisfits(file: ts.SourceFile, context: Context) {
     for (const { target, message } of unsetStores(node, context))
       if (target.parent !== node && changed(target)) found.push({ store: target, message, nullable: false });
     if ((ts.isPropertyDeclaration(node) || ts.isParameter(node)) && node.initializer)
-      store(node, node.initializer, checker.getTypeAtLocation(node));
+      store(node, node.initializer, typeAt(node, checker));
     if (ts.isBinaryExpression(node) && changed(node.left)) {
       // The other operators give a number for any operand, or a type error.
       const operator = node.operatorToken.getText();
       if (storing.has(operator) || operator === '+=')
-        store(node.left, node.right, checker.getTypeAtLocation(node.left), operator === '+=');
+        store(node.left, node.right, typeAt(node.left, checker), operator === '+=');
       const type = inherited(node.left, checker);
-      const value = checker.getTypeAtLocation(node.right);
+      const value = typeAt(node.right, checker);
       if (type && node.operatorToken.kind === ts.SyntaxKind.EqualsToken && !checker.isTypeAssignableTo(value, type)) {
         const message = `the base class gives it the type ${checker.typeToString(type)}, not ${checker.typeToString(value)}`;
         found.push({ store: node.left, message, nullable: false });

@@ -1,4 +1,14 @@
+const { readFileSync } = require('node:fs');
+const { join } = require('node:path');
 const clidoc = require('@clidoc/docusaurus');
+
+// Only the first table covers study forks. Projects using VerifyScript have their own homepage section.
+const studyIndex = readFileSync(join(__dirname, 'docs/case-studies/index.md'), 'utf8');
+const forks = studyIndex.split(/^## Projects that use VerifyScript$/m)[0];
+const studies = Array.from(
+  forks.matchAll(/^\| \[([^\]]+)\]\(([^)]+)\.md\) *\| *(\d+) *\|/gm),
+  ([, name, slug, bugs]) => ({ name, slug, bugs: Number(bugs) }),
+).sort((a, b) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }));
 
 const codeTheme = {
   plain: { color: '#fff3cf', backgroundColor: '#201b19' },
@@ -38,7 +48,7 @@ module.exports = {
   favicon: 'img/logo.svg',
   url,
   trailingSlash: true,
-  customFields: { description },
+  customFields: { description, studies },
   headTags: [
     { tagName: 'link', attributes: { rel: 'icon', type: 'image/png', sizes: '32x32', href: '/img/favicon-32x32.png' } },
     { tagName: 'link', attributes: { rel: 'apple-touch-icon', sizes: '180x180', href: '/img/apple-touch-icon.png' } },

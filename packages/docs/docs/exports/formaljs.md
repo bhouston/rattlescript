@@ -4,7 +4,7 @@ sidebar_label: FormalJS
 
 # How VerifyScript fits with FormalJS and TLA-ts
 
-[FormalJS](https://formaljs.com) is an index of npm packages, formal models and patches. Its [CI runner](https://github.com/aidenybai/formaljs/blob/main/packages/formalized/verify.ts) checks each model with the tool selected by its file type. With VerifyScript, a package maintainer can write one JSDoc contract beside a function and generate two files that the existing runner accepts. Reviewers can check the published API on selected inputs and inspect a proof covering all inputs in the translated domain. They can run both checks with `pnpm verify` without installing VerifyScript to regenerate the files.
+[FormalJS](https://formaljs.com) is an index of npm packages, formal models and patches. Its [CI runner](https://github.com/aidenybai/formaljs/blob/main/packages/formalized/verify.ts) checks each model with the tool for its file type. From one JSDoc contract, VerifyScript generates two files that the runner accepts: a TLA-ts model that tests the published API on selected inputs, and a Lean proof that covers all inputs of the translated function. Reviewers run both with `pnpm verify` and do not need VerifyScript.
 
 ## What each tool contributes
 
@@ -14,7 +14,7 @@ sidebar_label: FormalJS
 
 ## What should sign return?
 
-Take `sign` from `@sundaeswap/bigint-math@0.6.3`. For negative, zero and positive inputs the expected results are `-1n`, `0n` and `1n` respectively. An implementation that simply returns its input would pass this small TLA-ts model.
+Take `sign` from `@sundaeswap/bigint-math@0.6.3`. For negative, zero and positive inputs the expected results are `-1n`, `0n` and `1n` respectively. An implementation that returns its input would pass this small TLA-ts model.
 
 ```ts
 import { sign } from '@sundaeswap/bigint-math';
@@ -75,4 +75,4 @@ pnpm verify
 
 If the TLA-ts model fails while Lean passes, replay the reported call in Node. A changed public export can break the package while the saved definition still proves its theorem. If a regenerated Lean proof fails while TLA-ts passes, inspect the translated branches and the theorem. The five cases may miss a real bug, or the proof tactic may need help.
 
-Even when both pass, compare the definition with the installed function. For example, try `sign(9007199254740993n)` in Node and `#eval model_sign 9007199254740993` in Lean. Both should give one. Regenerate the annotated source and both files when the dependency, contract or patch changes. Review the diff for changed assumptions as well as changed code.
+Even when both pass, compare the definition with the installed function. For example, try `sign(9007199254740993n)` in Node and `#eval model_sign 9007199254740993` in Lean. Both should give one. Regenerate both files when the dependency, contract or patch changes.
