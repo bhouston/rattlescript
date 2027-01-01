@@ -374,7 +374,7 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
     const wide = plain && (plain === 'unknown[]' || isNullable(elementSort(plain)));
     const replaceable =
       flags === ts.NodeFlags.Let &&
-      ts.isArrayLiteralExpression(unwrap(d.initializer)) &&
+      (ts.isArrayLiteralExpression(unwrap(d.initializer)) || ts.isCallExpression(unwrap(d.initializer))) &&
       symbol &&
       lowering.assigned(symbol).length > 0;
     const target =
@@ -386,7 +386,7 @@ export function variables(lowering: Lowering, list: ts.VariableDeclarationList, 
     if (array) {
       scalarOnly(false);
       if (!replaceable) checkArrayBinding(d);
-      else lowering.newArrays.add(name);
+      else if (makesNewArray(lowering, array.expr)) lowering.newArrays.add(name);
       const { expr } = array;
       const counts =
         expr.kind === 'elements' || ('name' in expr && [...lowering.numbers.names.values()].includes(expr.name));
@@ -773,13 +773,15 @@ export function assign(
     ts.isVariableDeclarationList(binding.parent) &&
     binding.parent.flags & ts.NodeFlags.Let &&
     binding.initializer &&
-    ts.isArrayLiteralExpression(unwrap(binding.initializer)) &&
+    (ts.isArrayLiteralExpression(unwrap(binding.initializer)) || ts.isCallExpression(unwrap(binding.initializer))) &&
     !saved &&
     assignment &&
-    assignment.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-    ts.isArrayLiteralExpression(unwrap(assignment.right))
+    assignment.operatorToken.kind === ts.SyntaxKind.EqualsToken
   ) {
-    const value = arrayValue(lowering, assignment.right, scope, executable, sort)!;
+    const value = arrayValue(lowering, assignment.right, scope, executable, sort);
+    // Later returns may rely on the original binding owning its array.
+    if (!value || !makesNewArray(lowering, value.expr))
+      return fail(assignment.right, 'Reassign an array local with a new array, as in xs = xs.filter(predicate)');
     if (value.expr.kind === 'elements') noteElements(lowering, name, value.expr.values);
     return [{ kind: 'assign', name, expr: value.expr, loc }];
   }

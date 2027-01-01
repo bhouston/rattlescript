@@ -265,6 +265,8 @@ For a swap such as `[out[0], out[1]] = [out[1], out[0]]`, `Lowering.scan` marks 
 
 **Stable bindings.** `fillLoop` and `matchLocal` use `checkArrayBinding` to reject reassignment of a preallocated array or a regular expression match. A `var` must also pass the scope and initialization checks in `checkVars`. The loop must still initialize every element before the array escapes.
 
+For a `let` array initialized by a call or a literal and later reassigned, `lower-locals.ts` keeps a rebindable array reference through branches. The initial call may return a shared array, so only a known fresh result gives the binding ownership. Every replacement must make a new array, for example by filtering the previous value.
+
 For a local array copy, `checkArrayBinding` checks assignments to the binding before lowering a `let` or `var` to an IR constant. A separate check handles element writes. `objectKeys` diagnoses the additional enumerability and key restrictions needed to count array indexes.
 
 For dense arrays with the standard iterator, `arrayValue` in [lower-arrays.ts](https://github.com/bhouston/verifyscript/blob/main/packages/core/src/lower-arrays.ts) translates `Array.from(xs)` to a full slice. With a mapper, it uses the same iteration as `xs.map`. Each index yields one element, and both operations allocate a fresh result. A `reverse()` on the fresh unmapped copy becomes a map from each position to the element at the opposite position.
