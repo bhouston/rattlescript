@@ -11,9 +11,9 @@ sidebar_label: OpenLayers
 
 | Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
 | ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
-|    0 |               345 |                 6 |              8 |    63 |       268 |      61 |
+|    0 |               346 |                 6 |              8 |    63 |       269 |      60 |
 
-61 study proofs have no matching result in the review run.
+60 study proofs have no matching result in the review run.
 
 ## Run it yourself
 

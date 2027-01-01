@@ -11,9 +11,7 @@ sidebar_label: jest-gpu
 
 | Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
 | ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
-|    2 |                 3 |                 2 |              0 |     0 |         3 |       1 |
-
-One study proof has no matching result in the review run.
+|    2 |                 4 |                 2 |              0 |     0 |         4 |       0 |
 
 ## Run it yourself
 

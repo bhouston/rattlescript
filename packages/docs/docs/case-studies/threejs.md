@@ -11,9 +11,9 @@ sidebar_label: Three.js
 
 | Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
 | ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
-|    0 |               683 |                23 |             18 |     5 |       637 |     220 |
+|    0 |               688 |                23 |             18 |     5 |       642 |     215 |
 
-220 study proofs have no matching result in the review run.
+The batch review did not reproduce 215 study proofs. Checking the same files individually recovered 25 of those proofs. We keep them out of the batch totals because the files checked together can affect which proofs succeed. See [the inventory investigation](https://github.com/bhouston/verifyscript/issues/3322).
 
 ## Run it yourself
 
