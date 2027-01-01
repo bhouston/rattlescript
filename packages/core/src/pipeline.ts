@@ -64,7 +64,14 @@ import { regressionCase, replayPath, replayPlan } from './regression.js';
 import { classInvariants, contractClass, isStaticMember } from './methods.js';
 import { schemaNames } from './schemas.js';
 import { taggedShape } from './tagged-unions.js';
-import { classCaller, staticCaller, classesAsJavaScript, keptClasses, type ImportClass } from './ts-classes.js';
+import {
+  getterCaller,
+  classCaller,
+  staticCaller,
+  classesAsJavaScript,
+  keptClasses,
+  type ImportClass,
+} from './ts-classes.js';
 import { declaresType, importsHelper, leaveCallers, wordsOf } from './isolated.js';
 import {
   acceptedErrors,
@@ -1602,6 +1609,11 @@ function classInputs(
     const names = new Set<string>();
     const checked = program.getSourceFile(file)!;
     for (const node of checked.statements) {
+      const getter = getterCaller(node);
+      if (getter && untrusted.has(node)) {
+        names.add(getter.name);
+        continue;
+      }
       if (
         ts.isFunctionDeclaration(node) &&
         node.name &&

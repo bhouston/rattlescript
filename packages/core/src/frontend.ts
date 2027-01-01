@@ -92,7 +92,7 @@ import {
 import { genericField, resultField, projectedIdentity, indexedProjection } from './generic-fields.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
 import { commonJs, commonJsUnsupported, replacedExports, standardCalls } from './isolated.js';
-import { classCaller, staticCaller } from './ts-classes.js';
+import { getterCaller, classCaller, staticCaller } from './ts-classes.js';
 import { classInvariants, contractClass, inert, uncheckedPart } from './methods.js';
 import { classStandIns, standInForClass } from './class-types.js';
 import {
@@ -4359,8 +4359,9 @@ export function lower(
         if (
           !external &&
           !isNative(file) &&
-          ts.isFunctionDeclaration(node) &&
-          (classCaller(node) || staticCaller(node, checker))
+          (ts.isFunctionDeclaration(node)
+            ? classCaller(node) || staticCaller(node, checker)
+            : getterCaller(topLevel(node)))
         ) {
           classes = true;
           unread.add(file);

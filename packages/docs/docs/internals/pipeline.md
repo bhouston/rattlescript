@@ -1054,6 +1054,8 @@ Grouping files for a call can introduce nullable parameters in unrelated methods
 
 `staticCaller` in `ts-classes.ts` selects a TypeScript function with no parameters and a postcondition that returns a scalar from an imported contract class. The return can read a field of the object a static factory creates. The loader keeps the original caller even in a file with no class. Its JavaScript projection imports the class so the method checker can track the constructed object through the call and field read.
 
+`getterCaller` in `ts-classes.ts` projects a constant arrow that reads a local class parameter’s getter or compares it with a literal. The projection preserves the contract and checks the read on the same heap as the getter. It excludes earlier executable statements and skips untrusted declarations.
+
 `classCaller` in `ts-classes.ts` selects a synchronous function with a postcondition and one parameter of a local contract class with a string type parameter. A direct method call on that parameter needs the method checker to see the same heap. The projection retains the caller and widens references to the class type parameter to its string constraint. In `isolated.ts` the method checker checks the call against its preconditions and follows writes to the receiver. Other module functions stay in the ordinary pass.
 
 ## Where a mistake can cause a false proof
