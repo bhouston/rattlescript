@@ -967,3 +967,22 @@ export function replyUrl(reply: Reply): string | undefined {
     'invalid argument reply.url',
   );
 });
+
+test('checks a Boolean disjunction and remembers which branch picked a nullable record', async () => {
+  const source = `type Snapshot = { id: string; total: number }
+ type Usage = { session: Snapshot | null; weekly: Snapshot | null }
+ /** @ensures result === (usage.session !== null || usage.weekly !== null) */
+ export function hasWindow(usage: Usage): boolean {
+   return Boolean(usage.session || usage.weekly)
+ }
+ /** @ensures implies(previous === undefined || previous.id !== id, result === 0) */
+ export function reused(previous: Snapshot | undefined, id: string): number {
+   const same = previous?.id === id ? previous : undefined
+   return same === undefined ? 0 : same.total
+ }`;
+  expect((await verify([save(source)])).diagnostics).toEqual([]);
+  expect(
+    (await verify([save(source.replace(' || usage.weekly !== null', '').replace('result === 0', 'result === 1'))]))
+      .diagnostics.length,
+  ).toBeGreaterThanOrEqual(2);
+});
