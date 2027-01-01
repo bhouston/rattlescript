@@ -247,7 +247,7 @@ import {
 import { doLoop, forLoop, forOf, measure, whileLoop } from './lower-loops.js';
 import { functionCall, isSnapshot, rangedParameters, unlikeEntry } from './lower-calls.js';
 import { tableRead, wholeTable } from './lower-tables.js';
-import { conversion, mathCall, moduleVariable, numberConstant } from './lower-math.js';
+import { conversion, indexedRounding, mathCall, moduleVariable, numberConstant } from './lower-math.js';
 import { switchStatement } from './lower-switch.js';
 import { dateArgument, dateUse, dateUpdate, dateValue, isResult, madeDate, refuseShared } from './lower-dates.js';
 import { asksTypeof, known, typeTest, unknownRead } from './lower-unknown.js';
@@ -1323,6 +1323,10 @@ function expression(lowering: Lowering, node: ts.Expression, scope: Scope, mode:
       mathCall(lowering, node, receiver, method, scope, mode) ??
       methodCall(lowering, node, receiver, bound, method, scope, mode)
     );
+  }
+  if (ts.isCallExpression(node) && ts.isElementAccessExpression(node.expression)) {
+    const rounded = indexedRounding(lowering, node, scope, mode);
+    if (rounded) return rounded;
   }
   if (ts.isCallExpression(node) && (member || ts.isIdentifier(node.expression)) && !node.questionDotToken)
     return functionCall(lowering, node, scope, mode, use);
