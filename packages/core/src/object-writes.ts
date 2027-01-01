@@ -9,10 +9,12 @@ import type { Scope } from './loop-inference.js';
 import type { Expr, Fn, HeapField, Param, Scalar, Shape, Sort, Stmt } from '@verifyscript/ir';
 import {
   arrayOf,
+  arrayInputs,
   declaredName,
   elementSort,
   isArray,
   isCollection,
+  isGeneric,
   isNullable,
   nullable,
   isPair,
@@ -45,7 +47,15 @@ import {
 import { unionMembers } from './field-types.js';
 import { checked } from './tagged-unions.js';
 import { iterate } from './lower-arrays.js';
-import { arrayChange, arrayFields, declareArray, moveElements, readArray, writeArray } from './object-array-writes.js';
+import {
+  arrayChange,
+  arrayFields,
+  declareArray,
+  matrixRow,
+  moveElements,
+  readArray,
+  writeArray,
+} from './object-array-writes.js';
 import { literal } from './store-identity.js';
 import { plainInstances } from './class-fields.js';
 import {
@@ -121,6 +131,8 @@ function keyOf(node: Access): string {
 /** What is known of a reference: the fields that its type declares. */
 type Reference = ObjectType & {
   shape: Shape;
+  records?: Shape;
+  matrix?: true;
   dense?: Sort;
   dictionary?: Sort;
   view?: ViewName;
@@ -219,6 +231,46 @@ export function written(node: ts.Node): ts.Expression | undefined {
   }
   if (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node))
     return compoundOperator(node.operator) ? unwrap(node.operand) : undefined;
+}
+
+// Both the value and the cell must use exactly the same unconstrained T.
+// Keep this heap local to a direct write rather than instantiating it for an
+// arbitrary caller which might also know the concrete element type.
+function genericArrayWriter(fn: Callable, checker: ts.TypeChecker): boolean {
+  const generic = fn.typeParameters?.length === 1 && fn.typeParameters[0];
+  const [array, value] = fn.parameters;
+  if (!generic || generic.constraint || isAsync(fn) || fn.parameters.length !== 2 || !array || !value) return false;
+  const type = checker.getTypeAtLocation(generic);
+  const signature = checker.getSignatureFromDeclaration(fn);
+  if (
+    !signature ||
+    !(checker.getReturnTypeOfSignature(signature).flags & ts.TypeFlags.Void) ||
+    !checker.isArrayType(checker.getTypeAtLocation(array)) ||
+    checker.getIndexTypeOfType(checker.getTypeAtLocation(array), ts.IndexKind.Number) !== type ||
+    checker.getTypeAtLocation(value) !== type
+  )
+    return false;
+  const body = fn.body.statements.filter(
+    (s) =>
+      !(
+        ts.isExpressionStatement(s) &&
+        ts.isCallExpression(s.expression) &&
+        marker(checker, s.expression) &&
+        generated(s.expression)
+      ),
+  );
+  const statement = body[0];
+  if (body.length !== 1 || !statement || !ts.isExpressionStatement(statement)) return false;
+  const store = statement.expression;
+  return (
+    ts.isBinaryExpression(store) &&
+    store.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+    ts.isElementAccessExpression(store.left) &&
+    ts.isIdentifier(store.left.expression) &&
+    checker.getSymbolAtLocation(store.left.expression)?.valueDeclaration === array &&
+    ts.isIdentifier(store.right) &&
+    checker.getSymbolAtLocation(store.right)?.valueDeclaration === value
+  );
 }
 
 /** A void writer can use the storage described by a direct record constraint.
@@ -396,12 +448,100 @@ function scalarArray(node: ts.Expression, checker: ts.TypeChecker) {
   return !!element && !(element.flags & ts.TypeFlags.Object);
 }
 
+function numericMatrix(annotation: ts.TypeNode | undefined, checker: ts.TypeChecker) {
+  const outer = arrayType(annotation, checker);
+  return !!outer && arrayType(outer.element, checker)?.element.kind === ts.SyntaxKind.NumberKeyword;
+}
+
+// The two arrays may coincide only when both are empty. In that case
+// the loop never runs, so the record columns remain valid in either case.
+function projectedRecords(fn: Callable, param: ts.ParameterDeclaration, checker: ts.TypeChecker) {
+  const statements = fn.body.statements.filter(
+    (s) =>
+      !(
+        ts.isExpressionStatement(s) &&
+        ts.isCallExpression(s.expression) &&
+        marker(checker, s.expression) &&
+        generated(s.expression)
+      ),
+  );
+  const [loop] = statements;
+  if (
+    statements.length !== 1 ||
+    !loop ||
+    !ts.isForOfStatement(loop) ||
+    loop.awaitModifier ||
+    !ts.isIdentifier(loop.expression) ||
+    checker.getSymbolAtLocation(loop.expression)?.valueDeclaration !== param ||
+    !ts.isVariableDeclarationList(loop.initializer)
+  )
+    return;
+  const binding = loop.initializer.declarations[0];
+  const body = ts.isBlock(loop.statement) ? loop.statement.statements : [loop.statement];
+  const statement = body[0];
+  if (
+    !binding ||
+    !ts.isIdentifier(binding.name) ||
+    !statement ||
+    body.length !== 1 ||
+    !ts.isExpressionStatement(statement)
+  )
+    return;
+  const call = statement.expression;
+  if (
+    !ts.isCallExpression(call) ||
+    !ts.isPropertyAccessExpression(call.expression) ||
+    arrayChange(call) !== 'push' ||
+    call.arguments.length !== 1
+  )
+    return;
+  const receiver = call.expression.expression;
+  const value = call.arguments[0]!;
+  if (
+    !ts.isIdentifier(receiver) ||
+    !ts.isPropertyAccessExpression(value) ||
+    !ts.isIdentifier(value.expression) ||
+    checker.getSymbolAtLocation(value.expression)?.valueDeclaration !== binding
+  )
+    return;
+  const output = checker.getSymbolAtLocation(receiver)?.valueDeclaration;
+  if (
+    !output ||
+    !ts.isParameter(output) ||
+    output === param ||
+    output.parent !== fn ||
+    fn.parameters.length !== 2 ||
+    !scalarArray(receiver, checker)
+  )
+    return;
+  const input = arrayType(parameterType(param, checker), checker);
+  if (
+    input &&
+    checker.isArrayType(checker.getTypeAtLocation(param)) &&
+    isObject(checker.getTypeFromTypeNode(input.element), checker)
+  )
+    return input.element;
+}
+
 // Direct indexed stores on dictionaries and dense arrays use the same heap as arrays
 // reached through object fields. Include callers so aliases stay visible.
 function indexedStore(fn: Callable, node: ts.Node, checker: ts.TypeChecker, projected = false) {
   if (!ts.isExpressionStatement(node.parent)) return false;
   const target = written(node);
   if (target && ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+    if (ts.isElementAccessExpression(target)) {
+      const row = unwrap(target.expression);
+      if (ts.isElementAccessExpression(row) && ts.isIdentifier(row.expression)) {
+        const matrix = checker.getSymbolAtLocation(row.expression)?.valueDeclaration;
+        if (
+          matrix &&
+          ts.isParameter(matrix) &&
+          matrix.parent === fn &&
+          numericMatrix(parameterType(matrix, checker), checker)
+        )
+          return true;
+      }
+    }
     const targets = ts.isArrayLiteralExpression(target) ? target.elements.map(unwrap) : [target];
     return targets.some(
       (at) => ts.isElementAccessExpression(at) && storesInto(fn, node, at.expression, checker, projected, true),
@@ -448,10 +588,12 @@ function storesInto(
   const annotation = arrayType(parameterType(param, checker), checker);
   if (!annotation || annotation.readonly || numericAnnotationName(annotation.element, checker)) return false;
   const element = checker.getIndexTypeOfType(type, ts.IndexKind.Number);
+  if (element && element.flags & ts.TypeFlags.TypeParameter) return genericArrayWriter(fn, checker);
   return (
     checker.isArrayType(type) &&
     !!element &&
-    !!(element.flags & (ts.TypeFlags.Number | ts.TypeFlags.String | ts.TypeFlags.BigInt | ts.TypeFlags.Boolean))
+    (isObject(element, checker) ||
+      !!(element.flags & (ts.TypeFlags.Number | ts.TypeFlags.String | ts.TypeFlags.BigInt | ts.TypeFlags.Boolean)))
   );
 }
 const changers = new WeakMap<ts.TypeChecker, Map<string, Set<ts.Node>>>();
@@ -686,7 +828,8 @@ export class ObjectWrites {
   private declare(node: Callable, name: string, policy: Policy, expanded: boolean): Signature {
     const { checker } = this;
     const writer = writerConstraint(node, checker);
-    if (node.typeParameters && !writer)
+    const genericWrite = !expanded && genericArrayWriter(node, checker);
+    if (node.typeParameters && !writer && !genericWrite)
       fail(
         node,
         'A function that takes an object which can change cannot have type parameters. Declare a separate function for each concrete type',
@@ -696,6 +839,7 @@ export class ObjectWrites {
     const async = isAsync(node);
     const promises: NonNullable<Fn['functions']> = {};
     const params: Param[] = [];
+    const records: NonNullable<Fn['records']> = [];
     const arrayParams = new Map<string, ts.ParameterDeclaration>();
     let sharedArrays =
       async ||
@@ -729,6 +873,71 @@ export class ObjectWrites {
       // field facts to the heap, even when it aliases an object being updated.
       if (type.flags & ts.TypeFlags.Unknown) {
         params.push({ name: id, sort: 'unknown' });
+        continue;
+      }
+      const projection = !expanded && !async && projectedRecords(node, param, checker);
+      if (projection) {
+        const sort = recordShape(projection, checker, policy, reading());
+        if (
+          !sort?.length ||
+          sort.some(
+            (field) =>
+              typeof field.sort !== 'string' ||
+              field.array ||
+              field.optional ||
+              field.indexed ||
+              field.nil ||
+              field.when ||
+              field.cases,
+          )
+        )
+          fail(param, 'Use a list of records with required scalar fields');
+        records.push({ name: id, sort, array: true });
+        params.push(...arrayInputs(id, { sort }));
+        continue;
+      }
+      if (numericMatrix(parameterType(param, checker), checker)) {
+        if (async || expanded) fail(param, 'Use a numeric matrix in a synchronous function without call expansion');
+        declareArray(param, this.heap, 'float64');
+        this.declareField(matrixRow, { sort: 'object', keys: 'number' });
+        known.set(id, { shape: [], path: id, matrix: true } as Reference);
+        params.push({ name: id, sort: 'object', arrayKind: 'ordinary' });
+        sharedArrays = true;
+        continue;
+      }
+      const array = arrayType(parameterType(param, checker), checker);
+      const cell = array && checker.isArrayType(type) && checker.getIndexTypeOfType(type, ts.IndexKind.Number);
+      if (array && !array.readonly && cell && isObject(cell, checker)) {
+        if (
+          async ||
+          expanded ||
+          node.parameters.some(
+            (other) =>
+              other !== param &&
+              !(
+                checker.getTypeAtLocation(other).flags &
+                (ts.TypeFlags.Number | ts.TypeFlags.String | ts.TypeFlags.BigInt | ts.TypeFlags.Boolean)
+              ),
+          )
+        )
+          fail(
+            param,
+            'Change a record array with only scalar parameters in a synchronous function without call expansion',
+          );
+        const records = this.shape(param, cell, array.element, policy);
+        for (const field of records) {
+          if (
+            field.name === '__proto__' ||
+            Object.keys(field).some((k) => k !== 'name' && k !== 'sort') ||
+            typeof field.sort !== 'string' ||
+            !['float64', 'bigint', 'boolean', 'string'].includes(field.sort)
+          )
+            fail(param, 'Use records with required scalar fields without refinements');
+          this.field(records, field.name, param);
+        }
+        declareArray(param, this.heap, 'object');
+        known.set(id, { shape: [], path: id, dense: 'object', records } as Reference);
+        params.push({ name: id, sort: 'object', arrayKind: 'ordinary' });
         continue;
       }
       const item = dictionary(param, checker);
@@ -790,7 +999,8 @@ export class ObjectWrites {
       } catch {
         sort = 'unknown';
       }
-      if (isCollection(sort) ? !collection : !scalars.has(isArray(sort) ? elementSort(sort) : sortParts(sort).base!))
+      const allowed = (part: Sort) => scalars.has(part) || (genericWrite && isGeneric(part));
+      if (isCollection(sort) ? !collection : !allowed(isArray(sort) ? elementSort(sort) : sortParts(sort).base!))
         fail(
           param,
           `In a function that takes an object which can change, a parameter is a number, bigint, boolean or string, an array of those, a ReadonlyMap or ReadonlySet of those, or an object. Pass the values of ${id} that the function needs`,
@@ -808,7 +1018,8 @@ export class ObjectWrites {
     if (sharedArrays)
       for (const input of params) {
         if (!isArray(input.sort)) continue;
-        const param = arrayParams.get(input.name)!;
+        const param = arrayParams.get(input.name);
+        if (!param) continue; // A column of the unchanged record array.
         const element = arrayType(parameterType(param, checker), checker)?.element;
         const dense = elementSort(input.sort);
         if (!element || !checker.isArrayType(checker.getTypeAtLocation(param)))
@@ -840,7 +1051,19 @@ export class ObjectWrites {
     const returnsVoid = (result.flags & ts.TypeFlags.Void) !== 0;
     const annotation = async ? resultAnnotation(node, checker) : (node.type ?? commentReturnType(node));
     let sort: Sort = 'boolean';
-    const output = !async && sharedArrays && arraySort(annotation, checker, policy, 'parameter');
+    const matrix = [...known.values()].some((value) => (value as Reference).matrix);
+    // An empty outer array can also be supplied as a row or a vector.
+    // A length-preserving indexed write cannot turn it into an array of scalars.
+    if (matrix && some(node.body, (part) => !!arrayChange(part) || this.changing.has(calleeOf(part, checker)!)))
+      fail(
+        node,
+        'With a numeric matrix, change individual elements without resizing an array or calling another writer',
+      );
+    const matrixResult = !async && sharedArrays && numericMatrix(annotation, checker);
+    const members = annotation && unionMembers(annotation);
+    const nonNull = members?.length === 2 && members.includes('null') && members.find((m) => typeof m !== 'string');
+    const arrayAnnotation = nonNull || annotation;
+    const output = !matrixResult && !async && sharedArrays && arraySort(arrayAnnotation, checker, policy, 'parameter');
     // No object here holds an array, so none of them can refer to the result.
     const maybeView = nullableView(result, checker);
     const view = viewOf(result) ?? maybeView;
@@ -861,6 +1084,11 @@ export class ObjectWrites {
       this.shareLength();
       reference = { shape: [], views };
       sort = 'object';
+    } else if (matrixResult) {
+      if (expanded) fail(node, 'Return a matrix from a function without call expansion');
+      this.declareField(matrixRow, { sort: 'object', keys: 'number' });
+      reference = { shape: [], matrix: true };
+      sort = 'object';
     } else if (view) {
       if (async)
         fail(node, 'Other code can change a typed array during an await. Return the values that the caller needs');
@@ -877,14 +1105,15 @@ export class ObjectWrites {
       sort = 'object';
     } else if (output) {
       const dense = elementSort(output);
-      const element = arrayType(annotation, checker)!.element;
+      if (nonNull && expanded) fail(node, 'Return a nullable array from a function without call expansion');
+      const element = arrayType(arrayAnnotation, checker)!.element;
       if (
         ![...known.values()].some((input) => (input as Reference).dense === dense) ||
         numericAnnotationName(element, checker) ||
         literalValues(checker.getTypeFromTypeNode(element))
       )
         fail(node, 'Return an array parameter with the same unrefined element type');
-      reference = { shape: [], dense };
+      reference = { shape: [], dense, ...(nonNull && { nil: 'null' as const }) };
       sort = 'object';
     } else if (
       !async &&
@@ -911,10 +1140,12 @@ export class ObjectWrites {
     const fn: Fn = {
       heap: this.heap,
       ...(maybeView && { nullable: true }),
+      ...(records.length && { records }),
       ...(async && { promise: true }),
       ...(Object.keys(promises).length && { functions: promises }),
       ...(expanded && { expanded }),
       ...(returnsVoid && { void: true }),
+      ...(output && nonNull && { nullable: true as const }),
       ...(arrayResult && { arrayResult }),
       ...(arrayResult && !arrayType(annotation, checker)?.readonly && { newArray: true as const }),
       lemma: false,
@@ -1172,12 +1403,12 @@ export class ObjectWrites {
 
     // The null heap reference represents an absent parameter or a null result. Require a
     // presence proof on every other use, including arguments passed to a required parameter.
-    const optionalReference = (lowering: Lowering, node: ts.Expression, scope: Scope) => {
+    const optionalReference = (lowering: Lowering, node: ts.Expression, scope: Scope, nil?: 'null' | 'undefined') => {
       const id = unwrap(node);
       if (!ts.isIdentifier(id)) return;
       const name = lowering.irName(id);
       const object = known.get(name);
-      if (scope.get(name) !== 'object' || !object?.nil) return;
+      if (scope.get(name) !== 'object' || !object?.nil || (nil && object.nil !== nil)) return;
       const loc = location(node);
       const value: Expr = { kind: 'var', name, loc };
       const compare = (op: '===' | '!=='): Expr => ({
@@ -1265,7 +1496,17 @@ export class ObjectWrites {
           return fail(node, 'Read only the length of a list or choice of typed arrays');
         return { sort: 'number', expr: { kind: 'field', object: value.expr, field: 'length', loc: location(node) } };
       }
-      if (dense) return readArray(lowering, node, scope, mode, value.expr, dense);
+      if ((value.object as Reference).matrix) {
+        const row = readArray(lowering, node, scope, mode, value.expr, 'object', matrixRow);
+        if (row.sort === 'object') row.object = { shape: [], dense: 'float64' } as Reference;
+        return row;
+      }
+      if (dense) {
+        const row = readArray(lowering, node, scope, mode, value.expr, dense);
+        const records = (value.object as Reference).records;
+        if (records && row.sort === 'object') row.object = { shape: records } as Reference;
+        return row;
+      }
       if (isPair(shape) && isCalculated(node)) {
         const index = lowering.expected(node.argumentExpression, scope, mode, 'number');
         return elementAt(lowering, node, value.expr, shape, index, mode.entry);
@@ -1424,6 +1665,7 @@ export class ObjectWrites {
           const wanted = target.methods?.known.get(target.fn.params[i]!.name) as Reference | undefined;
           if (
             !wanted ||
+            wanted.matrix !== (supplied.value.object as Reference).matrix ||
             wanted.dictionary !== (supplied.value.object as Reference).dictionary ||
             wanted.dense !== (supplied.value.object as Reference).dense ||
             wanted.view !== (supplied.value.object as Reference).view
@@ -1863,7 +2105,9 @@ export class ObjectWrites {
           index.name.text === 'length' &&
           ts.isIdentifier(index.expression) &&
           checker.getSymbolAtLocation(target.expression) === checker.getSymbolAtLocation(index.expression);
-        return writeArray(lowering, scope, owner.expr, dense, from, index, append);
+        if (append && [...known.values()].some((value) => (value as Reference).matrix))
+          fail(target, 'With a numeric matrix, write only within the current array length');
+        return writeArray(lowering, scope, owner.expr, dense, from, index, append, (owner.object as Reference).records);
       }
       const place = isPair(shape) && isCalculated(target) ? target.argumentExpression : undefined;
       const key = place ? '0' : keyOf(target);
@@ -2010,6 +2254,14 @@ export class ObjectWrites {
         if (ts.isBinaryExpression(node)) {
           const op = node.operatorToken.getText();
           if (op === '===' || op === '!==') {
+            const compared =
+              node.right.kind === ts.SyntaxKind.NullKeyword
+                ? node.left
+                : node.left.kind === ts.SyntaxKind.NullKeyword
+                  ? node.right
+                  : undefined;
+            const nullable = compared && optionalReference(lowering, compared, scope, 'null');
+            if (nullable) return { sort: 'boolean', expr: nullable.compare(op) };
             const parameter = isUndefined(lowering, node.right, scope)
               ? node.left
               : isUndefined(lowering, node.left, scope)
@@ -2032,14 +2284,6 @@ export class ObjectWrites {
             }
             const found = parameter && optionalReference(lowering, parameter, scope);
             if (found?.object.nil === 'undefined') return { sort: 'boolean', expr: found.compare(op) };
-            const other =
-              node.right.kind === ts.SyntaxKind.NullKeyword
-                ? node.left
-                : node.left.kind === ts.SyntaxKind.NullKeyword
-                  ? node.right
-                  : undefined;
-            const nullable = other && optionalReference(lowering, other, scope);
-            if (nullable?.object.nil === 'null') return { sort: 'boolean', expr: nullable.compare(op) };
           }
         }
         if (ts.isIdentifier(node)) {
@@ -2198,6 +2442,45 @@ export class ObjectWrites {
               };
               return result(assignment);
             }
+            if (output.dense && lowering.fn.nullable && assignment.kind === ts.SyntaxKind.NullKeyword) {
+              const loc = location(node);
+              return [{ kind: 'return', expr: { kind: 'null', loc }, loc }];
+            }
+            if (output.matrix) {
+              if (ts.isArrayLiteralExpression(assignment) && assignment.elements.length) {
+                const loc = location(node);
+                const name = '#rows' + this.temporaries++;
+                const rows: Expr = { kind: 'var', name, loc };
+                const writes: Stmt[] = [
+                  { kind: 'const', name, expr: { kind: 'new', loc }, loc },
+                  {
+                    kind: 'write',
+                    object: rows,
+                    field: 'length',
+                    value: { kind: 'literal', value: assignment.elements.length, loc },
+                    loc,
+                  },
+                ];
+                for (const [i, element] of assignment.elements.entries()) {
+                  if (!ts.isIdentifier(element)) fail(element, 'Return an array of numeric vector names');
+                  const { value } = object(lowering, element, scope, {});
+                  if ((value.object as Reference).dense !== 'float64')
+                    fail(element, 'Return an array of numeric vector names');
+                  writes.push({
+                    kind: 'write',
+                    object: rows,
+                    field: matrixRow,
+                    value: value.expr,
+                    ...(i && { index: { kind: 'literal' as const, value: i, loc } }),
+                    loc,
+                  });
+                }
+                return [...writes, { kind: 'return', expr: rows, loc }];
+              }
+              const { value } = object(lowering, assignment, scope, {});
+              if (!(value.object as Reference).matrix) fail(assignment, 'Return a numeric matrix parameter');
+              return [{ kind: 'return', expr: value.expr, loc: location(node) }];
+            }
             if (!output.dense && !output.view) {
               if (
                 ts.isObjectLiteralExpression(assignment) &&
@@ -2246,10 +2529,19 @@ export class ObjectWrites {
           const dense = (value.object as Reference).dense;
           const optional = effect.questionDotToken ?? effect.expression.questionDotToken;
           if (dense && !optional && arrayChange(effect) !== 'push')
-            return moveElements(lowering, scope, value.expr, dense, effect);
+            return moveElements(lowering, scope, value.expr, dense, effect, (value.object as Reference).records);
           if (!dense || optional || effect.arguments.length !== 1)
             fail(effect, 'Append one element at a time, as in xs.push(value)');
-          return writeArray(lowering, scope, value.expr, dense, effect.arguments[0]!);
+          return writeArray(
+            lowering,
+            scope,
+            value.expr,
+            dense,
+            effect.arguments[0]!,
+            undefined,
+            false,
+            (value.object as Reference).records,
+          );
         }
         if (
           ts.isBinaryExpression(effect) &&

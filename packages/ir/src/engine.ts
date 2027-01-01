@@ -1132,10 +1132,10 @@ class Execution {
         ctx: this.ctx,
         symbol: (sort, name) => {
           if (sort === 'float32') return fp.singleInput(this.ctx, name);
-          if (!isNullable(sort) && sort !== 'unknown') return this.symbol(this.termSort(sort), name);
+          if (!isMixed(sort)) return this.symbol(this.termSort(sort), name);
           const { term, domain } = this.arbitrary(sort, name);
           this.queries.push({ assume: domain });
-          return term as NullableTerm | UnknownTerm;
+          return term as NullableTerm | UnknownTerm | GenericTerm;
         },
         same: (a, b) => {
           // Only values that `arbitrary` made are compared, which have every part. One object gives one of each.
@@ -2013,7 +2013,9 @@ class Execution {
     if (!number) return time;
     // TimeClip leaves an existing time value (including an invalid Date's NaN) unchanged.
     if (number.time) return this.ctx.isIntVal(value.tag) ? number : choose('number', number);
-    const clipped = { ...fp.floating(fp.timeClip(number.z)), time: true };
+    const same = number.unchangedTime;
+    const clip = fp.timeClip(number.z);
+    const clipped = { ...fp.floating(same ? this.ctx.If(same.when, same.time, clip) : clip), time: true };
     const whole = this.wholeTimes ? (this.clipped(number) ?? this.whole(clipped)) : undefined;
     const given = whole ? fp.fromWhole(whole) : clipped;
     return this.ctx.isIntVal(value.tag) ? given : choose('number', given);
@@ -4084,9 +4086,14 @@ class Execution {
             return { sort: 'number', z, original: source.z, negativeZero };
           }
           const negativeZero = value.isZero().and(value.isNegative());
-          if (source.sort === 'float64' && source.sum) {
-            // The rounded sum is a safe integer exactly where the sum is one, and then they are equal.
-            const { z } = source.sum;
+          // Both factors denote safe integers. Rounding an integer outside
+          // the safe range cannot move it back inside it.
+          const productOfIntegers =
+            source.sort === 'float64' && source.product?.factor.integer
+              ? source.product.factor.integer.z.mul(source.product.bound.z)
+              : undefined;
+          const z = productOfIntegers ?? (source.sort === 'float64' ? source.sum?.z : undefined);
+          if (z) {
             this.queries.push({
               loc,
               kind: e.message ? 'needed-integer' : undefined,
@@ -4094,7 +4101,7 @@ class Execution {
               hint: e.hint,
               formula: path.and(safe(z).not()),
             });
-            // Keep the exact sum for the sign test of a later remainder.
+            // Keep the exact integer for the sign test of a later remainder.
             // Reconstructing it from binary64 can exhaust the solver budget.
             return { sort: 'number', z, negativeZero };
           }
@@ -4135,6 +4142,14 @@ class Execution {
             projected = this.ctx.If(guard, abstract, projected);
           }
           const valid = this.isSafe(source.sort === 'float64' ? source : fp.floating(value));
+          if (source.sort === 'float64' && source.floorRange && !this.quantifierDepth) {
+            const { guard: holds, low, high } = source.floorRange;
+            this.relaxFacts.push(holds.implies(valid.and(projected.ge(low)).and(projected.le(high))));
+            this.relaxed.push(
+              [valid, this.ctx.Bool.const('#offsetSafe' + valid.id())],
+              [projected, this.ctx.Int.const('#offsetIndex' + projected.id())],
+            );
+          }
           if (source.sort === 'float64' && source.floorOf && !product && !this.quantifierDepth) {
             const input = source.floorOf;
             const upper = fp.upperInteger(path, input);
@@ -4549,7 +4564,17 @@ class Execution {
             // A return inside the loop can compare a counter with a floating bound too.
             if (loop && !this.testing) this.eager = true;
             this.loopLimits.comparison(e.op, a, b, rounded, loop);
+            const range = a.floorRange ?? b.floorRange;
+            const bound = a.floorRange ? rightPart : leftPart;
+            let inRange: Bool | undefined;
+            if (range && bound && ['<', '>', '<=', '>='].includes(e.op)) {
+              const below = (e.op === '<' || e.op === '<=') === !!a.floorRange;
+              const end = below ? range.high : range.low;
+              const [left, right] = a.floorRange ? [end, bound.z] : [bound.z, end];
+              inRange = range.guard.and(compareIntegers(e.op, left, right)!);
+            }
             const sufficient =
+              inRange ??
               fp.unchangedInteger(e.op, a, b) ??
               fp.unitImplies(e.op, a, b) ??
               (this.inClause && !this.quantifierDepth && e.left.kind === 'var' && e.right.kind === 'var'
@@ -4612,11 +4637,21 @@ class Execution {
           const quotient = e.op === '/' &&
             a.integer &&
             b.integer && { quotient: { dividend: a.integer, divisor: b.integer } };
+          if (result && e.op === '%' && a.integer && b.scaled && b.scaled.exponent < 0) {
+            // The scaled divisor is exact. When division leaves no fraction and both operands are
+            // nonnegative, integer mod agrees with the JavaScript remainder up to the sign of zero.
+            const dividend = a.integer.z;
+            const base = b.scaled.base.z;
+            const scale = 2n ** BigInt(-b.scaled.exponent);
+            const guard = dividend.ge(0).and(base.gt(0)).and(base.mod(scale).eq(0));
+            result.guardedSum = { guard, z: dividend.mod(base.div(scale)) };
+            result.partly = true;
+          }
           if (result && (e.op === '*' || e.op === '/')) {
             const scaled =
               fp.scale(e.op, a, floatingLiteral(e.right), result) ??
               (e.op === '*' ? fp.scale(e.op, b, floatingLiteral(e.left), result) : undefined);
-            if (scaled) return { ...scaled, ...quotient };
+            if (scaled) return fp.dividedInteger(path, scaled) ?? { ...scaled, ...quotient };
           }
           if (result && this.usesExp && !this.quantifierDepth) {
             const facts = fp.interpolationFacts(e.op, a.z, b.z, result.z);
@@ -4699,6 +4734,20 @@ class Execution {
             if (divisor && Number.isFinite(divisor)) result.zeroDividend = a.integer.z;
           }
           if (result && e.op === '+') {
+            const product = a.floorProduct ?? b.floorProduct;
+            const offset = a.floorProduct ? b.integer : a.integer;
+            if (product && offset && !this.quantifierDepth) {
+              // As for conversion of floor(t * n), t < 1 keeps the product strictly below a positive
+              // safe integer n. Adding the offset is exact when both ends of the sum are safe.
+              const {
+                factor: { z: t },
+                bound: { z: n },
+              } = product;
+              const low = offset.z;
+              const high = low.add(n).sub(1);
+              const guard = t.ge(0).and(t.lt(1)).and(n.gt(0)).and(safe(n)).and(safe(low)).and(safe(high));
+              result.floorRange = { guard, low, high };
+            }
             if (a.integer && b.zeroDividend) result.shiftedInteger = { base: a.integer.z, dividend: b.zeroDividend };
             if (b.integer && a.zeroDividend) result.shiftedInteger = { base: b.integer.z, dividend: a.zeroDividend };
           }
@@ -5207,6 +5256,12 @@ class Execution {
               text: z,
               assumption,
             });
+          }
+          // With no fractional places, 9.5 is the first nonnegative value that rounds to two digits.
+          // -0 prints as 0, but any strictly negative value also prints a sign.
+          if (format === 'toFixed' && precision === 0 && !this.quantifierDepth) {
+            const digit = x.z.ge(0).and(x.sort === 'number' ? x.z.le(9) : x.z.lt(9.5));
+            this.queries.push({ assume: digit.implies(z.length().eq(1)) });
           }
           const text = ctx.If(z.length().gt(0), z, ctx.String.val('0'));
           return { sort: 'string', z: format === 'toFixed' || x.sort !== 'float64' ? text : this.special(x.z, text) };
@@ -5808,7 +5863,10 @@ class Execution {
     /** The value of a local that the loop does not change, where the path gives one. */
     const bounds = (name: string) => {
       const term = changed.has(name) ? undefined : env.get(name);
-      return term?.sort === 'float64' && Math.abs(fp.constant(term.z) ?? Infinity) <= Number.MAX_SAFE_INTEGER;
+      return (
+        term?.sort === 'float64' &&
+        (!!term.integer || Math.abs(fp.constant(term.z) ?? Infinity) <= Number.MAX_SAFE_INTEGER)
+      );
     };
     for (const name of changed) {
       const old = env.get(name);
@@ -5984,9 +6042,6 @@ class Execution {
             this.refuse(this.heap!.among(object, [kept]), 'Cannot prove the preservation of ' + at, stmt.loc, path);
         if (map?.sort !== 'field' || !this.fits(value, field.sort))
           throw new Unsupported(stmt.loc, 'Incorrect write of ' + stmt.field);
-        // Every read relies on the declared type, and the lowering compares only the classes of a write.
-        if (value.sort === 'object' && !field.nullable)
-          this.notNull(value, 'The value can be null', stmt.value!.loc, path);
         if (stmt.moved) {
           const { from, offset, reversed } = stmt.moved;
           const [first, z] = [from, offset].map((e) => this.expr(e, env, path).z as Arith) as [Arith, Arith];
@@ -5996,6 +6051,9 @@ class Execution {
           );
           continue;
         }
+        // Every read relies on the declared type, and the lowering compares only the classes of a write.
+        if (value.sort === 'object' && !field.nullable)
+          this.notNull(value, 'The value can be null', stmt.value?.loc ?? stmt.loc, path);
         const values = (offset: Arith) =>
           from ? map.read(this.heap!.element(from, from.index!.add(offset))) : (value as FieldValue);
         env.set(key, count ? this.heap!.fill(map, object, count, values) : this.heap!.write(map, object, value));

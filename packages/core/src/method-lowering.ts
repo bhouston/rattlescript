@@ -2795,7 +2795,7 @@ function lowerWith(
       !!object?.field?.owner && !object.view && !object.map && methods.arrayField(object.field.owner, object.field.key);
 
     /** Remove the last element of an array in a field, if there is one. */
-    function pop(node: ts.Expression, target: Typed): Stmt[] {
+    function pop(node: ts.Expression, target: Typed, result?: { name: string; sort: Sort; element: Sort }): Stmt[] {
       const loc = location(node);
       const { owner, key } = target.object!.field!;
       methods.checkContainer(owner, key!, 'Array');
@@ -2810,10 +2810,27 @@ function lowerWith(
         else: number(0),
         loc,
       };
-      return [
-        { kind: 'const', name, expr: target.expr, loc },
-        { kind: 'write', object: array, field: 'length', value, loc },
-      ];
+      const statements: Stmt[] = [{ kind: 'const', name, expr: target.expr, loc }];
+      if (result) {
+        readsCell = indexedCell = node;
+        const key = field(cellsOf(result.element), { sort: result.element }, node);
+        onPage(target, key, node);
+        accesses.push({ root: target.object!.path, key, kind: 'read', array: { field: target.object!.field } });
+        const last: Typed = {
+          sort: result.element,
+          expr: { kind: 'field', object: array, field: key, index: value.yes, loc },
+        };
+        const expr: Expr = {
+          kind: 'conditional',
+          test: value.test,
+          loc,
+          yes: narrowTo(last, result.sort).expr,
+          else: narrowTo(nothing(undefined, loc), result.sort).expr,
+        };
+        statements.push({ kind: 'const', name: result.name, expr, loc });
+      }
+      statements.push({ kind: 'write', object: array, field: 'length', value, loc });
+      return statements;
     }
 
     /** Add elements to an array in a field. The model has the new length, and the new elements if they are scalars. */
@@ -4805,10 +4822,40 @@ function lowerWith(
       return mapUpdate(mapUse(lowering, scope, node), node, map, temporaries++, result);
     }
 
-    /** `m.delete(k)` as a value: whether the key was there. */
+    /** A field update as a value. Save the old element or membership before the write. */
     function update(lowering: Lowering, node: ts.CallExpression, scope: Scope) {
       const callee = node.expression as ts.PropertyAccessExpression;
       if (node.questionDotToken || callee.questionDotToken) return;
+      if (callee.name.text === 'pop') {
+        const array = callee.expression;
+        if (
+          node.arguments.length ||
+          code ||
+          inLoop(node) ||
+          hasMethodCall(array) ||
+          !refers(lowering, array, scope, {})
+        )
+          return;
+        const target = lowering.expression(array, scope, {});
+        if (!inField(target) || target.object?.sequence) return;
+        const { owner, key } = target.object!.field!;
+        const annotation = methods.fieldTypeNode(owner!, key!);
+        const scalar = annotation && storedScalars(annotation, plainSort);
+        if (!scalar) return;
+        if (moduleWrites(file).properties.has('pop')) fail(array, 'The array method pop may be replaced in this file');
+        resizes = array;
+        accesses.push({
+          root: target.object!.path,
+          key: 'length',
+          kind: 'write',
+          array: { field: target.object!.field },
+        });
+        const name = '#popped' + temporaries++;
+        const element = elementSort(scalar);
+        const sort = nullableSort(element, { null: false, undefined: true });
+        const value: Typed = { sort, expr: { kind: 'var', name, loc: location(node) } };
+        return { value, statements: pop(array, target, { name, sort, element }) };
+      }
       const map = mapOf(lowering, callee.expression, scope, {});
       if (!map) return;
       const name = '#deleted' + temporaries++;
