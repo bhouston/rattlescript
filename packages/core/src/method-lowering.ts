@@ -2809,6 +2809,7 @@ function lowerWith(
         );
         const leads =
           through ||
+          (ts.isCallExpression(node.parent) && isLinked(node.parent)) ||
           ts.isVariableDeclaration(node.parent) ||
           (ts.isElementAccessExpression(node.parent) && node.parent.expression === node);
         const layouts = { view: views.views, integer: views.integers, flag: views.flags, owner: views.owners };
@@ -3772,6 +3773,28 @@ function lowerWith(
           return convert(load(object, slot, declared, location(arg)), sort as Sort, arg);
         }
         if (isArray(sort)) {
+          if (
+            given.length === 1 &&
+            arg &&
+            ts.isPropertyAccessExpression(arg) &&
+            arg.expression.kind === ts.SyntaxKind.ThisKeyword &&
+            !arg.questionDotToken
+          ) {
+            const target = lowering.expression(arg, scope, mode);
+            const from = target.object?.field;
+            const annotation = from?.owner && methods.fieldTypeNode(from.owner, from.key);
+            if (from?.owner && annotation && storedScalars(annotation, plainSort) === sort) {
+              methods.checkContainer(from.owner, from.key, 'Array');
+              readsCell = indexedCell = arg;
+              const element = elementSort(sort);
+              const cells = field(cellsOf(element), { sort: element }, arg);
+              field('length', lengthField, arg);
+              access(target, 'length', 'read', arg, mode);
+              onPage(target, cells, arg);
+              accesses.push({ root: target.object?.path, key: cells, kind: 'read', array: { field: from } });
+              return { kind: 'heapArray', object: target.expr, cells, sort, loc: location(arg) };
+            }
+          }
           // An array parameter of the method or a local array. No code here can write to it through a field.
           if (!arg || arrayArgument(lowering, arg, scope) !== sort)
             return fail(

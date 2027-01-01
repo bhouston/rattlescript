@@ -521,6 +521,15 @@ class Validator {
         this.expect(e.length, 'number', scope, 'an array length');
         this.expect(e.value, elementSort(e.sort), scope, 'a fill value');
         return e.sort;
+      case 'heapArray':
+        this.expect(e.object, 'object', scope, 'an array reference');
+        if (
+          this.field('length', loc) !== 'number' ||
+          !e.cells.startsWith('#array cells') ||
+          this.field(e.cells, loc) !== elementSort(e.sort)
+        )
+          refuse(loc, 'Expected matching array length and element fields');
+        return e.sort;
       case 'rowCopy':
         this.expect(e.length, 'number', scope, 'a row length');
         this.expect(e.identity, 'bigint', scope, 'a row identity');
