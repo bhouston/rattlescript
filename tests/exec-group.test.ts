@@ -106,7 +106,7 @@ export function f(s) { ${body} }`,
     ["const m = s.match(/^(a)?b$/); return m ? m[1] : '';", undefined, 'string|undefined'],
     ['const m = s.match(/^(a)b$/); return m[1];', undefined, "'m' is possibly 'null'"],
     ["const m = s.match(/^(a)b$/); return m ? m[2] : '';", undefined, 'string|undefined'],
-    ["const m = s.match(/^(a)b$/g); return m ? m[1] : '';", undefined, 'the g flag'],
+    ["const m = s.match(/^(a)b$/g); return m ? m[1] : '';", undefined, 'Array index out of bounds'],
   ] as [string, string | undefined, string][])('%s', async (body, claim, wrong) => {
     if (claim === undefined) {
       const { verified, messages } = await run(body, 'true');
@@ -139,4 +139,33 @@ test('a sign without a digit can parse as NaN', async () => {
   const report = await verify([file]);
   expect(report.verified).toEqual([]);
   expect(report.diagnostics.length).toBeGreaterThan(0);
+});
+
+test('an optional read of the whole match distinguishes no match from an empty match', async () => {
+  const file = join(dir, 'first-line.ts');
+  for (const [pattern, op] of [
+    ['/\\S.{0,4}/', '==='],
+    ['/^$/', '!=='],
+  ] as const) {
+    const source = `/** @ensures target: text !== "" || result ${op} undefined */
+export const getFirstLine = (text:string) => ${pattern}.exec(text)?.[0];`;
+    writeFileSync(file, source);
+    expect(await verify([file])).toMatchObject({ verified: ['getFirstLine'], diagnostics: [] });
+    writeFileSync(file, source.replace('result ' + op, 'result ' + (op === '===' ? '!==' : '===')));
+    expect((await verify([file])).diagnostics).toMatchObject([
+      { line: 1, clause: 'target', message: 'Postcondition failed', counterexample: { text: expect.any(String) } },
+    ]);
+  }
+});
+
+test('a capture is not the whole text of an optional exec', async () => {
+  const file = join(dir, 'optional-group.ts');
+  writeFileSync(
+    file,
+    `/** @ensures result === undefined */
+export function group(text:string) { return /(a)/.exec(text)?.[1]; }`,
+  );
+  expect((await verify([file])).diagnostics).toMatchObject([
+    { message: expect.stringContaining('Optional chaining is unsupported') },
+  ]);
 });

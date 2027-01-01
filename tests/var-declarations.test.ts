@@ -752,3 +752,41 @@ export class H {
     'Field rate is declared as Rate but holds r, which has another type. Declare one type',
   );
 });
+
+test.each(['var range = n + 0;', 'if (n > 0) { var range = n; }'])(
+  'a hoisted local hides the function name with %s',
+  async (body) => {
+    const code = `/**
+   * @param {number} n
+   * @returns {number}
+   * @ensures same: Object.is(result, n)
+   */
+  export function range(n) {
+    ${body}
+    return n;
+  }`;
+    const positive = await check(code);
+    expect(positive.diagnostics).toEqual([]);
+    expect(positive.verified).toEqual(['range']);
+    const negative = await check(code.replace('Object.is', '!Object.is'));
+    expect(negative.verified).toEqual([]);
+    expect(negative.diagnostics).toMatchObject([
+      { line: 4, clause: 'same', message: 'Postcondition failed', counterexample: { n: expect.any(String) } },
+    ]);
+  },
+);
+
+test('a var named for its function cannot escape its block', async () => {
+  const code = `/**
+   * @param {number} n
+   * @returns {number}
+   * @ensures true
+   */
+  export function range(n) {
+    if (n > 0) { var range = n; }
+    return range;
+  }`;
+  const report = await check(code);
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics[0]?.message).toContain("TS2454 Variable 'range' is used before being assigned");
+});

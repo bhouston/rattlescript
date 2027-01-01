@@ -64,7 +64,7 @@ import { regressionCase, replayPath, replayPlan } from './regression.js';
 import { classInvariants, contractClass, isStaticMember } from './methods.js';
 import { schemaNames } from './schemas.js';
 import { taggedShape } from './tagged-unions.js';
-import { classCaller, classesAsJavaScript, keptClasses, type ImportClass } from './ts-classes.js';
+import { classCaller, staticCaller, classesAsJavaScript, keptClasses, type ImportClass } from './ts-classes.js';
 import { declaresType, importsHelper, leaveCallers, wordsOf } from './isolated.js';
 import {
   acceptedErrors,
@@ -376,12 +376,29 @@ function hostTest(source: ts.SourceFile, error: ts.Diagnostic) {
   );
 }
 
+// JavaScript subtracts a comparison as 0 or 1. Leave other arithmetic errors to TypeScript.
+function subtractsComparison(source: ts.SourceFile, { code, start }: ts.Diagnostic) {
+  if ((code !== 2362 && code !== 2363) || start === undefined || !javascriptFile.test(source.fileName)) return false;
+  function visit(node: ts.Node): boolean {
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.MinusToken) {
+      let side = code === 2362 ? node.left : node.right;
+      if (side.getStart(source) === start) {
+        while (ts.isParenthesizedExpression(side)) side = side.expression;
+        if (ts.isBinaryExpression(side) && /^(?:[<>]=?|[!=]==)$/.test(side.operatorToken.getText())) return true;
+      }
+    }
+    return !!ts.forEachChild(node, (child) => child.pos <= start! && start! < child.end && visit(child));
+  }
+  return visit(source);
+}
+
 function typeErrors(program: ts.Program, source: ts.SourceFile) {
   return [...program.getSyntacticDiagnostics(source), ...program.getSemanticDiagnostics(source)].filter(
     (error) =>
       !(error.code === 8013 && inClause(source, error.start!)) &&
       !bareArray(source, error) &&
       !hostTest(source, error) &&
+      !subtractsComparison(source, error) &&
       !(typeName(error) && inReplacedParam(source, error.start!)),
   );
 }
@@ -1576,7 +1593,12 @@ function classInputs(
     const names = new Set<string>();
     const checked = program.getSourceFile(file)!;
     for (const node of checked.statements) {
-      if (ts.isFunctionDeclaration(node) && node.name && classCaller(node) && untrusted.has(node)) {
+      if (
+        ts.isFunctionDeclaration(node) &&
+        node.name &&
+        (classCaller(node) || staticCaller(node, checker)) &&
+        untrusted.has(node)
+      ) {
         // The ordinary pass reports the problem. Never check the projected body a second time.
         names.add(node.name.text);
         continue;
@@ -1591,7 +1613,13 @@ function classInputs(
       distrusted.set(typescriptFile.test(file) ? file + '.js' : file, names);
       continue;
     }
-    if (source.statements.filter(contractClass).every((cls) => names.has(cls.name?.text ?? ''))) continue;
+    if (
+      source.statements.filter(contractClass).every((cls) => names.has(cls.name?.text ?? '')) &&
+      !checked.statements.some(
+        (s) => ts.isFunctionDeclaration(s) && staticCaller(s, checker) && !names.has(s.name!.text),
+      )
+    )
+      continue;
     distrusted.set(typescriptFile.test(file) ? file + '.js' : file, names);
     if (!typescriptFile.test(file)) {
       roots.push(file);

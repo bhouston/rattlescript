@@ -1,7 +1,7 @@
 import ts from 'typescript';
 import type { ViewName } from './lower-views.js';
 import { bindingName, lostSignature, lostStatementType } from './jsdoc-numeric.js';
-import { foreignWrites, isPattern, memberKey, reflected, storing, wrapper } from './module-writes.js';
+import { foreignWrites, isConstant, isPattern, memberKey, reflected, storing, wrapper } from './module-writes.js';
 import { bindingOf, bindingsOf, namesOf } from './scopes.js';
 import { declaredType } from './string-tokens.js';
 
@@ -239,6 +239,40 @@ export function reassigned(name: ts.Identifier): ts.Expression[] | undefined {
         ? parent.right
         : [],
     );
+}
+
+/** The arguments for a parameter, or undefined if other code can call its function, too. */
+export function argumentsFor(name: ts.Identifier, checksUses = false): ts.Expression[] | undefined {
+  const parameter = name.parent;
+  if (
+    !ts.isParameter(parameter) ||
+    parameter.dotDotDotToken ||
+    parameter.initializer ||
+    (!checksUses && reassigned(name))
+  )
+    return;
+  const code = parameter.parent;
+  // A function expression can call itself by a name of its own.
+  if (ts.isFunctionExpression(code) && code.name) return;
+  let place: ts.Node = code;
+  while (wrapper(place.parent)) place = place.parent;
+  const owner = ts.isFunctionDeclaration(code) ? code : place.parent;
+  if (!ts.isFunctionDeclaration(owner) && !(ts.isVariableDeclaration(owner) && isConstant(owner))) return;
+  const source = owner.getSourceFile();
+  const isExported = ts.getCombinedModifierFlags(owner) & ts.ModifierFlags.Export;
+  if (!owner.name || !ts.isIdentifier(owner.name) || isExported || !ts.isExternalModule(source)) return;
+  const at = code.parameters.indexOf(parameter);
+  const found: ts.Expression[] = [];
+  for (const use of namesOf(source).get(owner.name.text) ?? []) {
+    const call = use.parent;
+    // The name of a member, as in `this.put()`, is no use of the function. That in `{ put }` is one.
+    const isMember = 'name' in call && call.name === use && !ts.isShorthandPropertyAssignment(call);
+    if (ts.isExportSpecifier(call)) return;
+    if (isMember || bindingOf(use) !== owner.name) continue;
+    if (!ts.isCallExpression(call) || call.expression !== use || call.arguments.some(ts.isSpreadElement)) return;
+    if (call.arguments[at]) found.push(call.arguments[at]);
+  }
+  return found;
 }
 
 // Reject a type comment that TypeScript drops from the declaration of a value.
