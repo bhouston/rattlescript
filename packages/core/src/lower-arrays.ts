@@ -66,7 +66,7 @@ import {
   unsupportedCall,
   visitedPath,
 } from './lower-records.js';
-import { mappedMatchLengths, splitArray } from './lower-strings.js';
+import { callbackSplit, mappedMatchLengths, splitArray } from './lower-strings.js';
 import { numeric, untested, type Typed } from './scalar.js';
 import { canBe, checked } from './tagged-unions.js';
 import { typedParameter, typedResult, typeOf } from './typed-callbacks.js';
@@ -148,7 +148,7 @@ function callbackBody(
   if (complexity > 8) fail(body, 'Array callback has too many branches');
   const callbackDeclared = new Set(mode.callbackDeclared);
   function collectLocals(node: ts.Node) {
-    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)) {
+    if ((ts.isVariableDeclaration(node) || ts.isBindingElement(node)) && ts.isIdentifier(node.name)) {
       const symbol = checker.getSymbolAtLocation(node.name);
       if (symbol) callbackDeclared.add(symbol);
     }
@@ -186,6 +186,14 @@ function callbackBody(
       function bind(index: number, env: ReadonlyMap<ts.Symbol, Typed>): Typed {
         if (index === bindings.length) return lowerCallback(rest, env);
         const d = bindings[index]!;
+        const split = callbackSplit(lowering, d, scope, { ...inner, callbackLocals: env });
+        if (split) {
+          const result = bind(index + 1, split.next);
+          return {
+            sort: result.sort,
+            expr: { kind: 'binding', name: split.name, value: split.value, body: result.expr, loc: location(d) },
+          };
+        }
         if (!ts.isIdentifier(d.name) || !d.initializer)
           return fail(d, 'Array callback locals need a simple const initializer');
         const outer = scope.get(d.name.text);
