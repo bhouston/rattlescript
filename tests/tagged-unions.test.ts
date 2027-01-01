@@ -1172,3 +1172,46 @@ test('a throwing helper without a never parameter requires an unreachable call',
     messages: [never],
   });
 });
+
+test('an explicit false guarantee checks a throwing helper and the reachability of calls', async () => {
+  const source = `/** @ensures false */
+export function fail(message:string):never { throw new Error(message); }
+/** @ensures result >= 0n */
+export function choose(x:0n|1n):bigint {
+  if (x === 0n) return 2n;
+  if (x === 1n) return 3n;
+  return fail('bad');
+}`;
+  expect(await verify([fixture(source)])).toMatchObject({
+    verified: ['fail', 'choose'],
+    diagnostics: [],
+    mayThrow: expect.arrayContaining(['fail']),
+  });
+  const file = fixture(source.replace('if (x === 1n) return 3n;', ''));
+  expect(await verify([file])).toMatchObject({
+    verified: ['fail'],
+    diagnostics: [{ file, line: 7, message: never, counterexample: { x: '1' } }],
+  });
+});
+
+test('a false guarantee keeps checks inside the throw and cannot cover a normal return', async () => {
+  const file = fixture(`/** @ensures false */
+export function fail(messages:string[]):never { throw new Error(messages[0]); }`);
+  expect(await verify([file])).toMatchObject({
+    verified: [],
+    diagnostics: [{ file, line: 2, message: 'Array index out of bounds', counterexample: { messages: '[]' } }],
+  });
+  const normal = fixture(`/** @ensures false */
+export function guard(message:string):void { if (message !== '') throw new Error(message); }`);
+  expect(await verify([normal])).toMatchObject({
+    verified: [],
+    diagnostics: [{ file: normal, line: 1, message: 'Postcondition failed', counterexample: { message: '""' } }],
+  });
+  expect(
+    await check(`/** @ensures true */
+export function fail(message:string):never { throw new Error(message); }`),
+  ).toEqual({
+    verified: [],
+    messages: ['Every path throws, so there is no result to check'],
+  });
+});
