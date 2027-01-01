@@ -732,6 +732,8 @@ test.each([
   ['return +d;', 'x.other = () => 1;', undefined],
   ['const e = new Date(d); e.setHours(0); return 1;', 'x.setHours = () => 1;', 'setHours may be replaced'],
   ['return +d;', 'x.valueOf = () => 1;', 'valueOf of a Date may be replaced'],
+  ['return +new Date();', 'x.valueOf = () => NaN;', 'valueOf of a Date may be replaced'],
+  ['return new Date() < new Date() ? 1 : 0;', 'x.valueOf = () => NaN;', 'valueOf of a Date may be replaced'],
   ['return +d;', 'Date.prototype.valueOf = () => 1;', 'valueOf of a Date may be replaced'],
   ['return d.getTime();', 'x.getTime = () => 1;', 'getTime may be replaced'],
   ['return d.getMonth();', 'Date.prototype.getMonth = () => 77;', 'getMonth may be replaced'],

@@ -26,7 +26,9 @@ function timeValue(lowering: Lowering, node: ts.Expression, scope: Scope, mode: 
         return fail(node, 'new Date() requires the ES pack and float64 mode');
       if (lowering.proofContext(mode) || mode.quantified)
         return fail(node, 'new Date() is supported only in executable code because the clock can change');
-      return { kind: 'external', receiver: 'Date', spec, args: [], loc };
+      // Keep the Date node so the audit of implicit valueOf calls sees +new Date() and comparisons.
+      const operand: Expr = { kind: 'external', receiver: 'Date', spec, args: [], loc };
+      return { kind: 'date', of: 'own', operand, loc };
     }
     if (others.length >= parts.length || node.arguments!.some(ts.isSpreadElement))
       return fail(node, 'new Date takes no arguments, one number, string or Date, or two to seven numbers');
