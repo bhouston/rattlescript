@@ -47,9 +47,14 @@ export function proofOnly(node: ts.Node): boolean {
 }
 /** A Flow pragma on an isolated JavaScript module with explicit type syntax. */
 export function flowSyntax(source: ts.SourceFile) {
-  const pragma = ts
-    .getLeadingCommentRanges(source.text, 0)
-    ?.some(({ pos, end }) => /^\/[/*]\s*@flow\b/.test(source.text.slice(pos, end)));
+  const pragma = ts.getLeadingCommentRanges(source.text, 0)?.some(({ pos, end, kind }) => {
+    const block = kind === ts.SyntaxKind.MultiLineCommentTrivia;
+    const comment = source.text.slice(pos + 2, block ? end - 2 : end);
+    // Documentation can show a pragma as an example. Only a standalone
+    // header line before an example or code fence selects the typed projection.
+    const header = block ? comment.split(/@example\b|```|~~~/, 1)[0]! : comment;
+    return /^[ \t]*\*?[ \t]*@flow(?:[ \t]+(?:strict(?:-local)?|weak))?[ \t]*$/m.test(header);
+  });
   return (
     !!pragma &&
     source.statements.some(

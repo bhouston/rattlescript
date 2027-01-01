@@ -1142,7 +1142,17 @@ function annotateText(
     // Reject malformed input before the projection can drop parser recovery nodes.
     const { parseDiagnostics } = source as ts.SourceFile & { parseDiagnostics: readonly ts.Diagnostic[] };
     const issue = parseDiagnostics[0];
-    if (issue) return diagnostic(issue.start ?? 0, ts.flattenDiagnosticMessageText(issue.messageText, '\n'));
+    if (issue) {
+      const at = issue.start ?? 0;
+      if (flowSyntax(source)) {
+        if (at > 0 && input.startsWith('{|', at - 1))
+          return diagnostic(at - 1, 'Flow exact object types ({| ... |}) are unsupported');
+        if (/^opaque\s+type\b/.test(input.slice(at)))
+          return diagnostic(at, 'Flow opaque type declarations are unsupported');
+        if (input.startsWith('%checks', at)) return diagnostic(at, 'Flow %checks predicates are unsupported');
+      }
+      return diagnostic(at, ts.flattenDiagnosticMessageText(issue.messageText, '\n'));
+    }
   }
   // Account for every marker, including detached JSDoc or tags on unsupported
   // declarations. TypeScript may otherwise leave such comments unattached.
