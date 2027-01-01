@@ -14,6 +14,7 @@ import {
   castType,
   changed,
   fieldChanges,
+  filteredKey,
   heldField,
   modifies,
   placesOf,
@@ -58,6 +59,7 @@ import { bindingOf, isGlobal, namesOf } from './scopes.js';
 import { sharedArrays } from './shared-arrays.js';
 import { beforeGuard, finiteCast, testedCast, testedItem } from './tested-casts.js';
 import {
+  appendedCopies,
   element,
   heldArray,
   hiddenIn,
@@ -982,24 +984,33 @@ export function wrongStores(
   };
   const isRight = (value: ts.Expression, target: ts.Type) =>
     testedCast(value, checker) && checker.isTypeAssignableTo(typeAt(value, checker), target);
-  // A reader need not call Number itself, so its own checks of built-ins do not protect the guard.
-  const keepsNumberTest = (file: ts.SourceFile, method: string) => {
+  // A reader need not call the tested method itself, so its own checks of built-ins do not protect the guard.
+  const keepsTest = (file: ts.SourceFile, method: string, owner = 'Number') => {
     try {
       const writes = namedWrites(file);
       return (
         !writes.text &&
         !writes.refused.size &&
-        !writes.globals.has('Number') &&
-        !writes.bindings.has('Number') &&
+        !writes.globals.has(owner) &&
+        !writes.bindings.has(owner) &&
         !writes.properties.has(method) &&
-        !writes.shadowing.some(({ node }) => ts.isIdentifier(node) && node.text === 'Number')
+        !writes.shadowing.some(({ node }) => ts.isIdentifier(node) && node.text === owner)
       );
     } catch (error) {
       if (error instanceof Unsupported) return false;
       throw error;
     }
   };
-  const intact = memo((method: string) => [...files, ...apart].every((file) => keepsNumberTest(file, method)));
+  const intact = memo((method: string) => [...files, ...apart].every((file) => keepsTest(file, method)));
+  let guardsIntact: boolean | undefined;
+  const keepsGuards = () =>
+    (guardsIntact ??= [...files, ...apart].every(
+      (file) =>
+        keepsTest(file, 'has', 'Set') &&
+        keepsTest(file, 'add', 'Set') &&
+        keepsTest(file, 'startsWith', 'String') &&
+        keepsTest(file, 'iterator', 'Array'),
+    ));
   const inElement = (path: ReadPath) => (path[0] === element ? path.slice(1) : path);
   /** The first parameter of the callback to `xs.forEach` takes its value from `xs`. */
   const callbackArray = (parameter: ts.Node | false | undefined) => {
@@ -2819,6 +2830,13 @@ export function wrongStores(
         (isCalculated(store.node.argumentExpression, store.node.expression, key) ||
           (!!indexType && canBe(store.node.argumentExpression, key)));
       if (!dynamic && !changes(store, key, checker)) continue;
+      if (
+        store.key === undefined &&
+        ts.isElementAccessExpression(store.node) &&
+        filteredKey(store.node, key) &&
+        keepsGuards()
+      )
+        continue;
       if (dynamic && (isUnread(store.object) || isPrivateTable(store.object))) continue;
       if (!mayBe(store.object, dynamic)) {
         // A caller can pass a wider interface on to another one that no longer fits the class.
@@ -3206,14 +3224,27 @@ export function wrongStores(
           if (all.some((one) => one.member === member)) continue;
           // Where a tested constant comes from does not matter.
           if (!from.length && isTested(value, checker)) continue;
+          const direct = from.length
+            ? undefined
+            : wrongCopy(choosesPart(value) ? unwrap(value) : value, {
+                ...context,
+                wrong: isElement ? (field, path) => wrong(field, path?.length ? path : [element]) : wrong,
+                passed: names,
+              });
+          const memberErrors =
+            direct &&
+            addedValues(store)?.includes(value) &&
+            appendedCopies(typeAt(store, checker), value, { ...context, passed: names });
+          if (memberErrors) {
+            for (const [key, message] of memberErrors) {
+              if (all.some((one) => one.member === key)) continue;
+              all.push({ member: key, message });
+              copies.set(store, all);
+              isNew = true;
+            }
+          }
           const message =
-            (from.length
-              ? undefined
-              : wrongCopy(choosesPart(value) ? unwrap(value) : value, {
-                  ...context,
-                  wrong: isElement ? (field, path) => wrong(field, path?.length ? path : [element]) : wrong,
-                  passed: names,
-                })) ??
+            (memberErrors ? undefined : direct) ??
             (objects.has(store) && !member ? undefined : copy(value, from, isElement)) ??
             fromAny(store, value, from, isElement);
           if (!message) continue;
