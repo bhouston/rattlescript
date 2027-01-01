@@ -18,6 +18,31 @@ async function check(name: string, code: string, options: Options = {}, others: 
   return { verified: verified.toSorted(), messages: diagnostics.map((d) => d.message) };
 }
 
+test.each(['return Sequence.next++;', 'const id = Sequence.next; Sequence.next = id + 1; return id;'])(
+  'a private static counter returns the previous number via %s',
+  async (body) => {
+    const source = `export class Sequence {
+    private static next = 0;
+    /** @ensures typeof result === 'number' */
+    static nextId(): number { ${body} }
+  }`;
+    expect(await check('a.ts', source)).toEqual({ verified: ['Sequence.nextId'], messages: [] });
+    expect((await check('a.ts', source.replace("typeof result === 'number'", 'result === 0'))).messages[0]).toContain(
+      'ostcondition',
+    );
+    expect((await check('a.ts', source + ";(Sequence as any).next='s';")).verified).toEqual([]);
+    expect((await check('a.ts', source.replace('private static', 'static'))).verified).toEqual([]);
+    const caller = source.replace(
+      '= 0;',
+      `= 0;
+    /** @ensures typeof result === 'number' */
+    static twice(): number { return Sequence.nextId(); }
+    `,
+    );
+    expect((await check('a.ts', caller)).verified).not.toContain('Sequence.twice');
+  },
+);
+
 const grid = (members: string, size = '/** @readonly */\n  static size = 10;') => `export class Grid {
   ${size}
   /**
@@ -359,28 +384,3 @@ test('a TypeScript caller reads a field of an imported static factory result', a
   expect(changed.verified).not.toContain('start');
   expect((await run(entry, helper.replace('new Index(0)', 'new Index(1)'))).verified).not.toContain('start');
 });
-
-test.each(['return Sequence.next++;', 'const id = Sequence.next; Sequence.next = id + 1; return id;'])(
-  'a private static counter returns the previous number via %s',
-  async (body) => {
-    const source = `export class Sequence {
-    private static next = 0;
-    /** @ensures typeof result === 'number' */
-    static nextId(): number { ${body} }
-  }`;
-    expect(await check('a.ts', source)).toEqual({ verified: ['Sequence.nextId'], messages: [] });
-    expect((await check('a.ts', source.replace("typeof result === 'number'", 'result === 0'))).messages[0]).toContain(
-      'ostcondition',
-    );
-    expect((await check('a.ts', source + ";(Sequence as any).next='s';")).verified).toEqual([]);
-    expect((await check('a.ts', source.replace('private static', 'static'))).verified).toEqual([]);
-    const caller = source.replace(
-      '= 0;',
-      `= 0;
-    /** @ensures typeof result === 'number' */
-    static twice(): number { return Sequence.nextId(); }
-    `,
-    );
-    expect((await check('a.ts', caller)).verified).not.toContain('Sequence.twice');
-  },
-);
