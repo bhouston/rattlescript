@@ -80,9 +80,16 @@ export function viewResult(type: ts.Type, checker: ts.TypeChecker) {
   if (!array && !type.isUnion()) return;
   const item = array ? checker.getIndexTypeOfType(type, ts.IndexKind.Number) : type;
   if (!item) return;
-  const kinds = (item.isUnion() ? item.types : [item]).map(viewOf);
+  const members = item.isUnion() ? item.types : [item];
+  const views = members.filter(
+    (member) =>
+      array ||
+      !checker.isArrayType(member) ||
+      checker.getIndexTypeOfType(member, ts.IndexKind.Number)?.flags !== ts.TypeFlags.Number,
+  );
+  const kinds = views.map(viewOf);
   if (!kinds.length || !kinds.every((kind) => kind !== undefined)) return;
-  return { array, kinds };
+  return { array, kinds, numbers: views.length !== members.length };
 }
 
 /** The members of a parameter type that has `Uint8Array` and else only arrays of numbers, without `Uint8Array` itself. */

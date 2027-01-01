@@ -2675,7 +2675,7 @@ export class ObjectWrites {
               return [{ kind: 'return', expr: { kind: 'null', loc }, loc }];
             }
             if (output.views) {
-              const { array, kinds } = output.views;
+              const { array, kinds, numbers } = output.views;
               const result = (source: ts.Expression): Stmt[] => {
                 const loc = location(source);
                 if (ts.isConditionalExpression(source))
@@ -2690,9 +2690,15 @@ export class ObjectWrites {
                   ];
                 const name = '#result' + this.temporaries++;
                 const value: Expr = { kind: 'var', name, loc };
-                if (array) {
+                if (array || (numbers && ts.isArrayLiteralExpression(source))) {
                   if (!ts.isArrayLiteralExpression(source)) return fail(source, 'Return a list of named typed arrays');
                   const entries = source.elements.map((item): Stmt => {
+                    if (numbers) {
+                      if (ts.isOmittedExpression(item) || ts.isSpreadElement(item))
+                        return fail(item, 'Return a dense list of numbers without spreads');
+                      const expr = lowering.expected(item, scope, {}, lowering.policy.defaultSort);
+                      return { kind: 'const', name: '#item' + this.temporaries++, expr, loc: location(item) };
+                    }
                     if (!ts.isIdentifier(item))
                       return fail(item, 'Name each typed array before returning it in an array');
                     const entry = object(lowering, item, scope, {}).value;
