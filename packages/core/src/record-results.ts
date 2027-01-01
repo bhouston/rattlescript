@@ -1506,7 +1506,12 @@ export function unnamed(lowering: Lowering, given: ts.Expression, scope: Scope, 
     if (ts.isConditionalExpression(node)) return visit(node.condition);
     if (ts.isBinaryExpression(node) && /^(?:&&|\|\||\?\?)$/.test(node.operatorToken.getText())) return visit(node.left);
     const read = (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) && !counted(node);
-    if (read && makesArray(lowering, node.expression) && nameArray(node.expression))
+    const literalIndex =
+      ts.isElementAccessExpression(node) &&
+      ts.isArrayLiteralExpression(node.expression) &&
+      node.expression.elements.length > 0 &&
+      node.expression.elements.every((e) => ts.isNumericLiteral(e) || ts.isStringLiteral(e));
+    if (read && (literalIndex || makesArray(lowering, node.expression)) && nameArray(node.expression))
       return ts.isElementAccessExpression(node) ? visit(node.argumentExpression) : undefined;
     ts.forEachChild(node, visit);
   };
