@@ -108,11 +108,37 @@ export class Counter {
 
 A private method such as `#total()` is called like another method of the class.
 
-**Limits.** `#n in other`, static private members and a private setter are rejected. So is a name such as `#n` that both a class and one of its base classes or subclasses declare.
+## Call a private static method
+
+Use the name of the declaring class to call a private static helper. Both methods below exclude `NaN` because `Math.max(0, NaN)` returns `NaN`, which fails the comparison.
+
+```ts
+export class Limits {
+  /**
+   * @requires !Number.isNaN(value)
+   * @ensures result >= 0
+   */
+  static #clamp(value: number): number {
+    return Math.max(0, value);
+  }
+
+  /**
+   * @requires !Number.isNaN(value)
+   * @ensures result >= 0
+   */
+  static limit(value: number): number {
+    return Limits.#clamp(value);
+  }
+}
+```
+
+VerifyScript checks both `Limits.#clamp` and `Limits.limit`. Replacing `Limits.#clamp(value)` with `this.#clamp(value)` fails the check. A subclass can inherit `limit`, but calling it on the subclass would give `this` a receiver without the private method.
+
+**Limits.** `#n in other`, static private fields and a private setter are rejected. So is a name such as `#n` that both a class and one of its base classes or subclasses declare.
 
 ## Local variables
 
-A method can read scalar fields with `const { width, height: h } = this.size;`.
+A method can read scalar fields with `const { width, height: h } = this.size;`. For a typed array, renaming a field with `const { low: a } = this;` preserves the element type. Before reading `a[0]`, prove that the array has an element, for instance with `@requires this.low.length > 0`. A TypeScript non-null assertion on `a[0]!` does not prove that bound.
 
 A local declared with `let v;` can get its first value in both arms of an `if`, as in `if (this.n > 0) v = 1; else v = 2;`. For several locals, initialize the same names once in each arm, in the same order. A later assignment can read a value set earlier in the arm.
 

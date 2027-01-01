@@ -3270,6 +3270,13 @@ export class Methods {
         if (member && field?.key !== key) continue;
         const first = misfitOf(node, misfits, { key: member ? undefined : key, scalar, checking, mayCall });
         if (!first || this.mayHold(field?.object ?? object, cls) !== true) continue;
+        if (
+          !member &&
+          first.missing &&
+          clearedEntry(cls, checking, key, node) &&
+          ![...this.chain(cls)].some((base) => classInvariants(base).length)
+        )
+          continue;
         if (!member && first.passed) {
           const read = fieldRead(cls, checking, key);
           if (read === 'cleared') continue;
@@ -4023,6 +4030,61 @@ function normalizesNull(node: ts.Node, declared: ts.TypeNode | undefined): boole
   );
 }
 
+/** A missing value inside a dictionary entry cannot affect a method that
+ * replaces the whole dictionary and resets counters to numeric literals. */
+function clearedEntry(cls: ts.ClassDeclaration, member: ts.ClassElement | undefined, key: string, node: ts.Node) {
+  if (
+    !member ||
+    !ts.isMethodDeclaration(member) ||
+    !member.body ||
+    isStaticMember(member) ||
+    member.parameters.length ||
+    !ts.isClassDeclaration(member.parent) ||
+    member.parent.name?.text !== cls.name?.text ||
+    !ts.isPropertyAccessExpression(node) ||
+    node.expression.kind !== ts.SyntaxKind.ThisKeyword ||
+    !ts.isElementAccessExpression(node.parent) ||
+    node.parent.expression !== node ||
+    !ts.isBinaryExpression(node.parent.parent) ||
+    node.parent.parent.left !== node.parent ||
+    node.parent.parent.operatorToken.kind !== ts.SyntaxKind.EqualsToken
+  )
+    return false;
+  let cleared = false;
+  const counters = new Set<string>();
+  for (const line of member.body.statements) {
+    if (!ts.isExpressionStatement(line) || !ts.isBinaryExpression(line.expression)) return false;
+    const { left, operatorToken, right } = line.expression;
+    if (
+      operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+      !ts.isPropertyAccessExpression(left) ||
+      left.expression.kind !== ts.SyntaxKind.ThisKeyword
+    )
+      return false;
+    if (left.name.text === key) {
+      if (!ts.isObjectLiteralExpression(right) || right.properties.length) return false;
+      cleared = true;
+    } else if (ts.isNumericLiteral(right)) counters.add(left.name.text);
+    else return false;
+  }
+  const tags = ts.getJSDocTags(member).filter((t) => !['private', 'protected', 'public'].includes(t.tagName.text));
+  const reads = (n: ts.Node): boolean =>
+    ts.isCallExpression(n) ||
+    ts.isElementAccessExpression(n) ||
+    (ts.isPropertyAccessExpression(n)
+      ? n.expression.kind !== ts.SyntaxKind.ThisKeyword || !counters.has(n.name.text)
+      : n.kind === ts.SyntaxKind.ThisKeyword || !!ts.forEachChild(n, reads));
+  return (
+    cleared &&
+    tags.length > 0 &&
+    tags.every((tag) => {
+      if (tag.tagName.text !== 'ensures' || typeof tag.comment !== 'string') return false;
+      const { source, diagnostics } = clauseSyntax(tag.comment, tag);
+      return !diagnostics.length && !reads(source);
+    })
+  );
+}
+
 /** A method that only clears fields observes their new values. A length getter
  * observes the array itself, but none of its elements. A comparison with null
  * only needs to distinguish null from all other values. Check the contracts too. */
@@ -4246,6 +4308,17 @@ export function misfitOf(
     );
   };
   const within = (range: ts.Node, { start, end }: Misfit) => range.getStart() <= start && end <= range.end;
+  // The receiver and key decide where a delete or a literal assignment takes effect. Neither
+  // supplies the stored value. Still check the operation itself against the field's declared type.
+  const fixed =
+    ts.isDeleteExpression(node.parent) ||
+    (ts.isBinaryExpression(node.parent) &&
+      node.parent.left === node &&
+      node.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+      (node.parent.right.kind === ts.SyntaxKind.NullKeyword ||
+        isBoolean(node.parent.right) ||
+        ts.isNumericLiteral(node.parent.right) ||
+        ts.isStringLiteralLike(node.parent.right)));
   if (!direct) {
     if (ts.isForOfStatement(whole.parent)) add(whole.parent.expression);
     follow(value ?? whole);
@@ -4284,7 +4357,8 @@ export function misfitOf(
       !(throws && misfit.argument && misfit.missing) &&
       !(alias && misfit.parameter) &&
       ((!misfit.argument && within(whole, misfit)) ||
-        [...(misfit.argument ? args : givers)].some((giver) => given(giver, misfit) && !reported(giver, misfit))),
+        (!(fixed && misfit.invalidated) &&
+          [...(misfit.argument ? args : givers)].some((giver) => given(giver, misfit) && !reported(giver, misfit)))),
   );
   return found && { ...found, passed: !within(whole, found) && [...args].some((giver) => given(giver, found)) };
 }

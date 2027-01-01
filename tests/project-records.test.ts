@@ -26,7 +26,7 @@ test('an unbounded projection can overflow the destination', async () => {
  export function f(items:Item[], errors:string[]):void {for(const item of items)errors.push(item.name);}`,
     );
     const result = await verify([path]);
-    expect(result.diagnostics.map((d) => d.message).join()).toContain('uint32');
+    expect(result.diagnostics.map((d) => d.message).join()).toContain('errors.length + items.length <= 4294967295');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
