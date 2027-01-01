@@ -121,6 +121,7 @@ function predicate(e: Expr): string | undefined {
       const value = predicate(e.operand);
       if (!value) return;
       if (e.test === 'typeof') return `(typeof ${value} === ${JSON.stringify(e.of)})`;
+      if (e.test === 'isView') return `globalThis.ArrayBuffer.isView(${value})`;
       return e.test === 'isArray' ? `globalThis.Array.isArray(${value})` : `(${value} instanceof globalThis.${e.of})`;
     }
     case 'lengthOf': {
@@ -225,6 +226,7 @@ function sortChecks(
   fail: (path: string) => string,
   array = false,
   unread?: Shape[number],
+  callable = false,
 ): string[] {
   if (array) {
     const at = '__verifyscript_i';
@@ -243,7 +245,9 @@ function sortChecks(
   }
   if (typeof sort !== 'string')
     return [
-      `if (typeof ${path} !== "object" || ${path} === null) ${fail(path)}`,
+      callable
+        ? `if (typeof ${path} !== "function") ${fail(path)}`
+        : `if (typeof ${path} !== "object" || ${path} === null) ${fail(path)}`,
       ...[...sort, ...unreadFields(sort)].flatMap((field, i) => {
         const cell = `globalThis.Object.getOwnPropertyDescriptor(${path}, ${JSON.stringify(field.name)})`;
         const value = path + '.' + field.name;
@@ -622,7 +626,9 @@ export function guardExports(
     if (
       fn.params.some(
         (p) =>
-          (p.range ?? isCollection(p.sort)) || (p.name.includes('.') && !fn.records?.some((r) => r.name === root(p))),
+          p.typed ||
+          (p.range ?? isCollection(p.sort)) ||
+          (p.name.includes('.') && !fn.records?.some((r) => r.name === root(p))),
       ) ||
       known.size !== inputs.length ||
       inputs.some((input) => !known.has(input))
@@ -655,6 +661,12 @@ export function guardExports(
     const argument = (path: string) => failure(fn.loc, 'invalid argument ' + path);
     const record = (input: string) => fn.records?.find((r) => r.name === input);
     const values = [...(fn.records ?? []), ...fn.params.filter((p) => !/[.[#]/.test(p.name) && !record(p.name))];
+    const callable = new Set<string>();
+    if (original && fn.records?.length) {
+      const declaration = exportedFunctions(original.source).find((f) => f.name === name);
+      for (const param of declaration?.fn?.parameters ?? [])
+        if (original.checker.getTypeAtLocation(param).getCallSignatures().length) callable.add(param.name.getText());
+    }
     const self = declarations.get(name);
     const fields = self && original && functionStrings(self, original.checker);
     const checks = [
@@ -668,7 +680,7 @@ export function guardExports(
       ),
       ...values.flatMap((p) => {
         const set = sets.includes(p.name);
-        const checked = sortChecks(p.name, p.sort, argument, 'array' in p);
+        const checked = sortChecks(p.name, p.sort, argument, 'array' in p, undefined, callable.has(p.name));
         const found = set
           ? [
               `if (!(${p.name} instanceof globalThis.${maps.includes(p.name) ? 'Map' : 'Set'})) ${argument(p.name)}`,

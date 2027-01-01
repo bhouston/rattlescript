@@ -571,6 +571,24 @@ test('a build keeps the throw and declares the contract', async () => {
   }
 });
 
+test('discarded JSON.parse evaluates the text and can throw', async () => {
+  const source = `/** @ensures target: result === true || result === false */
+export function isJSON(value:string):boolean {
+ try { JSON.parse(value); return true; } catch { return false; }
+}`;
+  expect(await verify([fixture(source)])).toMatchObject({ verified: ['isJSON'], diagnostics: [] });
+  for (const claim of ['result', '!result']) {
+    expect(
+      (await verify([fixture(source.replace('result === true || result === false', claim))])).diagnostics,
+    ).toMatchObject([
+      { line: 2, clause: 'target', message: 'Postcondition failed', counterexample: { value: expect.any(String) } },
+    ]);
+  }
+  expect((await verify([fixture(source.replace('parse(value)', 'parse(value, () => 1)'))])).diagnostics).toMatchObject([
+    { message: expect.stringContaining('Unsupported statement') },
+  ]);
+});
+
 test('the CLI says which verified functions may throw', () => {
   const file = fixture(positive + `export function id(n: int): int { ensures((r: int) => r === n); return n; }`);
   const run = (...args: string[]) =>
