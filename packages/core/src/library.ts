@@ -221,7 +221,7 @@ export function* libraryFiles(options: ts.CompilerOptions, read: (name: string) 
 }
 
 /**
- * Which members of a bundled pack TypeScript already knows, from its own library. This includes inherited members
+ * Which interfaces and members TypeScript already knows from its own library. This includes inherited members
  * and every index signature.
  */
 export function libraryMembers(options: ts.CompilerOptions, read: (name: string) => ts.SourceFile | undefined) {
@@ -239,7 +239,8 @@ export function libraryMembers(options: ts.CompilerOptions, read: (name: string)
         entry.bases.push(base.expression.getText(source));
     }
   }
-  return function declares(name: string, member: ts.TypeElement): boolean {
+  return function declares(name: string, member?: ts.TypeElement): boolean {
+    if (!member) return interfaces.has(name);
     if (ts.isIndexSignatureDeclaration(member)) return true;
     const entry = interfaces.get(name);
     return !!entry && (entry.members.has(memberName(member)) || entry.bases.some((base) => declares(base, member)));
@@ -260,7 +261,13 @@ export function packForChecker(source: ts.SourceFile, declared?: ReturnType<type
     if (ts.isTypeReferenceNode(node) && packType(node)) {
       text += source.text.slice(start, node.getStart(source)) + 'number';
       start = node.end;
-    } else if (ts.isTypeElement(node) && declared?.((node.parent as ts.InterfaceDeclaration).name.text, node)) {
+    } else if (
+      (ts.isTypeElement(node) && declared?.((node.parent as ts.InterfaceDeclaration).name.text, node)) ||
+      // Even an empty interface can conflict with a native package's class declaration.
+      (ts.isInterfaceDeclaration(node) &&
+        declared?.(node.name.text) &&
+        node.members.every((member) => declared(node.name.text, member)))
+    ) {
       text += source.text.slice(start, node.pos);
       start = node.end;
     } else if (!ambientModule(node)) ts.forEachChild(node, visit);

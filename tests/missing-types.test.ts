@@ -241,3 +241,25 @@ export function f(x: ${type}): number { return ${value}; }
   expect((await pattern('number')).verified).toEqual(['f']);
   expect((await pattern('string')).verified).toEqual([]);
 });
+
+test.each(['FormData', 'Headers', 'URLSearchParams'])(
+  'avoid duplicate %s declarations in the DOM pack',
+  async (name) => {
+    const files = {
+      'a.ts': `import type { N } from 'react';
+        import type {} from 'native';
+        /** @ensures Object.is(result, x) */
+        export function f(x: N): N { return x; }`,
+      ...lib(
+        'react',
+        `declare global { interface ${name} {} }
+        export type N = ${name} extends object ? number : never;`,
+      ),
+      ...lib('native', `export {}; declare global { class ${name} {} }`),
+    };
+    expect(await check(files, { compilerOptions: { lib: ['lib.es2022.d.ts', 'lib.dom.d.ts'] } })).toEqual({
+      verified: ['f'],
+      problems: [],
+    });
+  },
+);
