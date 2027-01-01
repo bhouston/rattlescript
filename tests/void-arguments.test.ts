@@ -39,3 +39,18 @@ test.each([
   expect(result.verified).not.toContain('subject');
   expect(result.diagnostics.map((d) => d.message).join(' ')).toContain(message);
 });
+
+test('an effectful notification cannot satisfy a pure parameter', async () => {
+  const file = join(dir, 'impure.ts');
+  writeFileSync(
+    file,
+    `${callee}
+  /** @ensures true */
+  export function subject(n: bigint, report: (x: bigint) => void): bigint {
+    return pass(n, report);
+  }`,
+  );
+  const result = await verify([file]);
+  expect(result.verified).not.toContain('subject');
+  expect(result.diagnostics[0]?.message).toContain('@pure');
+});
