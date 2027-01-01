@@ -842,6 +842,7 @@ function project(
       method &&
       ts.isMethodDeclaration(method) &&
       !isStaticMember(method) &&
+      ts.isClassDeclaration(method.parent) &&
       method.parent.members.some(
         (m) => ts.isMethodDeclaration(m) && isStaticMember(m) && m.name.getText() === method.name.getText(),
       );
