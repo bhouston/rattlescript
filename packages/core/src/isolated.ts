@@ -522,7 +522,7 @@ export function isolate(
   source: ts.SourceFile,
   unbound: Set<number>,
   error: ErrorAt,
-  annotate: (input: string) => Parsed | Diagnostic | undefined,
+  annotate: (input: string, typed: boolean) => Parsed | Diagnostic | undefined,
   float64: boolean,
   usage: MethodFields | undefined,
   classesOnly: boolean,
@@ -793,7 +793,7 @@ function project(
   source: ts.SourceFile,
   unbound: Set<number>,
   error: ErrorAt,
-  annotate: (input: string) => Parsed | Diagnostic | undefined,
+  annotate: (input: string, typed: boolean) => Parsed | Diagnostic | undefined,
   float64: boolean,
   usage: MethodFields | undefined,
   classesOnly: boolean,
@@ -1297,7 +1297,17 @@ function project(
     pieces.push({ origin: 0, text: "\nimport { assert as post$$assert } from '@verifyscript/core';\n" });
   // The functions share a lookup table, so it stays outside them.
   const words = new Set(pieces.flatMap(({ text }) => text.match(/\w+/g) ?? []));
-  if (flowSyntax(source)) {
+  // A type alias or an unrelated Flow function can be left out of the projection.
+  // Parsing a JSDoc-only projection as TypeScript would discard its parameter types.
+  const typed =
+    !classesOnly &&
+    flowSyntax(source) &&
+    functions.some(({ statement }) => {
+      if (isLeft(statement)) return false;
+      const fn = ts.isFunctionDeclaration(statement) ? statement : boundArrow(statement)?.fn;
+      return fn && (!!fn.type || fn.parameters.some((p) => p.type));
+    });
+  if (typed) {
     const aliases = source.statements.filter(ts.isTypeAliasDeclaration);
     const used = new Set<ts.TypeAliasDeclaration>();
     const add = (references: Set<string>) => {
@@ -1367,7 +1377,7 @@ function project(
   // A helper that another file wants needs no contract.
   const parsed: ReturnType<typeof annotate> =
     pieces.length || !(checked.length || problems.length)
-      ? (annotate(input) ?? (wanted && functions.length ? unchanged : undefined))
+      ? (annotate(input, typed) ?? (wanted && functions.length ? unchanged : undefined))
       : unchanged;
   if (!parsed) return error(0, 'Expected a JSDoc contract in isolated mode');
   const projected = ts.createSourceFile(source.fileName, input, ts.ScriptTarget.ES2022);
@@ -1415,6 +1425,7 @@ function project(
   const dependencyCalls = [...read.values()].flatMap((file) => contractCalls(file, true).map(({ name }) => name));
   return {
     ...parsed,
+    ...(typed && { flow: true }),
     methods: checked,
     problems,
     isolatedTags,

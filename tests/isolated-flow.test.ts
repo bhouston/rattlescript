@@ -93,3 +93,28 @@ test.each([
   expect(result.verified).toEqual([]);
   expect(result.diagnostics[0]).toMatchObject({ line: 4, message: expect.stringContaining(message) });
 });
+
+test.each(['type Metadata = {id: string};', 'function unrelated(id: string): string {return id;}'])(
+  'keeps JSDoc types while leaving out %s',
+  async (declaration) => {
+    const source = `/**
+ * Copyright Example
+ * @flow
+ */
+${declaration}
+/** @param {string} requestId
+ * @returns {string}
+ * @ensures target: result === requestId
+ */
+export function create(requestId /*: string */) {return requestId;}`;
+    expect(await check(source)).toMatchObject({ verified: ['create'], diagnostics: [] });
+    expect((await check(source.replace('===', '!=='))).diagnostics).toMatchObject([
+      {
+        line: 8,
+        clause: 'target',
+        message: 'Postcondition failed',
+        counterexample: expect.objectContaining({ requestId: expect.any(String) }),
+      },
+    ]);
+  },
+);

@@ -1469,12 +1469,11 @@ function annotateText(
   if (project) {
     const problem = rejected();
     if (problem) return problem;
-    const typed = !classesOnly && flowSyntax(source);
     const parsed = isolate(
       source,
       unbound,
       diagnostic,
-      (text) => annotate(file, text, false, false, undefined, undefined, typed ? 'flow' : true),
+      (text, typed) => annotate(file, text, false, false, undefined, undefined, typed ? 'flow' : true),
       float64,
       usage,
       classesOnly,
@@ -1486,7 +1485,6 @@ function annotateText(
     const { problems } = parsed;
     return {
       ...parsed,
-      ...(typed && { flow: true }),
       ...(problems && { problems: problems.map(asWritten) }),
       labeled,
       original: (d) => labeled(asWritten(parsed.original(d))),
