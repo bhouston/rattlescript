@@ -8,14 +8,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        strategy: [tags-1, tags-16]
+        strategy: [1, 3]
     runs-on: ubuntu-latest
     timeout-minutes: 65
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: tooling
+          ref: edc9171320bab9ffbd865a09e7b68a2c2a585b46
           persist-credentials: false
+      - uses: ./.github/actions/setup
       - uses: actions/checkout@v7
         with:
           repository: bhouston/three.js
@@ -23,15 +24,15 @@ jobs:
           path: study
           sparse-checkout: src
           persist-credentials: false
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 26
-      - run: npm ci --ignore-scripts
-        working-directory: study
-      - run: node ../tooling/heap-study.mjs ${{ matrix.strategy }}
-        working-directory: study
+      - run: |
+          mv tsconfig.json tsconfig.worktree
+          cd study
+          npm ci --ignore-scripts
+          echo "export default { files:['src'], discover:true, batchSize: ${{ matrix.strategy }}, isolated:true, float64:true, coverage:true };" > verify.config.js
+          /usr/bin/time -v node ../packages/cli/dist/cli.js --json --progress >result.json || test "$?" = 1
+          node -e "const r=require('./result.json'); console.log(r.complete,r.verified.length,r.diagnostics.length,r.coverage.total,r.coverage.verified);if(!r.complete) process.exit(1)"
       - if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: ${{ matrix.strategy }}
-          path: study/stats
+          name: native-${{ matrix.strategy }}
+          path: study/result.json
