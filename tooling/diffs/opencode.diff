@@ -61,3 +61,22 @@ index e64a5f38..2e9f69f6 100644
    },
    "dependencies": {
      "@opencode/plugin": "workspace:*",
+diff --git a/verifyscript.tsconfig.json b/verifyscript.tsconfig.json
+index 60814259..96069625 100644
+--- a/verifyscript.tsconfig.json
++++ b/verifyscript.tsconfig.json
+@@ -1,12 +1,12 @@
+ {
+   "compilerOptions": {
+-    "target": "ES2022",
++    "target": "ESNext",
+     "lib": [
+       "ESNext",
+       "DOM",
+       "DOM.Iterable"
+     ],
+-    "module": "ESNext",
++    "module": "Preserve",
+     "moduleResolution": "Bundler",
+     "jsx": "preserve",
+     "skipLibCheck": true,
