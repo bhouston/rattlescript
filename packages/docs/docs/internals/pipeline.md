@@ -1348,6 +1348,8 @@ For `number | string` method inputs, `annotated` and `obligation` both use `numb
 
 When a class needs additional declarations or rewritten syntax, including imported classes and parameter properties, `classesAsJavaScript` prepares the JavaScript projection and `checkClasses` maps its results back to TypeScript. Isolated JavaScript keeps its own projection.
 
+For typed trees, `sourceClasses` matches each field, parameter and return annotation with its declaration in the ordinary program. It resolves primitive aliases by symbol and checks that collection names refer to platform declarations. Inserted clauses use the offset map to find the same annotations after their statements move. A name such as `Map` declared by user code cannot select a platform collection.
+
 For method parameters and results, `annotation` in `ts-classes.ts` resolves a direct type alias for `number` or `string` at its use in the original TypeScript program. It writes the primitive into the projected JSDoc, including when an alias named `int` means any number.
 
 `optionalOverload` in `ts-classes.ts` drops contract-free overload signatures that repeat the implementation’s primitive parameter types and result and omit only optional arguments. The verifier checks the implementation for all its inputs. For a numeric field with no annotation, `checkStored` in `methods.ts` recognizes an immediate `if (p !== undefined)` guarding a store of a stable optional numeric parameter.

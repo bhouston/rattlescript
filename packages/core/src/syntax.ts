@@ -415,18 +415,28 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
 
 // Limit native type lookup to class trees selected by the ordinary checker. In particular,
 // never treat a TypeScript JSDoc type as a checked annotation.
-const classTrees = new WeakMap<ts.SourceFile, ReadonlyMap<string, ts.TypeNode>>();
-export function typedClassTree(source: ts.SourceFile, aliases: ReadonlyMap<string, ts.TypeNode>) {
-  classTrees.set(source, aliases);
+interface ClassTree {
+  annotations: ReadonlyMap<number, ts.TypeNode>;
+  origin: (offset: number) => number;
+}
+const classTrees = new WeakMap<ts.SourceFile, ClassTree>();
+export function typedClassTree(
+  source: ts.SourceFile,
+  annotations: ClassTree['annotations'],
+  origin: ClassTree['origin'] = (offset) => offset,
+) {
+  classTrees.set(source, { annotations, origin });
   return source;
 }
+
 function typedMember(node: ts.Node, type: ts.TypeNode | undefined) {
   if (!type) return;
-  const aliases = classTrees.get(node.getSourceFile());
-  if (!aliases) return;
-  return ts.isTypeReferenceNode(type) && ts.isIdentifier(type.typeName)
-    ? (aliases.get(type.typeName.text) ?? type)
-    : type;
+  const tree = classTrees.get(node.getSourceFile());
+  if (!tree) return;
+  const checked = tree.annotations.get(tree.origin(type.getStart()));
+  // Keep local nodes for type queries in the program with the inserted contracts.
+  // An expanded alias instead points to its declared primitive.
+  return checked && checked.kind !== type.kind ? checked : type;
 }
 
 /** The type in the comment of a declaration. TypeScript reads one only in JavaScript, so it can be wrong elsewhere. */

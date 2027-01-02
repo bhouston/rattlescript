@@ -764,92 +764,122 @@ function viewInvariants(cls: ts.ClassDeclaration, checker: ts.TypeChecker) {
 /** Classes whose annotations have the same meaning in the ordinary and method checkers.
  * More complex types still need the adaptations below. */
 export function sourceClasses(source: ts.SourceFile, program: ts.SourceFile, checker: ts.TypeChecker) {
-  // A type alias is available by name only in the ordinary program. Keep its
-  // declaration node, which has a real source range and a checked primitive type.
+  const annotations = new Map<number, ts.TypeNode>();
   const primitive = new Set([
     ts.SyntaxKind.NumberKeyword,
     ts.SyntaxKind.BigIntKeyword,
     ts.SyntaxKind.BooleanKeyword,
     ts.SyntaxKind.StringKeyword,
   ]);
-  const aliases = new Map<string, ts.TypeNode>();
-  for (const node of program.statements) {
-    if (!ts.isTypeAliasDeclaration(node) || node.typeParameters || knownNumericType(node.name.text)) continue;
-    const type = checker.getTypeFromTypeNode(node.type);
-    if (
-      type.flags & (ts.TypeFlags.Number | ts.TypeFlags.String | ts.TypeFlags.Boolean | ts.TypeFlags.BigInt) &&
-      primitive.has(node.type.kind)
-    )
-      aliases.set(node.name.text, node.type);
-  }
-  function supportedType(type: ts.TypeNode | undefined): boolean {
-    if (!type) return false;
-    if (ts.isTypeReferenceNode(type))
-      return !type.typeArguments && ts.isIdentifier(type.typeName) && aliases.has(type.typeName.text);
-    if (ts.isUnionTypeNode(type))
-      return type.types.every(
-        (t) =>
-          supportedType(t) ||
-          t.kind === ts.SyntaxKind.UndefinedKeyword ||
-          (ts.isLiteralTypeNode(t) && t.literal.kind === ts.SyntaxKind.NullKeyword),
+  const collections = new Set(['Array', 'ReadonlyArray', 'Map', 'ReadonlyMap', 'Set', 'ReadonlySet']);
+  function supported(type: ts.TypeNode): boolean {
+    if (ts.isUnionTypeNode(type)) return type.types.every(supported);
+    if (ts.isArrayTypeNode(type)) return supported(type.elementType);
+    if (ts.isTypeOperatorNode(type))
+      return type.operator === ts.SyntaxKind.ReadonlyKeyword && ts.isArrayTypeNode(type.type) && supported(type.type);
+    if (ts.isTypeReferenceNode(type) && ts.isIdentifier(type.typeName) && collections.has(type.typeName.text)) {
+      const symbol = checker.getSymbolAtLocation(type.typeName);
+      return (
+        !!symbol?.declarations?.every((d) => platformFile(d.getSourceFile())) && !!type.typeArguments?.every(supported)
       );
-    if (ts.isArrayTypeNode(type)) return supportedType(type.elementType);
-    return primitive.has(type.kind) || type.kind === ts.SyntaxKind.VoidKeyword;
+    }
+    return (
+      primitive.has(type.kind) ||
+      type.kind === ts.SyntaxKind.VoidKeyword ||
+      type.kind === ts.SyntaxKind.UndefinedKeyword ||
+      (ts.isLiteralTypeNode(type) && type.literal.kind === ts.SyntaxKind.NullKeyword)
+    );
   }
-  const parameter = (p: ts.ParameterDeclaration) =>
-    ts.isIdentifier(p.name) &&
-    supportedType(p.type) &&
-    !p.questionToken &&
-    !p.initializer &&
-    !p.dotDotDotToken &&
-    !p.modifiers;
-  if (
-    !source.statements.every((node, index) => {
-      if (ts.isTypeAliasDeclaration(node)) return aliases.has(node.name.text);
-      if (ts.isFunctionDeclaration(node))
-        return (
-          !!node.body &&
-          supportedType(node.type) &&
-          node.parameters.every(parameter) &&
-          !node.typeParameters &&
-          !classCaller(node) &&
-          !instanceCaller(node)
-        );
+  function annotation(node: ts.TypeNode | undefined, checked: ts.TypeNode | undefined) {
+    if (!node || !checked || node.kind !== checked.kind || node.getText() !== checked.getText()) return false;
+    let type = checked;
+    if (ts.isTypeReferenceNode(checked) && !checked.typeArguments) {
+      const declarations = resolveSymbol(checked.typeName, checker)?.declarations;
+      const declaration = declarations?.length === 1 ? declarations[0] : undefined;
       if (
-        !plainClass(node) ||
-        unsupportedMember(node) ||
-        !node.name ||
-        node.typeParameters ||
-        node.heritageClauses ||
-        !!scalarIn(checker.getTypeAtLocation(program.statements[index]!), checker)
+        declaration &&
+        ts.isTypeAliasDeclaration(declaration) &&
+        !declaration.typeParameters &&
+        primitive.has(declaration.type.kind) &&
+        !knownNumericType(declaration.name.text)
+      )
+        type = declaration.type;
+    }
+    if (!supported(type)) return false;
+    annotations.set(node.getStart(), type);
+    return true;
+  }
+  function parameters(node: ts.SignatureDeclaration, same: ts.SignatureDeclaration) {
+    return (
+      node.parameters.length === same.parameters.length &&
+      node.parameters.every(
+        (p, i) =>
+          ts.isIdentifier(p.name) &&
+          annotation(p.type, same.parameters[i]?.type) &&
+          !p.questionToken &&
+          !p.initializer &&
+          !p.dotDotDotToken &&
+          !p.modifiers,
+      )
+    );
+  }
+  function eligible(node: ts.Statement, index: number) {
+    const same = program.statements[index];
+    if (!same || node.kind !== same.kind) return false;
+    if (ts.isTypeAliasDeclaration(node))
+      return !node.typeParameters && !knownNumericType(node.name.text) && primitive.has(node.type.kind);
+    if (ts.isFunctionDeclaration(node) && ts.isFunctionDeclaration(same))
+      return (
+        !!node.body &&
+        annotation(node.type, same.type) &&
+        parameters(node, same) &&
+        !node.typeParameters &&
+        !classCaller(node) &&
+        !instanceCaller(node)
+      );
+    if (
+      !plainClass(node) ||
+      !ts.isClassDeclaration(same) ||
+      node.name?.text !== same.name?.text ||
+      !node.name ||
+      unsupportedMember(node) ||
+      node.typeParameters ||
+      node.heritageClauses ||
+      scalarIn(checker.getTypeAtLocation(same), checker)
+    )
+      return false;
+    return node.members.every((member, i) => {
+      const other = same.members[i];
+      if (!other || member.kind !== other.kind) return false;
+      if (ts.isConstructorDeclaration(member) && ts.isConstructorDeclaration(other))
+        return !!member.body && parameters(member, other);
+      if (
+        !member.name ||
+        !ts.isIdentifier(member.name) ||
+        other.name?.getText() !== member.name.text ||
+        (ts.canHaveDecorators(member) && ts.getDecorators(member)?.length)
       )
         return false;
-      return node.members.every((member) => {
-        if (ts.isConstructorDeclaration(member)) return !!member.body && member.parameters.every(parameter);
-        if (
-          !member.name ||
-          !ts.isIdentifier(member.name) ||
-          (ts.canHaveDecorators(member) && ts.getDecorators(member)?.length)
-        )
-          return false;
-        if (ts.isPropertyDeclaration(member))
-          return !!member.initializer && supportedType(member.type) && !member.questionToken;
-        return (
-          (ts.isMethodDeclaration(member) || ts.isGetAccessorDeclaration(member)) &&
-          !!member.body &&
-          !member.typeParameters &&
-          supportedType(member.type) &&
-          member.parameters.every(parameter)
-        );
-      });
-    })
-  )
-    return;
+      if (ts.isPropertyDeclaration(member) && ts.isPropertyDeclaration(other))
+        return !!member.initializer && annotation(member.type, other.type) && !member.questionToken;
+      if (ts.isSetAccessorDeclaration(member) && ts.isSetAccessorDeclaration(other))
+        return !!member.body && parameters(member, other);
+      return (
+        (ts.isMethodDeclaration(member) || ts.isGetAccessorDeclaration(member)) &&
+        (ts.isMethodDeclaration(other) || ts.isGetAccessorDeclaration(other)) &&
+        !!member.body &&
+        !member.typeParameters &&
+        annotation(member.type, other.type) &&
+        parameters(member, other)
+      );
+    });
+  }
+  if (!source.statements.every(eligible)) return;
   if (!source.statements.some(contractClass)) return;
   return {
     text: source.text,
     origin: (offset: number) => offset,
-    typed: aliases,
+    typed: annotations,
     packageTypes: new Map<string, ts.Type>(),
     fixedViews: new Map<string, string[]>(),
     emitterBases: emitterBases(program, checker),
