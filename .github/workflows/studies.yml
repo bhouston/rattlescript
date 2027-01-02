@@ -18,7 +18,7 @@ permissions:
   contents: read
 jobs:
   plan:
-    if: inputs.studies != 'three.js'
+    if: inputs.studies != 'three.js' && inputs.studies != 'tests'
     runs-on: ubuntu-latest
     outputs:
       studies: ${{ steps.list.outputs.studies }}
@@ -120,3 +120,58 @@ jobs:
         with:
           name: three
           path: target/**/coverage/three/
+  testplan:
+    if: inputs.studies == 'tests'
+    runs-on: ubuntu-latest
+    outputs:
+      jobs: ${{ steps.plan.outputs.jobs }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: tooling
+      - id: plan
+        run: |
+          echo "jobs=$(jq -c --slurpfile tests tooling/tests.json '. as $db|[$tests[0]|keys[]|{name:.,head:$db[.].head}]' tooling/repos.json)" >> "$GITHUB_OUTPUT"
+  tests:
+    needs: testplan
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        include: ${{ fromJSON(needs.testplan.outputs.jobs) }}
+    name: test ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: tooling
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          repository: bhouston/${{ matrix.name }}
+          ref: ${{ matrix.head }}
+          path: target
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - name: Test updated study
+        env:
+          NAME: ${{ matrix.name }}
+          STAGE: candidate
+        run: node tooling/test.mjs
+      - uses: actions/checkout@v7
+        if: failure()
+        with:
+          persist-credentials: false
+          repository: bhouston/${{ matrix.name }}
+          ref: ${{ matrix.head }}
+          path: target
+      - name: Compare a failed check with the original study
+        if: failure()
+        env:
+          NAME: ${{ matrix.name }}
+          STAGE: baseline
+        run: node tooling/test.mjs
