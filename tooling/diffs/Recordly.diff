@@ -93,6 +93,22 @@ index a4c46e3..69a5f1c 100644
  		"vite": "^6.4.6",
  		"vite-plugin-electron": "^0.28.6",
  		"vite-plugin-electron-renderer": "^0.14.5",
+diff --git a/src/lib/exporter/streamingGifEncoder.ts b/src/lib/exporter/streamingGifEncoder.ts
+index 3fdf23d..773f328 100644
+--- a/src/lib/exporter/streamingGifEncoder.ts
++++ b/src/lib/exporter/streamingGifEncoder.ts
+@@ -3,6 +3,11 @@
+ const RAW_FRAME_BUDGET = 128 * 1024 * 1024;
+ const FRAME_TIMEOUT_MS = 60_000;
+ 
++/**
++ * @requires width > 0 && height > 0 && cores >= 0
++ * @ensures 1 <= result && result <= 8
++ * @ensures cores !== 1 || result === 1
++ */
+ export function gifWorkerCount(width: number, height: number, cores: number): number {
+ 	return Math.max(
+ 		1,
 diff --git a/verify.config.js b/verify.config.js
 index a6c7a49..6415f8f 100644
 --- a/verify.config.js
@@ -100,3 +116,15 @@ index a6c7a49..6415f8f 100644
 @@ -1 +1 @@
 -export default { project: "./verifyscript.tsconfig.json" };
 +export default { heapSize: '4g', project: "./verifyscript.tsconfig.json" };
+diff --git a/verifyscript.tsconfig.json b/verifyscript.tsconfig.json
+index f04363d..5514a25 100644
+--- a/verifyscript.tsconfig.json
++++ b/verifyscript.tsconfig.json
+@@ -12,6 +12,7 @@
+ 		}
+ 	},
+ 	"include": [
++		"src/lib/exporter/streamingGifEncoder.ts",
+ 		"src/vite-env.d.ts",
+ 		"electron/ipc/captions/parser.ts",
+ 		"electron/ipc/captions/segment.ts",

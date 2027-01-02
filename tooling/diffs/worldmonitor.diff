@@ -75,3 +75,31 @@ index c547f30..699bbf2 100644
      "vite": "^6.4.6",
      "vite-plugin-pwa": "^1.2.0",
      "vitest": "^4.1.12",
+diff --git a/src/utils/urlState.ts b/src/utils/urlState.ts
+index eaadb78..2253949 100644
+--- a/src/utils/urlState.ts
++++ b/src/utils/urlState.ts
+@@ -275,6 +275,11 @@ const SHARE_VALUE_RE = /^(-?\d{1,2}(?:\.\d{1,2})?),(-?\d{1,3}(?:\.\d{1,2})?)(?:;
+ const MINUTE_MS = 60_000;
+ 
+ /** Rounds to the 0.01-degree grid share links use, without a "-0". */
++/**
++ * @requires -180 <= value && value <= 180
++ * @ensures !Object.is(result, -0)
++ * @ensures -180 <= result && result <= 180
++ */
+ export function roundShareCoordinate(value: number): number {
+   return Math.round(value * 100) / 100 || 0;
+ }
+diff --git a/verifyscript.tsconfig.json b/verifyscript.tsconfig.json
+index 7736c06..3e9f0f6 100644
+--- a/verifyscript.tsconfig.json
++++ b/verifyscript.tsconfig.json
+@@ -22,6 +22,7 @@
+     ]
+   },
+   "include": [
++    "src/utils/urlState.ts",
+     "src/vite-env.d.ts",
+     "shared/acquisition-source.ts",
+     "shared/agent-client-source.js",
