@@ -9,6 +9,18 @@ import { fail, location } from './unsupported.js';
 const unwrap = (node: ts.Expression): ts.Expression =>
   ts.isParenthesizedExpression(node) || ts.isNonNullExpression(node) ? unwrap(node.expression) : node;
 
+/** Keep the written reference intact. The receiver resolver decides which
+ * parentheses and assertions it can look through. */
+export function fieldUpdate(node: ts.Node) {
+  if (ts.isBinaryExpression(node)) {
+    const operator = node.operatorToken.kind;
+    if (operator >= ts.SyntaxKind.FirstAssignment && operator <= ts.SyntaxKind.LastAssignment)
+      return { target: node.left, operator, value: node.right };
+  }
+  if ((ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) && compoundOperator(node.operator))
+    return { target: node.operand, operator: node.operator, value: node.operand };
+}
+
 /** Evaluate all the values before the first target, then assign from left to right. */
 export function parallelStores(
   lowering: Lowering,
@@ -187,23 +199,66 @@ export function bindFields(
   return result;
 }
 
+/** A strict field comparison can put the missing value on either side. */
+export function strictComparison(node: ts.Expression) {
+  if (!ts.isBinaryExpression(node)) return;
+  const { left, right, operatorToken } = node;
+  if (operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken) return { left, right, op: '===' as const };
+  if (operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken) return { left, right, op: '!==' as const };
+}
+
 /** A missing object has the null heap reference. */
 export const isNil = (op: '===' | '!==', left: Expr, loc = left.loc): Expr => {
   return { kind: 'binary', op, left, right: { kind: 'null', loc }, loc };
 };
 
+type Tags = { null: boolean; undefined: boolean };
+
+/** In a tagged field 0 means null, 1 means undefined and any other tag
+ * indicates a present payload. Never inspect the payload of a missing field. */
+export function tagIs(kind: Expr, value: bigint, loc: Expr['loc']): Expr {
+  return { kind: 'binary', op: '===', left: kind, right: { kind: 'literal', value, loc }, loc };
+}
+
 /** A nullable scalar uses null/undefined directly or a separate presence tag on a class. */
-export function absentField(value: Expr, loc: Expr['loc'], tags?: { null: boolean; undefined: boolean }): Expr {
+export function absentField(value: Expr, loc: Expr['loc'], tags?: Tags): Expr {
   if (!tags) return { kind: 'binary', op: '==', left: value, right: { kind: 'literal', value: null, loc }, loc };
-  const is = (tag: bigint): Expr => ({
-    kind: 'binary',
-    op: '===',
-    left: value,
-    right: { kind: 'literal', value: tag, loc },
-    loc,
-  });
-  if (tags.null && tags.undefined) return { kind: 'binary', op: '||', left: is(0n), right: is(1n), loc };
-  return is(tags.null ? 0n : 1n);
+  if (tags.null && tags.undefined)
+    return { kind: 'binary', op: '||', left: tagIs(value, 0n, loc), right: tagIs(value, 1n, loc), loc };
+  return tagIs(value, tags.null ? 0n : 1n, loc);
+}
+
+/** Only the owner and field read run unconditionally. Keep calls and range checks in the branch. */
+export function storeIfAbsent(value: Expr, writes: Stmt[], loc: Expr['loc'], tags?: Tags): Stmt {
+  return { kind: 'if', test: absentField(value, loc, tags), yes: writes, else: [], loc };
+}
+
+type Tagged = { kind: Expr; domain?: Tags };
+
+/** A missing operand here is a non-nullable scalar. A tag with no domain is
+ * the literal null or undefined and requires no payload comparison. */
+export function compareTags(
+  a: Tagged | undefined,
+  b: Tagged | undefined,
+  equal: () => Expr,
+  differs: boolean,
+  loc: Expr['loc'],
+): Typed | undefined {
+  if (!a?.domain && !b?.domain && !(a && b)) return;
+  const test = (op: string, left: Expr, right: Expr): Expr => ({ kind: 'binary', op, left, right, loc });
+  const not = (operand: Expr): Expr => ({ kind: 'unary', op: '!', operand, loc });
+  const holds = ({ domain, kind }: Tagged) =>
+    domain?.null === domain?.undefined
+      ? test('&&', not(tagIs(kind, 0n, loc)), not(tagIs(kind, 1n, loc)))
+      : not(absentField(kind, loc, domain));
+  let expr: Expr;
+  if (!a || !b) expr = test('&&', holds((a ?? b)!), equal());
+  else if (!a.domain || !b.domain) expr = test('===', a.kind, b.kind);
+  else {
+    const both = (value: bigint) => test('&&', tagIs(a.kind, value, loc), tagIs(b.kind, value, loc));
+    expr = test('||', test('||', both(0n), both(1n)), test('&&', test('&&', holds(a), holds(b)), equal()));
+  }
+  return { sort: 'boolean', expr: differs ? not(expr) : expr };
 }
 
 interface Slot {
@@ -294,6 +349,19 @@ export function pushArray(
 export interface FieldAssignment {
   before: Stmt[];
   writes: Stmt[];
+}
+
+/** Save the owner before anything on the right can replace its path. A tuple
+ * index can select several slots, all of which use the same saved value. */
+export function prepareField(object: Expr, id: number, loc: Expr['loc']) {
+  const owner: Expr = { kind: 'var', name: '#owner' + id, loc };
+  const before: Stmt[] = [{ kind: 'const', name: owner.name, expr: object, loc }];
+  const stored: Expr = { kind: 'var', name: '#stored' + id, loc };
+  const store = (value: Expr, slots: Omit<Slot, 'object'>[]): Stmt[] => [
+    { kind: 'const', name: stored.name, expr: value, loc },
+    ...slots.flatMap((slot) => writeSaved({ ...slot, object: owner }, stored.name, loc)),
+  ];
+  return { owner, before, store, stored };
 }
 
 /** a.x = b.y = rhs saves both owners left to right before evaluating rhs.
