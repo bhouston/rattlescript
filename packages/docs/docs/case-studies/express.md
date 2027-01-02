@@ -15,14 +15,14 @@ sidebar_label: Express
 
 ## Run it yourself
 
+Check out the branch and run the verification:
+
 ```sh
 git clone --branch verifyscript-contracts https://github.com/bhouston/express.git
 cd express
 npm ci
 npm run verify
 ```
-
-The batch review reproduced all 15 contract proofs.
 
 ## Example contract
 

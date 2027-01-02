@@ -15,14 +15,14 @@ sidebar_label: Anime.js
 
 ## Run it yourself
 
+Check out the branch and run the verification:
+
 ```sh
 git clone --branch verifyscript-contracts https://github.com/bhouston/anime.git
 cd anime
 npm ci
 npm run verify
 ```
-
-The batch review reproduced 82 of the 91 contract proofs and left 9 unmatched.
 
 ## Example contract
 

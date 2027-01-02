@@ -15,15 +15,14 @@ sidebar_label: T3 Code
 
 ## Run it yourself
 
+Check out the branch and run the verification:
+
 ```sh
 git clone --branch verifyscript-contracts https://github.com/bhouston/t3code.git
 cd t3code
 pnpm install --ignore-scripts --frozen-lockfile
 pnpm verify
-node verifyscript.test.mjs
 ```
-
-We checked all four groups with VerifyScript 0.0.26. The checks verify contracts on 265 functions. The CLI also checks 6 functions without a claim. The [configuration](https://github.com/bhouston/t3code/blob/verifyscript-contracts/verify.config.js) sets a 6 GiB heap limit for the main group. The [composer configuration](https://github.com/bhouston/t3code/blob/verifyscript-contracts/verify.composer.config.js) uses the same limit. The groups cover release parsing, mobile themes and skill labels, the composer and its dependencies, and the remaining shared utilities. Each declaration counts once. Run `pnpm verify` to check all groups. Bare `vsc` runs only the shared utilities group.
 
 ## Example contract
 

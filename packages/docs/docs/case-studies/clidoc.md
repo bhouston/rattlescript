@@ -15,14 +15,14 @@ sidebar_label: clidoc
 
 ## Run it yourself
 
+Check out the branch and run the verification:
+
 ```sh
 git clone https://github.com/bhouston/clidoc.git
 cd clidoc
 pnpm install --frozen-lockfile
 pnpm verify
 ```
-
-The repository’s [CI checks](https://github.com/bhouston/clidoc/pull/262) run this command on pull requests and verify 15 functions.
 
 ## Example contract
 
@@ -74,4 +74,4 @@ The fallback hash of a route and the validation against the schema are outside t
 
 ## Comparing check settings
 
-We ran the [five configurations](index.md#comparing-check-settings) locally against the [merged project](https://github.com/bhouston/clidoc/pull/262) with `vsc check --json --review --project packages/core`. All five verified the same 15 functions. Regular and modular checking kept 13 core proofs. Either extra assumption made all 15 proofs conditional.
+We ran the [five configurations](index.md#comparing-check-settings) locally against the [merged project](https://github.com/bhouston/clidoc/pull/262) with `pnpm exec vsc check --json --review`. All five verified the same 15 functions. Regular and modular checking kept 13 core proofs. Either extra assumption made all 15 proofs conditional.

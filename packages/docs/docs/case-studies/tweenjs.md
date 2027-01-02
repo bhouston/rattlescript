@@ -15,14 +15,14 @@ sidebar_label: tween.js
 
 ## Run it yourself
 
+Check out the branch and run the verification:
+
 ```sh
 git clone --branch verifyscript-contracts https://github.com/bhouston/tween.js.git
 cd tween.js
 npm ci
 npm run verify
 ```
-
-The batch review reproduced all 45 contract proofs.
 
 ## Example contract
 

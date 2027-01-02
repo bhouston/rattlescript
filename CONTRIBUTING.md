@@ -121,7 +121,7 @@ pnpm tsc
 pnpm lint
 pnpm exec oxfmt --check .
 pnpm test
-pnpm check:core
+pnpm verify
 ```
 
 Use `pnpm format` and `pnpm lint:fix` to apply routine fixes.
@@ -140,7 +140,7 @@ Check first that one is not already running there. On a branch of your own, run 
 gh workflow run studies.yml --ref docs/case-study-example -f studies=example
 ```
 
-Solver budgets count Z3's steps, so they do not depend on machine load. The message says which limit stopped the solver. Only the 60-second wall-clock backstop and Vitest's own test timeouts depend on load. The budgets in [solver-limits.ts](packages/ir/src/solver-limits.ts) are calibrated for one Z3 version. After a `z3-solver` upgrade, run the full suite and `pnpm check:core`, and compare `resources` with `resourceLimit` in `--trace-solver` output if a proof becomes inconclusive.
+Solver budgets count Z3's steps, so they do not depend on machine load. The message says which limit stopped the solver. Only the 60-second wall-clock backstop and Vitest's own test timeouts depend on load. The budgets in [solver-limits.ts](packages/ir/src/solver-limits.ts) are calibrated for one Z3 version. After a `z3-solver` upgrade, run the full suite and `pnpm verify`, and compare `resources` with `resourceLimit` in `--trace-solver` output if a proof becomes inconclusive.
 
 What to test depends on the change:
 
@@ -160,11 +160,11 @@ The Pages workflow publishes the site from each published GitHub release tag. Se
 
 ## Self-verification
 
-You need this section when you change a `verified-*.js` file or when `pnpm check:core` fails.
+You need this section when you change a `verified-*.js` file or when `pnpm verify` fails.
 
 The [static CI job](.github/workflows/ci.yml) runs the certificate checks and inventory on the same runner as type checking and linting. Download its `self-coverage` artifact for the report. Promotion from `next` requires the static checks, every test shard, soundness and Windows checks to pass. Pull requests finish with those checks. After promotion, the [badge workflow](.github/workflows/verify.yml) reads that report from the `next` run for the exact commit on `main`.
 
-Run `pnpm check:core` to verify production helpers in `verified-*.js`. Arithmetic, typed window bounds, contract range checks and linear certificate helpers require checked linear certificates and use no trusted packs. The [report](https://github.com/bhouston/verifyscript/blob/main/scripts/check-core.ts) writes JSON and Markdown to `coverage/self/`. It counts top-level named functions with bodies, class methods and accessors in the intermediate language, core and CLI. It excludes nested functions, arrow functions, constructors and declaration files. Proofs cover helper bodies under their input contracts. Callers remain outside those proofs.
+Run `pnpm verify` to verify production helpers in `verified-*.js`. Arithmetic, typed window bounds, contract range checks and linear certificate helpers require checked linear certificates and use no trusted packs. The [report](https://github.com/bhouston/verifyscript/blob/main/scripts/check-core.ts) writes JSON and Markdown to `coverage/self/`. It counts top-level named functions with bodies, class methods and accessors in the intermediate language, core and CLI. It excludes nested functions, arrow functions, constructors and declaration files. Proofs cover helper bodies under their input contracts. Callers remain outside those proofs.
 
 The README badges use that same report. Overall coverage and coverage at each [proof level](packages/docs/docs/verification.md#proof-levels) use all counted declarations as the denominator. Each percentage is rounded down independently to two decimal places. The independent share uses all verified functions, including any the review could not classify. It counts only exact contracts that do not repeat the body. The single inventory pass collects the proof evidence, levels and contract review together. The additional review queries do not contribute proof evidence.
 

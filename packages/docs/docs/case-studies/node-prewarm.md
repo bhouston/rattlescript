@@ -15,14 +15,14 @@ sidebar_label: node-prewarm
 
 ## Run it yourself
 
+Check out the branch and run the verification:
+
 ```sh
 git clone https://github.com/bhouston/node-prewarm.git
 cd node-prewarm
 pnpm install --frozen-lockfile
 pnpm verify
 ```
-
-The repository’s [CI checks](https://github.com/bhouston/node-prewarm/pull/100) run this command on pull requests and verify 8 functions.
 
 ## Example contract
 

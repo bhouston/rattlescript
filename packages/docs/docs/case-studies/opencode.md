@@ -15,14 +15,14 @@ sidebar_label: OpenCode
 
 ## Run it yourself
 
+Check out the branch and run the verification:
+
 ```sh
 git clone --branch verifyscript-contracts https://github.com/bhouston/opencode.git
 cd opencode
 bun install --frozen-lockfile
 bun run verify
 ```
-
-The batch review reproduced 147 of the 217 contract proofs and left 70 unmatched.
 
 ## Example contract
 

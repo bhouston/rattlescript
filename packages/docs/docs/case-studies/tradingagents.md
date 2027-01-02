@@ -15,14 +15,14 @@ sidebar_label: TradingAgents
 
 ## Run it yourself
 
+Check out the branch and run the verification:
+
 ```sh
 git clone --branch verifyscript-contracts https://github.com/bhouston/TradingAgents.git
 cd TradingAgents
 npm ci --ignore-scripts
 npm run verify
 ```
-
-The batch review reproduced 92 of the 136 contract proofs and left 44 unmatched.
 
 ## Example contract
 

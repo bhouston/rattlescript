@@ -15,14 +15,14 @@ sidebar_label: gltf-progressive
 
 ## Run it yourself
 
+Check out the branch and run the verification:
+
 ```sh
 git clone --branch verifyscript-contracts https://github.com/bhouston/gltf-progressive.git
 cd gltf-progressive
 npm ci
 npm run verify
 ```
-
-The batch review reproduced 34 of the 36 contract proofs and left 2 unmatched (`PromiseGroup.get.currentlyAwaiting`, `getBytesPerPixel`).
 
 ## Example contract
 

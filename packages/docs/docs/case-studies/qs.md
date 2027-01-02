@@ -15,14 +15,14 @@ sidebar_label: qs
 
 ## Run it yourself
 
+Check out the branch and run the verification:
+
 ```sh
 git clone --branch verifyscript-contracts https://github.com/bhouston/qs.git
 cd qs
 npm install
 npm run verify
 ```
-
-The batch review reproduced 29 of the 30 contract proofs and left 1 unmatched (`utf8LeadByte`).
 
 ## Example contract
 
