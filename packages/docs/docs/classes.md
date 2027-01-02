@@ -34,6 +34,38 @@ VerifyScript reports `Counter.increment`. `old(this.count)` is the field value o
 
 A class can use most [TypeScript syntax](classes/rules.md#typescript-and-class-syntax) and [optional parameters](classes/rules.md#optional-parameters).
 
+## Update a field in a method or function
+
+Both versions of `record` count even inputs. The method updates the receiver and the function updates its argument. Each switches on a local variable. If no case matches, the count stays the same.
+
+```ts
+export class Tally {
+  count: bigint = 0n;
+
+  /** @ensures this.count === old(this.count) + (x % 2n === 0n ? 1n : 0n) */
+  record(x: bigint): void {
+    const remainder = x % 2n;
+    switch (remainder) {
+      case 0n:
+        this.count++;
+        break;
+    }
+  }
+}
+
+/** @ensures t.count === old(t.count) + (x % 2n === 0n ? 1n : 0n) */
+export function record(t: { count: bigint }, x: bigint): void {
+  const remainder = x % 2n;
+  switch (remainder) {
+    case 0n:
+      t.count++;
+      break;
+  }
+}
+```
+
+VerifyScript proves both postconditions. Try replacing the conditional expression with `1n` in each contract. Both checks now fail for `x = -3n` because the remainder is `-1n` and the increment never runs.
+
 ## Choose a checking mode
 
 Start with `vsc check` and the names of your files. It checks every top-level class that has a contract tag. It also reads the other code of those files to find stores that can break a field type or an invariant. Without file names, `vsc check` follows the [rules of a project check](tsconfig.md).

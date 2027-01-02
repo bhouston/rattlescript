@@ -849,7 +849,9 @@ export function f(d) { return 1; }`;
     const [file] = save({ 'a.js': text(type) });
     return verifyWithTests([file!], file + '.test.mjs');
   };
-  expect((await run('number')).tests).toMatch(/assert\.ok\(\(+result === new Date\(.+\)\.getTime\(\)\)+;/);
+  expect((await run('number')).tests).toMatch(
+    /assert\.ok\(\(+result === Date\.prototype\.getTime\.call\(new Date\(.+\)\)\)+;/,
+  );
   expect((await run('Date')).generation.reasons.map(({ reason }) => reason)).toEqual(['unsupported-input']);
 });
 

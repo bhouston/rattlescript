@@ -167,8 +167,8 @@ export function pair(items: Item[], other: Item[]): number { return items.length
   ]);
 });
 
-test('skips a record array when the precondition cannot be reconstructed', async () => {
-  const file = join(dir, 'unsupported.ts');
+test('checks a math precondition on a record array during replay', async () => {
+  const file = join(dir, 'array-math.ts');
   writeFileSync(
     file,
     `type Item = { price: number };
@@ -176,9 +176,7 @@ test('skips a record array when the precondition cannot be reconstructed', async
  * @ensures result === 1 */
 export function guarded(items: Item[]): number { return 2; }`,
   );
-  expect((await verifyWithReplay([file])).replays).toEqual([
-    { diagnostic: 0, status: 'skipped', reason: 'unsupported-precondition' },
-  ]);
+  expect((await verifyWithReplay([file])).replays).toMatchObject([{ diagnostic: 0, status: 'confirmed', actual: '2' }]);
 });
 
 test('replays a named default declaration without falling back to a different default', async () => {

@@ -1,7 +1,7 @@
 import ts from 'typescript';
 import { expect, test } from 'vitest';
 import type { Expr, Fn } from '../packages/ir/src/ir.js';
-import { literal, regressionCase } from '../packages/core/src/regression.js';
+import { literal, regressionCase, replayPlan } from '../packages/core/src/regression.js';
 
 test('model literals accept canonical primitives and reject executable or ambiguous text', () => {
   expect(literal('float64', '-0')).toBe('-0');
@@ -59,4 +59,60 @@ test('omits tests if a model, declaration or predicate cannot be reconstructed',
   expect(
     generate({ ensures: [{ result: 'r', expr: { ...variable, name: 'local' } }] }, diagnostic.counterexample),
   ).toEqual({ reason: 'unsupported-predicate' });
+});
+
+const zero: Expr = { kind: 'literal', value: 0, loc };
+const one: Expr = { kind: 'literal', value: 1, loc };
+const result: Expr = { kind: 'var', name: 'r', loc };
+const count = (array: Expr): Expr => ({ kind: 'count', array, loc });
+const same = (left: Expr, right: Expr): Expr => ({ kind: 'binary', op: '===', left, right, loc });
+
+test.each<[string, Expr, unknown, unknown]>([
+  [
+    'parts',
+    same(count({ kind: 'parts', operand: result, separator: { kind: 'literal', value: ',', loc }, loc }), one),
+    'a',
+    'a,b',
+  ],
+  ['slice', same(count({ kind: 'slice', name: 'r', from: one, loc }), one), [1, 2], [1]],
+  [
+    'binding and coercion',
+    {
+      kind: 'binding',
+      name: 'Number',
+      value: result,
+      body: same({ kind: 'coerce', to: 'float64', operand: { kind: 'var', name: 'Number', loc }, loc }, one),
+      loc,
+    },
+    '1',
+    '2',
+  ],
+  [
+    'element refinement',
+    {
+      kind: 'quantifier',
+      op: 'forall',
+      name: '#element',
+      lower: zero,
+      upper: { kind: 'length', name: 'r', loc },
+      body: same({ kind: 'index', name: 'r', index: { kind: 'var', name: '#element', loc }, loc }, one),
+      loc,
+    },
+    [1, 1],
+    [1, 2],
+  ],
+])('replay and generated tests check %s', (_, expr, good, bad) => {
+  const fn = { ...subject, ensures: [{ result: 'r', expr }] };
+  const plan = replayPlan(source, [fn], diagnostic);
+  if (plan.reason !== undefined) throw new Error(plan.reason);
+  const { code } = regressionCase('test.mjs', source, [fn], diagnostic, 0);
+  expect(code).toContain(`assert.ok(${plan.check})`);
+  const check = new Function('result', 'return ' + plan.check);
+  expect(check(good)).toBe(true);
+  expect(check(bad)).toBe(false);
+});
+
+test('a precondition with an unresolved name still prevents replay', () => {
+  const fn = { ...subject, requires: [{ ...variable, name: 'missing' }] };
+  expect(replayPlan(source, [fn], diagnostic)).toEqual({ reason: 'unsupported-precondition' });
 });

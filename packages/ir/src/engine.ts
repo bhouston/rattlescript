@@ -96,6 +96,7 @@ import {
   arrayName,
   arrayOf,
   byPlace,
+  withLoopLines,
   children,
   collectionParts,
   declaredName,
@@ -952,6 +953,15 @@ function digitsOf(text: Seq): NonNullable<fp.FloatTerm['digits']> {
   return { when: text.ctx.InRe(text, regexTerm(text.ctx, parseRegex('/^[0-9]{1,15}$/'))), z: text.toInt() };
 }
 
+interface DomainOptions {
+  /** An input or an existing value whose text length is known to fit. */
+  given?: boolean;
+  /** A callback parameter has a bounded length but is not a top-level input. */
+  callback?: boolean;
+  /** Avoid a solver term for an unread float32 input. */
+  skipRounding?: boolean;
+}
+
 // Analyze one function at a time. A path formula records exactly when a
 // subexpression is evaluated, including short-circuiting in contracts.
 class Execution {
@@ -1037,6 +1047,23 @@ class Execution {
   private readonly parsed: Problem['parsed'] = [];
   private readonly guardedCalls: Problem['guardedCalls'] = [];
   private fresh = 0;
+  private approximations = 0;
+
+  /** Preserve the gaps in symbol names at approximation sites. Renaming terms can change Z3's search. */
+  private nextSymbol() {
+    return this.fresh++ + this.approximations;
+  }
+
+  /** Record a possible unreachable state even when the approximation introduces no symbol. */
+  private approximate() {
+    this.approximations++;
+  }
+
+  /** A nested call must see new approximations even if its caller already made one. */
+  private get abstractions() {
+    return this.fresh + this.approximations;
+  }
+
   // Accumulator symbols of reduce calls without an invariant, by source name.
   // `known` is what every callback query already says about the symbol.
   private readonly folds = new Map<string, { name: string; known?: Bool }>();
@@ -1193,7 +1220,7 @@ class Execution {
         bound: () => this.quantifierDepth > 0,
         elements: (field) => {
           const sort = arrayOf(field.sort as Scalar);
-          const cells = freshCells(this.ctx, sort, 'heap' + this.fresh++, this.ctx.Int.val(0));
+          const cells = freshCells(this.ctx, sort, 'heap' + this.nextSymbol(), this.ctx.Int.val(0));
           const { read } = view(this.ctx, cells);
           return (address) => {
             const raw = read(address) as Term;
@@ -1316,6 +1343,7 @@ class Execution {
     const size = current ? ((lengths.read(value) as Term).z as Arith) : this.heap!.size(value);
     this.queries.push({
       loc: index.loc,
+      kind: 'index-out-of-bounds',
       message: 'Array index out of bounds',
       formula: count
         ? path.and(count.gt(0)).and(at.lt(0).or(at.add(count).gt(size)))
@@ -1356,15 +1384,10 @@ class Execution {
       // It has to give a value of its type for every argument, because the callee was proved for such a function.
       let domain = path;
       const args = value.params.map(({ sort }) => {
-        const name = 'argument' + this.fresh++;
-        if (isMixed(sort)) {
-          const { term, domain: admitted } = this.arbitrary(sort, name);
-          domain = domain.and(admitted);
-          return term;
-        }
-        const term = this.symbol(this.termSort(sort), name);
-        if (term.sort === 'number') domain = domain.and(safe(term.z));
-        if (term.sort === 'string') domain = domain.and(lengthBound(term));
+        const { term, domain: admitted } = this.arbitrary(sort, 'argument' + this.nextSymbol(), {
+          callback: true,
+        });
+        if (admitted) domain = domain.and(admitted);
         return term;
       });
       this.computed(own, args, domain, e.loc);
@@ -1407,7 +1430,7 @@ class Execution {
     component = '',
   ): Term | UnknownTerm {
     // Nothing links two reads of a promise: an object with a `then` of its own can give another value each time.
-    const read = fresh ? ` await ${this.fresh++}` : '';
+    const read = fresh ? ` await ${this.nextSymbol()}` : '';
     const inputs = args.flatMap((arg, i) => {
       if (arg.sort === 'unknown') {
         // Keep every possible payload, including object and symbol identity.
@@ -1512,9 +1535,26 @@ class Execution {
       : term.sort === (sort === 'float32' ? 'float64' : sort);
   }
 
+  /** Make a symbolic value and only the facts its type supplies. The caller decides where those facts hold. */
+  private arbitrary(type: Mixed, name: string, options?: DomainOptions): { term: AnyTerm; domain: Bool };
+  private arbitrary(type: Sort, name: string, options?: DomainOptions): { term: AnyTerm; domain?: Bool };
+  private arbitrary(type: Sort, name: string, options: DomainOptions = {}): { term: AnyTerm; domain?: Bool } {
+    if (isMixed(type)) return this.mixedValue(type, name, options.given);
+    const term = this.symbol(this.termSort(type), name);
+    return { term, domain: this.scalarDomain(type, term, options) };
+  }
+
+  /** A callee result can already have a term from its effects or an exact integer postcondition. */
+  private scalarDomain(type: Sort, term: AnyTerm, options: DomainOptions = {}): Bool | undefined {
+    if (term.sort === 'number') return safe(term.z);
+    if (term.sort === 'string')
+      return options.given ? this.give(term) : options.callback ? lengthBound(term) : this.sized(term);
+    if (type === 'float32' && term.sort === 'float64' && !options.skipRounding) return term.z.eq(fp.fround(term.z));
+    return undefined;
+  }
+
   /** An arbitrary value of a sort that has no single encoding, and what the sort says about it. */
-  private arbitrary(type: Mixed, name: string, given = false): { term: AnyTerm; domain: Bool } {
-    const bound = (string: StringTerm) => (given ? this.give(string) : this.sized(string));
+  private mixedValue(type: Mixed, name: string, given = false): { term: AnyTerm; domain: Bool } {
     if (type === 'unknown') {
       const tag = this.ctx.Int.const(name);
       const string = this.symbol('string', name + 'string') as StringTerm;
@@ -1532,7 +1572,7 @@ class Execution {
         wholeTimes: this.wholeTimes,
       };
       // Nothing reads the string of another type, so its length can have the limit too, which the solver finds simpler.
-      const domain = this.ctx.And(tag.ge(0), tag.lt(tags.length), bound(string));
+      const domain = this.ctx.And(tag.ge(0), tag.lt(tags.length), this.scalarDomain('string', string, { given })!);
       return { term, domain };
     }
     const { base, ...nil } = sortParts(type);
@@ -1558,9 +1598,8 @@ class Execution {
       value,
     };
     const facts = [term.null.and(term.undefined).not()];
-    if (value.sort === 'number') facts.push(safe(value.z));
-    if (value.sort === 'string') facts.push(bound(value));
-    if (base === 'float32') facts.push((value.z as FP).eq(fp.fround(value.z as FP)));
+    const fact = this.scalarDomain(base, value, { given });
+    if (fact) facts.push(fact);
     return { term, domain: this.ctx.And(...facts) };
   }
 
@@ -1746,7 +1785,7 @@ class Execution {
     if (known || !x.time || this.quantifierDepth) return known;
     const valid = fp.classify('isNaN', x).not();
     const z = this.define(this.defined.time, x, () => {
-      const n = this.ctx.Int.const('#time' + this.fresh++);
+      const n = this.ctx.Int.const('#time' + this.nextSymbol());
       const exact = x.z.eq(fp.promote(n));
       // A Date comparison can follow from a shared clipped value alone.
       // Free the conversion only for the unsat retry. Keep the defining
@@ -1797,7 +1836,7 @@ class Execution {
     }
     const { civil: dates } = this.defined;
     return this.define(dates, { z: time }, () => {
-      const id = this.fresh++;
+      const id = this.nextSymbol();
       const { Int } = this.ctx;
       const date = {
         year: Int.const('#year' + id),
@@ -1922,7 +1961,7 @@ class Execution {
       };
     const small = x.z.abs().le(most);
     const z = this.define(this.defined.cut, x, () => {
-      const n = ctx.Int.const('#cut' + this.fresh++);
+      const n = ctx.Int.const('#cut' + this.nextSymbol());
       const cut = fp.math(ctx, 'trunc', [x.z])!;
       const largest = maxArgument.other;
       const equal = fp.compare('===', cut, fp.promote(n))!.and(n.ge(-largest)).and(n.le(largest));
@@ -1945,7 +1984,7 @@ class Execution {
 
   /** The offset of some time zone at some time. Zones change, and a change can skip or repeat a time. */
   private offset(): Arith {
-    const seconds = this.ctx.Int.const('#offset' + this.fresh++);
+    const seconds = this.ctx.Int.const('#offset' + this.nextSymbol());
     const most = maxOffset / 1000;
     this.queries.push({ assume: seconds.ge(-most).and(seconds.le(most)) });
     return seconds.mul(1000);
@@ -1962,7 +2001,7 @@ class Execution {
 
   /** Any time value. */
   private someTime(): fp.FloatTerm {
-    const id = this.fresh++;
+    const id = this.nextSymbol();
     return this.timeFrom((name, sort) => this.ctx.Const(name + id, sort));
   }
 
@@ -2126,7 +2165,7 @@ class Execution {
       sort: 'unknown',
       tag: Int.val(tags.indexOf('object')),
       views: {},
-      identity: Int.const('#made' + this.fresh++),
+      identity: Int.const('#made' + this.nextSymbol()),
       wholeTimes: this.wholeTimes,
     };
     const own = timeOf(made);
@@ -2286,7 +2325,7 @@ class Execution {
     const key = `${x.id()} ${length.id()}`;
     const known = this.slicePositions.get(key);
     if (known) return known.z;
-    const z = ctx.Int.const('#position' + this.fresh++);
+    const z = ctx.Int.const('#position' + this.nextSymbol());
     this.slicePositions.set(key, { x, length, z });
     const size = fp.promote(length);
     const whole = fp.math(ctx, 'trunc', [x])!;
@@ -2367,7 +2406,7 @@ class Execution {
       // For t < 1 and n >= 1, the result is below n: t is at most 1 - 2^-53, so t*n is at most n - n/2^53. For
       // n = 2^k, that is the next binary64 value below n. For 2^k < n < 2^(k+1), n/2^53 is more than half of the
       // step 2^(k-52) below n, so t*n rounds to at most n - 2^(k-52).
-      const abstract = this.ctx.Int.const('#floorProduct' + this.fresh++);
+      const abstract = this.ctx.Int.const('#floorProduct' + this.nextSymbol());
       this.queries.push({
         assume: path.and(guard).implies(
           abstract
@@ -2443,7 +2482,7 @@ class Execution {
     if (!unsafe) return integer.z;
     if (!this.unitIndexes.exact) return other(given);
     const message = 'Conversion to int requires a safe integer';
-    this.queries.push({ loc, kind: 'code-unit', message, hint: e.hint, formula: path.and(unsafe) });
+    this.queries.push({ loc, kind: 'code-unit-conversion', message, hint: e.hint, formula: path.and(unsafe) });
     return integer.z;
   }
 
@@ -2505,12 +2544,12 @@ class Execution {
         () => {},
       ) as StringTerm;
     }
-    const z = ctx.String.const('#codes' + this.fresh++);
+    const z = ctx.String.const('#codes' + this.nextSymbol());
     this.queries.push({ assume: z.length().eq(ctx.If(array.length.gt(0), array.length, ctx.Int.val(0))) as Bool });
     // Few proofs need the characters.
     this.digits.used ||= array.sort === 'number';
     if (array.sort === 'number' && this.digits.allowed) {
-      const k = ctx.Int.const('#code' + this.fresh++);
+      const k = ctx.Int.const('#code' + this.nextSymbol());
       const same = z
         .at(k)
         .toCode()
@@ -2838,7 +2877,7 @@ class Execution {
     const value = fp.constant(z);
     if (value !== undefined) return { sort: 'string', z: stringLiteral(ctx, String(value)) };
     // Otherwise `hosted` corrects the text in a model, which makes a counterexample concrete.
-    if (this.quantifierDepth) this.fresh++;
+    if (this.quantifierDepth) this.approximate();
     const any = ctx.Function.declare('#text', z.sort, ctx.String.sort()).call(z) as Seq;
     const zero = ctx.String.val('0');
     let text = this.special(z, ctx.If(z.isZero().or(any.length().le(0)), zero, any) as Seq);
@@ -2980,7 +3019,7 @@ class Execution {
       const whole = (value: number) => (Number.isSafeInteger(value) ? print(value.toString(base)) : undefined);
       this.formatted.push({ print: whole, args: [x], text, assumption });
     }
-    this.fresh++;
+    this.approximate();
     if (!this.quantifierDepth) {
       this.queries.push({ assume: text.eq(ctx.String.val('')).not() });
       this.hosted.push({ input: z, result: text, value: (input) => print(Number(input).toString(base)) });
@@ -3010,7 +3049,7 @@ class Execution {
     if (value) return { sort: 'bigint', z: value };
     // oxlint-disable-next-line unicorn/no-array-sort
     const other = ctx.Function.declare('#BigInt', ctx.String.sort(), ctx.Int.sort()).call(text) as Arith;
-    this.fresh++;
+    this.approximate();
     if (!this.quantifierDepth)
       for (const literal of this.texts) {
         const right = valueOf(literal);
@@ -3056,7 +3095,7 @@ class Execution {
       const zero = this.ctx.Float.zero(this.ctx.Float.sort64());
       return { ...fp.floating(this.ctx.If(own.x.isZero(), zero, own.x) as FP), parsed: true };
     }
-    const result = this.symbol(e.to, 'converted' + this.fresh++);
+    const result = this.symbol(e.to, 'converted' + this.nextSymbol());
     if (result.sort === 'string') this.queries.push({ assume: lengthBound(result) });
     if (result.sort !== 'float64' || operand.sort !== 'string' || !e.text) return result;
     const { ctx } = this;
@@ -3166,7 +3205,7 @@ class Execution {
     if (known) return known;
     const { ctx } = this;
     const choice = this.choices.get(array);
-    const own = ctx.Int.const('#array' + this.fresh++);
+    const own = ctx.Int.const('#array' + this.nextSymbol());
     const id = choice
       ? ctx.If(choice.test, this.identityOf(choice.yes), this.identityOf(choice.no))
       : this.inputs.has(array)
@@ -3192,7 +3231,7 @@ class Execution {
       throw new Unsupported(e.loc, 'Quantifier budget exceeded');
     this.quantifierDepth++;
     const first = this.queries.length;
-    const index = this.ctx.Int.const('bound' + this.fresh++);
+    const index = this.ctx.Int.const('bound' + this.nextSymbol());
     const range = index.ge(0).and(index.lt(array.length));
     const element = array.read(index);
     const scope = new Map(env).set(e.element, element);
@@ -3249,7 +3288,7 @@ class Execution {
     }
     if (e.chunkLength) {
       const lengths = this.arrayValue({ ...e, method: 'map', sort: 'number[]' }, env, path);
-      const id = this.fresh++;
+      const id = this.nextSymbol();
       const length = ctx.Int.const('flatLength' + id);
       const raw = (lengths.read(ctx.Int.val(0)) as Term).z as Arith;
       const first = ctx.If(raw.ge(0).and(raw.le(maxLength)), raw, ctx.Int.val(0));
@@ -3268,10 +3307,10 @@ class Execution {
     // Each output is a substring of one source, without a complete separator. A
     // nonempty separator yields at least one part per input, even for the empty string.
     const source = map(e.body.operand);
-    const id = this.fresh++;
+    const id = this.nextSymbol();
     const length = ctx.Int.const('flatLength' + id);
     const parts = freshArray(ctx, 'string[]', 'flatParts' + id, length);
-    const at = ctx.Int.const('bound' + this.fresh++);
+    const at = ctx.Int.const('bound' + this.nextSymbol());
     // oxlint-disable-next-line unicorn/no-array-sort
     const owner = ctx.Function.declare('flatOwner' + id, ctx.Int.sort(), ctx.Int.sort()).call(at) as Arith;
     const input = (source.read(owner) as StringTerm).z;
@@ -3313,10 +3352,10 @@ class Execution {
     const infinite = fp.floating(ctx.Float.val(min ? Infinity : -Infinity, ctx.Float.sort64()));
     // The extreme of no integers is infinite, so it stays apart from them.
     const others = float && !fixed.length ? [infinite] : (fixed as Numeric[]);
-    const id = this.fresh++;
+    const id = this.nextSymbol();
     const result = this.symbol(float ? 'float64' : 'number', 'extreme' + id) as Numeric;
     const at = ctx.Int.const('extremeAt' + id);
-    const index = ctx.Int.const('bound' + this.fresh++);
+    const index = ctx.Int.const('bound' + this.nextSymbol());
     const within = (i: Arith) => i.ge(0).and(i.lt(array.length));
     const holds = (i: Arith) => within(i).implies(precedes(min, result, item(i)));
     const facts = ctx.And(
@@ -3341,8 +3380,8 @@ class Execution {
     const key = this.ctx.substitute(test, [index, this.ctx.Int.const('position')]) as Bool;
     let same = this.kept.find((other) => other.n.eqIdentity(array.length) && other.key.eqIdentity(key));
     if (!same) {
-      const id = this.fresh++;
-      same = { n: array.length, key, ...filtered(this.ctx, visit, test, id, 'bound' + this.fresh++) };
+      const id = this.nextSymbol();
+      same = { n: array.length, key, ...filtered(this.ctx, visit, test, id, 'bound' + this.nextSymbol()) };
       // A predicate and its negation partition the same index range. Compare
       // the symbolic tests so that captures and array reads must also agree.
       const inner = this.ctx.isNot(key) && key.arg(0);
@@ -3388,7 +3427,7 @@ class Execution {
     if (wanted.sort !== array.read(ctx.Int.val(0)).sort) return;
     const k = keyOf(ctx, wanted) as Arith;
     // A Set parameter gives its own name, and none starts with `#`.
-    const known = this.inputs.get(array) ?? this.positions.get(array) ?? '#at' + this.fresh++;
+    const known = this.inputs.get(array) ?? this.positions.get(array) ?? '#at' + this.nextSymbol();
     this.positions.set(array, known);
     const found = positionOf(ctx, known, k);
     const inside = found.ge(0).and(found.lt(array.length)).and(keyAt(found).eq(k));
@@ -3435,9 +3474,9 @@ class Execution {
     const assumed = (scope: Env) =>
       this.ctx.And(...e.invariants.map((inv) => predicate(this.expr(inv, scope, this.ctx.Bool.val(false)), inv.loc)));
     establish(state(initial, this.ctx.Int.val(0)), path, 'Reduce invariant failed on entry');
-    const name = 'acc' + this.fresh++;
+    const name = 'acc' + this.nextSymbol();
     const acc = this.symbol(initial.sort, name);
-    const index = this.ctx.Int.const('bound' + this.fresh++);
+    const index = this.ctx.Int.const('bound' + this.nextSymbol());
     let step = path.and(index.ge(0)).and(index.lt(array.length));
     if (acc.sort === 'number') step = step.and(safe(acc.z));
     step = step.and(assumed(state(acc, index)));
@@ -3449,7 +3488,7 @@ class Execution {
     for (let i = first; i < this.queries.length; i++) {
       if (impure(this.queries[i]!)) throw new Unsupported(e.loc, 'Impure reduce callback');
     }
-    const final = 'reduced' + this.fresh++;
+    const final = 'reduced' + this.nextSymbol();
     const result = this.symbol(initial.sort, final);
     if (!e.invariants.length) this.folds.set(name, { name: e.acc, known: step }).set(final, { name: e.acc });
     const same =
@@ -3475,7 +3514,12 @@ class Execution {
     );
     const values =
       known.get(fold) ??
-      freshArray(this.ctx, initial.sort === 'bigint' ? 'bigint[]' : 'float64[]', 'fold' + this.fresh++, array.length);
+      freshArray(
+        this.ctx,
+        initial.sort === 'bigint' ? 'bigint[]' : 'float64[]',
+        'fold' + this.nextSymbol(),
+        array.length,
+      );
     known.set(fold, values);
     const at = (i: Arith) => values.read(i) as Numeric;
     const last = count.z.sub(1);
@@ -3555,7 +3599,7 @@ class Execution {
    */
   private chunks(n: Arith, stride: AnyTerm, path: Bool): ArrayValue {
     const { ctx } = this;
-    const id = this.fresh++;
+    const id = this.nextSymbol();
     const count = ctx.Int.const('#rows' + id);
     const some = path.and(n.gt(0));
     let cut: Arith;
@@ -3627,7 +3671,7 @@ class Execution {
       }
       case 'external': {
         const { z: length } = this.expr(e.args[0]!, env, path) as IntegerTerm;
-        const name = 'external' + this.fresh++;
+        const name = 'external' + this.nextSymbol();
         this.free.push([name, e.spec.sort as ArraySort]);
         return freshArray(this.ctx, e.spec.sort as ArraySort, name, length);
       }
@@ -3639,24 +3683,24 @@ class Execution {
       }
       case 'sorted': {
         const array = this.array(e.name, env)!;
-        const { at, facts } = sorted(this.ctx, array, this.fresh++, e.descending, e.unordered);
+        const { at, facts } = sorted(this.ctx, array, this.nextSymbol(), e.descending, e.unordered);
         this.queries.push({ assume: facts });
         if (e.values) return { length: array.length, sort: array.sort, read: (index) => array.read(at(index)) };
         return { length: array.length, sort: 'number', read: (index) => ({ sort: 'number', z: at(index) }) };
       }
       case 'segments': {
         this.expr(e.operand, env, path);
-        const name = 'segments' + this.fresh++;
+        const name = 'segments' + this.nextSymbol();
         const length = this.ctx.Int.const('length ' + name);
         this.queries.push({ assume: length.ge(0).and(length.le(maxLength)) });
         return freshArray(this.ctx, 'unknown[]', name, length);
       }
       case 'keys': {
         if (e.valuesOf)
-          return freshArray(this.ctx, 'unknown[]', 'values' + this.fresh++, this.array(e.valuesOf, env)!.length);
+          return freshArray(this.ctx, 'unknown[]', 'values' + this.nextSymbol(), this.array(e.valuesOf, env)!.length);
         for (const check of e.checks) this.expr(check, env, path);
         // An object can have other keys than those in its type, and a field in its type can be missing or not enumerable.
-        const name = 'keys' + this.fresh++;
+        const name = 'keys' + this.nextSymbol();
         const length = this.ctx.Int.const('length ' + name);
         this.queries.push({ assume: length.ge(0).and(length.le(maxLength)) });
         return freshArray(this.ctx, 'string[]', name, length);
@@ -3667,7 +3711,7 @@ class Execution {
         const text = (x: Expr) => (this.expr(x, env, path) as StringTerm).z;
         const { z } = this.expr(e.operand, env, path) as StringTerm;
         // Only facts about the parts are known, so a counterexample can be impossible.
-        this.fresh++;
+        this.approximate();
         const define = (assume: Bool) => this.queries.push({ assume });
         const array =
           e.kind === 'parts'
@@ -3699,7 +3743,7 @@ class Execution {
           z: (ids.read(index) as Term).z as Arith,
         });
         // The array is a parameter, so each object in it has its fields on every path.
-        const index = this.ctx.Int.const('bound' + this.fresh++);
+        const index = this.ctx.Int.const('bound' + this.nextSymbol());
         const facts = this.recordFacts(
           e,
           read(index),
@@ -3749,7 +3793,7 @@ class Execution {
       case 'elements': {
         const sort = elementSort(e.sort);
         const values = e.values.map((x) => this.content(x, sort, env, path));
-        const name = 'element' + this.fresh++;
+        const name = 'element' + this.nextSymbol();
         // Every read has to prove that its index is inside.
         const fallback = isMixed(sort) ? this.arbitrary(sort, name).term : this.symbol(this.termSort(sort), name);
         return {
@@ -4009,7 +4053,7 @@ class Execution {
   /** The keys of a Map or Set in some order, which stays the same until it changes, and the values in this order. */
   private contentOf(coll: Coll, path: Bool): Record<string, ArrayValue> {
     const known = this.sequences.get(coll);
-    const name = known?.name ?? 'order' + this.fresh++;
+    const name = known?.name ?? 'order' + this.nextSymbol();
     const { key, value } = collectionParts(coll.type);
     const keys = known?.arrays['.key'] ?? freshArray(this.ctx, arrayOf(key as Scalar), name, coll.z);
     const read = (i: Arith) => valueAt(this.ctx, coll, keyOf(this.ctx, keys.read(i)));
@@ -4125,7 +4169,7 @@ class Execution {
       (stmt.kind !== 'lemma' && expressions(stmt).some((e) => this.risky(e, env)));
     if (!this.handler || !fails) return path;
     this.step.risky = true;
-    const completes = this.ctx.Bool.const('completes' + this.fresh++);
+    const completes = this.ctx.Bool.const('completes' + this.nextSymbol());
     const interrupted = path.and(completes.not());
     if (typeof stmt.calls === 'object') this.guardedCalls.push({ ...stmt.calls, loc: stmt.loc, interrupted });
     this.raise(env, interrupted, stmt.loc);
@@ -4208,7 +4252,7 @@ class Execution {
     const { loc } = e;
     if (e.kind === 'fresh') {
       const sort = elementSort(e.sort);
-      let cells = freshCells(this.ctx, e.sort, 'fresh' + this.fresh++, this.ctx.Int.val(e.values.length));
+      let cells = freshCells(this.ctx, e.sort, 'fresh' + this.nextSymbol(), this.ctx.Int.val(e.values.length));
       e.values.forEach((x, i) => (cells = write(cells, this.ctx.Int.val(i), this.content(x, sort, env, path))));
       return cells;
     }
@@ -4242,7 +4286,12 @@ class Execution {
     const stored = element(value);
     const { ctx } = this;
     const last = append ? cells.z : cells.z.sub(1);
-    this.queries.push({ loc, message: 'Array index out of bounds', formula: path.and(at.lt(0).or(at.gt(last))) });
+    this.queries.push({
+      loc,
+      kind: 'index-out-of-bounds',
+      message: 'Array index out of bounds',
+      formula: path.and(at.lt(0).or(at.gt(last))),
+    });
     if (!append) return write(cells, at, stored);
     this.queries.push({
       loc,
@@ -4255,7 +4304,7 @@ class Execution {
   /** The numbers of `array`, which is the array of `cells` in another order, as cells that statements can write. */
   private reordered(cells: Cells, array: ArrayValue): Cells {
     const { ctx } = this;
-    const id = this.fresh++;
+    const id = this.nextSymbol();
     const made = freshCells(ctx, cells.elem, 'reordered' + id, array.length);
     const i = ctx.Int.const('bound r' + id);
     const value = array.read(i) as Term;
@@ -4275,7 +4324,10 @@ class Execution {
 
   private update(e: Expr, env: Env, path: Bool): Coll {
     if (e.kind === 'collection')
-      return emptied(this.ctx, freshCollection(this.ctx, e.sort, 'new' + this.fresh++, 'key' + this.fresh++).coll);
+      return emptied(
+        this.ctx,
+        freshCollection(this.ctx, e.sort, 'new' + this.nextSymbol(), 'key' + this.nextSymbol()).coll,
+      );
     const update = e as Extract<Expr, { kind: 'update' }>;
     const coll = env.get(update.name) as Coll;
     if (update.method === 'clear') return emptied(this.ctx, coll);
@@ -4480,7 +4532,7 @@ class Execution {
             sort: 'unknown',
             tag: this.ctx.Int.val(tags.indexOf('object')),
             views: {},
-            identity: this.ctx.Int.const('#array identity ' + this.fresh++),
+            identity: this.ctx.Int.const('#array identity ' + this.nextSymbol()),
           };
           this.queries.push({ assume: path.implies(classTest(value, 'isArray', 'Array')) });
           return value;
@@ -4519,7 +4571,7 @@ class Execution {
           if (unsafe)
             this.queries.push({
               loc,
-              kind: needed && e.message ? 'needed-integer' : undefined,
+              kind: !e.message ? 'integer-conversion' : needed ? 'needed-integer' : undefined,
               message: e.message ?? 'Conversion to int requires a safe integer',
               hint: e.hint,
               formula: path.and(unsafe),
@@ -4588,6 +4640,7 @@ class Execution {
         if (!this.quantifierDepth && this.inputs.has(a)) this.reads.push({ array: a, index: index.z, path });
         this.queries.push({
           loc,
+          kind: 'index-out-of-bounds',
           message: 'Array index out of bounds',
           formula: path.and(index.z.lt(0).or(index.z.ge(a.length))),
         });
@@ -4602,7 +4655,7 @@ class Execution {
         const upper = evaluate(e.upper);
         if (lower.sort !== 'number' || upper.sort !== 'number')
           throw new Unsupported(loc, 'Expected safe integer bounds');
-        const index = this.ctx.Int.const('bound' + this.fresh++);
+        const index = this.ctx.Int.const('bound' + this.nextSymbol());
         const range = index.ge(lower.z).and(index.lt(upper.z));
         // The runtime starts at lower, preserving -0. Incrementing -1
         // instead reaches +0, so only the initial index can carry the sign.
@@ -4776,17 +4829,17 @@ class Execution {
           if (e.op === '**') {
             const literalBase = floatingLiteral(e.left);
             if (literalBase !== undefined && Number.isFinite(literalBase) && literalBase > 1 && literalBase !== 2) {
-              this.fresh++;
+              this.approximate();
               return fp.literalPower(literalBase, b);
             }
             if (floatingLiteral(e.right) === 3 && floatingLiteral(e.left) !== 2) {
-              this.fresh++;
+              this.approximate();
               return fp.cube(a);
             }
             const square = floatingLiteral(e.right) === 2;
             if (!square && floatingLiteral(e.left) !== 2)
               throw new Unsupported(loc, 'Unsupported floating-point operation **');
-            if (fp.constant(b.z) === undefined || square) this.fresh++;
+            if (fp.constant(b.z) === undefined || square) this.approximate();
             if (square) return fp.square(a);
             const power = fp.powerOfTwo(b);
             if (!this.quantifierDepth && fp.constant(b.z) === undefined) {
@@ -4972,7 +5025,7 @@ class Execution {
           if (e.op === '*' && m !== undefined && n !== undefined)
             return fp.floating(this.ctx.Float.val(m * n, this.ctx.Float.sort64()));
           const result = fp.arithmetic(this.ctx, e.op, a, b);
-          if (e.op === '%' && !fp.isExactDivisor(fp.divisorSize(b.z))) this.fresh++;
+          if (e.op === '%' && !fp.isExactDivisor(fp.divisorSize(b.z))) this.approximate();
           const facts =
             result && !this.quantifierDepth
               ? result.remainder
@@ -5237,7 +5290,12 @@ class Execution {
               return { sort: 'number', z, negativeZero: zero.and(signed(a)) };
             }
             if (a.sort === 'number' && e.op === '%') {
-              this.queries.push({ loc, message: 'Division by zero', formula: path.and(b.z.eq(0)) });
+              this.queries.push({
+                loc,
+                kind: 'division-by-zero',
+                message: 'Division by zero',
+                formula: path.and(b.z.eq(0)),
+              });
               const abs = (x: Arith) => this.ctx.If(x.lt(0), x.neg(), x);
               const magnitude = abs(a.z).mod(abs(b.z));
               const z = this.ctx.If(a.z.lt(0), magnitude.neg(), magnitude);
@@ -5259,7 +5317,12 @@ class Execution {
               return { sort: 'number', z: a.z.div(b.z), negativeZero: minusZero(a) };
             }
             if (a.sort !== 'bigint') throw new Unsupported(loc, 'Expected bigint division');
-            this.queries.push({ loc, message: 'Division by zero', formula: path.and(b.z.eq(0)) });
+            this.queries.push({
+              loc,
+              kind: 'division-by-zero',
+              message: 'Division by zero',
+              formula: path.and(b.z.eq(0)),
+            });
             // SMT integer division rounds differently from JS for negatives.
             const abs = (x: Arith) => this.ctx.If(x.lt(0), x.neg(), x);
             const mag = abs(a.z).div(abs(b.z));
@@ -5415,8 +5478,13 @@ class Execution {
             if (value.sort === 'float64') ({ dividend: a, divisor: b } = value.quotient ?? {});
           }
           if (a?.sort !== 'number' || b?.sort !== 'number') throw new Unsupported(loc, 'Expected safe integers');
-          if (e.method === 'round' && literalInteger(b.z) === undefined) this.fresh++;
-          this.queries.push({ loc: quotient.loc, message: 'Division by zero', formula: path.and(b.z.eq(0)) });
+          if (e.method === 'round' && literalInteger(b.z) === undefined) this.approximate();
+          this.queries.push({
+            loc: quotient.loc,
+            kind: 'division-by-zero',
+            message: 'Division by zero',
+            formula: path.and(b.z.eq(0)),
+          });
           return integerQuotient(this.ctx, e.method, a, b);
         }
         const terms = e.args.map((arg) => evaluate(arg));
@@ -5453,7 +5521,7 @@ class Execution {
             return fp.sqrt(terms[0]);
           }
           if (fp.abstractMathArity(e.method)) {
-            this.fresh++;
+            this.approximate();
             return fp.abstractMath(this.ctx, e.method, args);
           }
           if (e.method === 'fround' && terms[0].binary32) return terms[0];
@@ -5598,7 +5666,7 @@ class Execution {
           const z = ctx.Function.declare('#' + format, ...given.map((arg) => arg.sort), ctx.String.sort()).call(
             ...given,
           ) as Seq;
-          this.fresh++;
+          this.approximate();
           if (!this.quantifierDepth) {
             const assumption = { assume: ctx.Bool.val(true) };
             this.queries.push(assumption);
@@ -5672,7 +5740,7 @@ class Execution {
           const test = matchTest(args[0]!.z as Seq, e.regex!, lemma);
           // Only some matches are known for a large Unicode property, so a counterexample can be impossible.
           const { surely, maybe } = matchBounds(e.regex!);
-          if (surely !== maybe) this.fresh++;
+          if (surely !== maybe) this.approximate();
           this.testCased(args[0]!.z as Seq, test, e.regex!);
           const { start, end, runs = [] } = exactMatch(e.regex!) ?? {};
           const ranges = runs.flatMap(({ units }) => units.ranges);
@@ -5701,7 +5769,7 @@ class Execution {
           lemma(fact);
         };
         if (this.quantifierDepth && (e.method === 'encodeURIComponent' || e.method === 'decodeURIComponent')) {
-          this.fresh++;
+          this.approximate();
           return { sort: 'string', z: componentTerm(this.ctx, args[0]!.z as Seq, e.method) };
         }
         // The part of a split or the code unit is undefined in these cases. The frontend obliges it to be there where
@@ -5733,15 +5801,15 @@ class Execution {
         if (e.method === 'split' && !e.regex)
           this.numberParts(args as [StringTerm, StringTerm, Whole], result.z as Seq, missing);
         // Only the first matches are counted, so a counterexample with more of them can be impossible.
-        if (e.regex && e.method === 'split().length') this.fresh++;
+        if (e.regex && e.method === 'split().length') this.approximate();
         // The same holds for the index of a match that is only known to be there.
-        if (e.method === 'search' && !exactMatch(e.regex!)) this.fresh++;
+        if (e.method === 'search' && !exactMatch(e.regex!)) this.approximate();
         // The same holds for a replacement whose text is unknown.
         if ((e.method === 'replace' || e.method === 'replaceAll') && !exactReplacement(e.method, args, e.regex)) {
-          this.fresh++;
+          this.approximate();
           if (result.sort === 'string') this.approximateReplacements.add(result.z);
         }
-        if ((e.method === 'replaceBy' || e.method === 'match') && e.regex && !exactMatch(e.regex)) this.fresh++;
+        if ((e.method === 'replaceBy' || e.method === 'match') && e.regex && !exactMatch(e.regex)) this.approximate();
         if (missing.length)
           return {
             sort: 'nullable',
@@ -5763,20 +5831,20 @@ class Execution {
             to: e.method === 'toLowerCase' ? 'Lower' : 'Upper',
           });
           // The model leaves out the Unicode tables, so a counterexample can be impossible.
-          this.fresh++;
+          this.approximate();
         }
         if (e.method === 'radixText') {
           const [x, radix, upper] = args as Whole[];
           const base = Number(this.ctx.isIntVal(radix!.z) && radix!.z.value());
           const text = result.z as Seq;
           // Only the form of the text of a large bigint is known.
-          if (operands[0]!.sort === 'bigint') this.fresh++;
+          if (operands[0]!.sort === 'bigint') this.approximate();
           this.radixTexts.set(text.id(), { text, x: x!.z, safe: safe(x!.z), radix: base, upper: !!upper });
         }
         // The same holds for the tables of a normal form and of a language.
-        if (e.method === 'normalize' || e.method.includes('ocale')) this.fresh++;
+        if (e.method === 'normalize' || e.method.includes('ocale')) this.approximate();
         // Only a part of the text with a filler that is not constant is known.
-        if (e.method.startsWith('pad') && args[2] && constantText(args[2].z as Seq) === undefined) this.fresh++;
+        if (e.method.startsWith('pad') && args[2] && constantText(args[2].z as Seq) === undefined) this.approximate();
         if (result.sort === 'boolean' && e.args.length === 2)
           this.testCased(
             args[0]!.z as Seq,
@@ -5810,7 +5878,8 @@ class Execution {
           if (digits) this.digits.printed = true;
           if (digits && this.digits.allowed) counted(only!.z as Arith, text);
         }
-        if (['encodeURIComponent', 'decodeURIComponent', 'quote', 'replaceCapture'].includes(e.method)) this.fresh++;
+        if (['encodeURIComponent', 'decodeURIComponent', 'quote', 'replaceCapture'].includes(e.method))
+          this.approximate();
         const grows = /^(?:replace|pad|repeat|quote|encodeURIComponent)/.test(e.method);
         return result.sort === 'string' && grows ? this.concat(result.z, path) : result;
       }
@@ -5830,7 +5899,7 @@ class Execution {
           if (value.sort === 'nullable') throw new Unsupported(x.loc, 'Expected a value, not null or undefined');
           // RegExp and Error properties depend only on object identity. Callback arguments retain all primitive views.
           if (value.sort !== 'unknown' || !/^#(?:RegExp|Error)\./.test(e.name)) return value;
-          return { sort: 'bigint', z: value.identity ?? this.ctx.Int.const('#identity' + this.fresh++) };
+          return { sort: 'bigint', z: value.identity ?? this.ctx.Int.const('#identity' + this.nextSymbol()) };
         });
         // Each optional field has two stable functions of the same receiver. Evaluate the receiver only once.
         if (e.name.startsWith('.') && isNullable(e.sort)) {
@@ -5861,7 +5930,11 @@ class Execution {
         return this.apply(call, args);
       }
       case 'record': {
-        const term: GenericTerm = { sort: 'generic', type: e.sort, z: this.ctx.Int.const('#record' + this.fresh++) };
+        const term: GenericTerm = {
+          sort: 'generic',
+          type: e.sort,
+          z: this.ctx.Int.const('#record' + this.nextSymbol()),
+        };
         const fields = e.values.map((x) => evaluate(x));
         // The values are those of the fields of one object, so some value has them, whatever the path is.
         this.queries.push({ assume: this.recordFacts(e, term, fields, env, path) });
@@ -5890,7 +5963,7 @@ class Execution {
         if (e.spec.encoding) {
           return { sort: 'number', z: decode(this.ctx, e.spec, offset.z, endian, (i) => this.cell(e.name, i, 0, 255)) };
         }
-        const result = this.ctx.Int.const('read' + this.fresh++);
+        const result = this.ctx.Int.const('read' + this.nextSymbol());
         this.queries.push({
           source: { kind: 'read', name: e.name + '.' + e.method },
           assume: path.implies(result.ge(e.spec.min).and(result.le(e.spec.max))),
@@ -5902,7 +5975,7 @@ class Execution {
         if (input.sort !== 'bigint') throw new Unsupported(loc, 'Expected bigint callback input');
         // Each invocation can make a different jump. Even inlining the helper
         // must not specialize it to the concrete function supplied by a caller.
-        const z = this.ctx.Int.const('increase' + this.fresh++);
+        const z = this.ctx.Int.const('increase' + this.nextSymbol());
         if (e.contract) {
           const { name, input: formal, ensures } = e.contract;
           const scope: Env = new Map([[formal, input]]);
@@ -5935,7 +6008,7 @@ class Execution {
         const test = predicate(body, e.body.loc);
         if (e.method === 'every') return bool(this.forAll(index, range, array.length.le(0), test));
         if (e.method === 'some') return bool(this.ctx.Exists([index], range.and(test)));
-        const found = this.ctx.Int.const('found' + this.fresh++);
+        const found = this.ctx.Int.const('found' + this.nextSymbol());
         const last = e.method.startsWith('findLast');
         this.queries.push({ assume: firstMatch(this.ctx, { array, index, range }, test, found, last) });
         if (e.method.endsWith('Index')) return { sort: 'number', z: found };
@@ -5953,7 +6026,7 @@ class Execution {
           if (this.quantifierDepth)
             throw new Unsupported(loc, 'The text of an array is unsupported in a quantifier or an array callback');
           // Only the text of no elements is known.
-          this.fresh++;
+          this.approximate();
           const some = this.unknownJoin(array, separator).all;
           return this.concat(this.ctx.If(array.length.gt(0), some, this.ctx.String.val('')) as Seq, path);
         }
@@ -5977,7 +6050,7 @@ class Execution {
           lemma,
         );
         // Little is known about more elements, so a counterexample can be impossible.
-        if (!exact) this.fresh++;
+        if (!exact) this.approximate();
         return this.concat(z, path);
       }
       case 'array':
@@ -6176,7 +6249,7 @@ class Execution {
       const stores = writes.filter((s) => s.field === field.name || (isViewCells(s.field) && isViewCells(field.name)));
       if (!waits && !stores.length) continue;
       // Its values are not inputs, so a model can be unreachable.
-      this.fresh++;
+      this.approximate();
       const key = '.' + field.name;
       const previous = env.get(key) as FieldMap;
       const arbitrary = this.heap!.arbitrary(field, start, previous);
@@ -6308,7 +6381,7 @@ class Execution {
     for (const name of [...statements(body)].flatMap((s) => (s.kind === 'wait' ? s.kept : []))) {
       const old = env.get(name);
       if (changed.has(name) || old?.sort !== 'unknown' || !old.identity) continue;
-      env.set(name, { ...old, identity: this.ctx.Int.const('object' + this.fresh++ + 'identity') });
+      env.set(name, { ...old, identity: this.ctx.Int.const('object' + this.nextSymbol() + 'identity') });
     }
     // The arrays of an array of records have one length.
     const lengths = new Map<string, Arith>();
@@ -6325,15 +6398,15 @@ class Execution {
       if (!old || old.sort === 'field') continue;
       if (old.sort === 'shared') {
         const all = arrayName(name);
-        const length = lengths.get(all) ?? this.ctx.Int.const('length' + this.fresh++);
+        const length = lengths.get(all) ?? this.ctx.Int.const('length' + this.nextSymbol());
         lengths.set(all, length);
         path = path.and(length.ge(0)).and(length.le(maxLength));
         const { sort } = old.array;
-        const array = freshArray(this.ctx, arrayOf(sort as Scalar), 'other' + this.fresh++, length);
+        const array = freshArray(this.ctx, arrayOf(sort as Scalar), 'other' + this.nextSymbol(), length);
         env.set(name, { sort: 'shared', array });
         continue;
       }
-      const symbol = 'loop' + this.fresh++;
+      const symbol = 'loop' + this.nextSymbol();
       if (old.sort === 'nullable' || old.sort === 'generic' || old.sort === 'unknown') {
         const { term, domain } = this.arbitrary(old.sort === 'unknown' ? old.sort : (old.type as Mixed), symbol);
         path = path.and(domain);
@@ -6341,7 +6414,7 @@ class Execution {
         continue;
       }
       if (old.sort === 'collection') {
-        const { coll, facts } = freshCollection(this.ctx, old.type, symbol, 'key' + this.fresh++);
+        const { coll, facts } = freshCollection(this.ctx, old.type, symbol, 'key' + this.nextSymbol());
         path = path.and(facts);
         env.set(name, coll);
         continue;
@@ -6378,12 +6451,13 @@ class Execution {
         env.set(name, { ...fp.floating(fp.promote(integer.z, integer.negativeZero)), integer });
         continue;
       }
-      const fresh = time ? this.someTime() : this.symbol(old.sort, symbol);
-      if (fresh.sort === 'number') path = path.and(safe(fresh.z));
+      const { term: fresh, domain } = time
+        ? { term: this.someTime(), domain: undefined }
+        : this.arbitrary(old.sort, symbol);
+      if (domain) path = path.and(domain);
       // A step such as `i + 1` never gives -0, so only the value before the loop can be one.
       if (fresh.sort === 'number' && old.sort === 'number' && [...statements(body)].every((s) => steps(s, name)))
         fresh.negativeZero = old.negativeZero && fresh.negativeZero?.and(old.negativeZero);
-      if (fresh.sort === 'string') path = path.and(this.sized(fresh));
       env.set(name, fresh);
     }
     for (const s of statements(body))
@@ -6500,7 +6574,7 @@ class Execution {
           // allowing any permutation without assuming sortedness or stability.
           const length = this.expr(stmt.reordered, env, path).z as Arith;
           const int = this.ctx.Int.sort();
-          const order = this.ctx.Array.const('#order' + this.fresh++, int, int);
+          const order = this.ctx.Array.const('#order' + this.nextSymbol(), int, int);
           const zero = this.ctx.Int.val(0);
           env.set(
             key,
@@ -6533,7 +6607,7 @@ class Execution {
         // A typed array of another kind can share the buffer, except with a new one.
         for (const other of object.index && isViewCells(stmt.field) ? this.heap!.fields : [])
           if (other !== field && isViewCells(other.name)) {
-            this.fresh++;
+            this.approximate();
             const name = '.' + other.name;
             env.set(name, this.heap!.arbitrary(other, [], env.get(name) as FieldMap));
           }
@@ -6596,7 +6670,7 @@ class Execution {
       if (stmt.kind === 'lemma') continue;
       if (stmt.kind === 'yield') {
         // The function gives a value on a path of its own, here or later. So one path has one value, as for a return.
-        const given = this.ctx.Bool.const('yield' + this.fresh++);
+        const given = this.ctx.Bool.const('yield' + this.nextSymbol());
         const fields = stmt.fields && this.inOrder(stmt.fields, (x) => this.anyExpr(x, env, path));
         path = this.step.returned ?? path;
         this.yielded.push({ path: path.and(given), result: value, fields, env: new Map(env), loc: stmt.loc });
@@ -6664,9 +6738,11 @@ class Execution {
       const value = this.clause(e, env, path);
       const test = predicate(value, e.loc);
       if (call) {
+        const callee = fn.expanded ? declaredName(fn.name) : fn.name;
         this.queries.push({
           loc: call,
-          message: fn.asks?.[i] ?? 'Precondition failed calling ' + (fn.expanded ? declaredName(fn.name) : fn.name),
+          ...(fn.asks?.[i] === undefined && { kind: 'precondition' as const, callee }),
+          message: fn.asks?.[i] ?? 'Precondition failed calling ' + callee,
           formula: path.and(test.not()),
         });
       } else {
@@ -6720,7 +6796,7 @@ class Execution {
     }
     const pattern = `/^[${digitSet(radix, 0, true)}]{1,${limits.length}}$/`;
     const when = ctx.InRe(text, regexTerm(ctx, parseRegex(pattern)));
-    const z = ctx.Int.const('#parsed' + this.fresh++);
+    const z = ctx.Int.const('#parsed' + this.nextSymbol());
     const most = limits.map((limit, k) =>
       text
         .length()
@@ -6746,7 +6822,7 @@ class Execution {
     const { ctx } = this;
     // The time zone of the host stays the same, so there a getter is a function of the time. A subclass can have others.
     const some = (sort: AnySort) => {
-      if (!host) return ctx.Const('getter' + this.fresh, sort);
+      if (!host) return ctx.Const('getter' + this.nextSymbol(), sort);
       const { z } = (this.wholeTimes && this.whole(time)) || time;
       return ctx.Function.declare('#' + name, z.sort, sort).call(z);
     };
@@ -6756,14 +6832,6 @@ class Execution {
       return fp.floating(ctx.If(invalid, ctx.Float.NaN(sort), some(sort) as FP));
     }
     return this.dateField(name.replace(/^.*get(UTC)?/, ''), { valid: invalid.not(), z: some(ctx.Int.sort()) as Arith });
-  }
-
-  /** A value that a schema gives. Its string exists, like that of a parameter, so its length is a safe integer. */
-  private anything(sort: Mixed, name: string, path: Bool): AnyTerm {
-    const { term, domain } = this.arbitrary(sort, 'external' + this.fresh, true);
-    this.parsed.push(term);
-    this.queries.push({ source: { kind: 'external', name }, assume: path.implies(domain) });
-    return term;
   }
 
   private checkFunctionEffect(loc: Location, callback = false) {
@@ -6794,7 +6862,10 @@ class Execution {
           );
         env.set(name, this.anyExpr(arg, caller, path));
       } else
-        env.set(name, arg ? this.expr(arg, caller, path) : this.symbol(this.termSort(sort), 'omitted' + this.fresh++));
+        env.set(
+          name,
+          arg ? this.expr(arg, caller, path) : this.symbol(this.termSort(sort), 'omitted' + this.nextSymbol()),
+        );
       if (optional) env.set(name + ' !== undefined', { sort: 'boolean', z: this.ctx.Bool.val(!!arg) });
     });
     for (const field of spec.fields) {
@@ -6832,7 +6903,7 @@ class Execution {
     if (abstractMath) this.hasExpensiveMath = true;
     const time = call.date && (this.expr(call.date, caller, path) as fp.FloatTerm);
     const invalid = time && fp.classify('isNaN', time);
-    const result = invalid
+    const special = invalid
       ? this.getter(call, time, invalid)
       : abstractMath
         ? fp.abstractMath(
@@ -6842,22 +6913,17 @@ class Execution {
           )
         : spec.name === 'DateConstructor.now' || spec.name === 'DateConstructor.UTC'
           ? this.someTime()
-          : isMixed(spec.sort as Sort)
-            ? this.anything(spec.sort as Mixed, spec.name, path)
-            : this.symbol(this.termSort(spec.sort as Sort), 'external' + this.fresh);
-    this.fresh++;
-    if (result.sort === 'number')
-      this.queries.push({ source: { kind: 'external', name: spec.name }, assume: path.implies(safe(result.z)) });
-    if (result.sort === 'string')
-      this.queries.push({
-        source: { kind: 'external', name: spec.name },
-        assume: path.implies(spec.declaration && !spec.calculated ? this.give(result) : this.sized(result)),
-      });
-    if (spec.sort === 'float32' && result.sort === 'float64')
-      this.queries.push({
-        source: { kind: 'external', name: spec.name },
-        assume: path.implies(result.z.eq(fp.fround(result.z))),
-      });
+          : undefined;
+    const type = spec.sort as Sort;
+    const { term: result, domain } = special
+      ? { term: special, domain: this.scalarDomain(type, special) }
+      : this.arbitrary(type, 'external' + this.nextSymbol(), {
+          given: isMixed(type) || !!(spec.declaration && !spec.calculated),
+        });
+    // An ordinary result or a subclass getter already took the result's symbol number.
+    if (special && (!invalid || call.host)) this.approximate();
+    if (isMixed(type)) this.parsed.push(result);
+    if (domain) this.queries.push({ source: { kind: 'external', name: spec.name }, assume: path.implies(domain) });
     if (
       this.options.smallAngleTrigImplementation &&
       abstractMath &&
@@ -6970,7 +7036,7 @@ class Execution {
       const changed = new Set([...this.running(fn.body)].flatMap((s) => (s.kind === 'write' ? [s.field] : [])));
       // Typed arrays of two kinds can share a buffer.
       const cells = [...changed].some(isViewCells);
-      this.fresh++;
+      this.approximate();
       for (const field of this.heap!.fields)
         if (changed.has(field.name) || (cells && isViewCells(field.name))) {
           const key = '.' + field.name;
@@ -7002,7 +7068,7 @@ class Execution {
         'An await in a loop is unsupported in a method that can break the invariant of an object that it does not know',
       );
     this.maintainAll(env, path, loc, 'await');
-    this.fresh++;
+    this.approximate();
     for (const field of this.heap!.fields) {
       const key = '.' + field.name;
       env.set(key, this.heap!.arbitrary(field, [], env.get(key) as FieldMap));
@@ -7016,7 +7082,7 @@ class Execution {
     // Such an object can lead to those that the method knows, which does not know it.
     if (made)
       for (const { since } of this.others.values())
-        since?.push({ holds: path.and(this.ctx.Bool.const('made' + this.fresh++)), fields });
+        since?.push({ holds: path.and(this.ctx.Bool.const('made' + this.nextSymbol())), fields });
     for (const live of this.live) this.trust(live, fields, this.exists(live, path));
   }
 
@@ -7046,7 +7112,7 @@ class Execution {
     const parts = resultArrays(fn);
     const loc = call ?? fn.loc;
     const entry = path;
-    const { fresh } = this;
+    const { abstractions } = this;
     const postScope = (name: string, value: AnyTerm) => {
       const scope = new Map(env).set(name, value);
       arrays.forEach((array, i) => this.arrays.set(name + parts[i]!.name, array));
@@ -7065,7 +7131,7 @@ class Execution {
     const previous = this.measures.get(group);
     if (args.length !== fn.params.length) throw new Unsupported(loc, 'Incorrect argument count');
     const env: Env = new Map();
-    for (const name of fn.presenceChoices ?? []) env.set(name, this.symbol('boolean', '#has' + this.fresh++));
+    for (const name of fn.presenceChoices ?? []) env.set(name, this.symbol('boolean', '#has' + this.nextSymbol()));
     fn.params.forEach(({ name, sort }, i) => {
       const arg = args[i]!;
       if (isArray(sort)) return;
@@ -7106,7 +7172,13 @@ class Execution {
     const feasible = path;
     const assumed = this.live.length;
     const satisfiable = () =>
-      this.queries.push({ loc, message: 'Unsatisfiable preconditions', formula: feasible, expectSat: true });
+      this.queries.push({
+        loc,
+        kind: 'infeasible-inputs',
+        message: 'Unsatisfiable preconditions',
+        formula: feasible,
+        expectSat: true,
+      });
     if (!call && (fn.requires.length || assumed)) satisfiable();
     // The receiver and the arguments of a method that is called, and the object of a constructor.
     const passed = fn.params.flatMap(({ class: type }, i) =>
@@ -7174,7 +7246,7 @@ class Execution {
     if (starting) {
       const index = this.bounds.at(-1);
       if (!index) return { result: bool(this.ctx.Bool.val(true)), output, arrays, path };
-      const made = freshArray(this.ctx, arrayOf(fn.sort as Scalar), 'result' + this.fresh++, this.ctx.Int.val(0));
+      const made = freshArray(this.ctx, arrayOf(fn.sort as Scalar), 'result' + this.nextSymbol(), this.ctx.Int.val(0));
       Object.assign(starting, { name: fn.name, made });
       const result = made.read(index);
       if (previous || summary || refined)
@@ -7195,19 +7267,11 @@ class Execution {
       const source = { kind: 'callee', name: fn.relies?.[0] ?? fn.name } as const;
       const holds = this.proved(fn, args, path);
       for (const field of fn.fields ?? []) {
-        if (isMixed(field.sort)) {
-          const { term, domain } = this.arbitrary(field.sort, 'field' + this.fresh++);
-          this.queries.push({ assume: holds.implies(domain) });
-          output.push(term);
-          continue;
-        }
-        const term = this.symbol(this.termSort(field.sort), 'field' + this.fresh++);
-        if (term.sort === 'number') this.queries.push({ assume: holds.implies(safe(term.z)) });
-        if (field.sort === 'float32' && term.sort === 'float64')
-          this.queries.push({ assume: holds.implies(term.z.eq(fp.fround(term.z))) });
+        const { term, domain } = this.arbitrary(field.sort, 'field' + this.nextSymbol());
+        if (domain) this.queries.push({ assume: holds.implies(domain) });
         output.push(term);
       }
-      const symbol = 'result' + this.fresh++;
+      const symbol = 'result' + this.nextSymbol();
       let result: AnyTerm;
       if (isMixed(fn.sort)) {
         const { term, domain } = this.arbitrary(fn.sort, symbol);
@@ -7248,17 +7312,9 @@ class Execution {
         const least = one && !fn.recordResult!.optional ? 1 : 0;
         this.queries.push({ assume: z.ge(least).and(holds.implies(z.le(one ? 1 : 0xffffffff))) });
       }
-      if (fn.sort === 'float32' && result.sort === 'float64')
-        this.queries.push({
-          source,
-          assume: holds.implies(result.z.eq(fp.fround(result.z))),
-        });
-      if (result.sort === 'number') this.queries.push({ source, assume: holds.implies(safe(result.z)) });
-      if (result.sort === 'string')
-        this.queries.push({
-          source,
-          assume: this.sized(result),
-        });
+      // Refine the final term after integer substitution, keeping the assumptions in query order.
+      const domain = this.scalarDomain(fn.sort, result);
+      if (domain) this.queries.push({ source, assume: result.sort === 'string' ? domain : holds.implies(domain) });
       const facts = promises.map((post) => {
         const scope = postScope(post.result, result);
         return predicate(this.clause(post.expr, scope, this.ctx.Bool.val(false)), post.expr.loc);
@@ -7522,7 +7578,8 @@ class Execution {
     // such symbols this says nothing new, and Z3 would bit-blast all of it.
     // A throw also ends the path of the caller, so what follows the call runs only on a return path.
     // A handler sees the other paths too, so the statement of the call goes on with the path instead.
-    if (call && !thrown.length && (throws || this.fresh > fresh)) this.queries.push({ assume: entry.implies(path) });
+    if (call && !thrown.length && (throws || this.abstractions > abstractions))
+      this.queries.push({ assume: entry.implies(path) });
     // The paths of a caller repeat the comparisons of this body.
     if (call && this.heap) this.hasExpensiveMath = true;
     this.measures.delete(group);
@@ -7726,7 +7783,7 @@ class Execution {
         // A call can also make such an object, around one that the method made.
         const { foreign, entry } = this.heap!;
         if (!foreign) return [this.heap!.object('another ' + other.class, other.class), other];
-        const since: Moment[] = [{ holds: this.ctx.Bool.const('there' + this.fresh++), fields: entry }];
+        const since: Moment[] = [{ holds: this.ctx.Bool.const('there' + this.nextSymbol()), fields: entry }];
         return [this.heap!.some(other, since), { ...other, since }];
       }),
     );
@@ -7751,7 +7808,7 @@ class Execution {
     const args = fn.params.map(({ name, sort, range, class: type, set, typed, nullable }, i): AnyTerm | Coll => {
       const symbol = 'p' + i;
       if (isMixed(sort)) {
-        const { term, domain } = this.arbitrary(sort, symbol, true);
+        const { term, domain } = this.arbitrary(sort, symbol, { given: true });
         if (sortParts(sort).base === 'float32') rounding.push(symbol);
         if (read.has(name) || sortParts(sort).base !== 'float32') narrow(domain);
         return term;
@@ -7767,7 +7824,7 @@ class Execution {
         return object;
       }
       if (isCollection(sort)) {
-        const { coll, facts } = freshCollection(this.ctx, sort, symbol, 'key' + this.fresh++);
+        const { coll, facts } = freshCollection(this.ctx, sort, symbol, 'key' + this.nextSymbol());
         path = path.and(facts);
         return coll;
       }
@@ -7783,19 +7840,20 @@ class Execution {
         return { ...fp.floating(fp.promote(integer.z, integer.negativeZero)), integer };
       }
       if (sort === 'float64' || sort === 'float32') {
-        const z = this.ctx.Float.const(symbol, this.ctx.Float.sort64());
-        if (sort === 'float32' && read.has(name)) {
+        const { term, domain } = this.arbitrary(sort, symbol, { skipRounding: !read.has(name) });
+        if (domain) {
           rounding.push(symbol);
-          narrow(z.eq(fp.fround(z)));
+          narrow(domain);
         }
-        return { ...fp.floating(z), binary32: sort === 'float32' };
+        return { ...(term as fp.FloatTerm), binary32: sort === 'float32' };
       }
       if (sort === 'boolean') return bool(this.ctx.Bool.const(symbol));
       // A field with one possible value, such as gl.TRIANGLES, is a constant.
       // Evidence keeps the variable so that support can name the trusted field.
       if (!evidence && range && range.min === range.max) return { sort: 'number', z: this.ctx.Int.val(range.min) };
       const z = this.ctx.Int.const(symbol);
-      if (sort === 'number') narrow(safe(z));
+      // Keep the input bounds ahead of the optional minus-zero symbol in the solver context.
+      if (sort === 'number') narrow(this.scalarDomain(sort, { sort, z })!);
       if (range) {
         const bounds = z.ge(range.min).and(z.le(range.max));
         if (evidence) {
@@ -7821,8 +7879,9 @@ class Execution {
         path = path.and(length.ge(0)).and(length.le(set || typed ? Number.MAX_SAFE_INTEGER : 0xffffffff));
         return { sort: 'number', z: length };
       }
-      const term = this.symbol(sort, symbol);
-      if (term.sort === 'string') narrow(this.give(term));
+      if (sort === 'number') return this.symbol(sort, symbol);
+      const { term, domain } = this.arbitrary(sort, symbol, { given: true });
+      if (domain) narrow(domain);
       return term;
     });
     const keys = fn.records?.flatMap(({ name, map }) => (map ? [name + '[].key'] : [])) ?? [];
@@ -7897,7 +7956,7 @@ class Execution {
       guardedCalls: this.guardedCalls,
       hosted: this.hosted,
       radixSamples: this.radixSamples(),
-      hasFreshSymbols: this.fresh > 0 || this.cells.size > 0,
+      mayBeAbstract: this.abstractions > 0 || this.cells.size > 0,
     };
   }
 }
@@ -8288,19 +8347,22 @@ async function solveAlone(
       const message =
         inconclusive(goal) +
         `. The solver ${reason} while checking ${displayName(fn.name, options)}. A smaller function may help`;
-      const diagnostic = goal ? failure(goal, message) : { ...fn.loc, message, kind: 'other' as const };
+      const diagnostic = goal
+        ? failure(goal, message, 'inconclusive')
+        : { ...fn.loc, message, kind: 'inconclusive' as const };
       return { diagnostic, refuted: execution?.refuted };
     }
   };
   // Most code reads code units inside a text. Elsewhere, ask again about any number as an index.
   const eitherIndex = async (run: () => Promise<ProofDiagnostic | undefined>, guesses: Expr[]) => {
     const first = await run();
-    if (first?.kind !== 'code-unit' || certify) return first;
+    const obligation = first?.obligation ?? first?.kind;
+    if ((obligation !== 'code-unit' && obligation !== 'code-unit-conversion') || certify) return first;
     for (const guess of guesses) dropped.delete(guess);
     exact = false;
     try {
       const second = await run();
-      return second?.message.startsWith(inconclusive()) ? first : second;
+      return second?.kind === 'inconclusive' ? first : second;
     } finally {
       exact = true;
     }
@@ -8328,7 +8390,7 @@ async function solveAlone(
     digits = true;
     try {
       const second = await eitherNumber(run, body);
-      if (!second?.message.startsWith(inconclusive())) return second;
+      if (second?.kind !== 'inconclusive') return second;
     } finally {
       digits = false;
     }
@@ -8376,16 +8438,10 @@ async function solveAlone(
       if (certify) break;
       if (goals) items!.push(...goals);
       // Without a bound of the limit, no invariant helps.
-      const unbounded = diagnostic?.kind === 'overflow' && diagnostic.hint;
-      if (!diagnostic || !lines.size || unbounded || diagnostic.kind === 'needed-integer') return diagnostic;
-      return {
-        ...diagnostic,
-        message:
-          diagnostic.message +
-          '. No inferred invariant proves it. Write an invariant for the loop at line ' +
-          [...lines.keys()].join(', '),
-        loops: [...lines.values()],
-      };
+      const obligation = diagnostic?.obligation ?? diagnostic?.kind;
+      const unbounded = obligation === 'overflow' && diagnostic?.hint;
+      if (!diagnostic || !lines.size || unbounded || obligation === 'needed-integer') return diagnostic;
+      return withLoopLines(diagnostic, [...lines.values()]);
     }
     // Over budget: give up on the remaining guesses.
     if (!clean) forEachLoop(fn.body, (loop) => loop.candidates?.forEach((c) => dropped.add(c)));
@@ -8500,7 +8556,8 @@ async function solveAlone(
           // An integer that can leave the safe range is a float64. Its callers use that version too. A recorded
           // proof must keep the original lowering. The limit of a length comes first, because it can keep the integer.
           const wide =
-            diagnostic?.kind === 'overflow' &&
+            diagnostic &&
+            (diagnostic.obligation ?? diagnostic.kind) === 'overflow' &&
             !tape &&
             !certify &&
             !widened.has(fn.name) &&
@@ -8523,7 +8580,7 @@ async function solveAlone(
             goals.clear();
             return each(widened);
           }
-          if (first.has(fn) && diagnostic?.message.startsWith(inconclusive())) {
+          if (first.has(fn) && diagnostic?.kind === 'inconclusive') {
             // The answer about integers says more, but its context is gone.
             simplify = undefined;
             return first.get(fn);
@@ -8555,7 +8612,7 @@ async function solveAlone(
             return await each(widened);
           } catch (error) {
             if (!(error instanceof Unsupported)) throw error;
-            return { ...error.loc, message: inconclusive(), kind: 'other' as const };
+            return { ...error.loc, message: inconclusive(), kind: 'inconclusive' as const };
           }
         };
         const known = new Set([...limited, ...names]);
@@ -8577,7 +8634,7 @@ async function solveAlone(
           for (const [name, items] of proved) goals.set(name, items);
           return;
         }
-        if (answer.kind === 'too-long' || !second?.message.startsWith(inconclusive())) return second;
+        if ((answer.obligation ?? answer.kind) === 'too-long' || second?.kind !== 'inconclusive') return second;
         // The context of the first answer is gone.
         simplify = undefined;
         return answer;

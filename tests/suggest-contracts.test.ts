@@ -1,7 +1,8 @@
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, expect, test } from 'vitest';
+import * as pipeline from '../packages/core/src/pipeline.js';
+import { afterAll, expect, test, vi } from 'vitest';
 import { suggestContracts } from '../packages/core/src/suggest-contracts.js';
 import { verify } from '../packages/core/src/verify.js';
 
@@ -248,4 +249,19 @@ export function use(n: number): number { return root(n); }`),
   expect(suggestions).toContainEqual(
     expect.objectContaining({ name: 'root', requires: 'n >= 0', note: expect.stringContaining('line(s) 2') }),
   );
+});
+
+test('the failure kind selects the suggestion even when the diagnostic is reworded', async () => {
+  const analyze = pipeline.analyze;
+  const changed = vi.spyOn(pipeline, 'analyze').mockImplementation(async (...args) => {
+    const result = await analyze(...args);
+    for (const diagnostic of result.diagnostics) diagnostic.message = 'A divisor must be nonzero';
+    return result;
+  });
+  try {
+    const { suggestions } = await suggestContracts([save(average)]);
+    expect(suggestions).toMatchObject([{ message: 'A divisor must be nonzero', requires: 'count !== 0n' }]);
+  } finally {
+    changed.mockRestore();
+  }
 });
