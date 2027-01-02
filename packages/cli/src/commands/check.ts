@@ -1,5 +1,6 @@
+import { declarationCoverage, discover } from '../coverage.js';
 import { heapMiB } from '../quantities.js';
-import { appendFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, statSync, writeFileSync } from 'node:fs';
 import { relative, resolve } from 'node:path';
 import { defineCommand } from 'yargs-file-commands';
 import {
@@ -37,6 +38,16 @@ export const command = defineCommand({
       parser,
       'JavaScript, TypeScript or .vts files, or globs such as "src/**/*.ts". Without files, check the project of the nearest tsconfig.json',
     ).options({
+      discover: {
+        type: 'boolean',
+        conflicts: ['all', 'require-postconditions'],
+        describe: 'Select files with contracts as verification targets, keeping the others for dependency analysis',
+      },
+      coverage: {
+        type: 'boolean',
+        conflicts: ['watch', 'init-proof', 'proof', 'gen-tests', 'clause-coverage', 'require-clause-coverage'],
+        describe: 'Report declaration coverage and write coverage/verifyscript/index.html and coverage.json',
+      },
       'heap-size': {
         type: 'string',
         requiresArg: true,
@@ -260,12 +271,22 @@ export const command = defineCommand({
     options.inverseTrigImplementation = args.inverseTrigImplementation;
     // A strict policy about contracts is a policy about the functions without one.
     options.contractsOnly =
-      (!args.files.length || !!args.contractsOnly) && !args.all && !args.isolated && !args.requirePostconditions;
+      (!args.files.length || !!args.contractsOnly || !!args.discover) &&
+      !args.all &&
+      !args.isolated &&
+      !args.requirePostconditions;
     options.warnNumberTypes = args.warnNumberTypes;
     if (args.traceSolver)
       options.onQuery = (timing) => console.error(JSON.stringify({ argv: process.argv.slice(2), ...timing }));
     const { genTests, json } = args;
-    const load = () => projectOf(args, args.isolated ? '.js' : undefined);
+    const load = () => {
+      const only = args.isolated ? '.js' : undefined;
+      if (!args.discover || !args.files.length) return projectOf(args, only);
+      const files = args.files.map((file) =>
+        statSync(file, { throwIfNoEntry: false })?.isDirectory() ? file + '/**/*' : file,
+      );
+      return discover(projectOf({ ...args, files }, only));
+    };
     const github = args.format === 'github';
     let checked = 0;
     const minimum = github ? process.env.RTS_MINIMUM_COVERAGE : undefined;
@@ -393,7 +414,12 @@ export const command = defineCommand({
         heapLimitBytes: process.getBuiltinModule('node:v8').getHeapStatistics().heap_size_limit,
         peakRSSKiB: process.resourceUsage().maxRSS,
       };
-      const measured = { ...report, ...rest, metrics };
+      const measured = {
+        ...report,
+        ...rest,
+        metrics,
+        ...(args.coverage && { coverage: declarationCoverage(project, summaries, report) }),
+      };
       printReport(measured, true);
       return;
     }
@@ -416,7 +442,7 @@ export const command = defineCommand({
       }
     }
     printReport(
-      { ...report, ...rest },
+      { ...report, ...rest, ...(args.coverage && { coverage: declarationCoverage(project, summaries, report) }) },
       args.evidence || args.assumptions || json,
       github,
       options.warnNumberTypes,

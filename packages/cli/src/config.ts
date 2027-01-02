@@ -68,6 +68,8 @@ export const schema = z
     clauseCoverage: flag,
     requireClauseCoverage: flag,
     heapSize: z.union([text, z.number().positive()]).optional(),
+    discover: flag,
+    coverage: flag,
     modular: flag,
     workers: z.int().positive().optional(),
     watch: flag,

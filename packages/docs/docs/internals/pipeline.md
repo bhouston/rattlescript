@@ -16,6 +16,8 @@ Every step is driven by `analyze` in [pipeline.ts](https://github.com/bhouston/v
 | `checkProgram` maps results to the original file | 6           |
 | `emitOutputs`, only for a build                  | 6           |
 
+Before analysis, the CLI's `--discover` applies `hasContract` to explicitly selected sources. The loader keeps declaration files and passes other unmatched inputs through `otherFiles`, as it does for a tsconfig project. After analysis, `packages/cli/src/coverage.ts` enumerates function bodies in the original sources and matches nontrivial verified summaries to proof levels and source locations. The optional declaration report does not change the verifier's decisions.
+
 With `assumeNoExternalAliasing`, `outsideStores.holds` excludes potential aliases through parameters of an unrelated module when the parameter does not name a class. The current import group still checks its own writes. Every proof records this premise.
 
 With `assumeStableGlobals`, `lower` discounts potential built-in replacements through parameters of unrelated modules. Named writes and writes in the current group still count. The checker records the assumption on every proof and separates session caches by this option.

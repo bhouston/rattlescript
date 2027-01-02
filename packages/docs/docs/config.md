@@ -139,6 +139,27 @@ The script checks the contracts. The [study runner](https://github.com/bhouston/
 
 For larger examples see the root scripts in [Understand-Anything](https://github.com/bhouston/Understand-Anything/blob/verifyscript-contracts/package.json) and [T3 Code](https://github.com/bhouston/t3code/blob/verifyscript-contracts/package.json). The former builds the core package and uses the default, extra and loops configurations. The latter uses the default project and separate release and theme projects. Inspect every group's resolved inputs and keep the union of production roots in the inventory.
 
+## Discover contracts and measure coverage
+
+To check a large JavaScript source tree, put the following in `verify.config.js` and run `npm run verify` with the package script `"verify": "vsc"`.
+
+```js
+export default {
+  files: ['src'],
+  discover: true,
+  isolated: true,
+  coverage: true,
+};
+```
+
+`discover` scans directories and globs for files with contracts, including files added later. It uses the same detection as a TypeScript project, so a malformed annotation can still produce a diagnostic. Files without contracts remain available for dependency and write analysis. An empty selection fails. Use `npx vsc check --discover --coverage src` to try discovery without isolated checking. Projects selected with `project` already discover contracts.
+
+`isolated` checks annotated declarations under [isolation assumptions](verification.md). Leave it off when you need whole-program checks. Discovery alone does not enable isolation.
+
+`coverage` prints a summary and writes a browsable report to `coverage/verifyscript/index.html` and data to `coverage/verifyscript/coverage.json`. With `--json`, stdout includes the same data under `coverage`. A completed run reports coverage even if a contract fails. The command keeps its usual exit status.
+
+The numerator counts implementations with a proved postcondition beyond literal `true`. A function with three such clauses counts once. The denominator includes functions, methods, accessors, arrows and callbacks across the selected sources, including files without annotations. Constructors, declaration files and unannotated test files excluded by the project loader do not count. Choose roots that exclude test and generated code. A coverage report describes only those roots. This differs from [clause coverage](diagnostics.md#find-clauses-that-did-not-get-a-proof), which counts obligations within contracts.
+
 ## Select files with globs
 
 For a JavaScript project, use `verify.config.js`. The file can compute its settings.
@@ -210,12 +231,12 @@ Run `npx vsc > major.tla.ts` and check the result with [FormalJS](exports/formal
 
 The config uses camelCase names for [CLI flags](cli-guide.md). Unknown settings and invalid value types are errors.
 
-| Commands                         | Settings                                                                                                                                                                                                                                                             |
-| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Check, build, suggest and replay | `lib`, `types`, `schemaPlugins`, `approvedContracts`, `float64`, `mixed`, `safeInteger`, `inlineCalls`, `failFast`, `requireCertificates`, `requirePostconditions`, `queryResourceLimit`, `queryTimeoutMs`                                                           |
-| Check                            | `all`, `closedRegexImports`, `strictStores`, `warnNumberTypes`, `traceSolver`, `evidence`, `assumptions`, `review`, `reviewChanges`, `requireStrength`, `allowWeak`, `clauseCoverage`, `requireClauseCoverage`, `watch`, `workers`, `progress`, `reporter`, `format` |
-| Check and replay                 | `isolated`                                                                                                                                                                                                                                                           |
-| Check, suggest, replay and test  | `json`                                                                                                                                                                                                                                                               |
-| Build                            | `checkedExports`, `outDir`                                                                                                                                                                                                                                           |
+| Commands                         | Settings                                                                                                                                                                                                                                                                                     |
+| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Check, build, suggest and replay | `lib`, `types`, `schemaPlugins`, `approvedContracts`, `float64`, `mixed`, `safeInteger`, `inlineCalls`, `failFast`, `requireCertificates`, `requirePostconditions`, `queryResourceLimit`, `queryTimeoutMs`                                                                                   |
+| Check                            | `coverage`, `discover`, `all`, `closedRegexImports`, `strictStores`, `warnNumberTypes`, `traceSolver`, `evidence`, `assumptions`, `review`, `reviewChanges`, `requireStrength`, `allowWeak`, `clauseCoverage`, `requireClauseCoverage`, `watch`, `workers`, `progress`, `reporter`, `format` |
+| Check and replay                 | `isolated`                                                                                                                                                                                                                                                                                   |
+| Check, suggest, replay and test  | `json`                                                                                                                                                                                                                                                                                       |
+| Build                            | `checkedExports`, `outDir`                                                                                                                                                                                                                                                                   |
 
 Use comma-separated strings for `lib`, `types`, `schemaPlugins` and `approvedContracts`, as on the command line. Commands that need files, such as `test`, `replay` and `suggest`, read them from `files`. The [Node API](api.md) does not load this file.

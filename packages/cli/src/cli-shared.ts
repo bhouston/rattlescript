@@ -1,3 +1,4 @@
+import { writeCoverage, type Coverage } from './coverage.js';
 import { milliseconds } from './quantities.js';
 import { existsSync, globSync, readFileSync, statSync } from 'node:fs';
 import { relative, resolve } from 'node:path';
@@ -268,6 +269,7 @@ export function printSummary(summary: ContractSummary) {
 
 export function printReport(
   report: Report & {
+    coverage?: Coverage;
     requireCore?: boolean;
     review?: ReviewCase[];
     strength?: ContractStrength[];
@@ -413,5 +415,6 @@ export function printReport(
       console.log(display ? display.warning(message) : message);
     }
   }
+  if (report.coverage) writeCoverage(report.coverage, json);
   if (report.diagnostics.length) process.exitCode = 1;
 }
