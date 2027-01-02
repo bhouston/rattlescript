@@ -1,6 +1,6 @@
 import { deepStrictEqual, strictEqual } from 'node:assert';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { basename, join, relative } from 'node:path';
 import ts from 'typescript';
 
 // Include anonymous functions, callbacks and arrows. For example, Ramda
@@ -35,13 +35,18 @@ export function checkInventory(cwd, project, report) {
   strictEqual(total, project.total, 'Production inventory changed');
   deepStrictEqual(report.diagnostics, []);
   const contracts = report.summaries.filter((s) => s.postconditions > s.trivialPostconditions);
+  const expected = new Set(project.proofs);
   const proofs = contracts.map((s) => {
     const path = relative(cwd, s.file);
-    let source = project.strip?.find((file) => file.output === path)?.source ?? path;
+    let source = path;
     // Class checks may report the virtual JavaScript module for a TS file.
     if (!files.has(join(cwd, source)) && source.endsWith('.ts.js')) source = source.slice(0, -3);
     if (!files.has(join(cwd, source))) throw new Error('Proof outside production inventory ' + path);
-    return source + '#' + s.name;
+    // Isolated checks qualify names shared by multiple roots. The manifest can
+    // already distinguish those declarations by path, even across groups.
+    const full = source + '#' + s.name;
+    const suffix = ' (' + basename(source) + ')';
+    return !expected.has(full) && s.name.endsWith(suffix) ? full.slice(0, -suffix.length) : full;
   });
   strictEqual(new Set(proofs).size, proofs.length, 'Duplicate proof');
   deepStrictEqual(proofs.toSorted(), project.proofs.toSorted());

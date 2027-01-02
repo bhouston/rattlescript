@@ -1,7 +1,6 @@
 import { deepStrictEqual } from 'node:assert';
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
-import { stripTypeScriptTypes } from 'node:module';
 import { join, resolve } from 'node:path';
 
 import { assurance } from './assurance.mjs';
@@ -15,7 +14,7 @@ if (mode !== undefined && !['--strict-stores', '--frames', '--identity'].include
 const here = import.meta.dirname;
 const projects = JSON.parse(readFileSync(join(here, 'projects.json'), 'utf8'));
 if (!Object.hasOwn(projects, name) || !directory) throw new Error('Expected a study name and a disposable checkout');
-const { manager, setup, moreArgs = [], strip } = projects[name];
+const { manager, setup } = projects[name];
 const cli = resolve(here, '../../packages/cli/dist/cli.js');
 const cwd = realpathSync(directory);
 
@@ -24,8 +23,7 @@ function run(command, params, from = cwd) {
   if (child.status !== 0) throw child.error ?? new Error(command + ' failed');
 }
 
-// Check the branch as published. The default group always reads its root config.
-const args = [];
+// Each verification invocation reads the complete root configuration.
 if (!existsSync(join(cwd, 'verify.config.js'))) throw new Error('Missing root verify.config.js');
 if (manager === 'npm') run('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund']);
 else if (manager?.startsWith('bun@'))
@@ -41,13 +39,8 @@ else if (manager)
 // Scripts of the project that create files its imports need.
 for (const script of setup ?? []) run('npx', ['--yes', manager, 'run', script]);
 
-for (const { source: input, output } of strip ?? []) {
-  const source = readFileSync(join(cwd, input), 'utf8');
-  writeFileSync(join(cwd, output), stripTypeScriptTypes(source));
-}
-
 mkdirSync('study-results', { recursive: true });
-function verify(label, params = args, executable = cli) {
+function verify(label, params = [], executable = cli) {
   const modular = process.env.MODULAR === 'true' && !mode ? ['--modular'] : [];
   const report = runCheck(cwd, resolve('study-results', label), [executable], [...modular, ...params]);
   if (report.moduleBatches) console.log(label, 'module batch sizes', report.moduleBatches);
@@ -57,13 +50,11 @@ function verify(label, params = args, executable = cli) {
 }
 
 if (mode === '--frames' || mode === '--identity') {
-  const checks = [args, ...moreArgs];
   const flags = mode === '--identity' ? ['--strict-stores'] : [];
   // Compare with the last version that supported disabling these checks.
   const baseline = resolve(here, '../../baseline/packages/cli/dist/cli.js');
   const feature = mode === '--identity' ? 'store-identity' : 'checked-frames';
-  const check = (label, executable, options) =>
-    checks.map((params, i) => verify(label + i, ['--study-metrics', ...flags, ...options, ...params], executable));
+  const check = (label, executable, options) => [verify(label, ['--study-metrics', ...flags, ...options], executable)];
   const comparison = compareEffects(name, cwd, check('before', baseline, ['--no-' + feature]), check('after', cli, []));
   writeFileSync(
     'study-results/effects.json',
@@ -80,9 +71,8 @@ if (mode === '--frames' || mode === '--identity') {
     'sites',
   );
 } else if (mode === '--strict-stores') {
-  const checks = [args, ...moreArgs];
-  const baseline = checks.map((params, i) => verify('default' + i, params));
-  const strict = checks.map((params, i) => verify('strict' + i, ['--strict-stores', '--study-metrics', ...params]));
+  const baseline = [verify('default')];
+  const strict = [verify('strict', ['--strict-stores', '--study-metrics'])];
   const comparison = compareStores(name, cwd, baseline, strict);
   writeFileSync('study-results/strict-stores.json', JSON.stringify(comparison, null, 2) + '\n');
   console.log(
@@ -95,34 +85,24 @@ if (mode === '--frames' || mode === '--identity') {
     'gained',
   );
 } else if (projects[name].upstreamProofs) {
-  const [report] = review('upstream');
+  const report = review('upstream');
   deepStrictEqual(report.diagnostics, []);
   deepStrictEqual(report.verified.toSorted(), projects[name].upstreamProofs.toSorted());
   const contracted = report.summaries.filter((s) => s.postconditions > s.trivialPostconditions);
   deepStrictEqual(contracted.map((s) => s.name).toSorted(), projects[name].upstreamProofs.toSorted());
 } else if (projects[name].proofs) {
-  // Files that cannot share one check have a command of their own.
-  const reports = review('fork');
-  const all = (key) => reports.flatMap((report) => report[key]);
-  checkInventory(cwd, projects[name], {
-    verified: all('verified'),
-    diagnostics: all('diagnostics'),
-    summaries: all('summaries'),
-  });
+  checkInventory(cwd, projects[name], review('fork'));
 } else {
   throw new Error('No study inventory for ' + name);
 }
 
 function review(label) {
-  // The reviewed check also supplies the diagnostics and proof inventory.
-  const reports = [args, ...moreArgs].map((params, i) => {
-    const suffix = i || '';
-    const report = verify(label + suffix, ['--review', ...params]);
-    copyFileSync('study-results/' + label + suffix + '.json', 'study-results/strength' + suffix + '.json');
-    return report;
-  });
-  writeFileSync('study-results/assurance.json', JSON.stringify(assurance(reports), null, 2) + '\n');
-  const strength = reports.flatMap((report) => report.strength);
+  // The CLI has already merged overlapping groups by declaration. Its top-level
+  // summaries, strengths and metrics count each result in the appropriate scope.
+  const report = verify(label, ['--review']);
+  copyFileSync('study-results/' + label + '.json', 'study-results/strength.json');
+  writeFileSync('study-results/assurance.json', JSON.stringify(assurance([report]), null, 2) + '\n');
+  const { strength } = report;
   const counts = Object.groupBy(strength, ({ status }) => status);
   const restated = strength.filter((item) => item.status === 'exact' && item.restated).length;
   console.log(
@@ -131,5 +111,5 @@ function review(label) {
       .map(([status, items]) => items.length + ' ' + status)
       .join(', ') + `, ${restated} exact ones repeat the body`,
   );
-  return reports;
+  return report;
 }

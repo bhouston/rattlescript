@@ -26,7 +26,7 @@ test('joins strength to proof level by source and name, excluding helpers', () =
     loose: 1,
     undecided: 0,
   });
-  expect(reviewCounts([report], { proofs: ['b.ts#f'], strip: [{ source: 'b.ts', output: 'b.js' }] })).toMatchObject({
+  expect(reviewCounts([report], { proofs: ['b.js#f'] })).toMatchObject({
     core: 0,
     conditional: 1,
     repeated: 1,

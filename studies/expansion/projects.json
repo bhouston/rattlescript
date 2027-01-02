@@ -1252,8 +1252,7 @@
       "src/superset.js#intern",
       "src/transpose.js#length (transpose.js)",
       "src/variance.js#varianceValues"
-    ],
-    "moreArgs": [["--config", "verify.classes.config.js"]]
+    ]
   },
   "d3-ease": {
     "upstream": "d3/d3-ease",
@@ -1702,20 +1701,6 @@
     "upstream": "immerjs/immer",
     "base": "06364d1444eb72619418154391762dc589c65890",
     "ref": "2c362ed6d4b998cd30a6c69af45b878aef549ee3",
-    "strip": [
-      {
-        "source": "src/core/immerClass.ts",
-        "output": "verifyscript-immerClass.js"
-      },
-      {
-        "source": "src/immer.ts",
-        "output": "verifyscript-immer.js"
-      },
-      {
-        "source": "src/utils/common.ts",
-        "output": "verifyscript-common.js"
-      }
-    ],
     "roots": ["src"],
     "total": 197,
     "proofs": [
@@ -4527,203 +4512,6 @@
     "upstream": "react/react",
     "base": "599f5cd016e136d27f191af4312be13d20284397",
     "ref": "b602712891a6c0fbd1a265e9c7fba20e96a7aa97",
-    "strip": [
-      {
-        "source": "compiler/packages/babel-plugin-react-compiler/src/Entrypoint/Imports.ts",
-        "output": "verifyscript-Entrypoint-Imports.js"
-      },
-      {
-        "source": "compiler/packages/babel-plugin-react-compiler/src/Entrypoint/Program.ts",
-        "output": "verifyscript-Entrypoint-Program.js"
-      },
-      {
-        "source": "compiler/packages/babel-plugin-react-compiler/src/Entrypoint/Suppression.ts",
-        "output": "verifyscript-Entrypoint-Suppression.js"
-      },
-      {
-        "source": "compiler/packages/babel-plugin-react-compiler/src/Flood/Types.ts",
-        "output": "verifyscript-Flood-Types.js"
-      },
-      {
-        "source": "compiler/packages/babel-plugin-react-compiler/src/HIR/AssertValidBlockNesting.ts",
-        "output": "verifyscript-HIR-AssertValidBlockNesting.js"
-      },
-      {
-        "source": "compiler/packages/babel-plugin-react-compiler/src/HIR/BuildHIR.ts",
-        "output": "verifyscript-HIR-BuildHIR.js"
-      },
-      {
-        "source": "compiler/packages/babel-plugin-react-compiler/src/HIR/DebugPrintHIR.ts",
-        "output": "verifyscript-HIR-DebugPrintHIR.js"
-      },
-      {
-        "source": "compiler/packages/babel-plugin-react-compiler/src/HIR/Dominator.ts",
-        "output": "verifyscript-HIR-Dominator.js"
-      },
-      {
-        "source": "compiler/packages/babel-plugin-react-compiler/src/HIR/Environment.ts",
-        "output": "verifyscript-HIR-Environment.js"
-      },
-      {
-        "source": "compiler/packages/babel-plugin-react-compiler/src/HIR/IdentifierTypes.ts",
-        "output": "verifyscript-HIR-IdentifierTypes.js"
-      },
-      {
-        "source": "compiler/packages/babel-plugin-react-compiler/src/HIR/PrintHIR.ts",
-        "output": "verifyscript-HIR-PrintHIR.js"
-      },
-      {
-        "source": "compiler/packages/babel-plugin-react-compiler/src/HIR/Types.ts",
-        "output": "verifyscript-HIR-Types.js"
-      },
-      {
-        "source": "compiler/packages/babel-plugin-react-compiler/src/HIR/visitors.ts",
-        "output": "verifyscript-HIR-visitors.js"
-      },
-      {
-        "source": "compiler/packages/babel-plugin-react-compiler/src/Inference/InferMutationAliasingEffects.ts",
-        "output": "verifyscript-Inference-InferMutationAliasingEffects.js"
-      },
-      {
-        "source": "compiler/packages/babel-plugin-react-compiler/src/Inference/InferReactivePlaces.ts",
-        "output": "verifyscript-Inference-InferReactivePlaces.js"
-      },
-      {
-        "source": "compiler/packages/babel-plugin-react-compiler/src/Optimization/DeadCodeElimination.ts",
-        "output": "verifyscript-Optimization-DeadCodeElimination.js"
-      },
-      {
-        "source": "compiler/packages/babel-plugin-react-compiler/src/Optimization/PruneMaybeThrows.ts",
-        "output": "verifyscript-Optimization-PruneMaybeThrows.js"
-      },
-      {
-        "source": "compiler/packages/babel-plugin-react-compiler/src/ReactiveScopes/BuildReactiveFunction.ts",
-        "output": "verifyscript-ReactiveScopes-BuildReactiveFunction.js"
-      },
-      {
-        "source": "compiler/packages/babel-plugin-react-compiler/src/ReactiveScopes/CodegenReactiveFunction.ts",
-        "output": "verifyscript-ReactiveScopes-CodegenReactiveFunction.js"
-      },
-      {
-        "source": "compiler/packages/babel-plugin-react-compiler/src/ReactiveScopes/InferReactiveScopeVariables.ts",
-        "output": "verifyscript-ReactiveScopes-InferReactiveScopeVariables.js"
-      },
-      {
-        "source": "compiler/packages/babel-plugin-react-compiler/src/ReactiveScopes/PrintReactiveFunction.ts",
-        "output": "verifyscript-ReactiveScopes-PrintReactiveFunction.js"
-      },
-      {
-        "source": "compiler/packages/babel-plugin-react-compiler/src/TypeInference/InferTypes.ts",
-        "output": "verifyscript-TypeInference-InferTypes.js"
-      },
-      {
-        "source": "compiler/packages/babel-plugin-react-compiler/src/Utils/DisjointSet.ts",
-        "output": "verifyscript-Utils-DisjointSet.js"
-      },
-      {
-        "source": "compiler/packages/babel-plugin-react-compiler/src/Utils/Keyword.ts",
-        "output": "verifyscript-Utils-Keyword.js"
-      },
-      {
-        "source": "compiler/packages/babel-plugin-react-compiler/src/Utils/Result.ts",
-        "output": "verifyscript-Utils-Result.js"
-      },
-      {
-        "source": "compiler/packages/babel-plugin-react-compiler/src/Utils/Stack.ts",
-        "output": "verifyscript-Utils-Stack.js"
-      },
-      {
-        "source": "compiler/packages/babel-plugin-react-compiler/src/Utils/todo.ts",
-        "output": "verifyscript-Utils-todo.js"
-      },
-      {
-        "source": "compiler/packages/babel-plugin-react-compiler/src/Utils/utils.ts",
-        "output": "verifyscript-Utils-utils.js"
-      },
-      {
-        "source": "compiler/packages/babel-plugin-react-compiler/src/Validation/ValidateNoDerivedComputationsInEffects_exp.ts",
-        "output": "verifyscript-Validation-ValidateNoDerivedComputationsInEffects_exp.js"
-      },
-      {
-        "source": "compiler/packages/babel-plugin-react-compiler/src/Validation/ValidateNoRefAccessInRender.ts",
-        "output": "verifyscript-Validation-ValidateNoRefAccessInRender.js"
-      },
-      {
-        "source": "compiler/packages/babel-plugin-react-compiler/src/Validation/ValidateSourceLocations.ts",
-        "output": "verifyscript-Validation-ValidateSourceLocations.js"
-      },
-      {
-        "source": "packages/eslint-plugin-react-hooks/src/rules/ExhaustiveDeps.ts",
-        "output": "verifyscript-rules-ExhaustiveDeps.js"
-      },
-      {
-        "source": "packages/eslint-plugin-react-hooks/src/rules/RulesOfHooks.ts",
-        "output": "verifyscript-rules-RulesOfHooks.js"
-      },
-      {
-        "source": "packages/eslint-plugin-react-hooks/src/shared/ReactCompiler.ts",
-        "output": "verifyscript-shared-ReactCompiler.js"
-      },
-      {
-        "source": "packages/eslint-plugin-react-hooks/src/code-path-analysis/assert.js",
-        "output": "verifyscript-code-path-analysis-assert.js"
-      },
-      {
-        "source": "packages/eslint-plugin-react-hooks/src/code-path-analysis/code-path-analyzer.js",
-        "output": "verifyscript-code-path-analysis-code-path-analyzer.js"
-      },
-      {
-        "source": "packages/eslint-plugin-react-hooks/src/code-path-analysis/code-path-segment.js",
-        "output": "verifyscript-code-path-analysis-code-path-segment.js"
-      },
-      {
-        "source": "packages/eslint-plugin-react-hooks/src/code-path-analysis/fork-context.js",
-        "output": "verifyscript-code-path-analysis-fork-context.js"
-      }
-    ],
-    "moreArgs": [
-      [
-        "--isolated",
-        "verifyscript-Entrypoint-Imports.js",
-        "verifyscript-Entrypoint-Program.js",
-        "verifyscript-Entrypoint-Suppression.js",
-        "verifyscript-Flood-Types.js",
-        "verifyscript-HIR-AssertValidBlockNesting.js",
-        "verifyscript-HIR-BuildHIR.js",
-        "verifyscript-HIR-DebugPrintHIR.js",
-        "verifyscript-HIR-Dominator.js",
-        "verifyscript-HIR-Environment.js",
-        "verifyscript-HIR-IdentifierTypes.js",
-        "verifyscript-HIR-PrintHIR.js",
-        "verifyscript-HIR-Types.js",
-        "verifyscript-HIR-visitors.js",
-        "verifyscript-Inference-InferMutationAliasingEffects.js",
-        "verifyscript-Inference-InferReactivePlaces.js",
-        "verifyscript-Optimization-DeadCodeElimination.js",
-        "verifyscript-Optimization-PruneMaybeThrows.js",
-        "verifyscript-ReactiveScopes-BuildReactiveFunction.js",
-        "verifyscript-ReactiveScopes-CodegenReactiveFunction.js",
-        "verifyscript-ReactiveScopes-InferReactiveScopeVariables.js",
-        "verifyscript-ReactiveScopes-PrintReactiveFunction.js",
-        "verifyscript-TypeInference-InferTypes.js",
-        "verifyscript-Utils-DisjointSet.js",
-        "verifyscript-Utils-Keyword.js",
-        "verifyscript-Utils-Result.js",
-        "verifyscript-Utils-Stack.js",
-        "verifyscript-Utils-todo.js",
-        "verifyscript-Utils-utils.js",
-        "verifyscript-Validation-ValidateNoDerivedComputationsInEffects_exp.js",
-        "verifyscript-Validation-ValidateNoRefAccessInRender.js",
-        "verifyscript-Validation-ValidateSourceLocations.js",
-        "verifyscript-rules-ExhaustiveDeps.js",
-        "verifyscript-rules-RulesOfHooks.js",
-        "verifyscript-shared-ReactCompiler.js",
-        "verifyscript-code-path-analysis-assert.js",
-        "verifyscript-code-path-analysis-code-path-analyzer.js",
-        "verifyscript-code-path-analysis-code-path-segment.js",
-        "verifyscript-code-path-analysis-fork-context.js"
-      ]
-    ],
     "roots": [
       "packages/react/src",
       "packages/react-dom/src",
@@ -4744,7 +4532,7 @@
     "total": 5778,
     "proofs": [
       "compiler/packages/babel-plugin-react-compiler/src/Entrypoint/Imports.ts#ProgramContext.addNewReference",
-      "compiler/packages/babel-plugin-react-compiler/src/Entrypoint/Program.ts#isHookName (verifyscript-Entrypoint-Program.js)",
+      "compiler/packages/babel-plugin-react-compiler/src/Entrypoint/Program.ts#isHookName",
       "compiler/packages/babel-plugin-react-compiler/src/Entrypoint/Program.ts#isNonNode",
       "compiler/packages/babel-plugin-react-compiler/src/Entrypoint/Suppression.ts#suppressionAffectsFunction",
       "compiler/packages/babel-plugin-react-compiler/src/Flood/Types.ts#FlowTypeEnv.nextNominalId",
@@ -4758,7 +4546,7 @@
       "compiler/packages/babel-plugin-react-compiler/src/HIR/Dominator.ts#Dominator.get.entry",
       "compiler/packages/babel-plugin-react-compiler/src/HIR/Dominator.ts#PostDominator.get.exit",
       "compiler/packages/babel-plugin-react-compiler/src/HIR/Environment.ts#Environment.#isKnownReactModule",
-      "compiler/packages/babel-plugin-react-compiler/src/HIR/Environment.ts#isHookName (verifyscript-HIR-Environment.js)",
+      "compiler/packages/babel-plugin-react-compiler/src/HIR/Environment.ts#isHookName",
       "compiler/packages/babel-plugin-react-compiler/src/HIR/Environment.ts#printFunctionType",
       "compiler/packages/babel-plugin-react-compiler/src/HIR/IdentifierTypes.ts#isArrayType",
       "compiler/packages/babel-plugin-react-compiler/src/HIR/IdentifierTypes.ts#isDispatcherType",
@@ -4792,7 +4580,7 @@
       "compiler/packages/babel-plugin-react-compiler/src/HIR/IdentifierTypes.ts#isUseRefType",
       "compiler/packages/babel-plugin-react-compiler/src/HIR/IdentifierTypes.ts#isUseStateType",
       "compiler/packages/babel-plugin-react-compiler/src/HIR/PrintHIR.ts#getFunctionName",
-      "compiler/packages/babel-plugin-react-compiler/src/HIR/PrintHIR.ts#isMutable (verifyscript-HIR-PrintHIR.js)",
+      "compiler/packages/babel-plugin-react-compiler/src/HIR/PrintHIR.ts#isMutable",
       "compiler/packages/babel-plugin-react-compiler/src/HIR/PrintHIR.ts#printHole",
       "compiler/packages/babel-plugin-react-compiler/src/HIR/PrintHIR.ts#printName",
       "compiler/packages/babel-plugin-react-compiler/src/HIR/PrintHIR.ts#printScope",
@@ -4815,7 +4603,7 @@
       "compiler/packages/babel-plugin-react-compiler/src/ReactiveScopes/CodegenReactiveFunction.ts#Context.hasDeclared",
       "compiler/packages/babel-plugin-react-compiler/src/ReactiveScopes/CodegenReactiveFunction.ts#codegenLabel",
       "compiler/packages/babel-plugin-react-compiler/src/ReactiveScopes/InferReactiveScopeVariables.ts#inRange",
-      "compiler/packages/babel-plugin-react-compiler/src/ReactiveScopes/InferReactiveScopeVariables.ts#isMutable (verifyscript-ReactiveScopes-InferReactiveScopeVariables.js)",
+      "compiler/packages/babel-plugin-react-compiler/src/ReactiveScopes/InferReactiveScopeVariables.ts#isMutable",
       "compiler/packages/babel-plugin-react-compiler/src/ReactiveScopes/PrintReactiveFunction.ts#Writer.append",
       "compiler/packages/babel-plugin-react-compiler/src/ReactiveScopes/PrintReactiveFunction.ts#Writer.write",
       "compiler/packages/babel-plugin-react-compiler/src/TypeInference/InferTypes.ts#getName",
@@ -4850,13 +4638,13 @@
       "packages/eslint-plugin-react-hooks/src/code-path-analysis/code-path-analyzer.js#getLabel",
       "packages/eslint-plugin-react-hooks/src/code-path-analysis/code-path-analyzer.js#isHandledLogicalOperator",
       "packages/eslint-plugin-react-hooks/src/code-path-analysis/code-path-analyzer.js#isLogicalAssignmentOperator",
-      "packages/eslint-plugin-react-hooks/src/code-path-analysis/code-path-segment.js#isReachable (verifyscript-code-path-analysis-code-path-segment.js)",
-      "packages/eslint-plugin-react-hooks/src/code-path-analysis/fork-context.js#isReachable (verifyscript-code-path-analysis-fork-context.js)",
+      "packages/eslint-plugin-react-hooks/src/code-path-analysis/code-path-segment.js#isReachable",
+      "packages/eslint-plugin-react-hooks/src/code-path-analysis/fork-context.js#isReachable",
       "packages/eslint-plugin-react-hooks/src/rules/ExhaustiveDeps.ts#getUnknownDependenciesMessage",
-      "packages/eslint-plugin-react-hooks/src/rules/ExhaustiveDeps.ts#isUseEffectEventIdentifier (verifyscript-rules-ExhaustiveDeps.js)",
+      "packages/eslint-plugin-react-hooks/src/rules/ExhaustiveDeps.ts#isUseEffectEventIdentifier",
       "packages/eslint-plugin-react-hooks/src/rules/ExhaustiveDeps.ts#joinEnglish",
-      "packages/eslint-plugin-react-hooks/src/rules/RulesOfHooks.ts#isHookName (verifyscript-rules-RulesOfHooks.js)",
-      "packages/eslint-plugin-react-hooks/src/rules/RulesOfHooks.ts#isUseEffectEventIdentifier (verifyscript-rules-RulesOfHooks.js)",
+      "packages/eslint-plugin-react-hooks/src/rules/RulesOfHooks.ts#isHookName",
+      "packages/eslint-plugin-react-hooks/src/rules/RulesOfHooks.ts#isUseEffectEventIdentifier",
       "packages/eslint-plugin-react-hooks/src/rules/RulesOfHooks.ts#last",
       "packages/eslint-plugin-react-hooks/src/rules/RulesOfHooks.ts#useEffectEventError",
       "packages/eslint-plugin-react-hooks/src/shared/ReactCompiler.ts#hasFlowSuppression",
@@ -7549,10 +7337,6 @@
     "ref": "c478e902cbd05e36d72e6bb8fb89e135472efacb",
     "manager": "pnpm@10.6.2",
     "setup": ["prepare"],
-    "moreArgs": [
-      ["--config", "verify.extra.config.js"],
-      ["--config", "verify.loops.config.js"]
-    ],
     "roots": [
       "understand-anything-plugin/packages/core/src",
       "understand-anything-plugin/packages/dashboard/src/utils",
@@ -9900,11 +9684,6 @@
     "base": "6e9e48ccb4560914e9bd1013ead8555a9d5b0437",
     "ref": "ef1e09f1a10b74249350ce9a3e33f4c12717473e",
     "manager": "pnpm@12.26.0",
-    "moreArgs": [
-      ["--project", "verifyscript.release.json"],
-      ["--project", "verifyscript.theme.json"],
-      ["--config", "verify.composer.config.js"]
-    ],
     "roots": ["packages/shared/src"],
     "total": 4185,
     "proofs": [

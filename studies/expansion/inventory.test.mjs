@@ -14,7 +14,6 @@ writeFileSync(join(cwd, 'a.test.js'), 'test("example", () => {});');
 const fixture = {
   roots: ['.', 'a.js'],
   total: 4,
-  strip: [{ source: 'b.ts', output: 'stripped.js' }],
   proofs: ['a.js#f', 'b.ts#f'],
 };
 const summary = { name: 'f', postconditions: 2, trivialPostconditions: 0 };
@@ -23,13 +22,23 @@ const report = {
   verified: ['f', 'f', 'helper'],
   summaries: [
     { ...summary, file: join(cwd, 'a.js') },
-    { ...summary, file: join(cwd, 'stripped.js') },
+    { ...summary, file: join(cwd, 'b.ts') },
     { name: 'helper', postconditions: 0, trivialPostconditions: 0 },
   ],
 };
 
-test('counts distinct functions across files, including a type-erased module', () => {
+test('counts distinct functions across original source files', () => {
   checkInventory(cwd, fixture, report);
+});
+
+test('accepts a filename qualifier only for the same source declaration', () => {
+  const qualified = (name) => ({
+    ...report,
+    verified: ['f', name],
+    summaries: [report.summaries[0], { ...report.summaries[1], name }],
+  });
+  checkInventory(cwd, fixture, qualified('f (b.ts)'));
+  expect(() => checkInventory(cwd, fixture, qualified('f (other.ts)'))).toThrow();
 });
 
 test('rejects missing, repeated or trivial proofs and changed production counts', () => {
@@ -172,7 +181,7 @@ test('study inventory totals agree with the index and any published breakdown', 
 test('use root settings and keep study checkouts free of patch overlays', () => {
   const projects = JSON.parse(readFileSync(join(import.meta.dirname, 'projects.json'), 'utf8'));
   for (const [name, project] of Object.entries(projects)) {
-    expect(project, name).not.toHaveProperty('args');
+    for (const field of ['args', 'moreArgs', 'strip']) expect(project, name).not.toHaveProperty(field);
   }
   expect(readdirSync(import.meta.dirname, { recursive: true }).filter((path) => path.endsWith('.patch'))).toEqual([]);
 });
