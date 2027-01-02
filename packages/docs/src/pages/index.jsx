@@ -204,7 +204,7 @@ const featureLinks = {
   ],
   'Library contracts': [['Inverse angles on a known runtime', '/docs/numbers#inverse-angles-on-a-known-runtime']],
   'Floating-point rounding': [
-    ['Rounding near powers of two', '/docs/case-studies/threeify#rounding-near-powers-of-two'],
+    ['Modulo near the safe integer limit', '/docs/case-studies/threeify#adding-a-period-changes-an-in-range-value'],
   ],
   'Reads Zod and Effect 3 schemas': [
     ['Effect 4 record inputs', '/docs/contracts#effect-4-input-records'],
