@@ -5,7 +5,7 @@ import type { Diagnostic } from '@verifyscript/ir';
 import { platformFile } from './library.js';
 import { hasContractTag, isClause, trustedBody, unreadCode } from './contract-expression.js';
 import { containerWrite, modifies } from './field-types.js';
-import { isNewObject, literalKey, memberKey, namedWrites, reflected, unwrap } from './module-writes.js';
+import { writeAt, isNewObject, literalKey, memberKey, namedWrites, reflected, unwrap } from './module-writes.js';
 import { location, Unsupported } from './unsupported.js';
 
 // A comment such as `@ts-ignore` hides a type error, so a declared type can be
@@ -359,27 +359,8 @@ export function untrustedNames(source: ts.SourceFile): Map<string, { node: ts.No
 
 /** Whether code gives a name a new value, directly or through a pattern. */
 export function assigned(node: ts.Node): boolean {
-  const { parent } = node;
-  if (ts.isBinaryExpression(parent)) {
-    const op = parent.operatorToken.kind;
-    return parent.left === node && op >= ts.SyntaxKind.FirstAssignment && op <= ts.SyntaxKind.LastAssignment;
-  }
-  if (ts.isForInStatement(parent) || ts.isForOfStatement(parent)) return parent.initializer === node;
-  // The key in `({ key: target } = object)`.
-  if (ts.isPropertyAssignment(parent) && parent.name === node) return false;
-  if (ts.isPrefixUnaryExpression(parent) || ts.isPostfixUnaryExpression(parent))
-    return parent.operator === ts.SyntaxKind.PlusPlusToken || parent.operator === ts.SyntaxKind.MinusMinusToken;
-  return (
-    (ts.isParenthesizedExpression(parent) ||
-      ts.isAssertionExpression(parent) ||
-      ts.isNonNullExpression(parent) ||
-      ts.isSatisfiesExpression(parent) ||
-      ts.isArrayLiteralExpression(parent) ||
-      ts.isObjectLiteralExpression(parent) ||
-      ts.isObjectLiteralElement(parent) ||
-      ts.isSpreadElement(parent)) &&
-    assigned(parent)
-  );
+  const write = writeAt(node);
+  return !!write && write.kind !== 'delete';
 }
 
 /** Whether loading a declaration cannot throw, even if the types of other declarations are wrong. */

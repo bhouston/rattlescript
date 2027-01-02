@@ -2,6 +2,7 @@ import type { Fn } from '@verifyscript/ir';
 import { basename } from 'node:path';
 import ts from 'typescript';
 import { literal, type Scalar } from './helper-effects.js';
+import { directWrite } from './module-writes.js';
 import { localStores } from './store-identity.js';
 import { location } from './unsupported.js';
 
@@ -38,7 +39,13 @@ function index(files: readonly ts.SourceFile[]) {
   const visit = (node: ts.Node): void => {
     if (ts.isTypeNode(node)) return;
     if (ts.isBlock(node) && ts.isFunctionLike(node.parent)) for (const key of localStores(node)) local.add(key);
-    if (ts.isPropertyDeclaration(node) || ts.isPropertyAssignment(node)) store(node.name, node.initializer);
+    const write = directWrite(node);
+    if (write)
+      assignment(
+        write.target,
+        ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken ? write.value : undefined,
+      );
+    else if (ts.isPropertyDeclaration(node) || ts.isPropertyAssignment(node)) store(node.name, node.initializer);
     else if (
       ts.isShorthandPropertyAssignment(node) ||
       ts.isGetAccessorDeclaration(node) ||
@@ -51,23 +58,16 @@ function index(files: readonly ts.SourceFile[]) {
       ts.isParameterPropertyDeclaration(node, node.parent)
     )
       refuse(node, 'parameter property', ts.isIdentifier(node.name) ? node.name.text : undefined);
-    else if (ts.isForOfStatement(node) || ts.isForInStatement(node)) {
-      if (!ts.isVariableDeclarationList(node.initializer)) assignment(node.initializer);
-    } else if (ts.isDecorator(node) || ts.isSpreadAssignment(node)) refuse(node, 'decorator or spread');
+    else if (ts.isDecorator(node) || ts.isSpreadAssignment(node)) refuse(node, 'decorator or spread');
     else if (ts.isExpression(node)) {
-      if (ts.isBinaryExpression(node)) {
-        const op = node.operatorToken.kind;
-        if (op >= ts.SyntaxKind.FirstAssignment && op <= ts.SyntaxKind.LastAssignment)
-          assignment(node.left, op === ts.SyntaxKind.EqualsToken ? node.right : undefined);
-      } else if (ts.isPostfixUnaryExpression(node) || ts.isPrefixUnaryExpression(node)) {
-        if (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken)
-          assignment(node.operand);
-      } else if (ts.isDeleteExpression(node)) assignment(node.expression);
-      else if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
+      if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
         // A direct call on scalar constants cannot give the callee a reference to an existing object.
         if (!local.has(node) && (!ts.isIdentifier(node.expression) || node.arguments?.some((arg) => !literal(arg))))
           refuse(node, 'call with an untracked receiver or argument');
       } else if (
+        !ts.isBinaryExpression(node) &&
+        !ts.isPrefixUnaryExpression(node) &&
+        !ts.isPostfixUnaryExpression(node) &&
         !ts.isIdentifier(node) &&
         !ts.isPrivateIdentifier(node) &&
         !ts.isLiteralExpression(node) &&

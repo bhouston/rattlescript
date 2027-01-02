@@ -24,7 +24,7 @@ import {
   sortParts,
 } from '@verifyscript/ir';
 import { constantFits, numericAnnotationName, typeFits } from './jsdoc-numeric.js';
-import { isAccess, pureParameters, reflected } from './module-writes.js';
+import { accessKey, directWrite, modifies, isAccess, pureParameters, reflected } from './module-writes.js';
 import { parameterType } from './signature-types.js';
 import { platformFile } from './library.js';
 import { givesPromise, resultAnnotation } from './lower-await.js';
@@ -62,25 +62,12 @@ import { pairShape } from './records.js';
 const elsewhere =
   'A function inside a function can be a const, be called at once, or be passed to an array method or to a checked function. It cannot be stored in another way or returned';
 
-const assigns = ({ kind }: ts.BinaryOperatorToken) =>
-  kind >= ts.SyntaxKind.FirstAssignment && kind <= ts.SyntaxKind.LastAssignment;
-
 const cannotAssign =
   'A function inside a function cannot assign. Return the new value and assign it where the function is called';
 
 /** What a node writes to, if it is a write: the left side of an assignment, or what `++`, `--` and `delete` change. */
 function written(node: ts.Node): ts.Expression | undefined {
-  if (ts.isBinaryExpression(node) && assigns(node.operatorToken)) return node.left;
-  if (
-    (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) &&
-    (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken)
-  )
-    return node.operand;
-  if (ts.isDeleteExpression(node)) return node.expression;
-  // `for (x of xs)` assigns to a variable that is declared elsewhere.
-  if ((ts.isForOfStatement(node) || ts.isForInStatement(node)) && !ts.isVariableDeclarationList(node.initializer))
-    return node.initializer;
-  return;
+  return directWrite(node)?.target;
 }
 
 /** Whether only the file of a constant can reach its list, record or collection, by its name. */
@@ -145,10 +132,10 @@ function changedByCall(node: ts.CallExpression, checker: ts.TypeChecker): ts.Exp
   if (!isAccess(called)) return;
   // `Date.prototype.setTime.call(d, 0)`
   const inner = unwrap(called.expression);
-  const passed = ['call', 'apply'].includes(accessName(called) ?? '') && isAccess(inner);
+  const passed = ['call', 'apply'].includes(accessKey(called)?.text ?? '') && isAccess(inner);
   const callee = passed ? inner : called;
   const object = passed ? node.arguments[0] : called.expression;
-  const name = accessName(callee);
+  const name = accessKey(callee)?.text;
   if (!name || !object) return;
   const type = checker.getNonNullableType(checker.getTypeAtLocation(callee.expression));
   // Without the built-in type only the name says it. Many other objects have an `add` or a `set`, such as the class list
@@ -166,13 +153,6 @@ function changedByCall(node: ts.CallExpression, checker: ts.TypeChecker): ts.Exp
         });
   return changes ? object : undefined;
 }
-
-const accessName = (node: ts.PropertyAccessExpression | ts.ElementAccessExpression) =>
-  ts.isPropertyAccessExpression(node)
-    ? node.name.text
-    : ts.isStringLiteralLike(node.argumentExpression)
-      ? node.argumentExpression.text
-      : undefined;
 
 /**
  * What a function writes to in an argument, unless the parameter itself gets another value, or in an object of the
@@ -247,7 +227,7 @@ function changedObject(
       });
     if (ts.isSpreadElement(at)) return targets(at.expression);
     // A default, as in `[m.id = 1] = ids`.
-    return ts.isBinaryExpression(at) && assigns(at.operatorToken) ? targets(at.left) : [at];
+    return modifies(at) ? targets(at.left) : [at];
   };
   /** Whether a value is that of a parameter if it has one, as in `m || {}`. */
   const orParameter = (value: ts.Expression | undefined): boolean => {

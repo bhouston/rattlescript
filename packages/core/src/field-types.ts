@@ -1,9 +1,13 @@
 import ts from 'typescript';
+import { insertionAt, writesOf, descriptorValue } from './write-index.js';
+export { containerWrite, insertionAt } from './write-index.js';
+export { modifies } from './module-writes.js';
 import type { ViewName } from './lower-views.js';
 import { bindingName, lostSignature, lostStatementType } from './jsdoc-numeric.js';
 import {
   accessKey,
-  constantValue,
+  modifies,
+  writeAt,
   isAccess,
   foreignWrites,
   isConstant,
@@ -28,94 +32,61 @@ export function unwrapped(givenNode: ts.Expression) {
 export type TypedPlace = { node: ts.Node; object: ts.Expression | ts.ClassLikeDeclaration };
 /** A place that changes a field. The key is undefined if the code calculates it. */
 export type FieldChange = TypedPlace & { key: string | undefined };
-const typedPlaces = new WeakMap<ts.SourceFile, Map<string, TypedPlace[]>>();
-
-export function placesOf(file: ts.SourceFile) {
-  const cached = typedPlaces.get(file);
+/** Typed places and actual changes share one traversal, but a bare annotated field only contributes a type. */
+const byFile = new WeakMap<ts.SourceFile, { places: Map<string, TypedPlace[]>; changes: FieldChange[] }>();
+function fieldsOf(file: ts.SourceFile) {
+  const cached = byFile.get(file);
   if (cached) return cached;
   const places = new Map<string, TypedPlace[]>();
-  typedPlaces.set(file, places);
-  const add = (name: string | undefined, node: ts.Node, object: TypedPlace['object']) => {
+  const changes: FieldChange[] = [];
+  function add(name: string | undefined, node: ts.Node, object: TypedPlace['object']) {
     if (name === undefined) return;
     const list = places.get(name);
     if (list) list.push({ node, object });
     else places.set(name, [{ node, object }]);
-  };
-  const access = (target: ts.Expression) => {
-    const node = unwrapped(target);
-    if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node))
-      add(accessKey(node)?.text, target, node.expression);
-  };
-  const visit = (node: ts.Node): void => {
-    if (ts.isPropertyDeclaration(node) && !(ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Static))
-      add(memberKey(node.name), node, node.parent);
-    if (modifies(node)) access(node.left);
-    if (ts.isExpressionStatement(node)) access(node.expression);
-    const call = reflected(node);
-    if (ts.isCallExpression(node) && call) {
-      const [object, ...rest] = node.arguments;
-      if (call === 'defineProperty' && rest[0] && ts.isStringLiteralLike(rest[0])) add(rest[0].text, node, object!);
-      if (call === 'set' && rest[0] && ts.isStringLiteralLike(rest[0])) add(rest[0].text, node, rest[2] ?? object!);
-      if (call === 'defineProperties' || call === 'assign')
-        for (const list of rest.filter(ts.isObjectLiteralExpression))
-          for (const p of list.properties) if (p.name) add(memberKey(p.name), p, object!);
+  }
+  function access(given: ts.Expression, inner: boolean) {
+    const node = unwrap(given);
+    if (isAccess(node)) {
+      changes.push({ node, object: node.expression, key: accessKey(node)?.text });
+      if (ts.isElementAccessExpression(node)) access(node.expression, true);
+    } else if (inner && ts.isIdentifier(node)) {
+      const field = heldField(node);
+      if (field) changes.push({ ...field, node });
     }
-    ts.forEachChild(node, visit);
-  };
-  visit(file);
-  return places;
+  }
+  const { list, mentions } = writesOf(file);
+  for (const write of list) {
+    const { kind, key, node, object } = write;
+    if (!object) continue;
+    if (kind === 'definition') {
+      changes.push({ key, node, object });
+      if (ts.isPropertyDeclaration(node) && !(ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Static))
+        add(key, node, object);
+    } else if (kind === 'reflection') {
+      // Unknown keys and call adapters need the separate type-aware reflection check.
+      if (key === undefined || write.method === 'deleteProperty' || (write.via !== 'direct' && write.via !== 'alias'))
+        continue;
+      add(key, node, object);
+      changes.push({ key, node, object });
+    } else if (kind === 'container') {
+      if (!ts.isClassLike(object) && insertionAt(object)) access(object, true);
+    } else if (isAccess(node)) {
+      access(node, false);
+      if (kind === 'assignment') add(key, node, object);
+    }
+  }
+  for (const mention of mentions) {
+    const node = unwrapped(mention);
+    if (isAccess(node)) add(accessKey(node)?.text, mention, node.expression);
+  }
+  for (const values of places.values()) values.sort((a, b) => a.node.pos - b.node.pos);
+  byFile.set(file, { places, changes });
+  return { places, changes };
 }
 
-export const changers = new Set(['push', 'unshift', 'splice', 'fill', 'set', 'add']);
-
-/** Inline literal spreads only. Keep an opaque spread so callers can compare its element type. */
-function expanded(args: readonly ts.Expression[]): ts.Expression[] {
-  return args.flatMap((arg) => {
-    if (!ts.isSpreadElement(arg)) return arg;
-    const list = unwrap(arg.expression);
-    return ts.isArrayLiteralExpression(list) ? expanded(list.elements) : arg;
-  });
-}
-
-/** The receiver and values inserted by a container method, excluding keys, offsets and counts. */
-export function containerWrite(call: ts.CallExpression) {
-  let method = unwrap(call.expression);
-  let receiver: ts.Expression | undefined;
-  let args: readonly ts.Expression[] = call.arguments;
-  const key = isAccess(method) && accessKey(method)?.text;
-  let via: 'direct' | 'call' | 'apply' | 'Reflect.apply' = 'direct';
-  if (key === 'call' || key === 'apply' || reflected(call) === 'apply') {
-    via = reflected(call) === 'apply' ? 'Reflect.apply' : key === 'call' ? 'call' : 'apply';
-    const fn = via === 'Reflect.apply' ? args[0] : isAccess(method) && method.expression;
-    if (!fn) return;
-    method = constantValue(fn);
-    const at = via === 'Reflect.apply' ? 1 : 0;
-    receiver = args[at];
-    const list = args[at + 1] && unwrap(args[at + 1]!);
-    args = via === 'call' ? args.slice(1) : list && ts.isArrayLiteralExpression(list) ? list.elements : [];
-  } else if (isAccess(method)) receiver = method.expression;
-  if (!receiver || !isAccess(method)) return;
-  const name = accessKey(method)?.text;
-  if (!name || !changers.has(name) || (name === 'set' && reflected(call) === 'set')) return;
-  const given = expanded(args);
-  const start = name === 'splice' ? 2 : name === 'set' ? 1 : 0;
-  const single = name === 'fill' || name === 'set' || name === 'add';
-  return {
-    receiver,
-    name,
-    via,
-    values: given.slice(start, single ? start + 1 : undefined),
-    key: name === 'set' ? given[0] : undefined,
-  };
-}
-
-/** A mutation of this expression, including an explicit receiver argument. */
-export function insertionAt(node: ts.Node) {
-  const parent = node.parent;
-  const call = isAccess(parent) && parent.expression === node ? parent.parent : parent;
-  if (!ts.isCallExpression(call)) return;
-  const write = containerWrite(call);
-  return write?.receiver === node ? write : undefined;
+export function placesOf(file: ts.SourceFile) {
+  return fieldsOf(file).places;
 }
 
 /** Whether the code changes a variable or a field where it names it, or an element of the array in it. */
@@ -123,14 +94,7 @@ export function changed(node: ts.Expression): boolean {
   const { parent } = node;
   if (wrapper(parent)) return changed(parent);
   if (ts.isElementAccessExpression(parent) && parent.expression === node) return !!insertionAt(node) || changed(parent);
-  return (
-    isPattern(node) ||
-    (modifies(parent) && parent.left === node) ||
-    ((ts.isPrefixUnaryExpression(parent) || ts.isPostfixUnaryExpression(parent)) &&
-      [ts.SyntaxKind.PlusPlusToken, ts.SyntaxKind.MinusMinusToken].includes(parent.operator)) ||
-    ts.isDeleteExpression(parent) ||
-    !!insertionAt(node)
-  );
+  return !!writeAt(node) || !!insertionAt(node);
 }
 
 /** Whether the function of a parameter changes it. A `var` with the name of the parameter has another binding. */
@@ -172,22 +136,7 @@ export function heldField(
 
 /** Where a file changes any field in any way, with the object that holds the field. */
 export function fieldChanges(file: ts.SourceFile): FieldChange[] {
-  const found: FieldChange[] = [];
-  const visit = (node: ts.Node): void => {
-    if (ts.isPropertyDeclaration(node)) found.push({ key: memberKey(node.name), node, object: node.parent });
-    if (ts.isParameterPropertyDeclaration(node, node.parent))
-      found.push({ key: node.name.getText(), node, object: node.parent.parent });
-    if ((ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) && changed(node))
-      found.push({ key: accessKey(node)?.text, node, object: node.expression });
-    // `const xs = p.xs; xs[0] = 1`
-    if (ts.isIdentifier(node) && ts.isExpression(node.parent) && !replaces(node) && changed(node)) {
-      const field = heldField(node);
-      if (field) found.push({ ...field, node });
-    }
-    ts.forEachChild(node, visit);
-  };
-  visit(file);
-  return found;
+  return fieldsOf(file).changes;
 }
 
 // The type that a comment gives the field at a place. The comment may precede
@@ -223,22 +172,15 @@ export const anyType = (type: ts.TypeNode) =>
   ts.isJSDocAllType(type) ||
   ts.isJSDocUnknownType(type);
 
-// Any assignment, including one that computes the stored value, such as `+=`.
-export function modifies(node: ts.Node): node is ts.BinaryExpression {
-  if (!ts.isBinaryExpression(node)) return false;
-  const { kind } = node.operatorToken;
-  return kind >= ts.SyntaxKind.FirstAssignment && kind <= ts.SyntaxKind.LastAssignment;
-}
-
 // The expression that a place stores in its field, if it is written there.
 export function placeValue({ node }: TypedPlace): ts.Expression | undefined {
   if (ts.isPropertyDeclaration(node)) return node.initializer;
   if (ts.isCallExpression(node)) {
     const value = node.arguments[2];
-    return value && reflected(node) !== 'set' ? describedValue(value) : value;
+    return value && reflected(node) !== 'set' ? descriptorValue(value) : value;
   }
   if (ts.isPropertyAssignment(node)) {
-    return reflected(node.parent.parent) === 'defineProperties' ? describedValue(node.initializer) : node.initializer;
+    return reflected(node.parent.parent) === 'defineProperties' ? descriptorValue(node.initializer) : node.initializer;
   }
   if (ts.isShorthandPropertyAssignment(node)) return node.name;
   const { parent } = node;
@@ -258,17 +200,6 @@ export function calculates(node: ts.Node): string | undefined {
     return ts.tokenToString(parent.operator);
   const operator = modifies(parent) && parent.left === node ? parent.operatorToken.getText() : '=';
   return storing.has(operator) ? undefined : operator;
-}
-
-function describedValue(descriptor: ts.Expression): ts.Expression | undefined {
-  if (!ts.isObjectLiteralExpression(descriptor)) return;
-  const value = descriptor.properties.find((p) => p.name && memberKey(p.name) === 'value');
-  if (!value) return;
-  return ts.isPropertyAssignment(value)
-    ? value.initializer
-    : ts.isShorthandPropertyAssignment(value)
-      ? value.name
-      : undefined;
 }
 
 // The type of a cast, as in `/** @type {T} */ (value)`.
