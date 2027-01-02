@@ -456,7 +456,7 @@
   },
   "date-fns": {
     "name": "date-fns",
-    "ref": "c3efac23895fc30c6658f5931e6b1e452ee8eae7",
+    "ref": "81424aaffb0e9d0348a737ccc8f0b013f0b1e70a",
     "binary": "pnpm@12.16.1",
     "install": "pnpm install --frozen-lockfile --ignore-scripts",
     "verify": "pnpm verify"

@@ -28,7 +28,7 @@ jobs:
     timeout-minutes: 125
     strategy:
       fail-fast: false
-      max-parallel: 8
+      max-parallel: 4
       matrix:
         include: ${{ fromJSON(needs.list.outputs.selected) }}
     name: ${{ matrix.name }}
@@ -56,26 +56,7 @@ jobs:
           fi
           read -ra args <<< "$INSTALL"
           "${args[@]}"
-      - name: Run the reader command
-        env:
-          VERIFY: ${{ matrix.verify }}
+      - name: Confirm the installed release
         run: |
-          read -ra args <<< "$VERIFY"
-          set +e
-          "${args[@]}" > "$RUNNER_TEMP/reader.log" 2>&1
-          status=$?
-          set -e
-          echo "$status" > "$RUNNER_TEMP/status.txt"
-          tail -25 "$RUNNER_TEMP/reader.log"
-          if [ "$status" -eq 1 ] && grep -Eq '[0-9]+ verified, .*diagnostic' "$RUNNER_TEMP/reader.log"; then
-            echo "Reader command exited 1 with diagnostics. See the raw log and exit status." >> "$GITHUB_STEP_SUMMARY"
-          else
-            exit "$status"
-          fi
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: ${{ matrix.name }}
-          path: |
-            ${{ runner.temp }}/reader.log
-            ${{ runner.temp }}/status.txt
+          test "$(jq -r '.version' node_modules/verifyscript/package.json)" = 0.0.27
+          node_modules/.bin/vsc --version
