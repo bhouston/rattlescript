@@ -1,0 +1,86 @@
+diff --git a/package.json b/package.json
+index 4e3380c..bcf690f 100644
+--- a/package.json
++++ b/package.json
+@@ -52,7 +52,7 @@
+     "rollup": "^4.63.4",
+     "rollup-plugin-livereload": "^2.0.5",
+     "rollup-plugin-serve": "^3.0.0",
+-    "verifyscript": "0.0.24"
++    "verifyscript": "0.0.26"
+   },
+   "scripts": {
+     "vsc": "vsc",
+diff --git a/pnpm-lock.yaml b/pnpm-lock.yaml
+index 5787007..0815b6b 100644
+--- a/pnpm-lock.yaml
++++ b/pnpm-lock.yaml
+@@ -227,8 +227,8 @@ importers:
+         specifier: ^3.0.0
+         version: 3.0.0
+       verifyscript:
+-        specifier: 0.0.24
+-        version: 0.0.24
++        specifier: 0.0.26
++        version: 0.0.26
+ 
+ packages:
+ 
+@@ -1085,12 +1085,12 @@ packages:
+     cpu: [x64]
+     os: [win32]
+ 
+-  '@verifyscript/core@0.0.24':
+-    resolution: {integrity: sha512-wAw9pCtoBa9yHR5hXHkqg4Blve6pCSrsm0Fd7s3mSqaiO39TX+7AvPtkXPNv5xWdEDVa2CMRfx1BsLKpEbnYDw==}
++  '@verifyscript/core@0.0.26':
++    resolution: {integrity: sha512-QyqQPvZCMvg88Dt+GqTt7N9KnADrf0AToK5wH3BINzBNdQsQ4VFAc8Js6T12jF3JEaesYEzPFJyfpdISd0bX2w==}
+     engines: {node: '>=22.12'}
+ 
+-  '@verifyscript/ir@0.0.24':
+-    resolution: {integrity: sha512-ZMDhzKMH09GzP5nr1Vw4LwYTsTRUwpeY/LdEjtc/0B3JRtRnh9lCu/m1SYS9EbMXb9buvidYdLpHPaeCMQ0xeQ==}
++  '@verifyscript/ir@0.0.26':
++    resolution: {integrity: sha512-MKqZDtR13olvFf+jA9xSHMgNrBhsDCiEscncjJZ7ITdOiMk4EpGVp3o9y2wDrptTfZtCJq2+ZDjqlqL3VDI33g==}
+     engines: {node: '>=22.12'}
+ 
+   acorn-jsx@5.3.2:
+@@ -2255,8 +2255,8 @@ packages:
+     resolution: {integrity: sha512-kiGUalWN+rgBJ/1OHZsBtU4rXZOfj/7rKQxULKlIzwzQSvMJUUNgPwJEEh7gU6xEVxC0ahoOBvN2YI8GH6FNgA==}
+     engines: {node: '>=10.12.0'}
+ 
+-  verifyscript@0.0.24:
+-    resolution: {integrity: sha512-s8ijliAESF7iRTW4st/+gltECMuCXS0lwGWB++ZsZ6TAPPlrrKxGdsdLqPBgs5hnSW8v1EDMF6P30GDinXPMlg==}
++  verifyscript@0.0.26:
++    resolution: {integrity: sha512-6ncra1sBShF3pU86+gakRc4+8Htd50JZhhL023CSVjwm9CZ079oGP1Eh337ACllKAhFF4XVgNXehpiNk7C10+A==}
+     engines: {node: '>=22.12'}
+     hasBin: true
+ 
+@@ -3200,12 +3200,12 @@ snapshots:
+   '@unrs/resolver-binding-win32-x64-msvc@1.12.2':
+     optional: true
+ 
+-  '@verifyscript/core@0.0.24':
++  '@verifyscript/core@0.0.26':
+     dependencies:
+-      '@verifyscript/ir': 0.0.24
++      '@verifyscript/ir': 0.0.26
+       typescript: 6.0.3
+ 
+-  '@verifyscript/ir@0.0.24':
++  '@verifyscript/ir@0.0.26':
+     dependencies:
+       '@eslint-community/regexpp': 4.12.4
+       refa: 0.12.1
+@@ -4541,11 +4541,11 @@ snapshots:
+       '@types/istanbul-lib-coverage': 2.0.6
+       convert-source-map: 2.0.0
+ 
+-  verifyscript@0.0.24:
++  verifyscript@0.0.26:
+     dependencies:
+       '@clidoc/core': 1.1.3
+       '@clidoc/yargs': 1.1.3
+-      '@verifyscript/core': 0.0.24
++      '@verifyscript/core': 0.0.26
+       jiti: 2.7.0
+       typescript: 6.0.3
+       yargs: 18.2.1

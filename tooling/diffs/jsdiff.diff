@@ -1,0 +1,87 @@
+diff --git a/package.json b/package.json
+index ab484f0..fca849a 100644
+--- a/package.json
++++ b/package.json
+@@ -97,7 +97,7 @@
+     "typescript": "^6.0.2",
+     "typescript-eslint": "^8.73.0",
+     "uglify-js": "^3.19.3",
+-    "verifyscript": "0.0.24",
++    "verifyscript": "0.0.26",
+     "webpack": "^5.112.2",
+     "webpack-dev-server": "^6.1.0"
+   },
+diff --git a/yarn.lock b/yarn.lock
+index a372d41..cfe46d9 100644
+--- a/yarn.lock
++++ b/yarn.lock
+@@ -1335,24 +1335,24 @@ __metadata:
+   languageName: node
+   linkType: hard
+ 
+-"@verifyscript/core@npm:0.0.24":
+-  version: 0.0.24
+-  resolution: "@verifyscript/core@npm:0.0.24"
++"@verifyscript/core@npm:0.0.26":
++  version: 0.0.26
++  resolution: "@verifyscript/core@npm:0.0.26"
+   dependencies:
+-    "@verifyscript/ir": "npm:0.0.24"
++    "@verifyscript/ir": "npm:0.0.26"
+     typescript: "npm:~6.0.3"
+-  checksum: 10c0/0c5442ffc790b7b4925260a5c4bf447ea7cc2e4068e3637bfbbc3f64cb7de1b34bac6a0ea9491e8df9b4ee5014cc954a932e304e95183410a3d1094d004ad1a6
++  checksum: 10c0/d6bbdaf93a802dd5148f311dba7d283d59184a8b1feb3cc03d8589fe2fc2ebaefb2ee437911ae0913db8d80a50db58064428a9a489363ff8a2b56d54ae01dd8f
+   languageName: node
+   linkType: hard
+ 
+-"@verifyscript/ir@npm:0.0.24":
+-  version: 0.0.24
+-  resolution: "@verifyscript/ir@npm:0.0.24"
++"@verifyscript/ir@npm:0.0.26":
++  version: 0.0.26
++  resolution: "@verifyscript/ir@npm:0.0.26"
+   dependencies:
+     "@eslint-community/regexpp": "npm:^4.12.4"
+     refa: "npm:^0.12.1"
+     z3-solver: "npm:^5.5.0"
+-  checksum: 10c0/e38c9695cc26ddfc85c26541c0718467e39505b22201fa48b1197383e7ee267d63f8915d314bc60985a89acb2b719ff05af24a8b76b9c8141361ff1eb4762ddf
++  checksum: 10c0/54ac0178272abe4315f13185f65f209bada5e6043f481e1a5bcb625d1186dc56e82e5e793616eb1c56b601034c6c1fd71be9cf2fdd94ec92aace98681d95cd96
+   languageName: node
+   linkType: hard
+ 
+@@ -2476,7 +2476,7 @@ __metadata:
+     typescript: "npm:^6.0.2"
+     typescript-eslint: "npm:^8.73.0"
+     uglify-js: "npm:^3.19.3"
+-    verifyscript: "npm:0.0.24"
++    verifyscript: "npm:0.0.26"
+     webpack: "npm:^5.112.2"
+     webpack-dev-server: "npm:^6.1.0"
+   languageName: unknown
+@@ -6077,13 +6077,13 @@ __metadata:
+   languageName: node
+   linkType: hard
+ 
+-"verifyscript@npm:0.0.24":
+-  version: 0.0.24
+-  resolution: "verifyscript@npm:0.0.24"
++"verifyscript@npm:0.0.26":
++  version: 0.0.26
++  resolution: "verifyscript@npm:0.0.26"
+   dependencies:
+     "@clidoc/core": "npm:^1.1.3"
+     "@clidoc/yargs": "npm:^1.1.3"
+-    "@verifyscript/core": "npm:0.0.24"
++    "@verifyscript/core": "npm:0.0.26"
+     jiti: "npm:^2.7.0"
+     typescript: "npm:~6.0.3"
+     yargs: "npm:^18.0.0"
+@@ -6092,7 +6092,7 @@ __metadata:
+   bin:
+     verifyscript: ./dist/cli.js
+     vsc: ./dist/cli.js
+-  checksum: 10c0/4b22294e5e41a54b3c26653a7b1cef0598f3172e9c60673c2536944cba372798abf4667d3fcfc0feb9a9837ffa00d07931f0a17596f7787d067fa35ed524f0b7
++  checksum: 10c0/ce6f2c436c436cff32d1271fb49c270a3a41c270ab7b5c639617b6686c5f4fb7d0f6f37df28634a4fc48b64301b7d7e99b3582042036a61756e501682aeb511e
+   languageName: node
+   linkType: hard
+ 
