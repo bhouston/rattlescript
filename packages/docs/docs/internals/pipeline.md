@@ -396,6 +396,8 @@ For `xs.length = n`, `assign` in `lower-locals.ts` emits the same `truncate` on 
 
 For an unannotated empty local array in JavaScript or TypeScript, `pushedSort` in `lower-arrays.ts` looks for a common scalar kind across direct pushes when the result type gives no array type. Each push and indexed assignment still checks its value.
 
+For a JavaScript function that writes to an array and returns it, `ObjectWrites.declare` reads the JSDoc result type and gives the returned parameter a heap reference. A postcondition such as `result === out` compares references. A check on `out[i]` reads the final cell, while `old(input[i])` reads the entry cell. The two parameter references may coincide. Isolated checking keeps the original return and checks all three expressions on the same execution path.
+
 For a dense array parameter, `moveElements` in `object-array-writes.ts` lowers a standalone `pop()` to a write of the shared length. It subtracts one only when the length is positive. Other references see the shorter bounds, and an append writes a new value before extending the length.
 
 For `xs.push(x, y)` on a dense array parameter, `writeArray` in `object-array-writes.ts` evaluates the receiver and arguments once, in order. It reads the length after the arguments, checks capacity for the whole append, writes each element and finally updates the shared length.

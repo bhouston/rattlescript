@@ -305,3 +305,40 @@ test('pushing a record at the maximum array length throws', () => {
   full.length = 4294967295;
   expect(() => full.push({ start: 0 })).toThrow(RangeError);
 });
+
+test('isolated JavaScript checks the destination identity and final cells together, including shared inputs', async () => {
+  const path = join(dir, 'destinations.js');
+  const flip = (name: string, last: string, returned: string) => `/**
+ * @param {number[]} out
+ * @param {readonly number[]} input
+ * @returns {readonly number[]}
+ * @requires out.length === 2 && input.length === 2
+ * @ensures Object.is(out[0], old(input[1]))
+ * @ensures ${name}Value: Object.is(out[1], old(input[0]))
+ * @ensures ${name}Identity: result === out
+ */
+export function ${name}(out, input) {
+  const first = input[0];
+  out[0] = input[1];
+  out[1] = ${last};
+  return ${returned};
+}
+`;
+  writeFileSync(
+    path,
+    [
+      flip('safe', 'first', 'out'),
+      flip('wrongCell', '0', 'out'),
+      flip('wrongReturn', 'first', 'input'),
+      // Reading input[0] here is too late if input === out.
+      flip('unsafe', 'input[0]', 'out'),
+    ].join('\n'),
+  );
+  const { verified, diagnostics } = await verify([path], { isolated: true });
+  expect(verified).toEqual(['safe']);
+  expect(diagnostics.map((d) => [d.clause, d.message])).toEqual([
+    ['wrongCellValue', 'Postcondition failed'],
+    ['wrongReturnIdentity', 'Postcondition failed'],
+    ['unsafeValue', 'Postcondition failed'],
+  ]);
+});
