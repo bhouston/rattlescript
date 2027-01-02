@@ -1,105 +1,85 @@
-name: Study coverage
+name: Published study checks
 on:
   workflow_dispatch:
     inputs:
       studies:
-        description: Names from projects.json, separated by spaces. Leave empty to run all of them.
+        description: Space-separated study names or all
+        type: string
+        required: true
+      modes:
+        description: Additional controlled runs
+        type: string
+        default: modular
+      only_mode:
+        description: One controlled run without the inventory assertions
+        type: string
         default: ''
-      effects:
-        description: Compare checked frames with expansion or identity tracking with strict stores.
-        type: choice
-        options: ['off', frames, identity]
-        default: 'off'
-      modular:
-        description: Check eligible inputs in independent module batches during coverage runs.
-        type: boolean
-        default: false
-      strict_stores:
-        description: Compare contracted proofs with and without --strict-stores instead of checking coverage.
-        type: boolean
-        default: false
 permissions:
   contents: read
 jobs:
-  list:
+  plan:
     runs-on: ubuntu-latest
     outputs:
-      targets: ${{ steps.projects.outputs.targets }}
+      studies: ${{ steps.list.outputs.studies }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - id: projects
+          sparse-checkout: tooling
+      - id: list
         env:
-          STUDIES: ${{ inputs.studies }}
+          INPUT: ${{ inputs.studies }}
         run: |
-          targets=$(jq -ce '(env.STUDIES | [splits("\\s+")] - [""]) as $only
-            | if $only - keys != [] then error("Unknown studies: \($only - keys)") else . end
-            | to_entries | map(select($only == [] or IN(.key; $only[])) | {name: .key, ref: .value.ref})' studies/expansion/projects.json)
-          echo "targets=$targets" >> "$GITHUB_OUTPUT"
+          studies=$(jq -ce '(if env.INPUT=="all" then keys else (env.INPUT|split(" ")|map(select(length>0))|unique) end) as $names | if ($names|length)==0 or ($names-keys|length)>0 then error("Bad selection") else . as $db | [$names[] | {name:.,head:$db[.].head}] end' tooling/repos.json)
+          echo "studies=$studies" >> "$GITHUB_OUTPUT"
   study:
-    needs: list
+    needs: plan
     runs-on: ubuntu-latest
-    # These two projects exceeded one hour on the first verification pass.
-    timeout-minutes: ${{ (matrix.name == 'motion' || matrix.name == 'react-three-fiber') && 120 || 60 }}
+    timeout-minutes: 300
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(needs.list.outputs.targets) }}
+        include: ${{ fromJSON(needs.plan.outputs.studies) }}
     name: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup
+          sparse-checkout: tooling
       - uses: actions/checkout@v7
-        if: inputs.effects != 'off'
         with:
-          ref: 8c485c92530067e957ef8b96ab590355a590349f
-          path: baseline
           persist-credentials: false
-      - name: Build the comparison verifier
-        if: inputs.effects != 'off'
-        working-directory: baseline
-        run: |
-          pnpm install --frozen-lockfile
-          pnpm --filter verifyscript... run build
+          path: release
+          ref: 53d45601430e4ca2f0ae27fe6f38a21a6caee9e5
       - uses: actions/checkout@v7
         with:
-          repository: bhouston/${{ matrix.name }}
-          ref: ${{ matrix.ref }}
+          persist-credentials: false
           path: target
-          persist-credentials: false
-      - env:
-          MODULAR: ${{ inputs.modular && inputs.effects == 'off' && !inputs.strict_stores }}
-        run: node studies/expansion/compare.mjs "${{ matrix.name }}" target ${{ inputs.effects == 'frames' && '--frames' || inputs.effects == 'identity' && '--identity' || inputs.strict_stores && '--strict-stores' || '' }}
+          repository: bhouston/${{ matrix.name }}
+          ref: ${{ matrix.head }}
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: release/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: release/.nvmrc
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+        working-directory: release
+      - name: Check the published CLI
+        env:
+          VERSION: 0.0.26
+          NAME: ${{ matrix.name }}
+          MODES: ${{ inputs.modes }}
+          ONLY_MODE: ${{ inputs.only_mode }}
+        run: |
+          export VS_SOURCE="$PWD/release" STUDY_METADATA="$PWD/tooling/repos.json"
+          if test -f "tooling/diffs/$NAME.diff"; then
+            export CANDIDATE_DIFF="$PWD/tooling/diffs/$NAME.diff"
+          fi
+          node tooling/release.mjs "$NAME" "$PWD/target"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: ${{ matrix.name }}
           path: study-results/
-          if-no-files-found: ignore
-  reviews:
-    if: inputs.studies == '' && inputs.effects == 'off' && !inputs.strict_stores
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup
-      - uses: actions/checkout@v7
-        with:
-          repository: bhouston/three.js
-          ref: f088c002a7ce49d9ec4929c7e1f8e121a37ea1c1
-          path: target
-          sparse-checkout: |
-            src
-            verification/scripts
-          persist-credentials: false
-      - run: pnpm exec tsx scripts/extra-reviews.ts
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: reviews
-          path: study-results/
+          if-no-files-found: warn

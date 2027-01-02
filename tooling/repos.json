@@ -1,0 +1,402 @@
+{
+  "date-fns": {
+    "repo": "bhouston/date-fns",
+    "ref": "87b6427bd60fb0c2a64cb45ebbfa18277e5fbe43",
+    "head": "87b6427bd60fb0c2a64cb45ebbfa18277e5fbe43"
+  },
+  "es-toolkit": {
+    "repo": "bhouston/es-toolkit",
+    "ref": "9b84a77072dc1bdf4eb4e56bbf93e2b2ff7975b6",
+    "head": "9b84a77072dc1bdf4eb4e56bbf93e2b2ff7975b6"
+  },
+  "hono": {
+    "repo": "bhouston/hono",
+    "ref": "588250874d1dd65e4dc2f8b0a35c7586647d8552",
+    "head": "588250874d1dd65e4dc2f8b0a35c7586647d8552"
+  },
+  "lodash": {
+    "repo": "bhouston/lodash",
+    "ref": "2536e0c05541c4a0cba34686a176626fc16c0cb8",
+    "head": "2536e0c05541c4a0cba34686a176626fc16c0cb8"
+  },
+  "clidoc": {
+    "repo": "bhouston/clidoc",
+    "ref": "dce0eec933f086108dfce04c3a728eee592fd499",
+    "head": "5610b2333801dbcbb3b51e5236d8451d8f84a574"
+  },
+  "fastify-file-router": {
+    "repo": "bhouston/fastify-file-router",
+    "ref": "db5f5ab75f640fed8b50c558b54f5c7e2061438f",
+    "head": "be7df577a550eb95a751a40bc1a8de22e026e270"
+  },
+  "hdrify": {
+    "repo": "bhouston/hdrify",
+    "ref": "704a9b27dd084ad37e432d1418a1fe3a6d1476c5",
+    "head": "55aa70994448f63d1d7b3e54cb953de7b7e5c8bb"
+  },
+  "humanize-units": {
+    "repo": "bhouston/humanize-units",
+    "ref": "d3217331c78b8f26c60d34a8b3f2ee90c3256517",
+    "head": "e0195517231d7fbaf0496f00671535ccece07177"
+  },
+  "ies-tools": {
+    "repo": "bhouston/ies-tools",
+    "ref": "3db6f9fbe17464b6859ea6bac7b1cb36a37b43a6",
+    "head": "3db6f9fbe17464b6859ea6bac7b1cb36a37b43a6"
+  },
+  "tanstack-router-ga4": {
+    "repo": "bhouston/tanstack-router-ga4",
+    "ref": "0dd6c00cbee576987d9599bb57f2beb885d6174f",
+    "head": "0dd6c00cbee576987d9599bb57f2beb885d6174f"
+  },
+  "yargs-file-commands": {
+    "repo": "bhouston/yargs-file-commands",
+    "ref": "7f8e848b91e8345f2bb59ea1a1da993ebe454db8",
+    "head": "6f73a485d61b5e634f511c8195bc06c03a0d399a"
+  },
+  "zstdify": {
+    "repo": "bhouston/zstdify",
+    "ref": "b06505299dcee2719c26ad1e50d6ca31e1219735",
+    "head": "ba31759d765baa9efa36965a9750236a63197f65"
+  },
+  "axios-eventsource": {
+    "repo": "bhouston/axios-eventsource",
+    "ref": "73b0dfbb6bedf5e78e310fba74a20f6016ecfde8",
+    "head": "b9fe0bcba3d1ae92d3e2bb60314e797b44c2beb5"
+  },
+  "jest-gpu": {
+    "repo": "bhouston/jest-gpu",
+    "ref": "ee2a76eef9fa1534c316bbc8837bd4e2ee0f4ad4",
+    "head": "ee2a76eef9fa1534c316bbc8837bd4e2ee0f4ad4"
+  },
+  "behave-graph": {
+    "repo": "bhouston/behave-graph",
+    "ref": "c2da84f1d74e241fc67fed7de531413a6f1601bb",
+    "head": "d172c53051a77d94a58a44f75bd7c351b4a97d84"
+  },
+  "threeify": {
+    "repo": "bhouston/threeify",
+    "ref": "f0c84f374da656df8c3529ec8b0130068a38d883",
+    "head": "4f0cc20d9cf708f3830755a34bfd587e40d3b5dd"
+  },
+  "node-prewarm": {
+    "repo": "bhouston/node-prewarm",
+    "ref": "ae440d2a89060cc000785300482604c041f19426",
+    "head": "3c1216a745066ae683432f6bbcb2db6041216faa"
+  },
+  "pixijs": {
+    "repo": "bhouston/pixijs",
+    "ref": "f5675e6be0d7591358139ef60390bd962872b073",
+    "head": "f5675e6be0d7591358139ef60390bd962872b073"
+  },
+  "recharts": {
+    "repo": "bhouston/recharts",
+    "ref": "b315d1e9c6a29072a9fd17c8db70b30539953ef4",
+    "head": "b315d1e9c6a29072a9fd17c8db70b30539953ef4"
+  },
+  "vitest-gpu": {
+    "repo": "bhouston/vitest-gpu",
+    "ref": "718b3e646888aaa5f0cd760d2ead779da8ed3be7",
+    "head": "718b3e646888aaa5f0cd760d2ead779da8ed3be7"
+  },
+  "axios": {
+    "repo": "bhouston/axios",
+    "ref": "9d37faa754da23a6c5587a7a013561299b6c3051",
+    "head": "9d37faa754da23a6c5587a7a013561299b6c3051"
+  },
+  "color.js": {
+    "repo": "bhouston/color.js",
+    "ref": "9eb3026345010dac19c464a7d6bb5640bf11da05",
+    "head": "9eb3026345010dac19c464a7d6bb5640bf11da05"
+  },
+  "d3-array": {
+    "repo": "bhouston/d3-array",
+    "ref": "0db3306f5810a05b447275ac1d909eb0db96d874",
+    "head": "0db3306f5810a05b447275ac1d909eb0db96d874"
+  },
+  "d3-ease": {
+    "repo": "bhouston/d3-ease",
+    "ref": "4163fddb58dfabdbbacbefe6f316f5e6bf81d0eb",
+    "head": "4163fddb58dfabdbbacbefe6f316f5e6bf81d0eb"
+  },
+  "dayjs": {
+    "repo": "bhouston/dayjs",
+    "ref": "9d86aad9a32a9825f152cbeff04c263bf45551de",
+    "head": "9d86aad9a32a9825f152cbeff04c263bf45551de"
+  },
+  "express": {
+    "repo": "bhouston/express",
+    "ref": "5e32b547e307f58d825e00126191e228fc25cd2b",
+    "head": "5e32b547e307f58d825e00126191e228fc25cd2b"
+  },
+  "fastify": {
+    "repo": "bhouston/fastify",
+    "ref": "6a7b0ad0de07446603b596b814c6a154035df0bf",
+    "head": "6a7b0ad0de07446603b596b814c6a154035df0bf"
+  },
+  "gl-matrix": {
+    "repo": "bhouston/gl-matrix",
+    "ref": "d0552256d5aa719e97efb697c37ed4dcb15262de",
+    "head": "d0552256d5aa719e97efb697c37ed4dcb15262de"
+  },
+  "immer": {
+    "repo": "bhouston/immer",
+    "ref": "3576f0401933b218f75ac24d62e481a69f2f0cba",
+    "head": "f98d462f059093c9046ac6ffce72fca37a1e49b7"
+  },
+  "koa": {
+    "repo": "bhouston/koa",
+    "ref": "f0372cab78350d4bf4e9c7de6d7bd877628ba023",
+    "head": "f0372cab78350d4bf4e9c7de6d7bd877628ba023"
+  },
+  "node-semver": {
+    "repo": "bhouston/node-semver",
+    "ref": "13e0d2d771dbd030f552bc345a7fa65e1276116b",
+    "head": "13e0d2d771dbd030f552bc345a7fa65e1276116b"
+  },
+  "nodemon": {
+    "repo": "bhouston/nodemon",
+    "ref": "4178c7c453b9b51642163c50285ad125bf2622c7",
+    "head": "4178c7c453b9b51642163c50285ad125bf2622c7"
+  },
+  "ramda": {
+    "repo": "bhouston/ramda",
+    "ref": "03fcef4c1235d78f23a575c960b72396c6d650b9",
+    "head": "03fcef4c1235d78f23a575c960b72396c6d650b9"
+  },
+  "tween.js": {
+    "repo": "bhouston/tween.js",
+    "ref": "43d9bbdeac4a23119d8fea3628a290346d5ff1a7",
+    "head": "43d9bbdeac4a23119d8fea3628a290346d5ff1a7"
+  },
+  "underscore": {
+    "repo": "bhouston/underscore",
+    "ref": "2eb7438f5f728262ce9ee7fd1ce34731355abe5b",
+    "head": "2eb7438f5f728262ce9ee7fd1ce34731355abe5b"
+  },
+  "qs": {
+    "repo": "bhouston/qs",
+    "ref": "76f7bfed1d11e078f01d37fd3ab9ae7bb0e17f04",
+    "head": "6e8c6b5464f3d679808f4c3984d0330a957bf518"
+  },
+  "matter-js": {
+    "repo": "bhouston/matter-js",
+    "ref": "060d68a2acca6bbb4171830a2cee6d0ca1b924e7",
+    "head": "1ea47c3a580beaa20b75abc731c1f5ec53c4c72b"
+  },
+  "Fuse": {
+    "repo": "bhouston/Fuse",
+    "ref": "4444fa1aeec9ebae1857979c4e451e5700094fd5",
+    "head": "65ec0edf8398743feec6b2298cb1244c9f5cc60c"
+  },
+  "simple-statistics": {
+    "repo": "bhouston/simple-statistics",
+    "ref": "c25414d759c5c265e4fa9ff302c913855122bdd8",
+    "head": "da2afd49fa8568552bc5c037c9e07cf70e1cf1fa"
+  },
+  "chroma.js": {
+    "repo": "bhouston/chroma.js",
+    "ref": "1f6fc0907ce635078bbe7e3237be63f5f2329c13",
+    "head": "a008c87e515a432ac5b1e505e7803dad0de13a78"
+  },
+  "luxon": {
+    "repo": "bhouston/luxon",
+    "ref": "3cbfddfaa4e0bb4761f5d3f42a8817f91c937279",
+    "head": "755d2affe612e756f633901c7dcd8a01e971e4ef"
+  },
+  "moment": {
+    "repo": "bhouston/moment",
+    "ref": "3d7e3a29fe3426950813ae5b6e03453d777cdba8",
+    "head": "5bb40572768f29ccd706fbece590e39fbc052618"
+  },
+  "Leaflet": {
+    "repo": "bhouston/Leaflet",
+    "ref": "46673df1d4bd229fa8b749fd5f3bef3875c79458",
+    "head": "727542c24cdf467303337bd734789e41ab905597"
+  },
+  "turf": {
+    "repo": "bhouston/turf",
+    "ref": "78b07d8fb0fcea3bec1cf0618930567669df7670",
+    "head": "72c4fc5812e0aa57880c8c5327b441696d2df1cc"
+  },
+  "validator.js": {
+    "repo": "bhouston/validator.js",
+    "ref": "04b33df56aa575ee4eb287c845ab084b2449ea1e",
+    "head": "0b1bfaeb29de7d76e6a5b9c5cfcfb1fffc645add"
+  },
+  "mathjs": {
+    "repo": "bhouston/mathjs",
+    "ref": "7a847c488b03f14954ac7341c0681c508a99cca4",
+    "head": "22c117cf465a67085aceffe7fc71f7ad04c664eb"
+  },
+  "Chart.js": {
+    "repo": "bhouston/Chart.js",
+    "ref": "45e48de33bf8a8eeefd3aa7b16165367adb06f86",
+    "head": "1b6e760ea31c8b95c5e759597fd7ced5c4743890"
+  },
+  "decimal.js": {
+    "repo": "bhouston/decimal.js",
+    "ref": "f904f7d54e6e016e3c5f7e889e61e3af5c3095a5",
+    "head": "414022a0d98b9f445000bc620dca11554bd9adac"
+  },
+  "fflate": {
+    "repo": "bhouston/fflate",
+    "ref": "4b358f5365f60cfe36b01d377c54b04f6c69bf03",
+    "head": "4b358f5365f60cfe36b01d377c54b04f6c69bf03"
+  },
+  "floating-ui": {
+    "repo": "bhouston/floating-ui",
+    "ref": "35745d99a5caae9d894988df5881af76738b12aa",
+    "head": "422a464a8178395ca2f9f3ba3d8f44b06db5d69d"
+  },
+  "react-three-fiber": {
+    "repo": "bhouston/react-three-fiber",
+    "ref": "179a8a88dd04ab35d051c3fba90c2d975e02659d",
+    "head": "1d7572ed582c515a143d029e5e7973e8f7cfaba0"
+  },
+  "anime": {
+    "repo": "bhouston/anime",
+    "ref": "25168f4a5d08fd5f7cc3b29186d967222df83b74",
+    "head": "294f3286b28a677ec7b9ed9fc1dc03a3fc25543f"
+  },
+  "openlayers": {
+    "repo": "bhouston/openlayers",
+    "ref": "c58d842086f2444fb32f49fcd9d8687f8de0efaf",
+    "head": "0aeb85d8c3de73e4c8c1da288f0a923778200d24"
+  },
+  "formaljs": {
+    "repo": "bhouston/formaljs",
+    "ref": "9835d580ea6d624ed2b2c80577240d4a36c86b20",
+    "head": "3e240c1bf83f6d45100dfe504293b40a241a1e4f"
+  },
+  "react": {
+    "repo": "bhouston/react",
+    "ref": "5fa7b13dd07f25a1643711078a16f135421854c1",
+    "head": "5fa7b13dd07f25a1643711078a16f135421854c1"
+  },
+  "cron-parser": {
+    "repo": "bhouston/cron-parser",
+    "ref": "65cfc0fa718fa1869d3d37142ad8c5de543e5f44",
+    "head": "fada7c068b539666e3a8c43f9a26f71f83bf8c2b"
+  },
+  "jsdiff": {
+    "repo": "bhouston/jsdiff",
+    "ref": "db6f1cd2ce93d1863daf9e4b3bd69af3b0e60da3",
+    "head": "eea5723f73f7c6cc4a822e2e7606070aac065a26"
+  },
+  "engine": {
+    "repo": "bhouston/engine",
+    "ref": "efcba5a1738ee3db8d5d17dab76d689adc5872fe",
+    "head": "efcba5a1738ee3db8d5d17dab76d689adc5872fe"
+  },
+  "uuid": {
+    "repo": "bhouston/uuid",
+    "ref": "83d3a1503c5b81ecbdad90590b211ef3dd456692",
+    "head": "83d3a1503c5b81ecbdad90590b211ef3dd456692"
+  },
+  "motion": {
+    "repo": "bhouston/motion",
+    "ref": "2d606ab2290f0722d99ec90692e5b5aa338e9201",
+    "head": "2d606ab2290f0722d99ec90692e5b5aa338e9201"
+  },
+  "gltf-progressive": {
+    "repo": "bhouston/gltf-progressive",
+    "ref": "1d89b5161c5405dd1157fa0435b762e7e5884b36",
+    "head": "1d89b5161c5405dd1157fa0435b762e7e5884b36"
+  },
+  "fabric.js": {
+    "repo": "bhouston/fabric.js",
+    "ref": "6062ce11bebc200957c65b5734346a4052549151",
+    "head": "6062ce11bebc200957c65b5734346a4052549151"
+  },
+  "pretext": {
+    "repo": "bhouston/pretext",
+    "ref": "fd187ec8f83da3d83b3eef4a063b5730068c4a0d",
+    "head": "fd187ec8f83da3d83b3eef4a063b5730068c4a0d"
+  },
+  "excalidraw": {
+    "repo": "bhouston/excalidraw",
+    "ref": "d5d44f08826a030a5c63f360de07013c59f4be5f",
+    "head": "d5d44f08826a030a5c63f360de07013c59f4be5f"
+  },
+  "archify": {
+    "repo": "bhouston/archify",
+    "ref": "1a54ff3b804f91d90ee8f442893f2ffc9e318739",
+    "head": "1a54ff3b804f91d90ee8f442893f2ffc9e318739"
+  },
+  "gods-eye-view": {
+    "repo": "bhouston/gods-eye-view",
+    "ref": "3a69b98523ba308d10bcdfbd48453546e9bf95c5",
+    "head": "3a69b98523ba308d10bcdfbd48453546e9bf95c5"
+  },
+  "opencode": {
+    "repo": "bhouston/opencode",
+    "ref": "16d0497c1fe63c2d67e3986d41b5d29cada8d044",
+    "head": "16d0497c1fe63c2d67e3986d41b5d29cada8d044"
+  },
+  "deepseek-harness": {
+    "repo": "bhouston/deepseek-harness",
+    "ref": "75d89770c5b504a5e318e0fb8ea2b69889121ecf",
+    "head": "75d89770c5b504a5e318e0fb8ea2b69889121ecf"
+  },
+  "OpenSpec": {
+    "repo": "bhouston/OpenSpec",
+    "ref": "88fdb9a1deea42cc02b7cb7c0c51663340f72eb4",
+    "head": "88fdb9a1deea42cc02b7cb7c0c51663340f72eb4"
+  },
+  "orca": {
+    "repo": "bhouston/orca",
+    "ref": "afc58b818535f1ee32e3abf04f837ccbb39a0dcd",
+    "head": "afc58b818535f1ee32e3abf04f837ccbb39a0dcd"
+  },
+  "Understand-Anything": {
+    "repo": "bhouston/Understand-Anything",
+    "ref": "e531ced54617dee01c6a1c215054dd18fd371af8",
+    "head": "e531ced54617dee01c6a1c215054dd18fd371af8"
+  },
+  "tla-ts": {
+    "repo": "bhouston/tla-ts",
+    "ref": "dc602ec18ba459fff5e1e87174afd0c303fb1c51",
+    "head": "dc602ec18ba459fff5e1e87174afd0c303fb1c51"
+  },
+  "TradingAgents": {
+    "repo": "bhouston/TradingAgents",
+    "ref": "58a07d36eab441299ea0c9dee1243f740c48ea14",
+    "head": "58a07d36eab441299ea0c9dee1243f740c48ea14"
+  },
+  "pi": {
+    "repo": "bhouston/pi",
+    "ref": "649312a90f9a43f3440bc7c2ffbbc7ba77df0c63",
+    "head": "649312a90f9a43f3440bc7c2ffbbc7ba77df0c63"
+  },
+  "Recordly": {
+    "repo": "bhouston/Recordly",
+    "ref": "e0f6a84631a3e8cbe2e132c9a18f77c1ed5e8073",
+    "head": "e0f6a84631a3e8cbe2e132c9a18f77c1ed5e8073"
+  },
+  "worldmonitor": {
+    "repo": "bhouston/worldmonitor",
+    "ref": "1f6eec0e02494571ffa9796e96560bda9e76f64a",
+    "head": "1f6eec0e02494571ffa9796e96560bda9e76f64a"
+  },
+  "hyperframes": {
+    "repo": "bhouston/hyperframes",
+    "ref": "0cc0cb2ab10a1582491a26b461388393d6d16b3b",
+    "head": "0cc0cb2ab10a1582491a26b461388393d6d16b3b"
+  },
+  "astryx": {
+    "repo": "bhouston/astryx",
+    "ref": "7b8a84651aa7ccf027571fae596255c9cb1b8bda",
+    "head": "7b8a84651aa7ccf027571fae596255c9cb1b8bda"
+  },
+  "t3code": {
+    "repo": "bhouston/t3code",
+    "ref": "96c7d196e00351efce1be0141e97c15586d1c8c7",
+    "head": "96c7d196e00351efce1be0141e97c15586d1c8c7"
+  },
+  "openclaw": {
+    "repo": "bhouston/openclaw",
+    "ref": "0323a7a728f8844e880bc74fbc2577771b6a9429",
+    "head": "0323a7a728f8844e880bc74fbc2577771b6a9429"
+  }
+}
