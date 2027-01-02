@@ -57,8 +57,10 @@ export interface Plan {
 /** Index only paths and names. Do not retain checker objects, symbols or source trees across batches. */
 export function planModules(paths: string[], settings: Settings): Plan | undefined {
   if (settings.otherFiles?.length || settings.strictStores) return;
-  const files = [...new Set(paths.map((p) => resolve(p)))];
-  if (files.length <= size || files.some((p) => declarationFile.test(p) || !implementationFile(p))) return;
+  const roots = [...new Set(paths.map((p) => resolve(p)))];
+  const ambient = roots.filter((p) => declarationFile.test(p));
+  const files = roots.filter((p) => !declarationFile.test(p));
+  if (files.length <= size || files.some((p) => !implementationFile(p))) return;
   if (!settings.projected && !files.every(independent)) return;
   const names = new Map<string, Set<string>>();
   const batches: string[][] = [];
@@ -69,7 +71,7 @@ export function planModules(paths: string[], settings: Settings): Plan | undefin
   let declarations: string | undefined;
   for (let i = 0; i < files.length; i += size) {
     const batch = files.slice(i, i + size);
-    const inputs = indexBatch(batch, settings, names, (path) => {
+    const inputs = indexBatch([...batch, ...ambient], settings, names, (path) => {
       const to = position.get(resolve(path));
       if (to === undefined) return false;
       const from = i / size;
@@ -83,7 +85,7 @@ export function planModules(paths: string[], settings: Settings): Plan | undefin
   for (let i = 0; i < end.length;) {
     let last = i;
     for (let j = i; j <= last; j++) last = Math.max(last, end[j]!);
-    batches.push(files.slice(i * size, (last + 1) * size));
+    batches.push([...files.slice(i * size, (last + 1) * size), ...ambient]);
     i = last + 1;
   }
   return { batches, names };
@@ -107,6 +109,7 @@ function indexBatch(batch: string[], settings: Settings, names: Plan['names'], c
   // must be loaded together. Never substitute a trusted declaration for a missing body.
   if (sources.some((s) => !connect(s.fileName))) return;
   for (const file of batch) {
+    if (declarationFile.test(file)) continue;
     if (!loaded.program.getSourceFile(file)) return;
     for (const method of loaded.parsedSource(file)?.methods ?? []) if (method.proofs.some((p) => !connect(p))) return;
   }

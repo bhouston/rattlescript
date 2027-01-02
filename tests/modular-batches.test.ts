@@ -62,7 +62,7 @@ test('an imported failed proof cannot be assumed across the boundary', async () 
 });
 
 test('bare CLI can combine opt-ins and disable them individually', () => {
-  const files = sources(true);
+  const files = [...sources(true), write('shared.d.ts', 'declare const shared: number;')];
   write(
     'verify.config.js',
     'export default ' +

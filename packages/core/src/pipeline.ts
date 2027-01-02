@@ -2278,7 +2278,7 @@ export async function analyze(
     const plan = planModules(paths, settings);
     if (plan) {
       const report = await checkBatches(plan, (files) => {
-        config.onModuleBatch?.(files);
+        config.onModuleBatch?.(files.filter((file) => !declarationFile.test(file)));
         return analyze(
           files,
           false,
@@ -2289,7 +2289,7 @@ export async function analyze(
       requireContracts(report, config, paths);
       return report;
     }
-    config.onModuleBatch?.(paths);
+    config.onModuleBatch?.(paths.filter((file) => !declarationFile.test(file)));
   }
   const {
     verified,
