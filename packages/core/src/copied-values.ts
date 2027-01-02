@@ -884,32 +884,61 @@ export function copiedValues(
     }
     return index;
   };
-  /**
-   * The stores of a list whose object an expression can name: by their types, or by the way of the object if a type
-   * is open. A project has many reads and many stores, so this does not compare each pair. `first` tells whether
-   * a search has not yet had the stores of a type or of an origin.
-   */
-  const aliasedStores = (node: ts.Node, list: MemberStore[], first: (by: ts.Type | ts.Node) => boolean) => {
+  // Different mentions of a variable share the same array of roots. Reuse their
+  // matches within one index, never across lists, open modes or graph changes.
+  type Index = ReturnType<typeof indexRoots>;
+  const rootMatches = new Map<Index, Map<ts.Node[], number[]>>();
+  let cachedPositions = 0;
+  const matchingPositions = (index: Index, roots: ts.Node[]) => {
+    if (roots.length === 1) return index.get(roots[0]!);
+    const cache = rootMatches.get(index);
+    const known = cache?.get(roots);
+    if (known) return known;
+    const positions = new Set<number>();
+    for (const root of roots) {
+      const matches = index.get(root);
+      if (matches) for (const i of matches) positions.add(i);
+    }
+    const result = [...positions];
+    // Count empty results too. Retaining every dense union can otherwise
+    // require space proportional to the product of reads and stores.
+    if (cachedPositions + result.length < 100_000) {
+      cachedPositions += 1 + result.length;
+      if (cache) cache.set(roots, result);
+      else rootMatches.set(index, new Map([[roots, result]]));
+    }
+    return result;
+  };
+  type Search = { sources: Set<ts.Type | ts.Node[]>; positions: Set<number> };
+  /** Return each matching store once per search path, in original list order. */
+  const aliasedStores = (node: ts.Node, list: MemberStore[], seen: Search) => {
+    if (seen.positions.size === list.length) return [];
     const own = limitOf(node);
     const open = isOpen(own);
     let roots = storesByRoot.get(list);
     if (!roots) storesByRoot.set(list, (roots = { open: indexRoots(list, true) }));
     const index = open ? (roots.all ??= indexRoots(list, false)) : roots.open;
-    // A store can have thousands of roots in common with a read. Merge positions as we
-    // visit each root, keeping the union bounded by the number of stores in the list.
-    let matches: Set<number> | undefined;
+    const places: number[] = [];
+    const add = (indices: number[] | undefined) => {
+      if (!indices) return;
+      for (const i of indices) {
+        if (seen.positions.has(i)) continue;
+        seen.positions.add(i);
+        places.push(i);
+      }
+    };
     if (index.size) {
-      for (const root of rootsOf(node)) {
-        const positions = index.get(root);
-        if (!positions || !first(root)) continue;
-        matches ??= new Set();
-        for (const i of positions) matches.add(i);
+      const origins = rootsOf(node);
+      if (!seen.sources.has(origins)) {
+        seen.sources.add(origins);
+        add(matchingPositions(index, origins));
       }
     }
-    const byType = open || !first(own) ? [] : storesByType(own, list);
-    if (matches) for (const i of byType) matches.add(i);
-    const places = matches ? [...matches].sort((a, b) => a - b) : byType;
-    return places.map((i) => list[i]!);
+    if (!open && !seen.sources.has(own)) {
+      seen.sources.add(own);
+      add(storesByType(own, list));
+    }
+    return places.sort((a, b) => a - b).map((i) => list[i]!);
   };
   const noStores: MemberStore[] = [];
   let stored: ReturnType<typeof memberStores> | undefined;
@@ -917,7 +946,7 @@ export function copiedValues(
   let unnamed: MemberStore[][] = [];
   let everyStore: MemberStore[][] = [];
   /** The types and the origins whose stores one search already has, for each list and path. */
-  type Searched = Map<MemberStore[], Map<string, Set<ts.Type | ts.Node>>>;
+  type Searched = Map<MemberStore[], Map<string, Search>>;
   /** What a path can read from an object because code puts it there, also under another name of the object. */
   const putIn = (node: ts.Expression | ts.BindingPattern, path: Path<Keys>, searched: Searched): Read<Keys>[] => {
     if (!stored) {
@@ -939,13 +968,13 @@ export function copiedValues(
     return lists.flatMap((list) => {
       // Many expressions have the same type or the same origin, and one search needs their stores once. Only a copy
       // of all the members depends on the name that the path asks for.
+      if (!list.length) return [];
       const place = JSON.stringify([open, list[0]?.copies ? path : rest]);
       let places = searched.get(list);
       if (!places) searched.set(list, (places = new Map()));
       let had = places.get(place);
-      if (!had) places.set(place, (had = new Set()));
-      const first = (by: ts.Type | ts.Node) => !had.has(by) && !!had.add(by);
-      return aliasedStores(node, list, first).map(({ value, from, copies }): Read<Keys> =>
+      if (!had) places.set(place, (had = { sources: new Set(), positions: new Set() }));
+      return aliasedStores(node, list, had).map(({ value, from, copies }): Read<Keys> =>
         copies && name === undefined ? copiedRead(value) : [value, copies ? path : [...from, ...rest]],
       );
     });
@@ -1103,6 +1132,8 @@ export function copiedValues(
     countedRoots = count;
     rootsByNode.clear();
     storesByRoot.clear();
+    rootMatches.clear();
+    cachedPositions = 0;
     hub = undefined;
     hubTries = 0;
   };
