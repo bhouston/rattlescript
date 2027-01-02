@@ -177,9 +177,10 @@ const direct: Mutation[] = [
   ['for (let i = 0; i < 1; xs[0]++) i++;', changed],
   ['if (xs[0] === first) { xs[0] = 9n; }', 'Postcondition failed'],
   ['(xs)[0] = 9n;', readOnly],
-  ['(xs.push)(1n);', readOnly],
-  ["xs['push'](1n);", ''],
-  ['Array.prototype.push.call(xs, 1n);', readOnly],
+  ['(xs.push)(1n);', changed],
+  ["xs['push'](1n);", changed],
+  ['Array.prototype.push.call(xs, 1n);', changed],
+  ['Reflect.apply(Array.prototype.push, xs, [1n]);', changed],
   ['Object.assign(xs, [9n]);', readOnly],
   ['Reflect.set(xs, 0, 9n);', readOnly],
 ];

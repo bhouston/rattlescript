@@ -9,7 +9,8 @@ import type { Diagnostic } from '@verifyscript/ir';
 import { lostStatementType } from './jsdoc-numeric.js';
 import { platformFile } from './library.js';
 import { classInvariants, fieldMixin, isStaticMember } from './methods.js';
-import { instanceClass, isPattern, literalKey, memberKey, wrapper } from './module-writes.js';
+import { instanceClass, isAccess, reflected, literalKey, memberKey, wrapper } from './module-writes.js';
+import { type Access, keyOf as syntaxKey, reflectionReceiver, writesOf as syntaxWrites } from './write-index.js';
 import { resolveSymbol } from './module-scope.js';
 import { reachedCode, platformResizeObserver, type FieldRead } from './reached-code.js';
 import { isGlobal, isVoidZero, namesOf } from './scopes.js';
@@ -146,9 +147,6 @@ const { ExclamationToken, EqualsEqualsToken, EqualsEqualsEqualsToken, Exclamatio
 const { ExclamationEqualsEqualsToken, AmpersandAmpersandToken, BarBarToken, QuestionQuestionToken } = ts.SyntaxKind;
 const equal = [EqualsEqualsToken, EqualsEqualsEqualsToken];
 const unequal = [ExclamationEqualsToken, ExclamationEqualsEqualsToken];
-
-const isAccess = (node: ts.Node): node is ts.PropertyAccessExpression | ts.ElementAccessExpression =>
-  ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node);
 
 /** The operators that store their right side as it is. */
 const storing: ts.SyntaxKind[] = [
@@ -573,11 +571,12 @@ interface Write {
  */
 type Writes = Map<ts.Symbol | string, Write[]> & { mixed?: Set<string> };
 const written = new WeakMap<ts.TypeChecker, Map<ts.SourceFile, Writes>>();
-function writesOf(file: ts.SourceFile, checker: ts.TypeChecker): Writes {
+export function writesOf(file: ts.SourceFile, checker: ts.TypeChecker): Writes {
   const files = written.get(checker) ?? new Map<ts.SourceFile, Writes>();
   written.set(checker, files);
   const cached = files.get(file);
   if (cached) return cached;
+  const { targets } = syntaxWrites(file);
   const writes: Writes = new Map();
   const mixed = (writes.mixed = new Set<string>());
   files.set(file, writes);
@@ -633,7 +632,7 @@ function writesOf(file: ts.SourceFile, checker: ts.TypeChecker): Writes {
     if (ts.isBindingElement(node) && node.propertyName && namesSetter(node.propertyName)) add('()');
     if (ts.isCallExpression(node)) {
       const [first, descriptors] = node.arguments;
-      if (descriptors && node.expression.getText() === 'Object.create') {
+      if (descriptors && reflected(node) === 'create') {
         if (ts.isObjectLiteralExpression(descriptors)) {
           for (const p of descriptors.properties) mixed.add((p.name && memberKey(p.name)) ?? '{}');
         } else mixed.add('{}');
@@ -649,20 +648,17 @@ function writesOf(file: ts.SourceFile, checker: ts.TypeChecker): Writes {
       }
     }
     if (!ts.isIdentifier(node) && !isAccess(node)) return;
-    let at: ts.Node = node;
-    while (wrapper(at.parent)) at = at.parent;
-    const { parent } = at;
-    const assigned =
+    const write = targets.get(node);
+    if (!write || write.kind === 'delete') return;
+    const parent = write.target.parent;
+    const plain =
+      write.kind === 'assignment' &&
       ts.isBinaryExpression(parent) &&
-      parent.left === at &&
-      parent.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
-      parent.operatorToken.kind <= ts.SyntaxKind.LastAssignment;
-    const counted =
-      (ts.isPrefixUnaryExpression(parent) || ts.isPostfixUnaryExpression(parent)) &&
-      [ts.SyntaxKind.PlusPlusToken, ts.SyntaxKind.MinusMinusToken].includes(parent.operator);
-    if (!assigned && !counted && !isPattern(at)) return;
-    const plain = assigned && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken && !isPattern(parent);
-    const value = plain ? parent.right : undefined;
+      parent.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+      write.leaves[0] === node &&
+      !ts.isArrayLiteralExpression(write.target) &&
+      !ts.isObjectLiteralExpression(write.target);
+    const value = plain ? write.value : undefined;
     if (ts.isIdentifier(node)) {
       const symbol = resolveSymbol(node, checker);
       if (symbol) add(symbol, value);
@@ -1570,10 +1566,7 @@ function walk(
     const type = checker.getTypeAtLocation(value);
     return type.isStringLiteral() || type.isNumberLiteral() ? String(type.value) : undefined;
   };
-  const keyOf = (node: ts.PropertyAccessExpression | ts.ElementAccessExpression) => {
-    if (ts.isPropertyAccessExpression(node)) return node.name.text;
-    return literal(node.argumentExpression);
-  };
+  const keyOf = (node: Access) => syntaxKey(node, literal);
   /** The variable that a name reads, also in `{ x }`. */
   const symbolOf = (node: ts.Identifier) => resolveSymbol(node, checker);
   /** Whether the new object also has a type, such as `{ x: number }`. */
@@ -2923,7 +2916,7 @@ function walk(
   /** `Object.assign(this, { x })` and `Object.defineProperty(this, 'x', { value })`. */
   function defines(node: ts.CallExpression, name: string | undefined, args: ts.Expression[]): boolean {
     const object = (node.expression as ts.PropertyAccessExpression).expression;
-    if (!ts.isIdentifier(object) || (object.text !== 'Object' && object.text !== 'Reflect')) return false;
+    if (!reflectionReceiver(object)) return false;
     const exact = surely(node) && isThis(args[0]!);
     // An accessor that is not found gets the object as its receiver.
     const describes = (given: ts.Expression | undefined): boolean => {
