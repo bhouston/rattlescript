@@ -75,3 +75,13 @@ index 4248626..67a8f41 100644
      "vitest": "^5.1.2"
    },
    "type": "module",
+diff --git a/verify.config.js b/verify.config.js
+index af6c30e..26394c9 100644
+--- a/verify.config.js
++++ b/verify.config.js
+@@ -1,4 +1,5 @@
+ export default {
++  modular: true,
+   files: [
+     'src/control/LayersControl.js',
+     'src/control/ScaleControl.js',

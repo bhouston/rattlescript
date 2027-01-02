@@ -84,3 +84,13 @@ index 5787007..0815b6b 100644
        jiti: 2.7.0
        typescript: 6.0.3
        yargs: 18.2.1
+diff --git a/verify.config.js b/verify.config.js
+index cbc0317..2bb7821 100644
+--- a/verify.config.js
++++ b/verify.config.js
+@@ -1,4 +1,5 @@
+ module.exports = {
++  modular: true,
+   files: [
+     'src/body/Body.js',
+     'src/collision/Collision.js',
