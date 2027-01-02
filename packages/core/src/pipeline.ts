@@ -2281,7 +2281,7 @@ export async function analyze(
     !collectors.loops &&
     !collectors.verifiedFunctions
   ) {
-    const plan = planModules(paths, settings);
+    const plan = await planModules(paths, settings);
     if (plan) {
       const report = await checkBatches(plan, (files) => {
         config.onModuleBatch?.(files.filter((file) => !declarationFile.test(file)));
