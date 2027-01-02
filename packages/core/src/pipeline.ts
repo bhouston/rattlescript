@@ -1283,7 +1283,13 @@ async function checkProgram(
         const connected = connection?.groups.flat();
         if (connected) acceptErrors(program, connected);
         followErrors(program, own);
-        return connected;
+        // Explicit files and --all still check uncontracted code. Use their
+        // connected files only for the indexed type comparison. Keep the
+        // later grouping with method proofs and the ordinary error policy.
+        return (
+          connected ??
+          (config.compilerOptions?.noUncheckedIndexedAccess ? connect(program, files).groups.flat() : undefined)
+        );
       },
     }),
   });

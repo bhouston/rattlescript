@@ -196,30 +196,45 @@ export function element(xs: readonly { v: bigint }[]): bigint { return xs[0]!.v;
   );
 });
 
-test('noUncheckedIndexedAccess follows type-only aliases across re-exports', async () => {
-  const result = await check(
-    {
-      'tsconfig.json': config({ strict: true, noUncheckedIndexedAccess: true }),
-      'values.ts': `const xs: readonly bigint[] = [];
+test.each([true, false])(
+  'noUncheckedIndexedAccess follows type-only aliases across re-exports (contractsOnly %s)',
+  async (contractsOnly) => {
+    const result = await check(
+      {
+        'tsconfig.json': config({ strict: true, noUncheckedIndexedAccess: true }),
+        'values.ts': `const xs: readonly bigint[] = [];
 export const absent = xs[0];
 export const present = xs[0] ?? 0n;
 export type Missing = typeof absent;
 export type Safe = typeof present;`,
-      'aliases.ts': "export type { Missing as First, Safe as Second } from './values.js';",
-      'a.ts': `import type { First as Item, Second as Default } from './aliases.js';
+        'aliases.ts': "export type { Missing as First, Safe as Second } from './values.js';",
+        'a.ts': `import type { First as Item, Second as Default } from './aliases.js';
 /** @ensures typeof result === 'bigint' */
 export function unsafe(x: Item): bigint { return x!; }
 /** @ensures result === x */
 export function safe(x: Default): bigint { return x; }
 /** @ensures result !== x */
 export function wrong(x: Default): bigint { return x; }`,
-    },
-    {},
-    { contractsOnly: true },
-  );
-  expect(result.verified).toEqual(['safe']);
-  expect(result.messages).toContainEqual(expect.stringContaining('unsafe depends on a type that TypeScript infers'));
-  expect(result.messages).toContain('Postcondition failed');
+      },
+      {},
+      { contractsOnly },
+    );
+    expect(result.verified).toEqual(['safe']);
+    expect(result.messages).toContainEqual(expect.stringContaining('unsafe depends on a type that TypeScript infers'));
+    expect(result.messages).toContain('Postcondition failed');
+  },
+);
+
+test('indexed comparisons keep errors in uncontracted code during a full check', async () => {
+  const files = {
+    'tsconfig.json': config({ strict: true, noUncheckedIndexedAccess: true }),
+    'a.ts': 'export function bad(): string { return 1; }\n' + id1,
+  };
+  const full = await check(files);
+  expect(full.messages.join()).toContain('TS2322');
+  expect(full.verified).not.toContain('id');
+  const selected = await check(files, {}, { contractsOnly: true });
+  expect(selected.verified).toContain('id');
 });
 
 test('noUncheckedIndexedAccess checks global augmentations outside the connected files', async () => {
