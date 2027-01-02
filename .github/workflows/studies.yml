@@ -1,186 +1,33 @@
-name: Published study checks
+name: Three.js verification measurements
 on:
   workflow_dispatch:
-    inputs:
-      studies:
-        description: Space-separated study names or all
-        type: string
-        required: true
-      modes:
-        description: Additional controlled runs
-        type: string
-        default: modular
-      only_mode:
-        description: One controlled run without the inventory assertions
-        type: string
-        default: ''
 permissions:
   contents: read
 jobs:
-  plan:
-    if: inputs.studies != 'three.js' && inputs.studies != 'tests'
-    runs-on: ubuntu-latest
-    outputs:
-      studies: ${{ steps.list.outputs.studies }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-          sparse-checkout: tooling
-      - id: list
-        env:
-          INPUT: ${{ inputs.studies }}
-        run: |
-          studies=$(jq -ce '(if env.INPUT=="all" then keys else (env.INPUT|split(" ")|map(select(length>0))|unique) end) as $names | if ($names|length)==0 or ($names-keys|length)>0 then error("Bad selection") else . as $db | [$names[] | {name:.,head:$db[.].head}] end' tooling/repos.json)
-          echo "studies=$studies" >> "$GITHUB_OUTPUT"
-  study:
-    needs: plan
-    runs-on: ubuntu-latest
-    timeout-minutes: 300
+  verify:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(needs.plan.outputs.studies) }}
-    name: ${{ matrix.name }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-          sparse-checkout: tooling
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-          path: release
-          ref: 53d45601430e4ca2f0ae27fe6f38a21a6caee9e5
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-          path: target
-          repository: bhouston/${{ matrix.name }}
-          ref: ${{ matrix.head }}
-      - uses: pnpm/action-setup@v6
-        with:
-          package_json_file: release/package.json
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: release/.nvmrc
-      - run: pnpm install --frozen-lockfile --ignore-scripts
-        working-directory: release
-      - uses: actions/checkout@v7
-        with:
-          path: current
-          ref: 86d4623e0d74f720fd526fb75589ff936fbf204a
-          persist-credentials: false
-      - run: pnpm install --frozen-lockfile && pnpm --filter verifyscript... run build
-        working-directory: current
-      - name: Cross-check diagnostic on main
-        env:
-          VERSION: 0.0.26
-          NAME: ${{ matrix.name }}
-          MODES: ${{ inputs.modes }}
-          ONLY_MODE: ${{ inputs.only_mode }}
-        run: |
-          if [ "$NAME" = immer ]; then mv package.json parent.json; fi
-          export VS_SOURCE="$PWD/release" STUDY_METADATA="$PWD/tooling/repos.json"
-          if test -f "tooling/diffs/$NAME.diff"; then
-            export CANDIDATE_DIFF="$PWD/tooling/diffs/$NAME.diff"
-          fi
-          mv tsconfig.json parent-tsconfig.json
-          node tooling/release.mjs "$NAME" "$PWD/target"
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: ${{ matrix.name }}
-          path: study-results/
-          if-no-files-found: warn
-  three:
-    if: inputs.studies == 'three.js'
+        heap: [4g, 8g]
     runs-on: ubuntu-latest
-    timeout-minutes: 300
+    timeout-minutes: 65
     steps:
       - uses: actions/checkout@v7
         with:
-          persist-credentials: false
-          sparse-checkout: tooling
-      - uses: actions/checkout@v7
-        with:
-          path: target
-          persist-credentials: false
           repository: bhouston/three.js
-          ref: f088c002a7ce49d9ec4929c7e1f8e121a37ea1c1
-          sparse-checkout: |
-            src
-            verification
+          ref: d33dcb134d7d19442c614db5ec1eeaedb4d92765
+          sparse-checkout: src
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: 26
-      - working-directory: target
-        run: |
-          patch -p1 --fuzz=0 < ../tooling/three.diff
-          cd verification
-          npm ci --ignore-scripts
-          node_modules/.bin/vsc --version
-          npm test
-      - working-directory: target/verification
-        if: always()
-        run: npm run check
-      - uses: actions/upload-artifact@v7
-        if: always()
+      - run: npm ci --ignore-scripts
+      - run: |
+          /usr/bin/time -v npm run --silent verify -- --heap-size ${{ matrix.heap }} --json >result.json
+      - if: always()
+        run: jq '[.verified|length],(.diagnostics|length),(.diagnostics[]|select(.file|endswith("Line3.js")))' result.json
+      - if: always()
+        uses: actions/upload-artifact@v7
         with:
-          name: three
-          path: target/**/coverage/three/
-  testplan:
-    if: inputs.studies == 'tests'
-    runs-on: ubuntu-latest
-    outputs:
-      jobs: ${{ steps.plan.outputs.jobs }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-          sparse-checkout: tooling
-      - id: plan
-        run: |
-          echo "jobs=$(jq -c --slurpfile tests tooling/tests.json '. as $db|[$tests[0]|keys[]|{name:.,head:$db[.].head}]' tooling/repos.json)" >> "$GITHUB_OUTPUT"
-  tests:
-    needs: testplan
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      max-parallel: 5
-      matrix:
-        include: ${{ fromJSON(needs.testplan.outputs.jobs) }}
-    name: test ${{ matrix.name }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-          sparse-checkout: tooling
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-          repository: bhouston/${{ matrix.name }}
-          ref: ${{ matrix.head }}
-          path: target
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 26
-      - name: Test updated study
-        env:
-          NAME: ${{ matrix.name }}
-          STAGE: candidate
-        run: node tooling/test.mjs
-      - uses: actions/checkout@v7
-        if: failure()
-        with:
-          persist-credentials: false
-          repository: bhouston/${{ matrix.name }}
-          ref: ${{ matrix.head }}
-          path: target
-      - name: Compare a failed check with the original study
-        if: failure()
-        env:
-          NAME: ${{ matrix.name }}
-          STAGE: baseline
-        run: node tooling/test.mjs
+          name: results-${{ matrix.heap }}
+          path: result.json
