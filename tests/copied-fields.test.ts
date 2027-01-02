@@ -1605,6 +1605,35 @@ export const go = (v?: number): number => {
   }
 });
 
+test('dense and sparse roots retain writes across bitmap word boundaries (#4349)', () => {
+  const file = join(directory, 'dense-roots.ts');
+  const writes = Array.from({ length: 67 }, (_, i) => `a.x = ${i};`);
+  writeFileSync(
+    file,
+    `function read(flag: boolean, a: any, b: any, c: any) {
+    const either = flag ? a : b;
+    ${writes.join(' ')}
+    b.x = 67;
+    c.x = 68;
+    return either.x;
+  }`,
+  );
+  const program = ts.createProgram([file], { noLib: true, strict: true });
+  const input = program.getSourceFile(file)!;
+  const graph = copiedValues(
+    [input],
+    program.getTypeChecker(),
+    () => '',
+    () => undefined,
+  );
+  const fn = input.statements[0] as ts.FunctionDeclaration;
+  const result = fn.body!.statements.at(-1) as ts.ReturnStatement;
+  const values = originsOf(graph, result.expression!)
+    .filter(ts.isNumericLiteral)
+    .map((node) => Number(node.text));
+  expect(values).toEqual(Array.from({ length: 68 }, (_, i) => i));
+});
+
 test('overlapping roots retain each alias store and its source order (#4231)', () => {
   const file = join(directory, 'alias-roots.ts');
   writeFileSync(

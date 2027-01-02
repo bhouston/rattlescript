@@ -824,7 +824,7 @@ export function copiedValues(
     const known = rootsByNode.get(node);
     if (known) return known;
     const found = new Set<ts.Node>();
-    for (const origin of ts.isExpression(expression) ? findOrigins(expression) : [expression]) {
+    for (const origin of ts.isExpression(expression) ? rootOrigins(expression) : [expression]) {
       const name = ts.isPropertyAccessExpression(origin) ? origin.name : origin;
       const own = variableOf(name);
       found.add(own ?? (origin.kind === ts.SyntaxKind.ThisKeyword ? thisOf(origin) : origin));
@@ -870,34 +870,56 @@ export function copiedValues(
     }
     return places;
   };
-  const storesByRoot = new Map<MemberStore[], { open: Map<ts.Node, number[]>; all?: Map<ts.Node, number[]> }>();
+  type Index = Map<ts.Node, number[] | Uint32Array>;
+  const storesByRoot = new Map<MemberStore[], { open: Index; all?: Index }>();
   const indexRoots = (list: MemberStore[], openOnly: boolean) => {
-    const index = new Map<ts.Node, number[]>();
+    const index: Index = new Map();
     for (const [i, store] of list.entries()) {
       const object = objectOf(store);
       if (openOnly && !isOpen(limitOf(object))) continue;
       for (const root of rootsOf(object)) {
         const places = index.get(root);
-        if (places) places.push(i);
-        else index.set(root, [i]);
+        if (!places) index.set(root, [i]);
+        else if (places instanceof Uint32Array) places[i >>> 5]! |= 1 << (i & 31);
+        else {
+          places.push(i);
+          // Dense roots can repeat thousands of store positions in common.
+          // Pack them once when the bitmap is smaller than the position list.
+          if (places.length >= Math.max(32, Math.ceil(list.length / 32))) {
+            const bits = new Uint32Array(Math.ceil(list.length / 32));
+            for (const pos of places) bits[pos >>> 5]! |= 1 << (pos & 31);
+            index.set(root, bits);
+          }
+        }
       }
     }
     return index;
   };
   // Different mentions of a variable share the same array of roots. Reuse their
   // matches within one index, never across lists, open modes or graph changes.
-  type Index = ReturnType<typeof indexRoots>;
   const rootMatches = new Map<Index, Map<ts.Node[], number[]>>();
   let cachedPositions = 0;
   const matchingPositions = (index: Index, roots: ts.Node[]) => {
-    if (roots.length === 1) return index.get(roots[0]!);
+    if (roots.length === 1) {
+      const only = index.get(roots[0]!);
+      if (!(only instanceof Uint32Array)) return only;
+    }
     const cache = rootMatches.get(index);
     const known = cache?.get(roots);
     if (known) return known;
     const positions = new Set<number>();
+    let union: Uint32Array | undefined;
     for (const root of roots) {
       const matches = index.get(root);
-      if (matches) for (const i of matches) positions.add(i);
+      if (!matches) continue;
+      if (matches instanceof Uint32Array) {
+        union ??= new Uint32Array(matches.length);
+        for (let word = 0; word < matches.length; word++) union[word]! |= matches[word]!;
+      } else for (const i of matches) positions.add(i);
+    }
+    if (union) {
+      for (const [word, bits] of union.entries())
+        for (let rest = bits; rest; rest &= rest - 1) positions.add(word * 32 + 31 - Math.clz32(rest & -rest));
     }
     const result = [...positions];
     // Count empty results too. Retaining every dense union can otherwise
@@ -1017,17 +1039,24 @@ export function copiedValues(
    * same origins.
    */
   type Hub = Walk & { start: ts.Expression; core: Set<ts.Node>; types?: Set<ts.Type> };
-  let hub: Hub | undefined;
-  const rejected = new Set<ts.Expression>();
+  // Following stores under other names adds edges. A walk that only
+  // computes roots must never borrow those additional origins.
+  const searches = () => ({ hub: undefined as Hub | undefined, rejected: new Set<ts.Expression>(), largeWalks: 0 });
+  let direct = searches();
+  let aliases = searches();
   const maxCandidates = 8;
-  let largeWalks = 0;
-  const walkFrom = (value: ts.Expression, aliased: boolean, own?: Hub, hits?: Map<ts.Node, number>): Walk => {
+  const walkFrom = (
+    value: ts.Expression,
+    aliased: boolean,
+    own?: Hub,
+    hits?: Map<ts.Node, number>,
+    shared?: Hub,
+  ): Walk => {
     const found: ts.Expression[] = [];
     const whole = new Set<ts.Node>();
     const expanded = new Set<ts.Node>();
     const searched: Searched = new Map();
     const visited = new Map<ts.Node, Visits>();
-    const shared = aliased && !own ? hub : undefined;
     const target = own ?? shared;
     let joined: Hub | undefined;
     // All the steps that lead to an expression in the core lead to the start of the hub.
@@ -1111,25 +1140,32 @@ export function copiedValues(
   /** The expressions that give a value, on the way from its origin to a place. */
   const findOrigins = (value: ts.Expression) => walkFrom(value, false).found;
   /** The origins of a value, also through another name of an object. Searches can share a part. */
-  const aliasedOrigins = (value: ts.Expression): Walk => {
+  const sharedWalk = (value: ts.Expression, aliased: boolean): Walk => {
+    const state = aliased ? aliases : direct;
+    const { hub, rejected, largeWalks } = state;
     const hits = hub || largeWalks >= 3 || rejected.size >= maxCandidates ? undefined : new Map<ts.Node, number>();
-    const walk = walkFrom(value, true, undefined, hits);
+    const walk = walkFrom(value, aliased, undefined, hits, hub);
     if (!hits || walk.whole.size < minHub) return walk;
-    largeWalks++;
+    state.largeWalks++;
     // A frequently read value can be a leaf. Try the next most frequent open expression
     // until one reaches a large part of the graph. Bound the extra searches per graph.
     for (const [start] of [...hits].sort((a, b) => b[1] - a[1])) {
       if (!ts.isExpression(start) || rejected.has(start) || !isOpen(limitOf(start))) continue;
       const own: Hub = { start, core: new Set([start]), found: [], whole: new Set(), visited: new Map() };
-      Object.assign(own, walkFrom(start, true, own));
+      Object.assign(own, walkFrom(start, aliased, own));
       if (own.whole.size >= minHub) {
-        hub = own;
+        state.hub = own;
         break;
       }
       rejected.add(start);
       if (rejected.size >= maxCandidates) break;
     }
     return walk;
+  };
+  const aliasedOrigins = (value: ts.Expression) => sharedWalk(value, true);
+  const rootOrigins = (value: ts.Expression) => {
+    const { found, hub } = sharedWalk(value, false);
+    return hub ? found.concat(hub.found) : found;
   };
   files.forEach(collect);
   let countedRoots = -1;
@@ -1141,9 +1177,8 @@ export function copiedValues(
     storesByRoot.clear();
     rootMatches.clear();
     cachedPositions = 0;
-    hub = undefined;
-    rejected.clear();
-    largeWalks = 0;
+    direct = searches();
+    aliases = searches();
   };
   const typesOf = (found: ts.Expression[]) =>
     new Set(found.flatMap((origin) => (isAny(origin) ? [] : partsOf(typeOf(origin)))));
