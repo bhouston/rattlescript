@@ -1,0 +1,71 @@
+{
+  "ref": "96c7d196e00351efce1be0141e97c15586d1c8c7",
+  "config": "packages/shared/tsconfig.json",
+  "fresh": [
+    {
+      "file": "packages/shared/src/usageLimits.ts",
+      "name": "poolKey",
+      "line": 791,
+      "claim": "driver !== 'codex' || window.id === 'individual' || result === window.kind",
+      "sha256": "6bf6537b6417ec50aa8989abce847fb8b0180b2ff3029ea49a56eddfc7956d31"
+    },
+    {
+      "file": "packages/shared/src/usageLimits.ts",
+      "name": "remainingPercent",
+      "line": 1017,
+      "claim": "window.usedPercent !== 100 || result === 0",
+      "sha256": "da13d3bb33b6b6d4e50dd3e5e12d3fb6a7812234b7b7abac781d90ba8da700fa"
+    },
+    {
+      "file": "packages/shared/src/usageLimits.ts",
+      "name": "windowLimitsModel",
+      "line": 50,
+      "claim": "window.id !== 'primary' || result",
+      "sha256": "b2b5e0693a2ee2caa8e59abe35b79ef54ccce71341410734210ea4feed6175fc"
+    },
+    {
+      "file": "packages/shared/src/model.ts",
+      "name": "getRawSelectionValueById",
+      "line": 40,
+      "claim": "selections !== undefined || result === undefined",
+      "sha256": "39024157f995383d4f3cbdfa903d27cd23067b264b32bd752be46275daa9ab2a"
+    },
+    {
+      "file": "packages/shared/src/model.ts",
+      "name": "modelSelectionCommandType",
+      "line": 17,
+      "claim": "currentInstanceId !== selection.instanceId || result === 'thread.model-selection.set'",
+      "sha256": "88ff6a562921a54723c241084a1cea8992728c022ec1cf6d7e81faf38faa1076"
+    }
+  ],
+  "prior": [
+    {
+      "file": "packages/shared/src/projectScripts.ts",
+      "name": "setupProjectScript",
+      "line": 61,
+      "claim": "scripts.length !== 0 || result === null",
+      "sha256": "d2ded71f8f6478f5ac500651dd119ad1982a2bf29f9d56cd3d9c95c01fafce1f"
+    },
+    {
+      "file": "packages/shared/src/projectScripts.ts",
+      "name": "settleProjectScript",
+      "line": 65,
+      "claim": "result === null || result.runOnSettle === true",
+      "sha256": "4b235e0c8b47494c7b3db5700eac38ef1756e2088f81e012c1a28bf817f90e62"
+    },
+    {
+      "file": "packages/shared/src/orchestrationV2PendingBackgroundWork.ts",
+      "name": "backgroundWorkNeedsUserAction",
+      "line": 102,
+      "claim": "tasks.length !== 0 || !result",
+      "sha256": "76f58a7165f3c7d8924618f4847a53b0f2a66b0f23086523d6371afabf97a728"
+    },
+    {
+      "file": "packages/shared/src/inlineSkills.ts",
+      "name": "formatProviderSkillDisplayName",
+      "line": 6,
+      "claim": "result.length > 0 || skill.name.length === 0",
+      "sha256": "f27c7372c1cdbcab5ba70127654988c63c54e04d5c2e6dcc1aa29c4403799e63"
+    }
+  ]
+}
