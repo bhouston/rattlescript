@@ -60,3 +60,25 @@ test('a stale store outside a typed method still invalidates its proof', async (
   expect(report.verified).not.toContain('Counter.ok');
   expect(report.diagnostics.map((d) => d.message).join(' ')).toMatch(/Field n|not assignable/);
 });
+
+test('resolve a built-in collection and a later scalar alias at their written offsets', async () => {
+  using generated = vi.spyOn(classes, 'classesAsJavaScript');
+  const body = `type Count=bigint;
+ export class Store {
+   items: Map<string, boolean> = new Map();
+   n: Count = 0n;
+   /** @ensures this.items.size === 0 */
+   reset(): void {this.items.clear();}
+   /** @ensures value: result === old(this.n) + x */
+   add(x:Count):Count {this.n=this.n+x;return this.n;}
+ }`;
+  writeFileSync(file, body);
+  expect(await verify([file])).toMatchObject({ verified: ['Store.reset', 'Store.add'], diagnostics: [] });
+  writeFileSync(file, body.replace('size === 0', 'size !== 0'));
+  const report = await verify([file]);
+  expect(report.verified).toEqual(['Store.add']);
+  expect(report.diagnostics).toMatchObject([
+    { file, line: 5, message: 'Postcondition failed', counterexample: expect.any(Object) },
+  ]);
+  expect(generated).not.toHaveBeenCalled();
+});

@@ -362,11 +362,12 @@ export class MethodSources {
     if (known) return known;
     const { host, options } = this;
     const { text: contracts, origin } = methodContracts(file);
-    const aliases = this.generated?.get(resolve(file.fileName))?.typed;
-    const source = aliases
+    const annotations = this.generated?.get(resolve(file.fileName))?.typed;
+    const source = annotations
       ? typedClassTree(
           ts.createSourceFile(file.fileName, contracts, ts.ScriptTarget.ES2022, true, ts.ScriptKind.TS),
-          aliases,
+          annotations,
+          origin,
         )
       : parseScript(file.fileName, contracts);
     // A comment such as `@ts-ignore` must not hide an error from `misfits`.
@@ -382,7 +383,7 @@ export class MethodSources {
       // TypeScript would otherwise add a synthetic jsx-runtime import even to a plain .ts file.
       ts.createProgram(
         [file.fileName],
-        aliases && file.fileName.endsWith('.ts') ? { ...options, jsx: ts.JsxEmit.Preserve } : options,
+        annotations && file.fileName.endsWith('.ts') ? { ...options, jsx: ts.JsxEmit.Preserve } : options,
         {
           ...host,
           getSourceFile: (givenPath) => {

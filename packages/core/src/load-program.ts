@@ -69,8 +69,8 @@ import { wrongStores, type BrowserObject, type OtherMap, type SeenAs, type Wrong
 
 /** A TypeScript class module, either its typed tree or a projection with an offset map. */
 export interface ClassProjection extends MappedText {
-  /** Aliases resolved by the ordinary checker for methods read from their typed source. */
-  typed?: ReadonlyMap<string, ts.TypeNode>;
+  /** Checked types by the original offset of a field, parameter or result annotation. */
+  typed?: ReadonlyMap<number, ts.TypeNode>;
   packageTypes: ReadonlyMap<string, ts.Type>;
   /** Private readonly fields whose typed array length gets a checked invariant, by class. */
   fixedViews: ReadonlyMap<string, readonly string[]>;

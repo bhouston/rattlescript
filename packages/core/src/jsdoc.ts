@@ -1434,8 +1434,8 @@ function annotateText(
   if (project) {
     const problem = rejected();
     if (problem) return problem;
-    const aliases = original && methodSources?.generated?.get(resolve(file))?.typed;
-    if (aliases) typedClassTree(source, aliases);
+    const annotations = original && methodSources?.generated?.get(resolve(file))?.typed;
+    if (annotations) typedClassTree(source, annotations);
     const parsed = isolate(
       source,
       unbound,
