@@ -159,8 +159,14 @@ export function importedScript(from: string, name: string, stripped?: ReadonlyMa
   if (stripped?.size && stripped.has(path)) return mapped(path) ? undefined : path;
   if (javascriptFile.test(name)) {
     const source = ts.sys.fileExists(path) ? undefined : typescriptSource(path);
-    if (source && stripped?.has(source)) return mapped(source) ? undefined : source;
-    return source ? source + '.js' : path;
+    if (!source) return path;
+    // A compiler can choose .ts or .tsx for the same .js specifier.
+    if (source.endsWith('.ts') && ts.sys.fileExists(source + 'x')) return;
+    if (stripped?.has(source)) return mapped(source) ? undefined : source;
+    // Ordinary class projections use the synthetic path a.ts.js. A real file there
+    // must never stand in for the source of an import of a.js.
+    const generated = source + '.js';
+    return ts.sys.fileExists(generated) ? undefined : generated;
   }
   if (stripped?.size) {
     const paths = pathCandidates(path);

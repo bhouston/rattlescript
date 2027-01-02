@@ -157,3 +157,32 @@ test('unsupported syntax reports the original location and blocks a mixed input 
   expect(report.verified).toEqual([]);
   expect(report.diagnostics).toMatchObject([{ file: paths[1], line: 3, message: expect.stringMatching(/enum/i) }]);
 });
+
+test.each(['.js', '.ts'])(
+  'an unselected .ts import cannot borrow the proof of a real .ts.js file from %s',
+  async (ext) => {
+    const { paths } = fixture({
+      ['read' + ext]: `import {value} from './other.js';
+/** @ensures result === 2 */
+export function read() { return value; }`,
+      'other.ts': 'export const value: number = 1;',
+      'other.ts.js': 'export const value = 2;',
+    });
+    const report = await verify([paths[0]!], { isolated: true });
+    expect(report.verified).toEqual([]);
+    expect(report.diagnostics).toHaveLength(1);
+  },
+);
+
+test('a .js specifier cannot choose arbitrarily between TypeScript implementations', async () => {
+  const { paths } = fixture({
+    'read.ts': `import {value} from './other.js';
+/** @ensures result === 2 */
+export function read() { return value; }`,
+    'other.ts': 'export const value: number = 2;\n' + identity,
+    'other.tsx': 'export const value: number = 1;',
+  });
+  const report = await verify(paths.slice(0, 2), { isolated: true });
+  expect(report.verified).not.toContain('read');
+  expect(report.diagnostics.length).toBeGreaterThan(0);
+});
