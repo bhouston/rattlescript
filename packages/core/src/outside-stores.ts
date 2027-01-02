@@ -1,17 +1,10 @@
 import ts from 'typescript';
-import {
-  calculates,
-  changed,
-  changedParameter,
-  changers,
-  fieldChanges,
-  placeValue,
-  type FieldChange,
-} from './field-types.js';
+import { calculates, changed, changedParameter, fieldChanges, placeValue, type FieldChange } from './field-types.js';
 import { classesOf, classStandIns, misplaced, parameterAt, typeAt } from './class-types.js';
 import { hasContractTag } from './contract-expression.js';
 import { classInvariants, contractClass, isStaticMember, Methods } from './methods.js';
-import { isAccess, memberKey, reflected, unwrap, wrapper } from './module-writes.js';
+import { mutators, writesOf } from './write-index.js';
+import { accessKey, isAccess, memberKey, reflected, unwrap, wrapper, isPattern, modifies } from './module-writes.js';
 import { resolveSymbol } from './module-scope.js';
 import { classesIn, derivedClasses, mayDerive } from './patches.js';
 import { asDeclared } from './property-origin.js';
@@ -31,25 +24,7 @@ type Read = { owner?: ts.Type | undefined; key: string };
 type Argument = { value?: ts.Expression; type: ts.Type };
 type Reflection = { node: ts.CallExpression; name: string; given: Argument[] };
 
-const mutators = new Set([
-  ...changers,
-  'pop',
-  'shift',
-  'sort',
-  'reverse',
-  'copyWithin',
-  'set',
-  'add',
-  'delete',
-  'clear',
-]);
-
-export const keyOf = (node: ts.PropertyAccessExpression | ts.ElementAccessExpression) =>
-  ts.isPropertyAccessExpression(node)
-    ? node.name.text
-    : ts.isStringLiteralLike(node.argumentExpression)
-      ? node.argumentExpression.text
-      : undefined;
+export const keyOf = (node: ts.PropertyAccessExpression | ts.ElementAccessExpression) => accessKey(node)?.text;
 
 /** Whether a change can be one of a field. */
 export function changes({ key, node }: FieldChange, name: string, checker: ts.TypeChecker) {
@@ -165,23 +140,8 @@ export function indirectStores(program: ts.Program) {
   };
 }
 
-/** Whether an assignment replaces the value of an expression without reading it. */
-function replacedBy(node: ts.Node): boolean {
-  const { parent } = node;
-  if (ts.isBinaryExpression(parent) && parent.left === node)
-    return parent.operatorToken.kind === ts.SyntaxKind.EqualsToken;
-  if (ts.isForInStatement(parent) || ts.isForOfStatement(parent)) return parent.initializer === node;
-  return (
-    (wrapper(parent) ||
-      ts.isArrayLiteralExpression(parent) ||
-      ts.isObjectLiteralExpression(parent) ||
-      ts.isPropertyAssignment(parent) ||
-      ts.isSpreadElement(parent) ||
-      ts.isSpreadAssignment(parent)) &&
-    !(ts.isPropertyAssignment(parent) && parent.initializer !== node) &&
-    replacedBy(parent)
-  );
-}
+/** A plain replacement, including a pattern target, does not read the previous value. */
+const replacedBy = isPattern;
 
 const texts = new WeakMap<ts.SourceFile, Set<string>>();
 /** The words in the text of a file. */
@@ -490,12 +450,7 @@ export function outsideStores(
           // `(this.item as null) = null` gives the item no other type. It stores a value of the second type in it.
           // `??=`, `||=` and `&&=` do both.
           const target = replacedBy(node);
-          const stored =
-            target ||
-            (ts.isBinaryExpression(node.parent) &&
-              node.parent.left === node &&
-              node.parent.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
-              node.parent.operatorToken.kind <= ts.SyntaxKind.LastAssignment);
+          const stored = target || (modifies(node.parent) && node.parent.left === node);
           for (let value: ts.Expression = node; wrapper(value);) {
             value = value.expression;
             const from = typeOf(value);
@@ -990,7 +945,7 @@ export function outsideStores(
       const visit = (node: ts.Node): void => {
         ts.forEachChild(node, visit);
         if (!isAccess(node)) return;
-        // `Array.prototype.push.call(xs, 1)` and `xs.push.bind(xs)`
+        // The index handles known methods. A type can also reveal a borrowed method or a bound one.
         const [self] = ts.isCallExpression(node.parent) && node.parent.expression === node ? node.parent.arguments : [];
         if (self && !ts.isArrayLiteralExpression(self) && ['call', 'apply', 'bind'].includes(keyOf(node) ?? '')) {
           const name = declaredName(typeOf(node.expression), () => true);
@@ -1001,14 +956,18 @@ export function outsideStores(
         const { parent } = use;
         const call = ts.isCallExpression(parent) && parent.expression === use;
         const key = keyOf(node);
-        const changesIt = call ? !!key && mutators.has(key) : key === 'length' || key === undefined;
+        if (call || (key !== 'length' && key !== undefined)) return;
         const index = ts.isElementAccessExpression(node) && typeAt(node.argumentExpression, checker);
         // The key of an object, not the index of an array.
         if (index && index.flags & ts.TypeFlags.StringLike) return;
-        if (changesIt && (call || changed(node)) && !checkedMember(node) && !fresh(node.expression))
+        if (changed(node) && !checkedMember(node) && !fresh(node.expression))
           found.push({ object: node.expression, node });
       };
-      searched.forEach(visit);
+      for (const file of searched) {
+        visit(file);
+        for (const [node, write] of writesOf(file).calls)
+          if (!checkedMember(node) && !fresh(write.receiver)) found.push({ object: write.receiver, node });
+      }
       elements = found;
     }
     return elements.find(({ object }) => {

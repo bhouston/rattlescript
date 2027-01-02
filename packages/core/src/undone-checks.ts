@@ -1,4 +1,5 @@
 import ts from 'typescript';
+import { storedElements } from './write-index.js';
 import { typeAt } from './class-types.js';
 import { checksOf, passed as passedTests } from './checked-values.js';
 import { marker } from './lowering.js';
@@ -6,7 +7,7 @@ import { setsField } from './class-fields.js';
 import type { UnsetField } from './early-reads.js';
 import { builtIn, typescriptFile } from './extensions.js';
 import { alwaysLeaves } from './contract-expression.js';
-import { argumentsFor, changed, changers, modifies, reassigned } from './field-types.js';
+import { argumentsFor, changed, containerWrite, modifies, reassigned } from './field-types.js';
 import { platformFile } from './library.js';
 import {
   accessKey,
@@ -1282,9 +1283,8 @@ export function unsetNames(
       ts.forEachChild(node, follow);
       if (ts.isBinaryExpression(node) && storing.has(node.operatorToken.getText())) give(place(node.left), node.right);
       if (!ts.isCallExpression(node) && !ts.isNewExpression(node)) return;
-      const { expression: to } = node;
-      if (ts.isPropertyAccessExpression(to) && changers.has(to.name.text))
-        for (const arg of node.arguments ?? []) give(place(to.expression), arg);
+      const write = ts.isCallExpression(node) && containerWrite(node);
+      if (write) for (const value of write.values) give(place(write.receiver), value);
       const parameters = checker.getResolvedSignature(node)?.parameters;
       for (const [i, arg] of (node.arguments ?? []).entries())
         give(parameters?.[i] ?? parameters?.at(-1), ts.isSpreadElement(arg) ? arg.expression : arg);
@@ -2020,12 +2020,45 @@ export function hiddenMisfits(file: ts.SourceFile, context: Context) {
         found.push({ store: node, message, nullable: false, argument: true });
       }
     }
-    if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return;
-    if (changers.has(node.expression.name.text))
-      for (const arg of node.arguments) {
-        const target = checker.getContextualType(arg);
-        if (target) store(node, arg, target);
+    if (!ts.isCallExpression(node) && !ts.isNewExpression(node)) return;
+    const write = ts.isCallExpression(node) ? containerWrite(node) : undefined;
+    if (!write && !ts.isNewExpression(node)) return;
+    const type = checker.getNonNullableType(typeAt(write?.receiver ?? node, checker));
+    const name = type.symbol?.name;
+    const map = name === 'Map' || name === 'WeakMap';
+    const set = name === 'Set' || name === 'WeakSet';
+    const types =
+      (map || set) && type.symbol?.declarations?.some(builtIn)
+        ? checker.getTypeArguments(type as ts.TypeReference)
+        : [];
+    const item = (value: ts.Expression | undefined, target: ts.Type | undefined) => {
+      if (!value || ts.isSpreadElement(value)) return;
+      const wanted = target ?? checker.getContextualType(value);
+      if (!wanted) return;
+      const raw = unwrap(value);
+      const given = typeAt(raw, checker);
+      if (raw !== value && !checker.isTypeAssignableTo(given, wanted) && !checker.isTypeAssignableTo(wanted, given))
+        found.push({
+          store: node,
+          message: `Type ${checker.typeToString(given)} is not assignable to type ${checker.typeToString(wanted)}`,
+          nullable: false,
+        });
+      store(node, value, wanted);
+    };
+    if (write) {
+      if (map) item(write.key, types[0]);
+      const target = map ? types[1] : set ? types[0] : type.getNumberIndexType();
+      for (const value of write.values) item(value, target);
+    } else if (types.length && node.arguments?.[0]) {
+      for (const entry of storedElements(node.arguments[0]) ?? []) {
+        if (set) item(entry, types[0]);
+        else {
+          const pair = storedElements(entry);
+          item(pair?.[0], types[0]);
+          item(pair?.[1], types[1]);
+        }
       }
+    }
   };
   visit(file);
   return found;
