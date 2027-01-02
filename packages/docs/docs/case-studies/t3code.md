@@ -101,7 +101,7 @@ formatDuration(1000); // "1s"
 
 ## Why coverage stops here
 
-This package describes the messages between the server and the apps with schemas of Effect 4, and much of the rest runs inside Effect generators. VerifyScript can use [simple record parameters](../contracts.md#effect-4-input-records) from Effect 4. Many messages need optional or nested fields, decoder rules or other schema operations. These and the generators remain major limits on coverage.
+T3 Code uses Effect 4 schemas for messages between the server and the apps. VerifyScript can check [readonly record parameters](../contracts.md#effect-4-input-records) with optional scalar fields, required nested records and selected fields from `Pick`. Optional nested records, schema results and decoder calls remain unsupported. Many functions also run inside Effect generators, which block verification.
 
 The table lists all 3,926 functions that are not verified. Each counts once, under the first message that VerifyScript reports for it with a contract. Callbacks and local functions without a message of their own count with the function around them. The last three rows are not limits of the language: these functions call a function from another row, have no claim that says more than their code, or need more than VerifyScript decides.
 

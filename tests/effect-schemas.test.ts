@@ -583,9 +583,36 @@ export function nested(g: typeof Group.Type): number {return g.job.count;}
   }
 });
 
-test('Effect 4 optional fields cannot mask inherited members', async () => {
-  const run = structuralFixture(true);
-  const report = await run(`
+test.each([true, false])(
+  'Effect 4 reads a missing field as undefined with exactOptionalPropertyTypes=%s',
+  async (exactOptionalPropertyTypes) => {
+    const run = structuralFixture();
+    const report = await run(
+      `
+const Job = Schema.Struct({ id: Schema.Text });
+type Job = typeof Job.Type;
+/** @ensures job.title !== undefined || result === job.id */
+export function display(job: Pick<Job, 'id'> & { readonly title?: string }): string {
+  return job.title ?? job.id;
+}
+/** @ensures result */
+export function wrong(job: Pick<Job, 'id'> & { readonly title?: string }): boolean {
+  return job.title !== undefined;
+}`,
+      { compilerOptions: { strict: true, exactOptionalPropertyTypes } },
+    );
+    expect(report.verified, JSON.stringify(report.messages)).toEqual(['display']);
+    expect(report.messages).toEqual(['Postcondition failed']);
+    expect(report.diagnostics[0]?.counterexample?.['job.title']).toBe('undefined');
+  },
+);
+
+test.each([true, false])(
+  'Effect 4 optional fields cannot mask inherited members with exactOptionalPropertyTypes=%s',
+  async (exactOptionalPropertyTypes) => {
+    const run = structuralFixture(true);
+    const report = await run(
+      `
 const Job = Schema.Struct({ name: Schema.Text });
 const Bad = Schema.Struct({ toString: Schema.Text });
 type Extra = Pick<typeof Job.Type, 'name'> & { readonly valueOf?: string };
@@ -594,11 +621,14 @@ export function normal(job: typeof Job.Type):boolean { return job.name !== undef
 /** @ensures result */
 export function direct(j: typeof Bad.Type):boolean { return j.toString === undefined || typeof j.toString === "string"; }
 /** @ensures result */
-export function extension(j: Extra):boolean { return j.valueOf === undefined || typeof j.valueOf === "string"; }`);
-  expect(report.verified, JSON.stringify(report.messages)).toEqual(['normal']);
-  expect(report.messages.join()).toContain('member toString');
-  expect(report.messages.join()).toContain('member valueOf');
-});
+export function extension(j: Extra):boolean { return j.valueOf === undefined || typeof j.valueOf === "string"; }`,
+      { compilerOptions: { strict: true, exactOptionalPropertyTypes } },
+    );
+    expect(report.verified, JSON.stringify(report.messages)).toEqual(['normal']);
+    expect(report.messages.join()).toContain('member toString');
+    expect(report.messages.join()).toContain('member valueOf');
+  },
+);
 
 test('Effect 4 extensions must be disjoint readonly scalar fields', async () => {
   const run = structuralFixture();

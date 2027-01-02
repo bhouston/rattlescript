@@ -57,7 +57,10 @@ export interface SchemaPackage {
 export function inputField(node: ts.Node, field: ts.Symbol, checker: ts.TypeChecker) {
   const value = checker.getTypeOfSymbolAtLocation(field, node);
   const nil = nilOf(value);
-  if (!!(field.flags & ts.SymbolFlags.Optional) !== nil.undefined) return;
+  // exactOptionalPropertyTypes can exclude undefined from the declared write type.
+  // A read of an absent optional field still yields undefined.
+  if (field.flags & ts.SymbolFlags.Optional) nil.undefined = true;
+  else if (nil.undefined) return;
   // A missing own property would expose a method instead of undefined.
   if (nil.undefined && field.name in Object.prototype)
     fail(node, `Every object has a member ${field.name}, so this field cannot be optional`);
