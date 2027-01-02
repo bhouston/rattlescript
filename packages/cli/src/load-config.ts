@@ -1,3 +1,4 @@
+import type { VerifyConfig } from './config.js';
 import { existsSync } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
 
@@ -43,6 +44,7 @@ const exporters = ['export-lean', 'export-tla'];
 const commands = [...sources, ...exporters, 'explore-aliases'];
 
 export interface Settings {
+  checks?: { name: string; file: string; settings: Settings }[];
   argv: string[];
   defaults?: Record<string, unknown>;
   files?: string[];
@@ -54,6 +56,28 @@ export async function configArguments(args: string[]): Promise<Settings> {
   const { argv, file } = selection(args);
   if (!file) return { argv };
   const { config, sharedOptions } = await read(file);
+  const { checks, ...options } = config;
+  if (checks) {
+    if (commands.includes(argv[0]) && argv[0] !== 'check')
+      throw new Error('Named checks support vsc check only. Use --no-config for other commands');
+    return {
+      argv,
+      checks: checks.map(({ name, ...settings }) => ({
+        name,
+        file: resolve(file),
+        settings: resolveSettings(argv, file, { ...options, ...settings }, sharedOptions),
+      })),
+    };
+  }
+  return resolveSettings(argv, file, options, sharedOptions);
+}
+
+function resolveSettings(
+  argv: string[],
+  file: string,
+  config: Omit<VerifyConfig, 'checks'>,
+  sharedOptions: string[],
+): Settings {
   const path = (name: string) => relative(process.cwd(), resolve(dirname(file), name)) || '.';
   const { project, files, export: target, ...flags } = config;
   if (flags.allowWeak) flags.allowWeak = flags.allowWeak.map(path);

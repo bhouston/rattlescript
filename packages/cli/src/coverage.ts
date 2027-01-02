@@ -105,7 +105,7 @@ export function declarationCoverage(project: Project, summaries: ContractSummary
     }
     visit(source);
     for (const proof of proofs.get(path) ?? []) {
-      const start = source.getLineStarts()[proof.line - 1];
+      const start = proof.line > 0 ? source.getLineStarts().at(proof.line - 1) : undefined;
       const entry =
         (start !== undefined ? positions.get(start + proof.column - 1) : undefined) ?? names.get(proof.name);
       if (entry) entry.level = levels.get(key(proof));

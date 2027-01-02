@@ -84,3 +84,18 @@ test('discovery does not silently skip a missing input', () => {
   expect(result.status).not.toBe(0);
   expect(result.stderr).toContain('missing.ts');
 });
+
+test('named checks write one report for overlapping inputs', () => {
+  const { write, read, run } = fixture();
+  write(
+    'verify.config.js',
+    "module.exports={coverage:true,checks:[{name:'first',files:['src'],discover:true},{name:'second',files:['src/a.ts']}]}",
+  );
+  write('src/a.ts', good);
+  write('src/b.ts', 'export const cb=()=>0;');
+  const result = run('--json');
+  expect(result.status, result.stderr + result.stdout).toBe(0);
+  const report = JSON.parse(result.stdout);
+  expect(report.coverage).toMatchObject({ verified: 1, total: 2 });
+  expect(JSON.parse(read('coverage.json'))).toEqual(report.coverage);
+});

@@ -2,7 +2,7 @@ import type { Options } from '@verifyscript/core';
 import type { Settings } from './load-config.js';
 
 export type Outcome = Parameters<NonNullable<Options['onProgress']>>[0];
-export type Startup = { fixedHeap: boolean; settings?: Settings };
+export type Startup = { fixedHeap: boolean; group?: boolean; settings?: Settings };
 export type HeapRequest = { limitMiB: number; settings: Settings };
 export type Update = HeapRequest | { json: boolean } | Outcome | { done: true } | { error: string };
 

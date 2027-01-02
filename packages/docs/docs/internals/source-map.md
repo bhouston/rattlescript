@@ -22,7 +22,7 @@ Find the package or module responsible for a task below. [The pipeline in code](
 
 The executable in `cli.ts` runs `cli-worker.ts` in a separate process. During verification `recovery.ts` sends completed function outcomes to the parent so it can report partial results if the worker fails.
 
-The CLI's `load-config.ts` discovers a trusted configuration module, loads it with jiti and validates it against the schema in `config.ts`. The latter exposes `defineConfig` through `verifyscript/config`. The CLI applies defaults before invoking the command handler. Core APIs do not load executable configuration.
+The CLI's `load-config.ts` discovers a trusted configuration module, loads it with jiti and validates it against the schema in `config.ts`. The latter exposes `defineConfig` through `verifyscript/config`. The CLI applies defaults before invoking the command handler. For named checks, `groups.ts` validates the settings of every group before sending each selected group to its own worker. It combines the reports by source location, preserving the individual proof levels and diagnostics. Workers receive resolved settings over IPC, so the config executes once. Core APIs do not load executable configuration.
 
 The [TLA-ts exporter](https://github.com/bhouston/verifyscript/blob/main/packages/cli/src/export-tla.ts) shares the CLI's `test-plan.ts` contract reader with `vsc test`. It generates a bounded model for an external checker without running the verification pipeline.
 

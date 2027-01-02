@@ -3,7 +3,7 @@ import { handleOpenCliRequest } from '@clidoc/core';
 import { fromYargs } from '@clidoc/yargs';
 import yargs from 'yargs';
 import type { CommandModule } from 'yargs';
-import { configArguments } from './load-config.js';
+import { configArguments, type Settings } from './load-config.js';
 import { recovery } from './recovery.js';
 import { printError } from './crash-report.js';
 
@@ -25,29 +25,43 @@ export async function runCli(argv: string[], loadCommands: () => Promise<Command
     if (!(await handleOpenCliRequest(argv, document))) {
       const settings = recovery.startup?.settings ?? (await configArguments(argv));
       if (recovery.startup) recovery.startup.settings = settings;
-      await yargs(settings.argv)
-        .option('config', {
-          type: 'string',
-          describe: 'Load a JS or TS config file. Use --no-config to skip discovery',
-        })
-        .config(settings.defaults ?? {})
-        .middleware((args) => {
-          if (Array.isArray(args.files) && !args.files.length && args.project === undefined) {
-            if (settings.files) args.files = settings.files;
-            if (settings.project) args.project = settings.project;
-          }
-        })
-        .scriptName(name)
-        .command(commands)
-        .strict()
-        .help()
-        .alias('help', 'h')
-        .version(version)
-        .exitProcess(false)
-        .fail((message, error) => {
-          throw error ?? new Error(`Usage: ${name} <command> --help\n${message}`);
-        })
-        .parseAsync();
+      const parse = (inputs: Settings, handlers: Commands, grouped = false) =>
+        yargs(inputs.argv)
+          .option('config', {
+            type: 'string',
+            describe: 'Load a JS or TS config file. Use --no-config to skip discovery',
+          })
+          .config(inputs.defaults ?? {})
+          .middleware((args) => {
+            if (args.group !== undefined && !grouped) throw new Error('--group requires a configuration with checks');
+            if (grouped && (args.project !== undefined || (Array.isArray(args.files) && args.files.length)))
+              throw new Error(
+                'Named checks select their own files and projects. Use --no-config to select different inputs',
+              );
+            if (Array.isArray(args.files) && !args.files.length && args.project === undefined) {
+              if (inputs.files) args.files = inputs.files;
+              if (inputs.project) args.project = inputs.project;
+            }
+          })
+          .scriptName(name)
+          .command(handlers)
+          .strict()
+          .help()
+          .alias('help', 'h')
+          .version(version)
+          .exitProcess(false)
+          .fail((message, error?: Error) => {
+            throw error ?? new Error(`Usage: ${name} <command> --help\n${message}`);
+          })
+          .parseAsync();
+      if (settings.checks) {
+        const { runGroups } = await import('./groups.js');
+        await runGroups(settings.checks, async (group) => {
+          // Parse every group's options with the same command builder, without starting a proof.
+          const validate = commands.map((command) => ({ ...command, handler: () => {} }));
+          return parse(group, validate, true);
+        });
+      } else await parse(settings, commands, !!recovery.startup?.group);
     }
   } catch (error) {
     recovery.send?.({ error: error instanceof Error ? error.message : String(error) });

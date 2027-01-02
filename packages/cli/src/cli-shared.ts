@@ -1,3 +1,4 @@
+import { recovery } from './recovery.js';
 import { writeCoverage, type Coverage } from './coverage.js';
 import { milliseconds } from './quantities.js';
 import { existsSync, globSync, readFileSync, statSync } from 'node:fs';
@@ -415,6 +416,6 @@ export function printReport(
       console.log(display ? display.warning(message) : message);
     }
   }
-  if (report.coverage) writeCoverage(report.coverage, json);
+  if (report.coverage && !recovery.startup?.group) writeCoverage(report.coverage, json);
   if (report.diagnostics.length) process.exitCode = 1;
 }

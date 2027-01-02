@@ -48,6 +48,7 @@ export const command = defineCommand({
         conflicts: ['watch', 'init-proof', 'proof', 'gen-tests', 'clause-coverage', 'require-clause-coverage'],
         describe: 'Report declaration coverage and write coverage/verifyscript/index.html and coverage.json',
       },
+      group: { type: 'string', requiresArg: true, describe: 'Run one named check from the root configuration' },
       'heap-size': {
         type: 'string',
         requiresArg: true,
@@ -278,7 +279,8 @@ export const command = defineCommand({
     options.warnNumberTypes = args.warnNumberTypes;
     if (args.traceSolver)
       options.onQuery = (timing) => console.error(JSON.stringify({ argv: process.argv.slice(2), ...timing }));
-    const { genTests, json } = args;
+    const { genTests } = args;
+    const json = recovery.startup?.group || args.json;
     const load = () => {
       const only = args.isolated ? '.js' : undefined;
       if (!args.discover || !args.files.length) return projectOf(args, only);
