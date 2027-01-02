@@ -1,3 +1,4 @@
+import type { FrontendDiagnostic } from './unsupported.js';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import ts from 'typescript';
@@ -197,24 +198,25 @@ function guards({ node, params }: Candidate) {
 }
 
 /** Preconditions that could rule out a built-in failure, from the syntax at its position. */
-function remedies({ node, params }: Candidate, message: string, offset: number): string[] {
+function remedies({ node, params }: Candidate, { kind, callee }: ProofDiagnostic, offset: number): string[] {
   const found: string[] = [];
   const ok = (...parts: ts.Expression[]) => parts.every((part) => simple(part, params));
   const visit = (n: ts.Node) => {
     // Inner expressions run first, so visit them first.
     ts.forEachChild(n, visit);
     if (n.getStart() !== offset) return;
-    if (message === 'Division by zero' && ts.isBinaryExpression(n) && /^[/%]=?$/.test(n.operatorToken.getText())) {
+    if (kind === 'division-by-zero' && ts.isBinaryExpression(n) && /^[/%]=?$/.test(n.operatorToken.getText())) {
       if (ok(n.right)) found.push(`${operand(n.right)} !== ${big(n.right, node) ? '0n' : '0'}`);
     } else if (
-      message === 'Precondition failed calling Math.sqrt' &&
+      kind === 'precondition' &&
+      callee === 'Math.sqrt' &&
       ts.isCallExpression(n) &&
       n.expression.getText() === 'Math.sqrt' &&
       n.arguments.length === 1 &&
       ok(n.arguments[0])
     ) {
       found.push(operand(n.arguments[0]) + ' >= 0');
-    } else if (message === 'Array index out of bounds' && ts.isElementAccessExpression(n)) {
+    } else if (kind === 'index-out-of-bounds' && ts.isElementAccessExpression(n)) {
       const index = bare(n.argumentExpression);
       if (!ok(n.expression, index)) return;
       const array = operand(n.expression);
@@ -223,7 +225,7 @@ function remedies({ node, params }: Candidate, message: string, offset: number):
           ? `${array}.length > ${index.text}`
           : `0 <= ${operand(index)} && ${operand(index)} < ${array}.length`,
       );
-    } else if (message === 'Conversion to int requires a safe integer' && ts.isExpression(n) && ok(n)) {
+    } else if ((kind === 'integer-conversion' || kind === 'code-unit-conversion') && ts.isExpression(n) && ok(n)) {
       found.push(`Number.isSafeInteger(${text(n)})`);
     }
   };
@@ -288,7 +290,7 @@ export async function suggestContracts(paths: string[], config: Options = {}): P
       const lines = ts.createSourceFile(file, changed, ts.ScriptTarget.ES2022);
       const { diagnostics } = await analyze([file, ...ambient], false, config, { source: changed, kinds: true });
       let contractRejected = false;
-      const located = (diagnostics as ProofDiagnostic[]).flatMap((d) => {
+      const located = (diagnostics as FrontendDiagnostic[]).flatMap((d) => {
         if (resolve(d.file) !== file) return fn ? [] : [{ ...d, offset: -1 }];
 
         const position = ts.getPositionOfLineAndCharacter(lines, d.line - 1, d.column - 1);
@@ -309,7 +311,7 @@ export async function suggestContracts(paths: string[], config: Options = {}): P
       if (
         !d.kind &&
         !(
-          d.message.startsWith('Unsupported top-level class. Add JSDoc') &&
+          d.unannotatedClass &&
           functions.some((fn) => ts.isMethodDeclaration(fn.node) && fn.node.parent.getStart() === d.offset)
         ) &&
         !functions.some((fn) => d.offset >= fn.anchor.getFullStart() && d.offset < fn.anchor.end)
@@ -333,8 +335,8 @@ export async function suggestContracts(paths: string[], config: Options = {}): P
         const callers = result.all.filter(
           (d) =>
             !result.own.includes(d) &&
-            d.message.startsWith('Precondition failed calling ') &&
-            !base.all.some((b) => b.offset === d.offset && b.message === d.message),
+            d.kind === 'precondition' &&
+            !base.all.some((b) => b.offset === d.offset && b.kind === d.kind && b.callee === d.callee),
         );
         const note = callers.length
           ? 'Check callers on line(s) ' +
@@ -343,11 +345,9 @@ export async function suggestContracts(paths: string[], config: Options = {}): P
           : undefined;
         const next = result.own.find((d) => d.kind);
         const rejected =
-          result.contractRejected ||
-          result.own.some((d) => !d.kind) ||
-          next?.message.startsWith('Unsatisfiable preconditions');
+          result.contractRejected || result.own.some((d) => !d.kind) || next?.kind === 'infeasible-inputs';
         // A recursive call that cannot prove the suggested precondition says nothing about the original code.
-        const recursive = next?.message === 'Precondition failed calling ' + fn.name;
+        const recursive = next?.kind === 'precondition' && next.callee === fn.name;
         return rejected ? undefined : { next: recursive ? undefined : next, recursive, note };
       };
 
@@ -383,15 +383,16 @@ export async function suggestContracts(paths: string[], config: Options = {}): P
       let failure = own.find((d) => d.kind);
       // ponytail: the checker stops at the first failure of a function, so each round finds one more. Eight is plenty.
       for (let round = 0; failure && round < 8; round++) {
-        const { kind: _, offset, ...diagnostic } = failure;
+        const { kind: _, callee: _callee, obligation: _obligation, offset, ...diagnostic } = failure;
         let fix: { requires: string; next?: typeof failure; note?: string } | undefined;
-        const pool = [...remedies(fn, failure.message, offset), ...stated.map((guard) => guard.requires)];
+        const pool = [...remedies(fn, failure, offset), ...stated.map((guard) => guard.requires)];
         for (const requires of pool.filter((expression) => !added.includes(expression))) {
           const result = await accepted([...added, requires]);
           const { next } = result ?? {};
           // The same check at the same place still fails, or can no longer be decided.
           const remains =
-            next?.offset === offset && (next.message === failure.message || next.message.startsWith('Inconclusive'));
+            next?.offset === offset &&
+            ((next.kind === failure.kind && next.callee === failure.callee) || next.kind === 'inconclusive');
           // A recursive call that breaks the precondition can reach the failure again, so the precondition is no fix.
           if (!result || result.recursive || remains) continue;
           fix = { requires, next, note: result.note };

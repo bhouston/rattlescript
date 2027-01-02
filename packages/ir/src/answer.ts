@@ -120,6 +120,7 @@ export interface Query {
   /** Only for clause coverage. Keep the source location when reporting an error at a continue or recursive call. */
   coverage?: { goal: ClauseGoal; path: Bool };
   kind?: FailureKind;
+  callee?: string;
   suggestion?: string;
   loc: Location;
   message: string;
@@ -163,10 +164,12 @@ export const inconclusive = (q?: Query) =>
           ? ' for unproved postcondition'
           : ' for ' + q.message);
 
-export const failure = (q: Query, message: string): ProofDiagnostic => ({
+export const failure = (q: Query, message: string, kind: FailureKind = q.kind ?? 'other'): ProofDiagnostic => ({
   ...q.loc,
   message,
-  kind: q.kind ?? 'other',
+  kind,
+  ...(kind === 'inconclusive' && q.kind && { obligation: q.kind }),
+  ...(q.callee && { callee: q.callee }),
   ...(q.hint && { hint: q.hint }),
 });
 
@@ -1402,7 +1405,7 @@ export class Answering {
                     ? '. The solver used its processor time before its resource limit. Tighter bounds may help'
                     : '. The solver gave up. Tighter bounds may help';
           const hint = q.hint ?? (limit === 'resources' ? suggestWhole(fn) : undefined);
-          return { ...failure(q, inconclusive(q) + advice), ...(hint && { hint }) };
+          return { ...failure(q, inconclusive(q) + advice, 'inconclusive'), ...(hint && { hint }) };
         }
         if (found) {
           // A method can have other names with a number, such as `this.elements.1`.

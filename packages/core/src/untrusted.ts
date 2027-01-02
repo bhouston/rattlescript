@@ -76,9 +76,11 @@ const within =
   (source: ts.SourceFile, pos: number): Distrust =>
   (name) =>
     accepted(source, pos) ?? suppression(source, pos, ` in ${name}${advice}`);
-const typeErrorIn =
-  (problem: Diagnostic) =>
-  (name: string): Diagnostic => ({ ...problem, message: `${name} uses code with a type error. ${problem.message}` });
+const typeErrorIn = (problem: Diagnostic) => (name: string) => ({
+  ...problem,
+  subject: name,
+  message: `${name} uses code with a type error. ${problem.message}`,
+});
 const usedBy =
   (source: ts.SourceFile, pos: number): Distrust =>
   (name) => {
@@ -2186,6 +2188,7 @@ export function untrustedStatements(
         // can invalidate the statement itself here, since every contracted class is a root.
         const deferred: Distrust = (name) => ({
           ...location(statement),
+          subject: name,
           message: `${name} depends on an inferred type outside the checked files. Include ${statement.getSourceFile().fileName} in the check`,
         });
         visitAll(statement, (node) => {
@@ -2202,6 +2205,7 @@ export function untrustedStatements(
       if (!wrong.length) continue;
       const distrust: Distrust = (name) => ({
         ...location(wrong[0]!),
+        subject: name,
         message: `${name} depends on a type that TypeScript infers here from a read by index, which can be undefined with noUncheckedIndexedAccess. Declare the type`,
       });
       // The code still does what it says. Only a proof that starts from the type is wrong.
