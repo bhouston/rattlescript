@@ -55,6 +55,7 @@ type FieldQuestion = (
 const wrongValues = new WeakMap<ts.TypeChecker, FieldQuestion>();
 /** Give what finds the code of a program that stores a value of another type in a field of a class. */
 export const registerWrong = (checker: ts.TypeChecker, found: FieldQuestion) => wrongValues.set(checker, found);
+export const hasStoreChecks = (checker: ts.TypeChecker) => wrongValues.has(checker);
 export const shapeStore = (type: ts.Type, key: string, checker: ts.TypeChecker, explicitResult = false) =>
   wrongValues.get(checker)?.(type, key, false, explicitResult);
 const missingValues = new WeakMap<ts.TypeChecker, MissingValues>();

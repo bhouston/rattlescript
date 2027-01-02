@@ -421,3 +421,83 @@ export function wrong(x: unknown): boolean {
   expect(verified).toEqual(['guarded']);
   expect(messages).toEqual(['Postcondition failed']);
 });
+
+test('a closed Effect 4 parameter uses its TypeScript fields but no decoder or filter facts', async () => {
+  const folder = 'effect-input';
+  fixture(
+    JSON.stringify({ name: 'effect', version: '4.2.2', types: 'Schema.d.ts' }),
+    folder + '/node_modules/effect/package.json',
+  );
+  fixture(
+    `export interface Schema<A> { readonly Type: A }
+export declare const Int: Schema<number>, Text: Schema<string>, Flag: Schema<boolean>, Mystery: Schema<any>;
+export declare function Struct<F extends Record<string, Schema<any>>>(f: F): Schema<{ readonly [K in keyof F]: F[K]['Type'] }>;
+export declare function decodeUnknownSync<A>(s: Schema<A>): (u: unknown) => A;`,
+    folder + '/node_modules/effect/Schema.d.ts',
+  );
+  const definition = `import * as Schema from 'effect';
+const Job = Schema.Struct({ id: Schema.Text, attempts: Schema.Int, ready: Schema.Flag });
+export type Job = typeof Job.Type;`;
+  fixture(definition, folder + '/job.ts');
+  const fn = `/** @ensures result === (job.attempts > 0) */
+export function started(job: Job): boolean { return job.attempts > 0; }
+`;
+  const source = definition + '\n' + fn;
+  const imported = `import type {Job} from './job.js';\n` + fn;
+  expect((await check(imported, {}, folder + '/imported.ts')).verified).toEqual(['started']);
+  const run = (name: string, extra: string, options: Options = {}) =>
+    check(source + extra, options, folder + '/' + name + '.ts');
+  const report = await run(
+    'positive',
+    `
+/** @ensures result === job.ready */
+export function ready(job: typeof Job.Type): boolean {return job.ready;}
+/** @ensures result === job.id */
+export function id(job: Job): string {return job.id;}
+/** @ensures result !== (job.attempts > 0) */
+export function wrong(job: Job): boolean {return job.attempts > 0;}
+/** @ensures Number.isInteger(result) */
+export function integer(job: Job): number {return job.attempts;}
+/** @ensures Number.isInteger(result) */
+export function parsed(x: unknown): number {return Schema.decodeUnknownSync(Job)(x).attempts;}`,
+  );
+  expect(report.verified, JSON.stringify(report.messages)).toEqual(['id', 'ready', 'started']);
+  expect(report.messages.filter((m) => m === 'Postcondition failed')).toHaveLength(2);
+  expect(report.messages).toContainEqual(expect.stringContaining('rules of effect@4.2.2 are untested'));
+  const getter = await check(
+    imported +
+      `let i=-1;
+const x: Job = {id:'', ready:true, get attempts(){ return ++i; }};
+started(x);`,
+    {},
+    folder + '/getter.ts',
+  );
+  expect(getter.verified).toEqual([]);
+  expect(getter.messages.join()).toContain('getter or a setter');
+  const alias = await run(
+    'alias',
+    `function change(x: Job) { const wider: {attempts: number|string}=x; wider.attempts='bad'; }`,
+  );
+  expect(alias.verified).toEqual([]);
+  expect(alias.messages.join()).toContain('given a value of another type');
+  const bad = await run(
+    'any',
+    `const Unclear = Schema.Struct({ n: Schema.Mystery });
+/** @ensures result > 1 */
+export function unchecked(input: typeof Unclear.Type): number {return input.n;}`,
+  );
+  expect(bad.verified).toEqual(['started']);
+  expect(bad.messages.join()).toContain('rules of effect@4.2.2 are untested');
+  const method = await run(
+    'method',
+    `export class Queue {
+    /** @ensures Number.isInteger(result) */
+    count(job: Job): number { return job.attempts; }
+  }`,
+  );
+  expect(method.verified.some((name) => name.includes('count'))).toBe(false);
+  expect(method.messages.length).toBeGreaterThan(0);
+  const disabled = await run('disabled', '', { schemaPlugins: [] });
+  expect(disabled.verified).toEqual([]);
+  expect(disabled.messages.join()).toContain('plugin is disabled');
+});
