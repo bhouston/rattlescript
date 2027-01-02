@@ -1,3 +1,4 @@
+import { TextBuilder } from './text-edits.js';
 import { dirname, relative, resolve } from 'node:path';
 import { methodFile } from './extensions.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
@@ -1030,7 +1031,8 @@ function project(
     }
   }
   const functions: { statement: ts.Statement; pieces: Piece[] }[] = [];
-  const projectedCallers = classesOnly && methodSources.generated?.has(resolve(source.fileName));
+  const projectionInfo = methodSources.generated?.get(resolve(source.fileName));
+  const projectedCallers = classesOnly && projectionInfo && !projectionInfo.typed;
   const objects = classesOnly && !projectedCallers ? undefined : objectFunctions(source, direct);
   // The functions that the projections of other files call.
   const wanted = classesOnly ? undefined : methodSources.wanted.get(resolve(source.fileName));
@@ -1372,7 +1374,10 @@ function project(
     for (const doc of lostTypes(source, statements, kept.map(({ text }) => text).join('')))
       pieces.push({ origin: doc.pos, text: '\n' + doc.getText() });
   }
-  const input = pieces.map((p) => p.text).join('');
+  const output = new TextBuilder<Piece>();
+  for (const part of pieces) output.copy(part.text, part.origin, part);
+  const projection = output.finish();
+  const input = projection.text;
   const unchanged = { text: input, bind() {}, original: (d: ProofDiagnostic) => d };
   // A helper that another file wants needs no contract.
   const parsed: ReturnType<typeof annotate> =
@@ -1388,17 +1393,12 @@ function project(
       .flatMap(({ importClause }) => importClause?.getText().match(/\w+/g) ?? []),
   );
   function original(d: ProofDiagnostic): ProofDiagnostic {
-    let offset = projected.getPositionOfLineAndCharacter(d.line - 1, d.column - 1);
-    for (const piece of pieces) {
-      if (offset < piece.text.length) {
-        const mapped = { ...d, ...error(Math.min(source.end, piece.origin + offset), d.message) };
-        if (piece.construction && d.kind === 'assertion')
-          Object.assign(mapped, error(piece.origin, 'Field initializers do not establish the class invariant'));
-        return mapped;
-      }
-      offset -= piece.text.length;
-    }
-    return d;
+    const offset = projected.getPositionOfLineAndCharacter(d.line - 1, d.column - 1);
+    const piece = projection.data(offset);
+    if (!piece || offset >= input.length) return d;
+    if (piece.construction && d.kind === 'assertion')
+      return { ...d, ...error(piece.origin, 'Field initializers do not establish the class invariant') };
+    return { ...d, ...error(Math.min(source.end, projection.origin(offset)), d.message) };
   }
   if ('message' in parsed) return original(parsed);
   // The projection leaves out a `const screen = ...` that it cannot copy, which must not become the screen of the page.

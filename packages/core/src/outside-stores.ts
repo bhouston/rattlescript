@@ -240,7 +240,7 @@ export function outsideStores(
     () => {
       throw new Error('No library is read in the search for a base class');
     },
-    generated,
+    { classes: { generated } },
   );
   const keeping = new Map<ts.ClassDeclaration, boolean>();
   /**

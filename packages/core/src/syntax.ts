@@ -1,3 +1,4 @@
+import { applyEdits, type TextEdit } from './text-edits.js';
 import { declaredNames, entryDeclaration } from './entry-value.js';
 import { confusedLimit, contractEdits } from './contract-expression.js';
 import { ownLimit } from './module-writes.js';
@@ -10,11 +11,8 @@ interface Token {
   end: number;
   text: string;
 }
-interface Edit {
+interface Edit extends TextEdit {
   clause?: string;
-  start: number;
-  end: number;
-  text: string;
 }
 // Keep proof-only modifiers out of the executable AST. Track the exact
 // declaration rather than trusting synthetic names or comments in user code.
@@ -337,16 +335,8 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
 
   edits.push(...closing);
   edits.sort((a, b) => a.start - b.start);
-  let text = '';
-  let cursor = 0;
-  const offsets: number[] = [];
-  for (const edit of edits) {
-    text += input.slice(cursor, edit.start);
-    offsets.push(text.length);
-    text += edit.text;
-    cursor = edit.end;
-  }
-  text += input.slice(cursor);
+  const rewrite = applyEdits(input, edits);
+  let text = rewrite.text;
   const end = text.length;
   text +=
     '\nimport { type int, type float64, type float32, type IncreasingBigInt, type GrowingStep, forall, exists, ' +
@@ -374,13 +364,8 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
   }
   // The edit before a rewritten position, and the position in the input.
   function origin(offset: number) {
-    for (let i = edits.length - 1; i >= 0; i--) {
-      const edit = edits[i]!;
-      const delta = offset - offsets[i]!;
-      if (delta < 0) continue;
-      const start = delta < edit.text.length ? edit.start : edit.end + delta - edit.text.length;
-      return { edit, start: Math.min(input.length, start) };
-    }
+    const edit = rewrite.data(offset);
+    if (edit) return { edit, start: Math.min(input.length, rewrite.origin(offset)) };
   }
   const importType = (node: ts.Node): ts.Node | undefined =>
     ts.isImportTypeNode(node) && /^'\.|^"\./.test(node.argument.getText(generated))
@@ -428,10 +413,34 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
   return parsed.original({ file, line: line + 1, column: character + 1, message: confusedLimit(limit.text) });
 }
 
+// Limit native type lookup to class trees selected by the ordinary checker. In particular,
+// never treat a TypeScript JSDoc type as a checked annotation.
+const classTrees = new WeakMap<ts.SourceFile, ReadonlyMap<string, ts.TypeNode>>();
+export function typedClassTree(source: ts.SourceFile, aliases: ReadonlyMap<string, ts.TypeNode>) {
+  classTrees.set(source, aliases);
+  return source;
+}
+function typedMember(node: ts.Node, type: ts.TypeNode | undefined) {
+  if (!type) return;
+  const aliases = classTrees.get(node.getSourceFile());
+  if (!aliases) return;
+  return ts.isTypeReferenceNode(type) && ts.isIdentifier(type.typeName)
+    ? (aliases.get(type.typeName.text) ?? type)
+    : type;
+}
+
 /** The type in the comment of a declaration. TypeScript reads one only in JavaScript, so it can be wrong elsewhere. */
 export const commentType = (node: ts.Node) =>
-  node.flags & ts.NodeFlags.JavaScriptFile ? ts.getJSDocType(node) : undefined;
+  node.flags & ts.NodeFlags.JavaScriptFile
+    ? ts.getJSDocType(node)
+    : ts.isParameter(node) || ts.isPropertyDeclaration(node)
+      ? typedMember(node, node.type)
+      : undefined;
 
 /** The same for the result of a function. */
 export const commentReturnType = (node: ts.Node) =>
-  node.flags & ts.NodeFlags.JavaScriptFile ? ts.getJSDocReturnType(node) : undefined;
+  node.flags & ts.NodeFlags.JavaScriptFile
+    ? ts.getJSDocReturnType(node)
+    : ts.isFunctionLike(node)
+      ? typedMember(node, node.type)
+      : undefined;

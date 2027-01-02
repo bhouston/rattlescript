@@ -1,3 +1,4 @@
+import { TextBuilder, type TextEdit } from './text-edits.js';
 import { bindingOf, namesOf } from './scopes.js';
 import { contains } from './var-scope.js';
 import { typescriptFile } from './extensions.js';
@@ -760,6 +761,104 @@ function viewInvariants(cls: ts.ClassDeclaration, checker: ts.TypeChecker) {
   });
 }
 
+/** Classes whose annotations have the same meaning in the ordinary and method checkers.
+ * More complex types still need the adaptations below. */
+export function sourceClasses(source: ts.SourceFile, program: ts.SourceFile, checker: ts.TypeChecker) {
+  // A type alias is available by name only in the ordinary program. Keep its
+  // declaration node, which has a real source range and a checked primitive type.
+  const primitive = new Set([
+    ts.SyntaxKind.NumberKeyword,
+    ts.SyntaxKind.BigIntKeyword,
+    ts.SyntaxKind.BooleanKeyword,
+    ts.SyntaxKind.StringKeyword,
+  ]);
+  const aliases = new Map<string, ts.TypeNode>();
+  for (const node of program.statements) {
+    if (!ts.isTypeAliasDeclaration(node) || node.typeParameters || knownNumericType(node.name.text)) continue;
+    const type = checker.getTypeFromTypeNode(node.type);
+    if (
+      type.flags & (ts.TypeFlags.Number | ts.TypeFlags.String | ts.TypeFlags.Boolean | ts.TypeFlags.BigInt) &&
+      primitive.has(node.type.kind)
+    )
+      aliases.set(node.name.text, node.type);
+  }
+  function supportedType(type: ts.TypeNode | undefined): boolean {
+    if (!type) return false;
+    if (ts.isTypeReferenceNode(type))
+      return !type.typeArguments && ts.isIdentifier(type.typeName) && aliases.has(type.typeName.text);
+    if (ts.isUnionTypeNode(type))
+      return type.types.every(
+        (t) =>
+          supportedType(t) ||
+          t.kind === ts.SyntaxKind.UndefinedKeyword ||
+          (ts.isLiteralTypeNode(t) && t.literal.kind === ts.SyntaxKind.NullKeyword),
+      );
+    if (ts.isArrayTypeNode(type)) return supportedType(type.elementType);
+    return primitive.has(type.kind) || type.kind === ts.SyntaxKind.VoidKeyword;
+  }
+  const parameter = (p: ts.ParameterDeclaration) =>
+    ts.isIdentifier(p.name) &&
+    supportedType(p.type) &&
+    !p.questionToken &&
+    !p.initializer &&
+    !p.dotDotDotToken &&
+    !p.modifiers;
+  if (
+    !source.statements.every((node, index) => {
+      if (ts.isTypeAliasDeclaration(node)) return aliases.has(node.name.text);
+      if (ts.isFunctionDeclaration(node))
+        return (
+          !!node.body &&
+          supportedType(node.type) &&
+          node.parameters.every(parameter) &&
+          !node.typeParameters &&
+          !classCaller(node) &&
+          !instanceCaller(node)
+        );
+      if (
+        !plainClass(node) ||
+        unsupportedMember(node) ||
+        !node.name ||
+        node.typeParameters ||
+        node.heritageClauses ||
+        !!scalarIn(checker.getTypeAtLocation(program.statements[index]!), checker)
+      )
+        return false;
+      return node.members.every((member) => {
+        if (ts.isConstructorDeclaration(member)) return !!member.body && member.parameters.every(parameter);
+        if (
+          !member.name ||
+          !ts.isIdentifier(member.name) ||
+          (ts.canHaveDecorators(member) && ts.getDecorators(member)?.length)
+        )
+          return false;
+        if (ts.isPropertyDeclaration(member))
+          return !!member.initializer && supportedType(member.type) && !member.questionToken;
+        return (
+          (ts.isMethodDeclaration(member) || ts.isGetAccessorDeclaration(member)) &&
+          !!member.body &&
+          !member.typeParameters &&
+          supportedType(member.type) &&
+          member.parameters.every(parameter)
+        );
+      });
+    })
+  )
+    return;
+  if (!source.statements.some(contractClass)) return;
+  return {
+    text: source.text,
+    origin: (offset: number) => offset,
+    typed: aliases,
+    packageTypes: new Map<string, ts.Type>(),
+    fixedViews: new Map<string, string[]>(),
+    emitterBases: emitterBases(program, checker),
+    outputDefaults: new Set<number>(),
+    problems: [],
+    hasContracts: true,
+  };
+}
+
 export function classesAsJavaScript(
   source: ts.SourceFile,
   // The same module as the type checker sees it.
@@ -774,7 +873,7 @@ export function classesAsJavaScript(
     source.statements.filter(ts.isFunctionDeclaration).flatMap((fn) => classCaller(fn)?.name ?? []),
   );
   // Sorted edits on the original text: replace [start, end) with text.
-  const edits: { start: number; end: number; text: string }[] = [];
+  const edits: TextEdit[] = [];
   const remove = (node: ts.Node, from = node.getStart()) => edits.push({ start: from, end: node.end, text: '' });
   // Add tags to the last JSDoc block, or create one before the declaration.
   function document(node: ts.Node, tags: string[]) {
@@ -1348,25 +1447,20 @@ export function classesAsJavaScript(
   }
   edits.sort((a, b) => a.start - b.start || a.end - b.end);
   // Copied text maps offset by offset; inserted text maps to where it was inserted.
-  const segments: { from: number; origin: number; span: number }[] = [];
-  let text = '';
+  const output = new TextBuilder();
   const kept = new Set<string>();
   for (const cls of [...classes, ...callers]) {
     let cursor = cls.getFullStart();
-    const append = (chunk: string, origin: number, copied: boolean) => {
-      segments.push({ from: text.length, origin, span: copied ? chunk.length : 0 });
-      text += chunk;
-    };
     for (const edit of edits) {
       if (edit.start < cursor || edit.end > cls.end) continue;
-      append(source.text.slice(cursor, edit.start), cursor, true);
-      append(edit.text, edit.start, false);
+      output.copy(source.text.slice(cursor, edit.start), cursor);
+      output.append(edit.text, edit.start);
       cursor = edit.end;
     }
-    append(source.text.slice(cursor, cls.end) + '\n', cursor, true);
+    output.copy(source.text.slice(cursor, cls.end) + '\n', cursor);
     if (ts.isClassDeclaration(cls) && cls.name) kept.add(cls.name.text);
   }
-  segments.push({ from: text.length, origin: source.getStart(), span: 0 });
+  let text = '';
   // Another file imports each class by its own name. Re-exporting a named export
   // gives its symbol a second declaration, so classProblem cannot identify its fields.
   const missing = new Set(kept);
@@ -1377,17 +1471,14 @@ export function classesAsJavaScript(
   }
   if (missing.size) text += `export { ${[...missing].join(', ')} };\n`;
   text += context(source, program, checker, kept, importClass, classArrays, callers);
+  output.append(text + declarations, source.getStart());
   return {
-    text: text + declarations,
+    ...output.finish(),
     packageTypes,
     fixedViews,
     emitterBases: emitterBases(program, checker),
     outputDefaults,
     problems,
     hasContracts: classes.some(contractClass) || callers.size > 0,
-    origin(offset: number) {
-      const segment = segments.findLast((s) => s.from <= offset)!;
-      return segment.origin + Math.min(offset - segment.from, segment.span);
-    },
   };
 }

@@ -74,6 +74,7 @@ import {
   instanceCaller,
   scalarClassCaller,
   classesAsJavaScript,
+  sourceClasses,
   keptClasses,
   type ImportClass,
 } from './ts-classes.js';
@@ -92,7 +93,7 @@ import { strictStores } from './strict-stores.js';
 import { checkSettings, type Settings } from './settings.js';
 import { indirectStores, outsideStores } from './outside-stores.js';
 import { namedWrites } from './module-writes.js';
-import { mayDerive, memberPlace, unrelatedObjects, type Overrider } from './patches.js';
+import { mayDerive, unrelatedObjects, type Overrider } from './patches.js';
 import { browserArguments, browserObjects, otherMaps, seenAs, wrongStores, type BuiltinWrite } from './wrong-stores.js';
 import { namesOf } from './scopes.js';
 import { boundArrow, functionNames, loadsNothing, moduleSpecifier } from './module-scope.js';
@@ -146,12 +147,13 @@ function connectedFiles(
   { verbatimModuleSyntax: verbatim = false, allowImportingTsExtensions: direct = false }: ts.CompilerOptions,
   /** The files with proofs that the methods of a file need. A projection has no imports. */
   proofs: (file: string) => readonly string[] = () => [],
+  sourceOf: (file: string) => ts.SourceFile | undefined = (file) => program.getSourceFile(file),
 ): { groups: string[][]; types: string[]; loaded: (group: string[], later?: boolean) => string[] } {
   const checker = program.getTypeChecker();
   const edges = new Map<string, Set<string>>();
   const types = new Set<string>();
   function* imports(file: string) {
-    const source = program.getSourceFile(file);
+    const source = sourceOf(file);
     const written = [
       ...(source?.statements ?? []),
       // `@import` tags, and types such as `import('./b.js').T`. TypeScript lists every specifier that it resolves.
@@ -175,7 +177,7 @@ function connectedFiles(
   }
   /** The scripts that imports such as `./c.js?x` load. TypeScript does not find them, so they are no part of a group. */
   const urlImports = (file: string) =>
-    (program.getSourceFile(file)?.statements ?? []).flatMap((node) => {
+    (sourceOf(file)?.statements ?? []).flatMap((node) => {
       const name = moduleSpecifier(node)?.text;
       if (!name || loadsNothing(node, direct || verbatim || urlPaths(name).some((path) => typescriptFile.test(path))))
         return [];
@@ -237,13 +239,11 @@ function connectedFiles(
   }
   /** The files that `import('./b.js')` can load. */
   const dynamicImports = (file: string) =>
-    ((program.getSourceFile(file) as { imports?: ts.StringLiteralLike[] } | undefined)?.imports ?? []).flatMap(
-      (name) => {
-        const target =
-          ts.isCallExpression(name.parent) && checker.getSymbolAtLocation(name)?.declarations?.find(ts.isSourceFile);
-        return target && (relativePath(name.text) || aliased(target)) ? [resolve(target.fileName)] : [];
-      },
-    );
+    ((sourceOf(file) as { imports?: ts.StringLiteralLike[] } | undefined)?.imports ?? []).flatMap((name) => {
+      const target =
+        ts.isCallExpression(name.parent) && checker.getSymbolAtLocation(name)?.declarations?.find(ts.isSourceFile);
+      return target && (relativePath(name.text) || aliased(target)) ? [resolve(target.fileName)] : [];
+    });
   // The files that run with a group and are not part of it. Set `later` to add those that a dynamic import can load.
   const loaded = (group: string[], later = false) => {
     const own = new Set(group);
@@ -477,6 +477,7 @@ function checkTypes(
     parsedSource,
     unmodeled: rejected,
     files: named,
+    methodFiles,
   }: LoadedProgram,
   verbatim: boolean,
   projected: boolean,
@@ -487,6 +488,13 @@ function checkTypes(
   const unmodeled = new Set<string>(rejected);
   const untrusted = new Map<ts.Node, Distrust>();
   for (const file of group) {
+    // Empty projections only supply method names and proof dependencies. The
+    // ordinary source of the same name must not be checked or lowered again.
+    const projectedFile = methodFiles?.get(file);
+    if (projectedFile) {
+      sources.push(projectedFile);
+      continue;
+    }
     const source = program.getSourceFile(file);
     const reject = (message: string) => diagnostics.push({ file, line: 1, column: 1, message });
     if (!source || (!virtual(file) && !ts.sys.fileExists(file))) {
@@ -719,7 +727,7 @@ async function checkGroup(
         : diagnostics,
     failures: [],
     unchecked: files.reduce((sum, file) => {
-      const source = rejectedSources.get(file) ?? program.getSourceFile(file);
+      const source = rejectedSources.get(file) ?? loaded.methodFiles?.get(file) ?? program.getSourceFile(file);
       return sum + (source ? countFunctions(source, false) : 0);
     }, 0),
     withoutContract: 0,
@@ -738,21 +746,18 @@ async function checkGroup(
   });
   let stores: ReturnType<typeof outsideStores> | undefined;
   const lowerAll = (all: ts.SourceFile[], statementsOnly?: boolean) =>
-    lower(
-      all,
-      checker,
-      libs,
-      config.float64,
-      config.mixed,
-      names,
-      config.projected,
+    lower(all, checker, libs, {
+      float64: config.float64,
+      forceMixed: config.mixed,
+      allNames: names,
+      projected: config.projected,
       library,
       untrusted,
       statementsOnly,
-      others,
+      loaded: others,
       elsewhere,
       trustedElsewhere,
-      (object, cls) =>
+      mayBe: (object, cls) =>
         elsewhere.has(object.getSourceFile())
           ? (stores ??= outsideStores(
               [...all, ...others],
@@ -764,15 +769,15 @@ async function checkGroup(
               config.assumeNoExternalAliasing,
             )).holds(object, cls)
           : mayBe(object, cls),
-      config.contractsOnly && !config.projected,
-      program.getCompilerOptions(),
-      !config.projected && config.closedRegexImports,
-      !config.projected && config.closedCollectionImports,
-      browserArguments,
-      (file) => !!parsedSource(file)?.replacesText,
-      !config.projected && config.closedHelperImports,
-      config.assumeStableGlobals,
-    );
+      contractsOnly: config.contractsOnly && !config.projected,
+      options: program.getCompilerOptions(),
+      closedRegexImports: !config.projected && config.closedRegexImports,
+      closedCollectionImports: !config.projected && config.closedCollectionImports,
+      argumentsOfBrowser: browserArguments,
+      replacesText: (file) => !!parsedSource(file)?.replacesText,
+      closedHelperImports: !config.projected && config.closedHelperImports,
+      assumeStableGlobals: config.assumeStableGlobals,
+    });
   if (sources.length !== files.length) {
     // The other problems of the modules, so that one run lists them all.
     if (!config.projected) {
@@ -943,7 +948,7 @@ async function checkGroup(
       );
     }
     // Report in the order of the source.
-    const place = ({ loc }: Fn) => parsedSource(loc.file)?.original({ ...loc, message: '' }) ?? loc;
+    const place = ({ loc }: Fn) => sourcePosition(parsedSource, loc);
     functions = functions
       .map((fn) => ({ fn, at: place(fn) }))
       .toSorted((a, b) => a.at.line - b.at.line || a.at.column - b.at.column)
@@ -1109,6 +1114,13 @@ function proofLevel(item: Assumptions): NonNullable<CompileReport['proofLevels']
   return { name, file, line, column, level: reasons.length ? 'conditional' : 'core', reasons };
 }
 
+// Positions without diagnostic metadata follow the same path as the primary diagnostic.
+// Map each checked location once. Locations already supplied by the original source bypass this step.
+function sourcePosition(parsedSource: LoadedProgram['parsedSource'], { file, line, column }: Location): Location {
+  const position = parsedSource(file)?.original({ file, line, column, message: '' });
+  return position ? { file: position.file, line: position.line, column: position.column } : { file, line, column };
+}
+
 // List the inputs and goals of each proof at their positions in the original source.
 function describeProofs(
   { verified, signatures, goals }: GroupResult,
@@ -1119,7 +1131,7 @@ function describeProofs(
   const assumptions: Assumptions[] = [];
   const evidence: Evidence[] = [];
   for (const item of collectAssumptions(verified, signatures, libs, index, config.projected, usage)) {
-    const loc = parsedSource(item.file)?.original({ ...item, message: '' }) ?? item;
+    const loc = sourcePosition(parsedSource, item);
     const inputs = {
       ...item,
       ...(config.closedCollectionImports && !config.projected && { closedCollectionImports: true as const }),
@@ -1150,7 +1162,7 @@ function describeProofs(
         const at =
           !declaration.package && (config.classesOnly || declaration.name.includes('.'))
             ? declaration
-            : (parsedSource(declaration.file)?.original({ ...declaration, message: '' }) ?? declaration);
+            : sourcePosition(parsedSource, declaration);
         return { ...declaration, file: at.file, line: at.line, column: at.column };
       }),
     };
@@ -1248,6 +1260,7 @@ async function checkProgram(
   collectors: Collectors,
   {
     classes,
+    ordinary,
     contractHelper,
     proposal,
     kinds,
@@ -1256,6 +1269,7 @@ async function checkProgram(
   }: {
     countSkipped?: boolean;
     classes?: ClassInputs;
+    ordinary?: ts.Program;
     contractHelper?: ContractHelper;
     proposal?: string;
     kinds?: boolean;
@@ -1269,11 +1283,16 @@ async function checkProgram(
     if (!classes) for (const path of paths) clauses.read(path);
   }
   const describe = !!(collectors.assumptions ?? collectors.evidence);
-  const connect = (program: ts.Program, files: string[], proofs?: (file: string) => readonly string[]) =>
-    connectedFiles(program, files, isImplementation(program), config.compilerOptions ?? {}, proofs);
+  const connect = (
+    program: ts.Program,
+    files: string[],
+    proofs?: (file: string) => readonly string[],
+    sourceOf?: (file: string) => ts.SourceFile | undefined,
+  ) => connectedFiles(program, files, isImplementation(program), config.compilerOptions ?? {}, proofs, sourceOf);
   let connection: ReturnType<typeof connect> | undefined;
   const loaded = loadProgram(paths, config, {
     classes,
+    ordinary,
     proposal,
     trackFields: describe || !!pass,
     keepOriginals: !!tests || !!collectors.replay,
@@ -1322,22 +1341,29 @@ async function checkProgram(
   if (pass && !classes) pass.declarations = loaded.declarationFiles;
   const trusted = (describe || config.proofLevels) && declarationIndex(loaded.contracts);
   const verbatim = !!config.compilerOptions?.verbatimModuleSyntax;
+  const sourceOf = (file: string) =>
+    loaded.methodFiles ? loaded.methodFiles.get(resolve(file)) : program.getSourceFile(file);
   const {
     groups: connected,
     types,
     loaded: runs,
   } = connection ??
-  connect(program, loaded.files, (file) => parsedSource(file)?.methods?.flatMap((method) => method.proofs) ?? []);
+  connect(
+    program,
+    loaded.files,
+    (file) => parsedSource(file)?.methods?.flatMap((method) => method.proofs) ?? [],
+    sourceOf,
+  );
   if (clauses && !classes)
     for (const file of connected.flat()) clauses.read(loaded.virtual(file) ? file.slice(0, -3) : file);
   const names = functionNames(
-    connected.flat().flatMap((file) => program.getSourceFile(file) ?? []),
+    connected.flat().flatMap((file) => sourceOf(file) ?? []),
     // The path of the file that the user wrote.
     (file) => (loaded.virtual(file) ? file.replace(/\.[jt]s$/, '') : file),
     (source) => parsedSource(source.fileName)?.methods ?? [],
     collectors.moduleNames,
   );
-  const typeSources = types.flatMap((file) => program.getSourceFile(file) ?? []);
+  const typeSources = types.flatMap((file) => sourceOf(file) ?? []);
   const library = libraryImports(
     program,
     loaded.options,
@@ -1352,7 +1378,7 @@ async function checkProgram(
   const running = connected.flatMap((files) => runs(files));
   const near = new Set([...checked, ...running]);
   const apart = [...loaded.others, ...runs([...near, ...loaded.others], true)].filter((file) => !near.has(file));
-  const sourcesOf = (files: Iterable<string>) => [...files].flatMap((file) => program.getSourceFile(file) ?? []);
+  const sourcesOf = (files: Iterable<string>) => [...files].flatMap((file) => sourceOf(file) ?? []);
   const trustedCode = sourcesOf(checked).map((file) => [file, trustedBodies(file)] as const);
   const all = sourcesOf([...near, ...apart]);
   // A store in any of the files can give a static field another object.
@@ -1401,7 +1427,7 @@ async function checkProgram(
         if (fn.expanded || fn.trusted || fn.linked) continue;
         for (const s of allStatements(fn.body)) {
           if (s.kind !== 'while' || !(s.inferred.invariant || s.inferred.decreases)) continue;
-          const at = parsedSource(s.loc.file)?.original({ ...s.loc, message: '' }) ?? s.loc;
+          const at = sourcePosition(parsedSource, s.loc);
           collectors.loops(at, declaredName(fn.name), s.inferred.invariant, s.inferred.decreases);
         }
       }
@@ -1413,7 +1439,7 @@ async function checkProgram(
     result.unchecked += group.unchecked;
     result.withoutContract += group.withoutContract;
     for (const { name, ...at } of group.uncheckedCalls) {
-      const { file, line, column } = parsedSource(at.file)?.original({ ...at, message: '' }) ?? at;
+      const { file, line, column } = sourcePosition(parsedSource, at);
       result.uncheckedCalls.push({ name, file, line, column });
     }
     for (const type of group.unmodeled) result.unmodeled.add(type);
@@ -1436,9 +1462,7 @@ async function checkProgram(
     for (const [fn, goals] of config.clauseGoals) {
       if (fn.linked) continue;
       for (const goal of goals) {
-        const at =
-          parsedSource(goal.file)?.original({ file: goal.file, line: goal.line, column: goal.column, message: '' }) ??
-          goal;
+        const at = sourcePosition(parsedSource, goal);
         clauses.goals.push({ ...goal, file: resolve(at.file), line: at.line, column: at.column });
       }
     }
@@ -1682,7 +1706,9 @@ function classInputs(
     };
   const rewrite = (file: string, source: ts.SourceFile) => {
     try {
-      const rewritten = classesAsJavaScript(source, program.getSourceFile(file)!, checker, importClass(file));
+      const direct =
+        files.size === 1 && files.has(file) ? sourceClasses(source, program.getSourceFile(file)!, checker) : undefined;
+      const rewritten = direct ?? classesAsJavaScript(source, program.getSourceFile(file)!, checker, importClass(file));
       for (const { unsupported, message } of rewritten.problems)
         diagnostics.push({ ...location(unsupported), file, message });
       const { statements } = program.getSourceFile(file)!;
@@ -1733,7 +1759,7 @@ function classInputs(
           }
         }
       }
-      generated.set(file + '.js', {
+      generated.set(direct ? file : file + '.js', {
         ...rewritten,
         optionalObjects,
         source,
@@ -1863,13 +1889,18 @@ function classInputs(
       continue;
     }
     if (classFiles.has(file + '.js')) throw new Error('Reserved compiler path already exists: ' + file + '.js');
-    if (rewrite(file, source)) roots.push(file + '.js');
+    if (rewrite(file, source)) {
+      if (generated.has(file)) {
+        distrusted.set(file, names);
+        roots.push(file);
+      } else roots.push(file + '.js');
+    }
   }
   // Rewriting a file can add the files that it imports.
   for (const file of imported) if (!generated.has(file + '.js')) rewrite(file, classFiles.get(file)!);
   // A method can break an invariant in a file that this run does not check. The errors of that file are not of this run.
   for (const [file, source] of classFiles) {
-    if (!typescriptFile.test(file) || generated.has(file + '.js')) continue;
+    if (!typescriptFile.test(file) || generated.has(file) || generated.has(file + '.js')) continue;
     if (!source.statements.some((s) => ts.isClassDeclaration(s) && classInvariants(s).length)) continue;
     const reported = diagnostics.length;
     rewrite(file, source);
@@ -1886,7 +1917,7 @@ function classInputs(
             (s): s is ts.ClassDeclaration => ts.isClassDeclaration(s) && !!name && s.name?.text === name.text,
           )
       : undefined;
-  const original = (loc: Location) => parsedSource(loc.file)?.original({ ...loc, message: '' }) ?? loc;
+  const original = (loc: Location) => sourcePosition(parsedSource, loc);
   const others = apart.flatMap((file) => program.getSourceFile(file) ?? []);
   const wrongStore = wrongStores(
     program,
@@ -1910,9 +1941,8 @@ function classInputs(
       distrusted,
       wrongStore,
       indirectStores: indirectStores(program),
-      replaced: (cls, key) =>
-        replacedMembers.get(memberPlace(written(resolve(cls.getSourceFile().fileName)), cls, key)),
-      replacedNames: (file) => replacedNames.get(resolve(written(resolve(file)))),
+      replaced: replacedMembers,
+      replacedNames,
       mayWrite: (file, cls, key, kind) => {
         const [source, named] = [program.getSourceFile(written(resolve(file.fileName))), inProgram(cls)];
         const objects = source && namedWrites(source)[kind].get(key);
@@ -1933,8 +1963,7 @@ function classInputs(
             ),
         };
       },
-      overridden: (cls, key) =>
-        overriders.get(memberPlace(written(resolve(cls.getSourceFile().fileName)), cls, key)) ?? [],
+      overridden: overriders,
       mayDerive: (...classes) => {
         const [cls, from] = classes.map(inProgram);
         return !cls || !from || mayDerive(cls, from, checker);
@@ -1987,7 +2016,7 @@ async function checkClasses(
   const lines = new Map<string, ts.SourceFile>();
   const locate = <T extends Location>(loc: T): T => {
     const entry = classes.generated.get(resolve(loc.file));
-    if (!entry) return loc;
+    if (!entry || entry.typed) return loc;
     let text = lines.get(loc.file);
     if (!text) lines.set(loc.file, (text = ts.createSourceFile(loc.file, entry.text, ts.ScriptTarget.ES2022)));
     const offset = text.getPositionOfLineAndCharacter(loc.line - 1, loc.column - 1);
@@ -2024,6 +2053,7 @@ async function checkClasses(
       return group.trusted.includes(name) ? inSource(signature, previous.loaded) : undefined;
     },
     classes,
+    ordinary: previous.loaded.program,
     firstCase,
     kinds: kinds || !!collectors.clauses,
   });

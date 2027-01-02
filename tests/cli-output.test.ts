@@ -148,7 +148,16 @@ test.each(['', '--format=github', '--json', '--review', '--assumptions', '--evid
 );
 
 test('exit codes separate misused checks', () => {
-  for (const flags of ['--json', '--evidence', '--assumptions', '--review', '--gen-tests=x.mjs', '--format=github'])
+  for (const flags of [
+    '--json',
+    '--evidence',
+    '--assumptions',
+    '--review',
+    '--gen-tests=x.mjs',
+    '--format=github',
+    '--modular',
+    '--workers=4',
+  ])
     expect(status('examples/refund.js', '--watch', flags), flags).toBe(2);
   expect(status('examples/refund.js', '--format', 'github', '--json')).toBe(2);
   expect(status('examples/clamp.ts', '--watch', '--isolated')).toBe(2);
