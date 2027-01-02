@@ -147,9 +147,17 @@ A default import such as `import icon from './icon.svg'` also works when `declar
 
 Any other file, such as `.vue` or `.wasm`, is rejected, because a bundler can load it as code.
 
+## Workspace packages
+
+A TypeScript project can import source from a linked package in its `dependencies`. For example, the consumer declares `"shapes": "workspace:*"` and the linked package declares `"name": "shapes"` and `"exports": { "./items": "./src/items.ts" }`. Run the check in the consumer. Each package keeps its own `tsconfig.json`.
+
+The export must name a single `.ts` file included in the linked project's configuration. VerifyScript compares resolution and type settings, including `moduleResolution`, `strict` and `exactOptionalPropertyTypes`. The consumer supplies ambient packages through `types`. Files installed inside `node_modules` cannot supply checked workspace source.
+
+`import type { Item } from 'shapes/items'` reads the type without running the file. With `verbatimModuleSyntax`, `import { type Item } from 'shapes/items'` still runs the module, so the check includes its initialization.
+
 ## Path aliases
 
-An import or re-export can use an alias from `paths`, `baseUrl` or `rootDirs` if it leads to a source file that is also being checked. Other imports by name are [packages with contracts](contracts.md#contracts-of-packages), which use the same resolution options. `@verifyscript/core` always means the version that runs the check.
+An import or re-export can use an alias from `paths`, `baseUrl` or `rootDirs` if it leads to a source file that is also being checked. Other imports by name, apart from [workspace source](#workspace-packages), are [packages with contracts](contracts.md#contracts-of-packages), which use the same resolution options. `@verifyscript/core` always means the version that runs the check.
 
 The import is rejected when the alias is ambiguous, and the [message](#look-up-an-error-message) says why.
 

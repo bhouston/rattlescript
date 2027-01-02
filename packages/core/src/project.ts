@@ -1,4 +1,5 @@
 import { basename, dirname, join, relative, resolve } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { isBuiltin } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
@@ -311,6 +312,76 @@ export function loadProject(files: string[] = [], settings: ProjectSettings = {}
 
 const core = '@verifyscript/core';
 
+// A package manager links a workspace dependency into node_modules. Only an explicit
+// source export in a different local package can join the consumer's dependency graph.
+export function workspaceExport(specifier: ts.StringLiteralLike, target: string, host: ts.CompilerHost) {
+  if (!ts.isImportDeclaration(specifier.parent)) return;
+  const from = specifier.getSourceFile().fileName;
+  if (
+    !typescriptFile.test(from) ||
+    !typescriptFile.test(target) ||
+    declarationFile.test(target) ||
+    /[\\/]node_modules[\\/]/.test(from + '/' + target) ||
+    !ts.sys.realpath
+  )
+    return;
+  const name = specifier.text;
+  const pkg = /^((?:@[\w.-]+\/)?[\w-][\w.-]*)(?:\/[\w-][\w.-]*)*$/.exec(name)?.[1];
+  if (!pkg || isBuiltin(name)) return;
+  const readManifest = (path: string) => {
+    const { config, error } = ts.parseConfigFileTextToJson(path, host.readFile(path) ?? '');
+    if (!error && !config?.browser && !config?.alias && !config?.['react-native']) return config;
+  };
+  const manifest = ts.findConfigFile(dirname(from), (path) => host.fileExists(path), 'package.json');
+  if (!manifest) return;
+  const consumer = readManifest(manifest);
+  const version = consumer?.dependencies?.[pkg];
+  if (!consumer?.name || consumer.name === pkg || typeof version !== 'string' || !version.startsWith('workspace:'))
+    return;
+  const link = ts.findConfigFile(dirname(from), (path) => ts.sys.directoryExists(path), 'node_modules/' + pkg);
+  if (!link) return;
+  const folder = ts.sys.realpath(link);
+  if (/[\\/]node_modules[\\/]/.test(folder)) return;
+  const provider = readManifest(join(folder, 'package.json'));
+  const entry = provider?.exports?.['.' + name.slice(pkg.length)];
+  if (
+    provider?.name !== pkg ||
+    typeof entry !== 'string' ||
+    !/^\.\/[\w./-]+\.ts$/.test(entry) ||
+    entry.split('/').includes('..') ||
+    resolve(folder, entry) !== resolve(target)
+  )
+    return;
+  if (resolve(ts.sys.realpath(target)) !== resolve(target)) return;
+  return join(folder, 'tsconfig.json');
+}
+
+// Both sides share one checker. Compare the settings that affect resolution and proof types.
+// The consumer supplies the ambient packages. The provider contributes no extra roots.
+export function workspaceSettings(project: string, target: string, options: ts.CompilerOptions): string | undefined {
+  if (typeof options.configFilePath !== 'string') return 'The consumer needs a tsconfig.json';
+  try {
+    const provider = read(project, {}, true);
+    if (!provider.fileNames.some((name) => resolve(name) === resolve(target)))
+      return 'The project does not include this file';
+    const consumer = read(options.configFilePath, {}, true);
+    const keys = [
+      ...honoured.filter((key) => key !== 'types' && key !== 'configFilePath'),
+      'strict',
+      'strictNullChecks',
+      'strictFunctionTypes',
+      'verbatimModuleSyntax',
+      'noUncheckedIndexedAccess',
+      'useDefineForClassFields',
+    ];
+    const conflict = keys.find((key) => !isDeepStrictEqual(provider.options[key], consumer.options[key]));
+    if (conflict) return `Compiler option '${conflict}' differs from ${options.configFilePath}`;
+  } catch (error) {
+    return String(error);
+  }
+  return;
+}
+
 /**
  * Resolve imports as TypeScript does, except that this package always means the running verifier and an
  * import between .vts files always means the checked source. No project setting can replace either.
@@ -373,6 +444,14 @@ export function resolveImports(
         return found(proof, ts.Extension.Ts);
       const mode = ts.getModeForUsageLocation(source, literal, options);
       const resolved = ts.resolveModuleName(literal.text, from, options, host, cache, redirected, mode);
+      const sourceFile = resolved.resolvedModule;
+      if (
+        sourceFile?.isExternalLibraryImport &&
+        !aliasPaths(literal.text, options).length &&
+        workspaceExport(literal, sourceFile.resolvedFileName, host) &&
+        withoutAliases(literal, source, options, host) === sourceFile.resolvedFileName
+      )
+        return { ...resolved, resolvedModule: { ...sourceFile, isExternalLibraryImport: false } };
       const script = describedScript(resolved.resolvedModule, from, literal.text);
       // TypeScript keeps one file for all imports of a name. Without one that loads code, only the types matter.
       const { imports } = source as ts.SourceFile & { imports: readonly ts.StringLiteralLike[] };
@@ -468,7 +547,12 @@ export function aliasProblem(
 ): string | undefined {
   const name = specifier.text;
   const direct = isBuiltin(name) ? 'a Node.js module' : withoutAliases(specifier, source, options, host);
-  if (direct === target && !aliasPaths(name, options).length && localImport(name, source, target, host)) return;
+  if (
+    direct === target &&
+    !aliasPaths(name, options).length &&
+    (localImport(name, source, target, host) || workspaceExport(specifier, target, host))
+  )
+    return;
   if (direct)
     return direct === target ? ownPackage(name) : `Ambiguous import. Without paths and baseUrl, '${name}' is ${direct}`;
   const stem = target.replace(/\.\w+$/, '');
