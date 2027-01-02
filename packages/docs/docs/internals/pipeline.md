@@ -1342,7 +1342,9 @@ For a nullable text field, `expandGetter` combines the heap tag with the stored 
 
 For `number | string` method inputs, `annotated` and `obligation` both use `numberOrString` to check that the input has one of those two kinds. A class instance or an array of that class uses an unrestricted value. A test with `Array.isArray` observes that value in the contract and in the body.
 
-**Classes in ordinary modules** take a second pass. The first pass skips them. Then `analyze` calls `checkClasses`, which runs the same stages with isolated checking on the files that contain contract classes. `classInputs` chooses those files, and `classesAsJavaScript` converts TypeScript classes to JavaScript with JSDoc types. `checkClasses` maps the results back to the TypeScript source.
+**Classes in ordinary modules** take a second pass. The first pass skips them. Then `analyze` calls `checkClasses`, which runs the same stages with isolated checking on the files that contain contract classes. `classInputs` chooses those files. For a single TypeScript root with supported declarations, `sourceClasses` keeps the typed tree, including the declared fields, parameters and results. The ordinary checker resolves primitive aliases. `MethodSources` parses inserted clauses as TypeScript and looks up overrides and replacements by their original declaration. The ordinary pass owns top-level functions, so the class pass counts each method once.
+
+When a class needs additional declarations or rewritten syntax, including imported classes and parameter properties, `classesAsJavaScript` prepares the JavaScript projection and `checkClasses` maps its results back to TypeScript. Isolated JavaScript keeps its own projection.
 
 For method parameters and results, `annotation` in `ts-classes.ts` resolves a direct type alias for `number` or `string` at its use in the original TypeScript program. It writes the primitive into the projected JSDoc, including when an alias named `int` means any number.
 

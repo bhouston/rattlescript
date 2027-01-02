@@ -67,8 +67,10 @@ import type { Settings } from './settings.js';
 import type { indirectStores } from './outside-stores.js';
 import { wrongStores, type BrowserObject, type OtherMap, type SeenAs, type WrongStore } from './wrong-stores.js';
 
-/** The JavaScript form of a TypeScript class module, with the original types of its tagged parameters. */
+/** A TypeScript class module, either its typed tree or a projection with an offset map. */
 export interface ClassProjection extends MappedText {
+  /** Aliases resolved by the ordinary checker for methods read from their typed source. */
+  typed?: ReadonlyMap<string, ts.TypeNode>;
   packageTypes: ReadonlyMap<string, ts.Type>;
   /** Private readonly fields whose typed array length gets a checked invariant, by class. */
   fixedViews: ReadonlyMap<string, readonly string[]>;
@@ -90,7 +92,7 @@ export interface ClassProjection extends MappedText {
 /** The classes of an ordinary run, which the isolated method checker reads in a second pass. */
 export interface ClassInputs {
   roots: string[];
-  /** Rewritten TypeScript classes, also those that only another class uses, by the path of the generated .js file. */
+  /** Class inputs keyed by their original path or the virtual path of the generated JavaScript. */
   generated: ReadonlyMap<string, ClassProjection>;
   /** The members of rewritten classes that name a schema, with these names, by the path of the original file. */
   schemas: ReadonlyMap<string, { member: ts.Node; names: string[] }[]>;
@@ -103,9 +105,9 @@ export interface ClassInputs {
   /** Reflective stores which need the ordinary program to identify the callee. */
   indirectStores: ReturnType<typeof indirectStores>;
   /** Why a file that no import connects can replace a method or an accessor of a class. */
-  replaced: (cls: ts.ClassDeclaration, key: string) => string | undefined;
+  replaced: ReadonlyMap<string, string>;
   /** The members of built-ins that other code may replace, for a file, with whether it can replace an accessor. */
-  replacedNames: (file: string) => ReadonlyMap<string, boolean> | undefined;
+  replacedNames: ReadonlyMap<string, ReadonlyMap<string, boolean>>;
   /** Whether a write of a name in another file can change an object of a class. The generated form has fewer types. */
   mayWrite: (
     file: ts.SourceFile,
@@ -116,7 +118,7 @@ export interface ClassInputs {
   /** What can change the static members of a class, with the types of that run. */
   statics: (cls: ts.ClassDeclaration) => StaticScope;
   /** The classes in other files that override a member of a class. */
-  overridden: (cls: ts.ClassDeclaration, key: string) => readonly Overrider[];
+  overridden: ReadonlyMap<string, readonly Overrider[]>;
   /** Whether one class may derive from another one, as the names in the program say. */
   mayDerive: (cls: ts.ClassLikeDeclaration, from: ts.ClassLikeDeclaration) => boolean;
   /** The other classes whose type the code of that run gives to an object of a class. */
@@ -416,7 +418,11 @@ function rewriteProgram(
   const host = ts.createCompilerHost(options, true);
   resolveImports(host, options, native);
   // Files that exist only in memory.
-  const virtual = (path: string) => native.has(resolve(path)) || !!classes?.generated.has(resolve(path));
+  const virtual = (path: string) => {
+    const file = resolve(path);
+    const projection = classes?.generated.get(file);
+    return native.has(file) || !!(projection && !projection.typed);
+  };
   host.fileExists = (path) => virtual(path) || ts.sys.fileExists(resolve(path));
   const parse = host.getSourceFile.bind(host);
   const libraryFolder = resolve(host.getDefaultLibLocation!());
@@ -428,7 +434,9 @@ function rewriteProgram(
       const [parsing] = format;
       const { languageVersion, impliedNodeFormat } =
         typeof parsing === 'object' ? parsing : { languageVersion: parsing, impliedNodeFormat: undefined };
-      const generated = classes?.generated.get(path)?.text;
+      const projection = classes?.generated.get(path);
+      if (projection?.typed) return projection.source;
+      const generated = projection?.text;
       const source = () =>
         generated === undefined
           ? parse(path, ...format)
@@ -612,7 +620,8 @@ function rewriteProgram(
         classFiles.set(path, original);
       if (original?.isDeclarationFile && !platformFile(original)) return annotateDeclarations(original, format);
       if (!original || original.isDeclarationFile || !implementationFile(path)) return original;
-      if (projected && !javascriptFile.test(path)) return original;
+      const typedClass = classes?.generated.get(path)?.typed;
+      if (projected && !javascriptFile.test(path) && !typedClass) return original;
       if (keepOriginals && projected) originals.set(path, original.text);
       for (const { name } of contractCalls(original, projected)) calls.add(name);
       const fields: MethodFields | undefined = usage && new Map();
@@ -626,6 +635,7 @@ function rewriteProgram(
         for (const early of readsEarly(path)) untrusted.set(early.node.name!.text, early);
       if (!projected && inputs.files.includes(path)) proof = checkedImport(original, inputs.loadProof);
       let annotated = annotate(path, proof?.text ?? original.text, {
+        source: typedClass ? original : undefined,
         project: projected,
         float64,
         usage: fields,
