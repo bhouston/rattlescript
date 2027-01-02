@@ -154,4 +154,6 @@ formatBytes(1_048_575); // '1024 KB'
 
 VerifyScript 0.0.27 verified 86 declarations and reported 50 diagnostics. For example, it could not establish the type of `options.label` in `question-state.ts` because code outside the checked functions writes to that field in `evidence-store.ts`.
 
+A separate diagnostic links the numeric `caps.steps` field to an unrelated string dictionary that also uses the key `steps` ([#4345](https://github.com/bhouston/verifyscript/issues/4345)). Another check treats a call as if it could change a field before evaluating its own arguments ([#4346](https://github.com/bhouston/verifyscript/issues/4346)).
+
 The financial helpers operate on supplied data. They leave model calls, external data services and terminal interaction unchecked. Ranking depends on callbacks ([#491](https://github.com/bhouston/verifyscript/issues/491)), and the result of `calcTool` combines a named type with additional fields ([#2197](https://github.com/bhouston/verifyscript/issues/2197)). Where a bug breaks a contract, the precondition excludes its triggering inputs.

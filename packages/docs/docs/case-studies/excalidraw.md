@@ -162,4 +162,6 @@ segmentsIntersectAt(b, a); // [5, 0]
 
 ## Why coverage stops here
 
+Allow time for the whole-project check. The development verifier reached the hour limit in two surveys ([#4339](https://github.com/bhouston/verifyscript/issues/4339)). An interrupted check gives no verdict on the remaining contracts.
+
 The editor uses callbacks inside components and hooks, including `useCallback` ([#491](https://github.com/bhouston/verifyscript/issues/491)). A proof for a coordinate calculation leaves the surrounding editor state unchecked. Curve processing in `getSegmentsOnCurve` also depends on operations on arrays of records ([#598](https://github.com/bhouston/verifyscript/issues/598)).

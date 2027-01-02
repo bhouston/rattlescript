@@ -65,6 +65,14 @@ Inspect the affected declarations and raw project artifacts. A lost proof may ex
 
 Selected runs save a separate `study-comparison` artifact. Modular runs stay outside default history. Strict-store and effects experiments compare modes separately. The additional Three.js and self reviews retain their own reports. See the [tooling guide](studies/expansion/README.md) for details.
 
+## Report unexpected results
+
+Track every verifier crash, incomplete run, unexpected result and incorrect diagnostic in [VerifyScript issues](https://github.com/bhouston/verifyscript/issues). Search open and closed reports first. Reuse an open issue for the same failure. If a closed problem recurs, link the earlier investigation from the new report. Keep unrelated failures separate. A single cause that blocks many declarations needs one report listing its scope.
+
+Record the verifier revision or release, project pin, command, expected behavior, actual result, exit status and a link to the job or log. Include a reduced example when possible. File the report even if the only reproduction is the full project. For a suspected false proof, include a public input that contradicts the contract and prioritize the soundness investigation. Do not rerun an unchanged nightly to collect evidence.
+
+A counterexample that correctly exposes a project bug belongs in the study findings. A changed count or wording alone does not establish a verifier bug.
+
 ## Publish a study
 
 Follow the [case study recipe](CASE_STUDY_RECIPE.md) when publishing, correcting or deliberately revisiting a study. Record what readers can reproduce with the pinned release. A project may intentionally exhibit failing contracts. Neither a survey result nor a green integration check establishes what the reader will see.

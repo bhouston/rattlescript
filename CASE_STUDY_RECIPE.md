@@ -31,7 +31,7 @@ export default {
 };
 ```
 
-A TypeScript `project` already discovers annotated files. Use named `checks` in the same config for groups that need different settings. Choose `isolated` only when its assumptions hold. In isolated checks, `batchSize` controls worker lifetime. Changing it must preserve proof identities, levels and diagnostics. Report differences as bugs. See [configuration](packages/docs/docs/config.md) for these options and resource limits.
+A TypeScript `project` already discovers annotated files. Use named `checks` in the same config for groups that need different settings. Choose `isolated` only when its assumptions hold. For new isolated checks, start with `batchSize: 1` to recycle workers between independent units. Keep coupled files together. A whole-project check cannot set `batchSize`. Never enable isolation to work around a timeout. State and justify any assumption about stable globals or shared objects on the study page. Changing it must preserve proof identities, levels and diagnostics. Report differences as bugs. See [configuration](packages/docs/docs/config.md) for these options and resource limits.
 
 Use the same command and source files in the project’s own CI. Never require patches, rewritten copies, custom runners, file lists maintained by readers or a baseline comparison. A real failure must print the diagnostic and retain the exit status. If the built-in command cannot handle the study, file a VerifyScript issue.
 
@@ -40,7 +40,7 @@ Use the same command and source files in the project’s own CI. Never require p
 - Start with documented behavior. Cover boundary values, mutation, aliasing and error cases. Preserve the original behavior and intended guarantees. Investigate changed proofs and document any genuine loss of coverage. State the intended behavior even when the current implementation violates it. Keep valid failing examples in the normal run. Never narrow a precondition just to make a failure disappear.
 - Use only VerifyScript’s contract review, replay and [generated inputs](packages/docs/docs/generated-inputs.md) to challenge the claims. Test discovery with a new annotated file and confirm that a deliberately false claim fails. Remove that temporary control before committing.
 - Count a bug once per mistake, even when it affects several functions. Confirm it through the original public API and check that the project did not intend the behavior. Count only findings made during the study. Keep uncertain cases separate.
-- Reproduce verifier bugs, confusing diagnostics and coverage blockers on the release and current main. Search open and closed issues first. File new cases in [VerifyScript](https://github.com/bhouston/verifyscript/issues) with a minimal example, command, actual and expected results, affected scope and appropriate labels. Prioritize false proofs and label them `bug` and `soundness`.
+- Follow the [reporting procedure](CI_CASE_STUDY_STRATEGY.md#report-unexpected-results) for every crash, incomplete check, unexpected result or verifier error, including cases with a workaround. Try to reproduce on the release and current main. Search open and closed issues first. File new cases in [VerifyScript](https://github.com/bhouston/verifyscript/issues) with a minimal example, command, actual and expected results, affected scope and appropriate labels. Prioritize false proofs and label them `bug` and `soundness`.
 
 ### 4. Write the page
 

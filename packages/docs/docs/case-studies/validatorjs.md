@@ -166,4 +166,6 @@ validator.isAlphanumeric('καλό', 'el-GR');
 
 VerifyScript 0.0.27 verified 272 declarations and reported 10 diagnostics. One is the `shortCard` failure above. The report also lists two trusted declarations.
 
+A defaults merge in the password validator blocks a proof about the unrelated `loose` option in `isBoolean` ([#4343](https://github.com/bhouston/verifyscript/issues/4343)).
+
 Several contracts restrict the inputs to exclude the counterexamples above. The checks trust `assertString` and `isDate`. The handling of options and callbacks such as `cleanUpProtocol` lies outside the format checks ([#491](https://github.com/bhouston/verifyscript/issues/491)).

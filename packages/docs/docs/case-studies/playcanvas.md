@@ -194,6 +194,6 @@ direction.normalize(Vec3.ZERO); // [1, 2, 3]
 
 ## Why coverage stops here
 
-The command reports 240 verified declarations and 92 diagnostics. Many checks stop at the same read of `maxCombinedTextures` before initialization. The script factory passes the constructor returned by `Object.setPrototypeOf` to the registry. That is the same object as its first argument. Using the returned value avoids a [verifier crash](https://github.com/bhouston/verifyscript/issues/4337).
+The command reports 240 verified declarations and 92 diagnostics. The base constructor calls `initializeContextCaches` before the subclass sets `maxCombinedTextures`. This one early read blocks checks across the class hierarchy ([#2349](https://github.com/bhouston/verifyscript/issues/2349)). The script factory passes the constructor returned by `Object.setPrototypeOf` to the registry. That is the same object as its first argument. Using the returned value avoids a [verifier crash](https://github.com/bhouston/verifyscript/issues/4337).
 
 The engine passes browser objects and callbacks through several layers. `flatShadedIndex` uses a local function ([#491](https://github.com/bhouston/verifyscript/issues/491)), while `DynamicSkyEffect` depends on imported constants ([#2216](https://github.com/bhouston/verifyscript/issues/2216)). Some numerical contracts restrict the input range, so the proofs apply only within the stated bounds.

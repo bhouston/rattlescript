@@ -137,4 +137,6 @@ Another file of the project, [`country-headline-match.ts`](https://github.com/bh
 
 The command reports 255 verified declarations and 58 diagnostics. Other modules can change exported data such as `TIME_RANGE_MS`. The checker cannot assume its values stay constant, which also blocks callers of `timeRangeCutoff`.
 
+The reported failure for `normalizeMcpClientName` relies on identical ASCII strings giving different lowercase results. JavaScript cannot reproduce that model ([#4344](https://github.com/bhouston/verifyscript/issues/4344)).
+
 The study covers `src/utils`, `src/shared` and `shared`. Browser behavior such as the scheduling of `afterPaint` ([#491](https://github.com/bhouston/verifyscript/issues/491)) and storage access in `externalLink` ([#3154](https://github.com/bhouston/verifyscript/issues/3154)) falls outside the calculation proofs. `sourceChipLabel` also uses tables assembled during module initialization ([#2785](https://github.com/bhouston/verifyscript/issues/2785), [#2843](https://github.com/bhouston/verifyscript/issues/2843)).

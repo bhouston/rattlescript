@@ -205,6 +205,10 @@ The answer should be 2. The sum 9,007,199,254,740,993 rounds down to 9,007,199,2
 
 ## Why coverage stops here
 
+VerifyScript proved contracts on **462 functions and methods** out of 5,725 declarations under `src`. The command reported 239 diagnostics and 84 unchecked items. It exits with status 1 because some contracts fail or cannot be checked. Open `coverage/verifyscript/index.html` to see which declarations verified.
+
+Checking `Info.reset` alongside a curve class that also has a `points` field blocks a proof that succeeds in isolation ([#4341](https://github.com/bhouston/verifyscript/issues/4341)). The solver also runs out of memory on two `SphericalHarmonics3` contracts ([#4342](https://github.com/bhouston/verifyscript/issues/4342)).
+
 The [root configuration](https://github.com/bhouston/three.js/blob/verifyscript-case-study/verify.config.js) discovers annotated source files under `src`. Across 209 files, 48 functions, 775 methods and 97 accessors have postconditions. The command checks methods in isolation with 64-bit floating-point arithmetic and assumes runtime values match their declared types.
 
 The check can stop before it reaches a postcondition. For example, a matrix constructor can pass missing arguments to `set`. A read during material construction can also block checks in related classes ([#2349](https://github.com/bhouston/verifyscript/issues/2349)). The [study issue](https://github.com/bhouston/verifyscript/issues/3322) tracks these limits.
