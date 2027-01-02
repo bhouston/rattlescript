@@ -51,3 +51,7 @@ Append `--study-metrics` after the build ID for both runs to measure solver atte
 Each batch retains a first diagnostic and the reported number of unchecked functions. Treat dependency diagnostics as context, even if every candidate was skipped. A batch timeout emits unmeasured rows and the process exits with status 2 after saving the JSON to standard output. Other command failures stop the comparison.
 
 Diagnostics on the injected contract line belong to the candidate. When the verifier explicitly identifies the affected function by file, location and name, the replay also attributes a diagnostic in another file to that function. The `affectedBy` path and line then refer to the cause. Without this link, a dependency error remains batch context.
+
+## Type normalization
+
+[Replay the record experiment](records.md) to compare the same claims with their original annotations and with eligible readonly records expanded. Expanded runs are reported separately from ordinary proof counts.
