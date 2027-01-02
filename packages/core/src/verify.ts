@@ -22,7 +22,7 @@ import type { Assumptions } from './assumptions.js';
 import { basename, resolve } from 'node:path';
 import type ts from 'typescript';
 import { declarationFile, javascriptFile } from './extensions.js';
-import { analyze } from './pipeline.js';
+import { analyze, clearFailure } from './pipeline.js';
 export type {
   ContractStrength,
   ContractSummary,
@@ -222,7 +222,7 @@ export async function verifyWithClauseCoverage(paths: string[], config: Options 
   const inventory = new ClauseInventory();
   const { outputs: _, ...report } = await analyze(paths, false, config, { clauses: inventory, kinds: true });
   const clauses = inventory.report(report.diagnostics, report.trusted ?? []);
-  for (const d of report.diagnostics as ProofDiagnostic[]) delete d.kind;
+  for (const d of report.diagnostics as ProofDiagnostic[]) clearFailure(d);
   return { ...report, clauses };
 }
 

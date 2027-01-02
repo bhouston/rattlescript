@@ -428,8 +428,8 @@ export function inBody(source: ts.SourceFile, offset: number): boolean {
     });
 }
 
-/** The message for a tag that belongs to nothing that is checked. Set `message` for one outside a function body. */
-export function strayTag(source: ts.SourceFile, offset: number, message: string): string {
+/** The message for a tag that belongs to nothing that is checked. Outside a body the caller explains which declaration the tag needs. */
+export function strayTag(source: ts.SourceFile, offset: number): string | undefined {
   const [name] = /^\w+/.exec(source.text.slice(offset + 1))!;
   if (name === 'assert')
     return 'Expected @assert on its own line directly before a statement or the closing brace of a block of a checked function';
@@ -445,7 +445,7 @@ export function strayTag(source: ts.SourceFile, offset: number, message: string)
         : !ts.isFunctionExpression(n) && !ts.isFunctionDeclaration(n) && !!ts.forEachChild(n, readsArguments);
     if (fn && ts.isFunctionExpression(fn) && readsArguments(fn.body)) return argumentsUnsupported;
   }
-  if (!inBody(source, offset)) return message;
+  if (!inBody(source, offset)) return;
   if (name === 'invariant') return invariantPlace;
   return name === 'decreases'
     ? 'Expected @decreases on its own line directly before a loop of a checked function'

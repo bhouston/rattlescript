@@ -230,7 +230,8 @@ test.each([false, true])('checks whether a retry found a genuine violation (with
       expect(report.diagnostics).toEqual([
         {
           ...loc,
-          kind: 'postcondition',
+          kind: 'inconclusive',
+          obligation: 'postcondition',
           message: 'Inconclusive solver result for unproved postcondition. The solver gave up. Tighter bounds may help',
         },
       ]);
@@ -252,7 +253,8 @@ test('an unanswered feasibility check does not claim that the preconditions conf
     expect((await solve([candidate], { queryResourceLimit })).diagnostics).toEqual([
       {
         ...loc,
-        kind: 'other',
+        kind: 'inconclusive',
+        obligation: 'infeasible-inputs',
         message:
           'Inconclusive solver result: could not confirm that any input satisfies the preconditions. The solver gave up. Tighter bounds may help',
       },
@@ -284,7 +286,8 @@ test.each([
       diagnostics: [
         {
           ...loc,
-          kind: sort === 'number' ? 'postcondition' : 'other',
+          kind: 'inconclusive',
+          obligation: sort === 'number' ? 'postcondition' : 'infeasible-inputs',
           message: `Inconclusive solver result${subject}. The solver gave up. Tighter bounds may help`,
         },
       ],

@@ -1,5 +1,5 @@
 import ts from 'typescript';
-import type { Location } from '@verifyscript/ir';
+import type { Location, ProofDiagnostic } from '@verifyscript/ir';
 
 // Files that hold the text of another one with contracts inserted. Their locations are those of the original.
 const inserted = new WeakMap<ts.SourceFile, (offset: number) => Location>();
@@ -15,10 +15,27 @@ export function location(node: ts.Node): Location {
   return { file: source.fileName, line: line + 1, column: character + 1 };
 }
 
+/** Frontend context used only while diagnosing an unchecked declaration. */
+export interface FrontendDiagnostic extends ProofDiagnostic {
+  subject?: string;
+  unannotatedClass?: true;
+  unresolvedClass?: string;
+}
+
+export class UnresolvedClass extends Error {
+  constructor(
+    readonly reference: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
 export class Unsupported extends Error {
   constructor(
     readonly node: ts.Node,
     message: string,
+    readonly reason?: 'unannotated-class',
   ) {
     super(message);
   }

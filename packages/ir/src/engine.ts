@@ -96,6 +96,7 @@ import {
   arrayName,
   arrayOf,
   byPlace,
+  withLoopLines,
   children,
   collectionParts,
   declaredName,
@@ -1337,6 +1338,7 @@ class Execution {
     const size = current ? ((lengths.read(value) as Term).z as Arith) : this.heap!.size(value);
     this.queries.push({
       loc: index.loc,
+      kind: 'index-out-of-bounds',
       message: 'Array index out of bounds',
       formula: count
         ? path.and(count.gt(0)).and(at.lt(0).or(at.add(count).gt(size)))
@@ -2475,7 +2477,7 @@ class Execution {
     if (!unsafe) return integer.z;
     if (!this.unitIndexes.exact) return other(given);
     const message = 'Conversion to int requires a safe integer';
-    this.queries.push({ loc, kind: 'code-unit', message, hint: e.hint, formula: path.and(unsafe) });
+    this.queries.push({ loc, kind: 'code-unit-conversion', message, hint: e.hint, formula: path.and(unsafe) });
     return integer.z;
   }
 
@@ -4274,7 +4276,12 @@ class Execution {
     const stored = element(value);
     const { ctx } = this;
     const last = append ? cells.z : cells.z.sub(1);
-    this.queries.push({ loc, message: 'Array index out of bounds', formula: path.and(at.lt(0).or(at.gt(last))) });
+    this.queries.push({
+      loc,
+      kind: 'index-out-of-bounds',
+      message: 'Array index out of bounds',
+      formula: path.and(at.lt(0).or(at.gt(last))),
+    });
     if (!append) return write(cells, at, stored);
     this.queries.push({
       loc,
@@ -4551,7 +4558,7 @@ class Execution {
           if (unsafe)
             this.queries.push({
               loc,
-              kind: needed && e.message ? 'needed-integer' : undefined,
+              kind: !e.message ? 'integer-conversion' : needed ? 'needed-integer' : undefined,
               message: e.message ?? 'Conversion to int requires a safe integer',
               hint: e.hint,
               formula: path.and(unsafe),
@@ -4620,6 +4627,7 @@ class Execution {
         if (!this.quantifierDepth && this.inputs.has(a)) this.reads.push({ array: a, index: index.z, path });
         this.queries.push({
           loc,
+          kind: 'index-out-of-bounds',
           message: 'Array index out of bounds',
           formula: path.and(index.z.lt(0).or(index.z.ge(a.length))),
         });
@@ -5269,7 +5277,12 @@ class Execution {
               return { sort: 'number', z, negativeZero: zero.and(signed(a)) };
             }
             if (a.sort === 'number' && e.op === '%') {
-              this.queries.push({ loc, message: 'Division by zero', formula: path.and(b.z.eq(0)) });
+              this.queries.push({
+                loc,
+                kind: 'division-by-zero',
+                message: 'Division by zero',
+                formula: path.and(b.z.eq(0)),
+              });
               const abs = (x: Arith) => this.ctx.If(x.lt(0), x.neg(), x);
               const magnitude = abs(a.z).mod(abs(b.z));
               const z = this.ctx.If(a.z.lt(0), magnitude.neg(), magnitude);
@@ -5291,7 +5304,12 @@ class Execution {
               return { sort: 'number', z: a.z.div(b.z), negativeZero: minusZero(a) };
             }
             if (a.sort !== 'bigint') throw new Unsupported(loc, 'Expected bigint division');
-            this.queries.push({ loc, message: 'Division by zero', formula: path.and(b.z.eq(0)) });
+            this.queries.push({
+              loc,
+              kind: 'division-by-zero',
+              message: 'Division by zero',
+              formula: path.and(b.z.eq(0)),
+            });
             // SMT integer division rounds differently from JS for negatives.
             const abs = (x: Arith) => this.ctx.If(x.lt(0), x.neg(), x);
             const mag = abs(a.z).div(abs(b.z));
@@ -5448,7 +5466,12 @@ class Execution {
           }
           if (a?.sort !== 'number' || b?.sort !== 'number') throw new Unsupported(loc, 'Expected safe integers');
           if (e.method === 'round' && literalInteger(b.z) === undefined) this.approximate();
-          this.queries.push({ loc: quotient.loc, message: 'Division by zero', formula: path.and(b.z.eq(0)) });
+          this.queries.push({
+            loc: quotient.loc,
+            kind: 'division-by-zero',
+            message: 'Division by zero',
+            formula: path.and(b.z.eq(0)),
+          });
           return integerQuotient(this.ctx, e.method, a, b);
         }
         const terms = e.args.map((arg) => evaluate(arg));
@@ -6698,9 +6721,11 @@ class Execution {
       const value = this.clause(e, env, path);
       const test = predicate(value, e.loc);
       if (call) {
+        const callee = fn.expanded ? declaredName(fn.name) : fn.name;
         this.queries.push({
           loc: call,
-          message: fn.asks?.[i] ?? 'Precondition failed calling ' + (fn.expanded ? declaredName(fn.name) : fn.name),
+          ...(fn.asks?.[i] === undefined && { kind: 'precondition' as const, callee }),
+          message: fn.asks?.[i] ?? 'Precondition failed calling ' + callee,
           formula: path.and(test.not()),
         });
       } else {
@@ -7126,7 +7151,13 @@ class Execution {
     const feasible = path;
     const assumed = this.live.length;
     const satisfiable = () =>
-      this.queries.push({ loc, message: 'Unsatisfiable preconditions', formula: feasible, expectSat: true });
+      this.queries.push({
+        loc,
+        kind: 'infeasible-inputs',
+        message: 'Unsatisfiable preconditions',
+        formula: feasible,
+        expectSat: true,
+      });
     if (!call && (fn.requires.length || assumed)) satisfiable();
     // The receiver and the arguments of a method that is called, and the object of a constructor.
     const passed = fn.params.flatMap(({ class: type }, i) =>
@@ -8295,19 +8326,22 @@ async function solveAlone(
       const message =
         inconclusive(goal) +
         `. The solver ${reason} while checking ${displayName(fn.name, options)}. A smaller function may help`;
-      const diagnostic = goal ? failure(goal, message) : { ...fn.loc, message, kind: 'other' as const };
+      const diagnostic = goal
+        ? failure(goal, message, 'inconclusive')
+        : { ...fn.loc, message, kind: 'inconclusive' as const };
       return { diagnostic, refuted: execution?.refuted };
     }
   };
   // Most code reads code units inside a text. Elsewhere, ask again about any number as an index.
   const eitherIndex = async (run: () => Promise<ProofDiagnostic | undefined>, guesses: Expr[]) => {
     const first = await run();
-    if (first?.kind !== 'code-unit' || certify) return first;
+    const obligation = first?.obligation ?? first?.kind;
+    if ((obligation !== 'code-unit' && obligation !== 'code-unit-conversion') || certify) return first;
     for (const guess of guesses) dropped.delete(guess);
     exact = false;
     try {
       const second = await run();
-      return second?.message.startsWith(inconclusive()) ? first : second;
+      return second?.kind === 'inconclusive' ? first : second;
     } finally {
       exact = true;
     }
@@ -8335,7 +8369,7 @@ async function solveAlone(
     digits = true;
     try {
       const second = await eitherNumber(run, body);
-      if (!second?.message.startsWith(inconclusive())) return second;
+      if (second?.kind !== 'inconclusive') return second;
     } finally {
       digits = false;
     }
@@ -8383,16 +8417,10 @@ async function solveAlone(
       if (certify) break;
       if (goals) items!.push(...goals);
       // Without a bound of the limit, no invariant helps.
-      const unbounded = diagnostic?.kind === 'overflow' && diagnostic.hint;
-      if (!diagnostic || !lines.size || unbounded || diagnostic.kind === 'needed-integer') return diagnostic;
-      return {
-        ...diagnostic,
-        message:
-          diagnostic.message +
-          '. No inferred invariant proves it. Write an invariant for the loop at line ' +
-          [...lines.keys()].join(', '),
-        loops: [...lines.values()],
-      };
+      const obligation = diagnostic?.obligation ?? diagnostic?.kind;
+      const unbounded = obligation === 'overflow' && diagnostic?.hint;
+      if (!diagnostic || !lines.size || unbounded || obligation === 'needed-integer') return diagnostic;
+      return withLoopLines(diagnostic, [...lines.values()]);
     }
     // Over budget: give up on the remaining guesses.
     if (!clean) forEachLoop(fn.body, (loop) => loop.candidates?.forEach((c) => dropped.add(c)));
@@ -8507,7 +8535,8 @@ async function solveAlone(
           // An integer that can leave the safe range is a float64. Its callers use that version too. A recorded
           // proof must keep the original lowering. The limit of a length comes first, because it can keep the integer.
           const wide =
-            diagnostic?.kind === 'overflow' &&
+            diagnostic &&
+            (diagnostic.obligation ?? diagnostic.kind) === 'overflow' &&
             !tape &&
             !certify &&
             !widened.has(fn.name) &&
@@ -8530,7 +8559,7 @@ async function solveAlone(
             goals.clear();
             return each(widened);
           }
-          if (first.has(fn) && diagnostic?.message.startsWith(inconclusive())) {
+          if (first.has(fn) && diagnostic?.kind === 'inconclusive') {
             // The answer about integers says more, but its context is gone.
             simplify = undefined;
             return first.get(fn);
@@ -8562,7 +8591,7 @@ async function solveAlone(
             return await each(widened);
           } catch (error) {
             if (!(error instanceof Unsupported)) throw error;
-            return { ...error.loc, message: inconclusive(), kind: 'other' as const };
+            return { ...error.loc, message: inconclusive(), kind: 'inconclusive' as const };
           }
         };
         const known = new Set([...limited, ...names]);
@@ -8584,7 +8613,7 @@ async function solveAlone(
           for (const [name, items] of proved) goals.set(name, items);
           return;
         }
-        if (answer.kind === 'too-long' || !second?.message.startsWith(inconclusive())) return second;
+        if ((answer.obligation ?? answer.kind) === 'too-long' || second?.kind !== 'inconclusive') return second;
         // The context of the first answer is gone.
         simplify = undefined;
         return answer;
