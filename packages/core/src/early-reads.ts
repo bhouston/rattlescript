@@ -9,7 +9,16 @@ import type { Diagnostic } from '@verifyscript/ir';
 import { lostStatementType } from './jsdoc-numeric.js';
 import { platformFile } from './library.js';
 import { classInvariants, fieldMixin, isStaticMember } from './methods.js';
-import { instanceClass, isPattern, literalKey, memberKey, wrapper } from './module-writes.js';
+import {
+  instanceClass,
+  writeAt,
+  isPattern,
+  isAccess,
+  reflected,
+  literalKey,
+  memberKey,
+  wrapper,
+} from './module-writes.js';
 import { resolveSymbol } from './module-scope.js';
 import { reachedCode, platformResizeObserver, type FieldRead } from './reached-code.js';
 import { isGlobal, isVoidZero, namesOf } from './scopes.js';
@@ -146,9 +155,6 @@ const { ExclamationToken, EqualsEqualsToken, EqualsEqualsEqualsToken, Exclamatio
 const { ExclamationEqualsEqualsToken, AmpersandAmpersandToken, BarBarToken, QuestionQuestionToken } = ts.SyntaxKind;
 const equal = [EqualsEqualsToken, EqualsEqualsEqualsToken];
 const unequal = [ExclamationEqualsToken, ExclamationEqualsEqualsToken];
-
-const isAccess = (node: ts.Node): node is ts.PropertyAccessExpression | ts.ElementAccessExpression =>
-  ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node);
 
 /** The operators that store their right side as it is. */
 const storing: ts.SyntaxKind[] = [
@@ -633,7 +639,7 @@ function writesOf(file: ts.SourceFile, checker: ts.TypeChecker): Writes {
     if (ts.isBindingElement(node) && node.propertyName && namesSetter(node.propertyName)) add('()');
     if (ts.isCallExpression(node)) {
       const [first, descriptors] = node.arguments;
-      if (descriptors && node.expression.getText() === 'Object.create') {
+      if (descriptors && reflected(node) === 'create') {
         if (ts.isObjectLiteralExpression(descriptors)) {
           for (const p of descriptors.properties) mixed.add((p.name && memberKey(p.name)) ?? '{}');
         } else mixed.add('{}');
@@ -649,20 +655,17 @@ function writesOf(file: ts.SourceFile, checker: ts.TypeChecker): Writes {
       }
     }
     if (!ts.isIdentifier(node) && !isAccess(node)) return;
-    let at: ts.Node = node;
-    while (wrapper(at.parent)) at = at.parent;
-    const { parent } = at;
-    const assigned =
+    const write = writeAt(node);
+    if (!write || write.kind === 'delete') return;
+    const parent = write.target.parent;
+    const plain =
+      write.kind === 'assignment' &&
       ts.isBinaryExpression(parent) &&
-      parent.left === at &&
-      parent.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
-      parent.operatorToken.kind <= ts.SyntaxKind.LastAssignment;
-    const counted =
-      (ts.isPrefixUnaryExpression(parent) || ts.isPostfixUnaryExpression(parent)) &&
-      [ts.SyntaxKind.PlusPlusToken, ts.SyntaxKind.MinusMinusToken].includes(parent.operator);
-    if (!assigned && !counted && !isPattern(at)) return;
-    const plain = assigned && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken && !isPattern(parent);
-    const value = plain ? parent.right : undefined;
+      parent.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+      !isPattern(parent) &&
+      !ts.isArrayLiteralExpression(write.target) &&
+      !ts.isObjectLiteralExpression(write.target);
+    const value = plain ? write.value : undefined;
     if (ts.isIdentifier(node)) {
       const symbol = resolveSymbol(node, checker);
       if (symbol) add(symbol, value);

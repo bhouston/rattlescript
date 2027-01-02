@@ -296,7 +296,11 @@ export const isConstant = (node: ts.Declaration) => !!(ts.getCombinedNodeFlags(n
 /** The member of `Object` or `Reflect` that a node calls, also by the name of a constant that holds it. */
 export function reflected(node: ts.Node) {
   if (!ts.isCallExpression(node)) return;
-  const callee = constantValue(node.expression);
+  return reflectedName(node.expression);
+}
+
+export function reflectedName(expression: ts.Expression) {
+  const callee = constantValue(expression);
   const name = ts.isIdentifier(callee) ? bindingOf(callee) : undefined;
   if (name && ts.isBindingElement(name.parent) && isConstant(name.parent)) {
     // `const { assign } = Object`
@@ -311,7 +315,7 @@ export function reflected(node: ts.Node) {
 }
 
 /** The text of a key, also of one in a constant, as in `Object[key]` with `const key = 'assign'`. */
-function constantKey(key: ts.Expression): string | undefined {
+export function constantKey(key: ts.Expression): string | undefined {
   let node = constantValue(key);
   const seen = new Set<ts.Expression>();
   while (ts.isIdentifier(node) && !seen.has(node)) {
@@ -441,25 +445,50 @@ function isData(given: ts.Expression): boolean {
   );
 }
 
-/** Whether code assigns to an expression or deletes it. A pattern can hold it, also in a cast. */
-function isStored(node: ts.Node): boolean {
+/** Any assignment, including one that computes the stored value, such as `+=`. */
+export function modifies(node: ts.Node): node is ts.BinaryExpression {
+  if (!ts.isBinaryExpression(node)) return false;
+  const { kind } = node.operatorToken;
+  return kind >= ts.SyntaxKind.FirstAssignment && kind <= ts.SyntaxKind.LastAssignment;
+}
+
+/** The expression a write targets, before expanding a pattern. Also works on synthesized statements. */
+export function directWrite(node: ts.Node) {
+  if (modifies(node))
+    return {
+      kind: 'assignment' as const,
+      target: node.left,
+      value: storing.has(ts.tokenToString(node.operatorToken.kind)!) ? node.right : undefined,
+    };
+  if (
+    (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) &&
+    (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken)
+  )
+    return { kind: 'update' as const, target: node.operand };
+  if (ts.isDeleteExpression(node)) return { kind: 'delete' as const, target: node.expression };
+  if ((ts.isForOfStatement(node) || ts.isForInStatement(node)) && !ts.isVariableDeclarationList(node.initializer))
+    return { kind: 'loop' as const, target: node.initializer };
+}
+
+/** Identify a target within a pattern. Neither a computed key nor a default expression is a target. */
+export function writeAt(node: ts.Node): ReturnType<typeof directWrite> {
   const { parent } = node;
-  if (ts.isBinaryExpression(parent)) {
-    const op = parent.operatorToken.kind;
-    return parent.left === node && op >= ts.SyntaxKind.FirstAssignment && op <= ts.SyntaxKind.LastAssignment;
-  }
-  if (ts.isForInStatement(parent) || ts.isForOfStatement(parent)) return parent.initializer === node;
-  if (ts.isPrefixUnaryExpression(parent) || ts.isPostfixUnaryExpression(parent))
-    return parent.operator === ts.SyntaxKind.PlusPlusToken || parent.operator === ts.SyntaxKind.MinusMinusToken;
-  const inside =
+  if (!parent) return;
+  const write = directWrite(parent);
+  if (write?.target === node) return write;
+  if (
     wrapper(parent) ||
     ts.isArrayLiteralExpression(parent) ||
     ts.isObjectLiteralExpression(parent) ||
-    ts.isPropertyAssignment(parent) ||
+    (ts.isPropertyAssignment(parent) && parent.initializer === node) ||
+    (ts.isShorthandPropertyAssignment(parent) && parent.name === node) ||
     ts.isSpreadElement(parent) ||
-    ts.isSpreadAssignment(parent);
-  return ts.isDeleteExpression(parent) || (inside && isStored(parent));
+    ts.isSpreadAssignment(parent)
+  )
+    return writeAt(parent);
 }
+
+const isStored = (node: ts.Node) => !!writeAt(node);
 
 /**
  * Whether `settings.Date` is data that the file writes out, as in `const settings = { Date: { format: 'iso' } }`. Every
@@ -999,19 +1028,12 @@ function importNames(node: ts.ImportDeclaration) {
 
 // An array or object literal on the left of an assignment or of `for ... of`, or what it assigns, as `n` in `({ n } = q)`.
 export function isPattern(node: ts.Node): boolean {
-  const parent = node.parent;
-  if (ts.isBinaryExpression(parent) && parent.left === node)
-    return parent.operatorToken.kind === ts.SyntaxKind.EqualsToken;
-  if (ts.isForInStatement(parent) || ts.isForOfStatement(parent)) return parent.initializer === node;
+  const write = writeAt(node);
   return (
-    (ts.isArrayLiteralExpression(parent) ||
-      ts.isObjectLiteralExpression(parent) ||
-      // The key in `{ n: m }` and the default in `{ m = n }` are no targets.
-      (ts.isPropertyAssignment(parent) && parent.initializer === node) ||
-      (ts.isShorthandPropertyAssignment(parent) && parent.name === node) ||
-      ts.isSpreadAssignment(parent) ||
-      ts.isSpreadElement(parent)) &&
-    isPattern(parent)
+    write?.kind === 'loop' ||
+    (write?.kind === 'assignment' &&
+      ts.isBinaryExpression(write.target.parent) &&
+      write.target.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken)
   );
 }
 
@@ -1351,23 +1373,12 @@ export function namedWrites(file: ts.SourceFile): ModuleWrites {
       if (trusted) reject(node, replacesNames(node));
       else writes.text ??= new Unsupported(node, replacesNames(node));
     }
-    if (ts.isBinaryExpression(node)) {
-      const op = node.operatorToken.kind;
-      if (op >= ts.SyntaxKind.FirstAssignment && op <= ts.SyntaxKind.LastAssignment && !bindsItself(node))
-        target(node.left, storing.has(node.operatorToken.getText()) ? node.right : undefined);
+    const write = directWrite(node);
+    if (write && !(ts.isBinaryExpression(node) && bindsItself(node))) {
+      const member = unwrap(write.target);
+      if (write.kind === 'delete' && isAccess(member)) remove(member.expression, accessKey(member)?.text);
+      target(write.target, write.kind === 'loop' ? 'unseen' : write.value);
     }
-    if (
-      (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) &&
-      (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken)
-    )
-      target(node.operand);
-    if (ts.isDeleteExpression(node)) {
-      const member = unwrap(node.expression);
-      if (isAccess(member)) remove(member.expression, accessKey(member)?.text);
-      target(member);
-    }
-    if ((ts.isForOfStatement(node) || ts.isForInStatement(node)) && !ts.isVariableDeclarationList(node.initializer))
-      target(node.initializer, 'unseen');
     if (ts.isCallExpression(node)) reflective(node);
     if (ts.isNewExpression(node) && node.arguments?.length) {
       // A base constructor may return one of the arguments. The derived class initializes
