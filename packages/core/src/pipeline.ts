@@ -1007,7 +1007,27 @@ async function checkGroup(
       const fn = refusals.get(diagnosticKey(issue));
       if (fn && !fn.expanded) issue.affected = [{ ...fn.loc, name: displayName(fn.name, config) }];
     }
-  for (const name of verified) config.onSummary?.(summarize(signatures.get(name)!.fn));
+  if (config.onSummary) {
+    // Only the completed group tells us which callees have their own successful checks.
+    const summaries = new Map(verified.map((name) => [name, summarize(signatures.get(name)!.fn)]));
+    for (const [name, summary] of summaries) {
+      const { body } = signatures.get(name)!.fn;
+      let inferredLoopClauses = 0;
+      for (const s of allStatements(body)) {
+        if (s.kind !== 'while') continue;
+        if (s.inferred.invariant) inferredLoopClauses++;
+        if (s.inferred.decreases) inferredLoopClauses++;
+      }
+      let verifiedCallees = 0;
+      for (const callee of dependencies({ body, requires: [], ensures: [] }).keys()) {
+        const other = summaries.get(callee);
+        if (callee === name || !other || other.postconditions <= other.trivialPostconditions) continue;
+        const target = signatures.get(callee)!.fn;
+        if (!target.spec && !target.lemma) verifiedCallees++;
+      }
+      config.onSummary({ ...summary, inferredLoopClauses, verifiedCallees });
+    }
+  }
   diagnostics.push(...failures);
   return {
     files,

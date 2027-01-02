@@ -400,6 +400,19 @@ const scalarKeywords = new Set([
 const initialize =
   'Initialize it with literals, operators, earlier constants of its file and Math or Number members, or pass its value as a parameter';
 
+/** A tagged template whose runtime tag is the standard String.raw. */
+export function isRawTemplate(node: ts.Node, checker: ts.TypeChecker): node is ts.TaggedTemplateExpression {
+  return (
+    ts.isTaggedTemplateExpression(node) &&
+    ts.isPropertyAccessExpression(node.tag) &&
+    node.tag.name.text === 'raw' &&
+    ts.isIdentifier(node.tag.expression) &&
+    node.tag.expression.text === 'String' &&
+    builtIn(checker.getSymbolAtLocation(node.tag.expression)?.valueDeclaration) &&
+    !!checker.getSymbolAtLocation(node.tag.name)?.declarations?.every(builtIn)
+  );
+}
+
 /** The longest text that `constantText` calculates. */
 const longest = 10_000;
 
@@ -428,6 +441,17 @@ export function constantText(
   const part = (e: ts.Expression) =>
     recurse(e) ??
     (ts.isNumericLiteral(unwrap(e)) || constantOf(e) ? integer(unwrap(e), checker, constants)?.toString() : undefined);
+  // A raw segment preserves escapes, but JavaScript normalizes physical CR and CRLF to LF.
+  if (isRawTemplate(node, checker)) {
+    const raw = (segment: ts.TemplateLiteralLikeNode) => segment.rawText?.replace(/\r\n?/g, '\n');
+    const { template } = node;
+    return ts.isNoSubstitutionTemplateLiteral(template)
+      ? joined([raw(template)])
+      : joined([
+          raw(template.head),
+          ...template.templateSpans.flatMap((span) => [part(span.expression), raw(span.literal)]),
+        ]);
+  }
   if (ts.isStringLiteralLike(node)) return node.text;
   const named = constantOf(node);
   if (named) return named.initializer && constantText(named.initializer, checker, constants);

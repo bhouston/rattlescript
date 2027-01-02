@@ -195,3 +195,39 @@ test('study metrics report independent blockers without changing the first refus
   });
   expect(events).toContainEqual(expect.objectContaining({ kind: 'group', elapsedMs: expect.any(Number) }));
 });
+
+test('strict checks recompute local effects after edits to a transitive callee or its callers', async () => {
+  const session = createVerificationSession();
+  const check = async (value: string, extra = '') => {
+    const file = source(
+      'forward.js',
+      `
+      export class Counter {
+        x = 0;
+        /** @ensures result === true */
+        ok() { return typeof this.x === 'number'; }
+      }
+      export function work(external) {
+        const read = p => ${value};
+        const assign = (p, n) => { p.x = n; };
+        const copy = p => { const alias = p; assign(alias, read(p)); };
+        const fresh = { src: 'text', x: 0 };
+        copy(fresh);
+        ${extra}
+      }
+    `,
+    );
+    return session.verify([file], { isolated: true, strictStores: true });
+  };
+  expect((await check('p.src')).verified).toContain('Counter.ok');
+  for (const result of [
+    await check('external.src'),
+    await check('p.src', 'assign(external, "text");'),
+    await check('p.src', 'return fresh;'),
+    await check('p.src', 'external.x = "text";'),
+  ]) {
+    expect(result.verified).not.toContain('Counter.ok');
+    expect(result.diagnostics.some((d) => d.message.includes('Strict stores'))).toBe(true);
+  }
+  expect((await check('p.src')).verified).toContain('Counter.ok');
+});
