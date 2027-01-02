@@ -2425,11 +2425,19 @@ export class Methods {
           yield other;
     // The other files of an isolated check. An ordinary check finds the subclasses in them, and `overridden` has those.
     const known = new Set([...this.filesOf(below)].map((file) => resolve(file.fileName)));
-    for (const path of this.checked?.generated ? [] : (this.checked?.auditInputs ?? []))
-      if (!known.has(resolve(path)) && ts.sys.fileExists(path))
-        for (const other of derivedClasses(this.read(resolve(path))))
-          if (match(other) && !includesClass([cls], other) && this.mayDerive(other, cls)) yield other;
+    if (!this.checked || this.checked.generated) return;
+    // All field and override queries in this projection inspect the same audit roots.
+    // Cache syntax only. Resolve the lineage and apply the caller's predicate each time.
+    this.auditRoots ??= this.checked.auditInputs.map((file) => ({ path: resolve(file) }));
+    for (const source of this.auditRoots) {
+      if (known.has(source.path)) continue;
+      source.classes ??= ts.sys.fileExists(source.path) ? derivedClasses(this.read(source.path)) : [];
+      for (const other of source.classes)
+        if (match(other) && !includesClass([cls], other) && this.mayDerive(other, cls)) yield other;
+    }
   }
+
+  private auditRoots?: { path: string; classes?: readonly ts.ClassLikeDeclaration[] }[];
 
   private sibling(
     owner: ts.ClassDeclaration,

@@ -1502,3 +1502,9 @@ The `onCheckedFrame` callback receives copies of the effective read and write li
 For a loop over an array parameter of class instances, `method-lowering.ts` reads the heap cell at the integer index and checks its bounds against the current length. For an inferred scan comparing two locals with `<`, `forLoop` in `lower-loops.ts` tests them before entering the induction proof. The skipped path retains the original fields even if a call in the loop writes them.
 
 When a method only reads the length of an array field or assigns `[]` to it, `method-lowering.ts` keeps that field in the heap. Assignment allocates a fresh empty sequence, so `old` still sees the entry length even for an array of records.
+
+### Isolated worker boundaries
+
+The CLI plans isolated checks before scheduling workers. In `isolated-units.ts`, JavaScript roots can load helpers from their original files. When a selection includes TypeScript, relative import components stay together so selected helpers can be erased and checked with their callers. The size limit controls worker recycling. Each check still receives the other source paths for audits.
+
+Within a projection, `methods.ts` keeps the resolved audit paths and the derived class declarations for each parsed source. `patches.ts` caches that list by source tree in a weak map. A replacement tree gets a fresh list. Neither cache stores the result of an override or lineage check.

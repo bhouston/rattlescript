@@ -226,14 +226,19 @@ export const memberPlace = (file: string, cls: ts.ClassDeclaration, key: string)
 export const baseOf = (cls: ts.ClassLikeDeclaration) =>
   cls.heritageClauses?.find((c) => c.token === ts.SyntaxKind.ExtendsKeyword)?.types[0];
 
+const derivedBySource = new WeakMap<ts.SourceFile, readonly ts.ClassLikeDeclaration[]>();
+
 /** Every class of a file with a base class, also one in a function or an expression. */
-export function derivedClasses(file: ts.SourceFile) {
+export function derivedClasses(file: ts.SourceFile): readonly ts.ClassLikeDeclaration[] {
+  const cached = derivedBySource.get(file);
+  if (cached) return cached;
   const found: ts.ClassLikeDeclaration[] = [];
   const visit = (node: ts.Node): void => {
     if (ts.isClassLike(node) && baseOf(node)) found.push(node);
     ts.forEachChild(node, visit);
   };
   visit(file);
+  derivedBySource.set(file, found);
   return found;
 }
 
