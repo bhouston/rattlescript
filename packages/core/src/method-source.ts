@@ -187,6 +187,42 @@ export class MethodSources {
   private readonly copies = new WeakMap<ts.SourceFile, MethodSource>();
   private readonly shared = new Map<string, ts.SourceFile | undefined>();
 
+  /**
+   * The JavaScript forms of TypeScript files, which exist only in memory. An ordinary run has this map, also if it is
+   * empty, and TypeScript has found every type there. An isolated run has none, and a type that nothing declares can be
+   * a class in a file of that name.
+   */
+  readonly generated?: ClassInputs['generated'];
+  /** Why a field of a class can hold a value of another type, from the {@link wrongStores} of an ordinary run. */
+  readonly wrongStore?: WrongStore;
+  /** The other classes whose type the code gives to an object of a class, both by their `classPlace`. */
+  readonly seenAs?: SeenAs;
+  /** Why a field of a class can have no value in a new object. */
+  readonly unsetField?: UnsetField;
+  /** The paths of the files of the run, which can lead to more files by their imports. */
+  readonly inputs: readonly string[];
+  /** What can stand for a built-in collection, from the {@link otherMaps} of an ordinary run. */
+  readonly otherMap?: OtherMap;
+  /** Why a file that no import connects can replace a method or an accessor of a class. */
+  readonly replaced?: ClassInputs['replaced'];
+  /** The subclasses in other files that override a method, if an ordinary run has found that each can be checked. */
+  readonly overridden?: ClassInputs['overridden'];
+  /** Whether one class may derive from another one, if an ordinary run knows what the names in the files mean. */
+  readonly mayDerive?: ClassInputs['mayDerive'];
+  readonly indirectStores?: ClassInputs['indirectStores'];
+  /** Whether a write in another file can change an object of a class, if an ordinary run knows the types there. */
+  readonly mayWrite?: ClassInputs['mayWrite'];
+  readonly linked?: ClassInputs['linked'];
+  readonly statics?: ClassInputs['statics'];
+  readonly browserObject?: ClassInputs['browserObject'];
+  /** The members of built-ins that other code may replace, if an ordinary run has read that code. */
+  readonly replacedNames?: ClassInputs['replacedNames'];
+  /** Present only when selecting calls for the checked field summary experiment. */
+  readonly frames?: Pick<Options, 'onCheckedFrame'>;
+  /** Include skipped files in isolated source audits without making them proof roots. */
+  readonly stripped: ReadonlyMap<string, string>;
+  readonly auditInputs: readonly string[];
+
   constructor(
     readonly options: ts.CompilerOptions,
     /** Resolves `@verifyscript/core`. */
@@ -194,45 +230,44 @@ export class MethodSources {
     /** Reads a file as it was written. */
     private readonly declarations: (path: string) => ts.SourceFile | undefined,
     readonly libs: () => Libraries,
-    /**
-     * The JavaScript forms of TypeScript files, which exist only in memory. An ordinary run has this map, also if it is
-     * empty, and TypeScript has found every type there. An isolated run has none, and a type that nothing declares can be
-     * a class in a file of that name.
-     */
-    readonly generated?: ClassInputs['generated'],
-    /** Why a field of a class can hold a value of another type, from the {@link wrongStores} of an ordinary run. */
-    readonly wrongStore?: WrongStore,
-    /** The other classes whose type the code gives to an object of a class, both by their `classPlace`. */
-    readonly seenAs?: SeenAs,
-    /** Why a field of a class can have no value in a new object. */
-    readonly unsetField?: UnsetField,
-    /** The paths of the files of the run, which can lead to more files by their imports. */
-    readonly inputs: readonly string[] = [],
-    /** What can stand for a built-in collection, from the {@link otherMaps} of an ordinary run. */
-    readonly otherMap?: OtherMap,
-    /** Why a file that no import connects can replace a method or an accessor of a class. */
-    readonly replaced?: ClassInputs['replaced'],
-    /** The subclasses in other files that override a method, if an ordinary run has found that each can be checked. */
-    readonly overridden?: ClassInputs['overridden'],
-    /** Whether one class may derive from another one, if an ordinary run knows what the names in the files mean. */
-    readonly mayDerive?: ClassInputs['mayDerive'],
-    readonly indirectStores?: ClassInputs['indirectStores'],
-    /** Whether a write in another file can change an object of a class, if an ordinary run knows the types there. */
-    readonly mayWrite?: ClassInputs['mayWrite'],
-    readonly linked?: ClassInputs['linked'],
-    readonly statics?: ClassInputs['statics'],
-    readonly browserObject?: ClassInputs['browserObject'],
-    /** The members of built-ins that other code may replace, if an ordinary run has read that code. */
-    readonly replacedNames?: ClassInputs['replacedNames'],
-    /** Present only when selecting calls for the checked field summary experiment. */
-    readonly frames?: Pick<Options, 'onCheckedFrame'>,
-    /** Include skipped files in isolated source audits without making them proof roots. */
-    readonly auditInputs: readonly string[] = inputs,
-    /** The program before the class projection inserts the contracts. */
-    written?: () => ts.Program,
-    /** Erased TypeScript roots, keyed by their original paths, only in isolated checks. */
-    readonly stripped: ReadonlyMap<string, string> = new Map(),
+    {
+      classes,
+      unsetField,
+      inputs = [],
+      frames,
+      auditInputs = inputs,
+      written,
+      stripped = new Map<string, string>(),
+    }: {
+      classes?: ClassInputs | Pick<ClassInputs, 'generated'>;
+      unsetField?: UnsetField;
+      inputs?: readonly string[];
+      frames?: Pick<Options, 'onCheckedFrame'>;
+      auditInputs?: readonly string[];
+      stripped?: ReadonlyMap<string, string>;
+      written?: () => ts.Program;
+    } = {},
   ) {
+    this.inputs = inputs;
+    this.stripped = stripped;
+    this.auditInputs = auditInputs;
+    this.frames = frames;
+    this.unsetField = unsetField;
+    this.generated = classes?.generated;
+    if (classes && 'wrongStore' in classes) {
+      this.wrongStore = classes.wrongStore;
+      this.seenAs = classes.seenAs;
+      this.otherMap = classes.otherMap;
+      this.replaced = classes.replaced;
+      this.overridden = classes.overridden;
+      this.mayDerive = classes.mayDerive;
+      this.indirectStores = classes.indirectStores;
+      this.mayWrite = classes.mayWrite;
+      this.linked = classes.linked;
+      this.statics = classes.statics;
+      this.browserObject = classes.browserObject;
+      this.replacedNames = classes.replacedNames;
+    }
     this.symbols = new MethodSymbols(written);
   }
 

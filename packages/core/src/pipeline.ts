@@ -737,21 +737,18 @@ async function checkGroup(
   });
   let stores: ReturnType<typeof outsideStores> | undefined;
   const lowerAll = (all: ts.SourceFile[], statementsOnly?: boolean) =>
-    lower(
-      all,
-      checker,
-      libs,
-      config.float64,
-      config.mixed,
-      names,
-      config.projected,
+    lower(all, checker, libs, {
+      float64: config.float64,
+      forceMixed: config.mixed,
+      allNames: names,
+      projected: config.projected,
       library,
       untrusted,
       statementsOnly,
-      others,
+      loaded: others,
       elsewhere,
       trustedElsewhere,
-      (object, cls) =>
+      mayBe: (object, cls) =>
         elsewhere.has(object.getSourceFile())
           ? (stores ??= outsideStores(
               [...all, ...others],
@@ -763,15 +760,15 @@ async function checkGroup(
               config.assumeNoExternalAliasing,
             )).holds(object, cls)
           : mayBe(object, cls),
-      config.contractsOnly && !config.projected,
-      program.getCompilerOptions(),
-      !config.projected && config.closedRegexImports,
-      !config.projected && config.closedCollectionImports,
-      browserArguments,
-      (file) => !!parsedSource(file)?.replacesText,
-      !config.projected && config.closedHelperImports,
-      config.assumeStableGlobals,
-    );
+      contractsOnly: config.contractsOnly && !config.projected,
+      options: program.getCompilerOptions(),
+      closedRegexImports: !config.projected && config.closedRegexImports,
+      closedCollectionImports: !config.projected && config.closedCollectionImports,
+      argumentsOfBrowser: browserArguments,
+      replacesText: (file) => !!parsedSource(file)?.replacesText,
+      closedHelperImports: !config.projected && config.closedHelperImports,
+      assumeStableGlobals: config.assumeStableGlobals,
+    });
   if (sources.length !== files.length) {
     // The other problems of the modules, so that one run lists them all.
     if (!config.projected) {
@@ -942,7 +939,7 @@ async function checkGroup(
       );
     }
     // Report in the order of the source.
-    const place = ({ loc }: Fn) => parsedSource(loc.file)?.original({ ...loc, message: '' }) ?? loc;
+    const place = ({ loc }: Fn) => sourcePosition(parsedSource, loc);
     functions = functions
       .map((fn) => ({ fn, at: place(fn) }))
       .toSorted((a, b) => a.at.line - b.at.line || a.at.column - b.at.column)
@@ -1108,6 +1105,13 @@ function proofLevel(item: Assumptions): NonNullable<CompileReport['proofLevels']
   return { name, file, line, column, level: reasons.length ? 'conditional' : 'core', reasons };
 }
 
+// Positions without diagnostic metadata follow the same path as the primary diagnostic.
+// Map each checked location once. Locations already supplied by the original source bypass this step.
+function sourcePosition(parsedSource: LoadedProgram['parsedSource'], { file, line, column }: Location): Location {
+  const position = parsedSource(file)?.original({ file, line, column, message: '' });
+  return position ? { file: position.file, line: position.line, column: position.column } : { file, line, column };
+}
+
 // List the inputs and goals of each proof at their positions in the original source.
 function describeProofs(
   { verified, signatures, goals }: GroupResult,
@@ -1118,7 +1122,7 @@ function describeProofs(
   const assumptions: Assumptions[] = [];
   const evidence: Evidence[] = [];
   for (const item of collectAssumptions(verified, signatures, libs, index, config.projected, usage)) {
-    const loc = parsedSource(item.file)?.original({ ...item, message: '' }) ?? item;
+    const loc = sourcePosition(parsedSource, item);
     const inputs = {
       ...item,
       ...(config.closedCollectionImports && !config.projected && { closedCollectionImports: true as const }),
@@ -1149,7 +1153,7 @@ function describeProofs(
         const at =
           !declaration.package && (config.classesOnly || declaration.name.includes('.'))
             ? declaration
-            : (parsedSource(declaration.file)?.original({ ...declaration, message: '' }) ?? declaration);
+            : sourcePosition(parsedSource, declaration);
         return { ...declaration, file: at.file, line: at.line, column: at.column };
       }),
     };
@@ -1400,7 +1404,7 @@ async function checkProgram(
         if (fn.expanded || fn.trusted || fn.linked) continue;
         for (const s of allStatements(fn.body)) {
           if (s.kind !== 'while' || !(s.inferred.invariant || s.inferred.decreases)) continue;
-          const at = parsedSource(s.loc.file)?.original({ ...s.loc, message: '' }) ?? s.loc;
+          const at = sourcePosition(parsedSource, s.loc);
           collectors.loops(at, declaredName(fn.name), s.inferred.invariant, s.inferred.decreases);
         }
       }
@@ -1412,7 +1416,7 @@ async function checkProgram(
     result.unchecked += group.unchecked;
     result.withoutContract += group.withoutContract;
     for (const { name, ...at } of group.uncheckedCalls) {
-      const { file, line, column } = parsedSource(at.file)?.original({ ...at, message: '' }) ?? at;
+      const { file, line, column } = sourcePosition(parsedSource, at);
       result.uncheckedCalls.push({ name, file, line, column });
     }
     for (const type of group.unmodeled) result.unmodeled.add(type);
@@ -1435,9 +1439,7 @@ async function checkProgram(
     for (const [fn, goals] of config.clauseGoals) {
       if (fn.linked) continue;
       for (const goal of goals) {
-        const at =
-          parsedSource(goal.file)?.original({ file: goal.file, line: goal.line, column: goal.column, message: '' }) ??
-          goal;
+        const at = sourcePosition(parsedSource, goal);
         clauses.goals.push({ ...goal, file: resolve(at.file), line: at.line, column: at.column });
       }
     }
@@ -1885,7 +1887,7 @@ function classInputs(
             (s): s is ts.ClassDeclaration => ts.isClassDeclaration(s) && !!name && s.name?.text === name.text,
           )
       : undefined;
-  const original = (loc: Location) => parsedSource(loc.file)?.original({ ...loc, message: '' }) ?? loc;
+  const original = (loc: Location) => sourcePosition(parsedSource, loc);
   const others = apart.flatMap((file) => program.getSourceFile(file) ?? []);
   const wrongStore = wrongStores(
     program,

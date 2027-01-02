@@ -12,6 +12,14 @@ function write(name: string, source: string) {
   return path;
 }
 
+test('sessions reject batch-only settings before checking files', async () => {
+  const session = createVerificationSession();
+  for (const options of [{ modular: true }, { workers: 4 }, { onModuleBatch: () => {} }])
+    await expect(session.verify([], options)).rejects.toThrow('Use verify for modular checks or workers');
+  const file = write('serial.ts', 'export function one(): bigint { return 1n; }');
+  await expect(session.verify([file], { modular: false, workers: 1 })).resolves.toMatchObject({ checked: 1 });
+});
+
 function edits(...files: string[]) {
   const session = createVerificationSession();
   return async (checked: number, reused: number, options: Options = {}) => {
@@ -118,4 +126,16 @@ test('invalidates an induction group and transitive callers as a unit', async ()
   expect((await check(3, 1)).verified).toEqual(['unrelated']);
   write('mutual.vts', source);
   expect((await check(5, 1)).diagnostics).toEqual([]);
+});
+
+test('changing observers keeps proofs and sends counts only to the current observer', async () => {
+  const file = write('observed.ts', 'export function observed(): bigint { return 1n; }');
+  const session = createVerificationSession();
+  const first: number[] = [],
+    second: number[] = [];
+  await session.verify([file], { onChecked: (n) => first.push(n) });
+  const report = await session.verify([file], { onChecked: (n) => second.push(n) });
+  expect(report.reused).toBe(1);
+  expect(first).toEqual([1]);
+  expect(second).toEqual([1]);
 });

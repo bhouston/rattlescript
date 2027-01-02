@@ -1,3 +1,4 @@
+import { TextBuilder, type TextEdit } from './text-edits.js';
 import { bindingOf, namesOf } from './scopes.js';
 import { contains } from './var-scope.js';
 import { typescriptFile } from './extensions.js';
@@ -774,7 +775,7 @@ export function classesAsJavaScript(
     source.statements.filter(ts.isFunctionDeclaration).flatMap((fn) => classCaller(fn)?.name ?? []),
   );
   // Sorted edits on the original text: replace [start, end) with text.
-  const edits: { start: number; end: number; text: string }[] = [];
+  const edits: TextEdit[] = [];
   const remove = (node: ts.Node, from = node.getStart()) => edits.push({ start: from, end: node.end, text: '' });
   // Add tags to the last JSDoc block, or create one before the declaration.
   function document(node: ts.Node, tags: string[]) {
@@ -1348,25 +1349,20 @@ export function classesAsJavaScript(
   }
   edits.sort((a, b) => a.start - b.start || a.end - b.end);
   // Copied text maps offset by offset; inserted text maps to where it was inserted.
-  const segments: { from: number; origin: number; span: number }[] = [];
-  let text = '';
+  const output = new TextBuilder();
   const kept = new Set<string>();
   for (const cls of [...classes, ...callers]) {
     let cursor = cls.getFullStart();
-    const append = (chunk: string, origin: number, copied: boolean) => {
-      segments.push({ from: text.length, origin, span: copied ? chunk.length : 0 });
-      text += chunk;
-    };
     for (const edit of edits) {
       if (edit.start < cursor || edit.end > cls.end) continue;
-      append(source.text.slice(cursor, edit.start), cursor, true);
-      append(edit.text, edit.start, false);
+      output.copy(source.text.slice(cursor, edit.start), cursor);
+      output.append(edit.text, edit.start);
       cursor = edit.end;
     }
-    append(source.text.slice(cursor, cls.end) + '\n', cursor, true);
+    output.copy(source.text.slice(cursor, cls.end) + '\n', cursor);
     if (ts.isClassDeclaration(cls) && cls.name) kept.add(cls.name.text);
   }
-  segments.push({ from: text.length, origin: source.getStart(), span: 0 });
+  let text = '';
   // Another file imports each class by its own name. Re-exporting a named export
   // gives its symbol a second declaration, so classProblem cannot identify its fields.
   const missing = new Set(kept);
@@ -1377,17 +1373,14 @@ export function classesAsJavaScript(
   }
   if (missing.size) text += `export { ${[...missing].join(', ')} };\n`;
   text += context(source, program, checker, kept, importClass, classArrays, callers);
+  output.append(text + declarations, source.getStart());
   return {
-    text: text + declarations,
+    ...output.finish(),
     packageTypes,
     fixedViews,
     emitterBases: emitterBases(program, checker),
     outputDefaults,
     problems,
     hasContracts: classes.some(contractClass) || callers.size > 0,
-    origin(offset: number) {
-      const segment = segments.findLast((s) => s.from <= offset)!;
-      return segment.origin + Math.min(offset - segment.from, segment.span);
-    },
   };
 }

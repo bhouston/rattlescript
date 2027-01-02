@@ -18,6 +18,8 @@ Every step is driven by `analyze` in [pipeline.ts](https://github.com/bhouston/v
 
 Before analysis, the CLI's `--discover` applies `hasContract` to explicitly selected sources. The loader keeps declaration files and passes other unmatched inputs through `otherFiles`, as it does for a tsconfig project. After analysis, `packages/cli/src/coverage.ts` enumerates function bodies in the original sources and matches nontrivial verified summaries to proof levels and source locations. The optional declaration report does not change the verifier's decisions.
 
+The table in `option-policy.ts` covers every key of `Options`. It selects flags that the CLI can copy directly, settings allowed by the editor plugin and values sent to solver processes. A session compares proof settings before reusing results, takes fresh callbacks on each run and rejects batch modes that cannot share its cache.
+
 With `assumeNoExternalAliasing`, `outsideStores.holds` excludes potential aliases through parameters of an unrelated module when the parameter does not name a class. The current import group still checks its own writes. Every proof records this premise.
 
 With `assumeStableGlobals`, `lower` discounts potential built-in replacements through parameters of unrelated modules. Named writes and writes in the current group still count. The checker records the assumption on every proof and separates session caches by this option.
@@ -55,6 +57,8 @@ clamp.js:7:22  Postcondition failed [inRange]
 ```
 
 ## 1. Rewrite contracts as calls
+
+`text-edits.ts` maps UTF-16 offsets in rewritten text to the input. `applyEdits` handles replacements and insertions. `TextBuilder` also assembles fragments out of order for isolated declarations, copied methods and class projections. A copied range preserves relative offsets, while generated syntax can point to a single tag. Nested maps compose from the last rewrite to the first. The parser retains clause labels and construction errors alongside these positions.
 
 Before the type and proof passes, `contractSpelling` joins adjacent comments containing only `@requires` and `@ensures` clauses to the final JSDoc of a top-level function or bound arrow. Only that final JSDoc can supply type tags. A standalone line or block comment also works. Each additional clause in a block must begin on a separate line. The rewrite preserves line and column positions and leaves ambiguous markers for diagnostics.
 

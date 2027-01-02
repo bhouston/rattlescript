@@ -1,3 +1,4 @@
+import { applyEdits, TextBuilder, compose, type TextEdit } from './text-edits.js';
 import { bindingsFrom, scopeOf } from './scopes.js';
 import { contains, stableModuleVar } from './var-scope.js';
 import { clauseSyntax } from './clause-syntax.js';
@@ -406,29 +407,19 @@ function insertClauses(
   functions: readonly Contracted[],
   projected: boolean | 'flow' = false,
 ) {
-  const spans: {
-    start: number;
-    end: number;
-    tag: number;
-    expression: number;
-    origin: number;
-    length: number;
-    edits: ReturnType<typeof contractEdits>;
-  }[] = [];
+  const output = new TextBuilder();
+  let count = 0;
   let cursor = 0;
-  let text = '';
-  // Generated text around a concise arrow body maps to one source position.
   function wrap(inserted: string, origin: number) {
-    const start = text.length;
-    text += inserted;
-    spans.push({ start, end: text.length, tag: origin, expression: start, origin, length: 0, edits: [] });
+    output.append(inserted, origin);
+    count++;
   }
   // Bodies that need text at their end.
   const open: { end: number; text: string }[] = [];
   function close(until: number) {
     while (open.length && open.at(-1)!.end <= until) {
       const last = open.pop()!;
-      text += input.slice(cursor, last.end);
+      output.copy(input.slice(cursor, last.end), cursor);
       cursor = last.end;
       wrap(last.text, cursor);
     }
@@ -504,13 +495,12 @@ function insertClauses(
             : node.getStart();
       // An assertion at the end of a block stays inside the braces that are added for a body with a hiding local.
       close(comment?.end ? at - 1 : at);
-      text += input.slice(cursor, at);
+      output.copy(input.slice(cursor, at), cursor);
       cursor = at;
       if (cls && !wrapped) wrap(';' + invariantMethod + '() {', at);
       if ((concise || branch) && !wrapped) wrap('{', at);
       wrapped = true;
-      const start = text.length;
-      text += (assigned && 'const ' + assigned) + prefix + kind + '(';
+      let text = (assigned && 'const ' + assigned) + prefix + kind + '(';
       if (kind === 'ensures' && expr) {
         // A parameter or a hoisted var can hide the function, even after the
         // block around the original body moves lexical bindings out of the way.
@@ -557,25 +547,14 @@ function insertClauses(
       // `assert` narrows the types after it. Without that, the comment cannot hide a type error.
       if (kind === 'assert') text += '(';
       const end = kind === 'assert' ? ') ? true : false);' : ');';
-      const expression = text.length;
+      wrap(text, tag.getStart());
       const edits = [...contractEdits(clause), ...(projected ? quantifierEdits(clause, prefix) : [])].toSorted(
         (a, b) => a.start - b.start,
       );
-      let from = 0;
-      for (const edit of edits) {
-        text += expr.slice(from, edit.start) + edit.text;
-        from = edit.end;
-      }
-      text += expr.slice(from) + end;
-      spans.push({
-        start,
-        end: text.length,
-        tag: tag.getStart(),
-        expression,
-        origin: tag.tagName.end + leading.length + assigned.length,
-        length: text.length - expression - end.length,
-        edits,
-      });
+      const start = tag.tagName.end + leading.length + assigned.length;
+      const expression = compose({ text: expr, origin: (offset) => start + offset }, applyEdits(expr, edits));
+      output.append(expression.text, expression.origin);
+      output.append(end, tag.getStart());
     }
     // Nothing says which of the two the engine takes, so the contract has to hold for both.
     const native =
@@ -596,33 +575,8 @@ function insertClauses(
     }
   }
   close(input.length);
-  text += input.slice(cursor);
-  const origin = (offset: number) => {
-    let origin = offset;
-    for (const span of spans) {
-      if (offset < span.start) break;
-      if (offset < span.end) {
-        let delta = offset - span.expression;
-        if (delta >= span.length) {
-          origin = span.tag;
-          break;
-        }
-        for (const edit of span.edits) {
-          if (delta < edit.start) break;
-          if (delta < edit.start + edit.text.length) {
-            delta = edit.start;
-            break;
-          }
-          delta += edit.end - edit.start - edit.text.length;
-        }
-        origin = delta >= 0 ? span.origin + delta : span.tag;
-        break;
-      }
-      origin -= span.end - span.start;
-    }
-    return origin;
-  };
-  return { text, count: spans.length, origin };
+  output.copy(input.slice(cursor), cursor);
+  return { ...output.finish(), count };
 }
 
 /**
@@ -724,14 +678,10 @@ export function exportClauses(source: ts.SourceFile, path = source.fileName, dec
   const extra = declaration && companionTypes(source, declaration);
   if (!extra && !compact && !/export\s*\/[*/]/.test(text)) return;
   let chars: string[] | undefined;
-  const inserted = new Map<number, { column: number; length: number; origin: number }[]>();
+  const inserted: TextEdit[] = [];
   function insert(at: number, value: string, origin = at) {
     chars ??= text.split('');
-    chars[at - 1] += value;
-    const { line, character } = source.getLineAndCharacterOfPosition(at);
-    const edits = inserted.get(line + 1) ?? [];
-    edits.push({ column: character + 1, length: value.length, origin });
-    inserted.set(line + 1, edits);
+    inserted.push({ start: at, end: at, text: value, origin: (delta) => origin + delta });
   }
   // The ordinary comment reader needs a space for the extra star in the JSDoc opener.
   // Insert it only inside a leading comment, never inside code or a string literal.
@@ -782,24 +732,25 @@ export function exportClauses(source: ts.SourceFile, path = source.fileName, dec
   }
   if (extra) for (const [pos, tags] of extra) insert(pos, tags);
   if (!chars) return;
-  for (const edits of inserted.values()) edits.sort((a, b) => a.column - b.column);
+  const rewrite = applyEdits(chars.join(''), inserted);
+  const lines = source.getLineStarts();
+  const shifts = inserted.toSorted((a, b) => a.start - b.start);
   // TypeScript can normalize the separators in source.fileName on Windows.
   // Annotations retain the path supplied to the host, and warnings use the parsed file name.
   const files = new Set([path, methodFile(path), source.fileName, methodFile(source.fileName)]);
   const back = <T extends Diagnostic>(d: T): T => {
     if (!files.has(d.file)) return d;
-    let column = d.column;
-    for (const edit of inserted.get(d.line) ?? []) {
-      if (column < edit.column) break;
-      if (column < edit.column + edit.length) {
-        const origin = source.getLineAndCharacterOfPosition(edit.origin);
-        return { ...d, line: origin.line + 1, column: origin.character + 1 + column - edit.column };
-      }
-      column -= edit.length;
+    const line = lines[d.line - 1];
+    if (line === undefined) return d;
+    let offset = line + d.column - 1;
+    for (const edit of shifts) {
+      if (edit.start >= line) break;
+      offset += edit.text.length;
     }
-    return column === d.column ? d : { ...d, column };
+    const at = source.getLineAndCharacterOfPosition(rewrite.origin(offset));
+    return { ...d, line: at.line + 1, column: at.character + 1 };
   };
-  return { text: chars.join(''), back };
+  return { ...rewrite, back };
 }
 
 // Include the storage, library and type tags read outside the contract parser.
@@ -1194,7 +1145,7 @@ export type Rejection = Diagnostic & { others?: Diagnostic[] };
 export function annotate(
   file: string,
   givenInput: string,
-  ...options: OptionsOfAnnotate
+  options: OptionsOfAnnotate = {},
 ): Parsed | Rejection | undefined {
   // The contract tag is only in a comment, so most files need no copy.
   const kind = (options[0] || options[4] === true) && typescriptFile.test(file) ? ts.ScriptKind.JS : undefined;
@@ -1203,8 +1154,8 @@ export function annotate(
     : undefined;
   const copies = source && copyObjectMethods(source);
   if (!copies) {
-    const result = annotateText(file, givenInput, ...options);
-    const [, , , , projected, , methodSources] = options;
+    const result = annotateText(file, givenInput, options);
+    const { projected, methodSources } = options;
     // Keep rejected implementations and types visible but withhold their signatures from proofs.
     if (!source || !result || !('message' in result) || !methodSources || projected || source.statements.length < 2)
       return result;
@@ -1285,7 +1236,7 @@ export function annotate(
           problem: { ...problem, file: methodFile(file) },
         });
       }
-      const kept = annotateText(file, masked.join(''), ...options);
+      const kept = annotateText(file, masked.join(''), options);
       if (!kept) return result;
       if (!('message' in kept)) return { ...kept, invalidContracts };
       rejection = kept;
@@ -1297,7 +1248,7 @@ export function annotate(
   };
   const [problem, ...others] = copies.problems.map(({ offset, message }) => ({ file, ...at(offset), message }));
   if (problem) return { ...problem, ...(others.length && { others }) };
-  const result = annotateText(file, copies.text, ...options);
+  const result = annotateText(file, copies.text, options);
   if (!result) return;
   const copied = ts.createSourceFile(file, copies.text, ts.ScriptTarget.ES2022, false, kind);
   const back = <T extends Diagnostic>(d: T): T => ({
@@ -1323,25 +1274,36 @@ export function remapAnnotation(
   };
 }
 
-type OptionsOfAnnotate = Parameters<typeof annotateText> extends [string, string, ...infer Rest] ? Rest : never;
+interface OptionsOfAnnotate {
+  // Rewrite the declarations with contracts as a projection, which leaves out the rest of the file.
+  project?: boolean;
+  float64?: boolean;
+  usage?: MethodFields;
+  packTypes?: ReadonlySet<string>;
+  // A projection drops a module's own forall, which must not become the quantifier. `ownFunction` has rejected
+  // a contract that calls the module's own version of the others, and code cannot call the contract function.
+  projected?: boolean | 'flow';
+  // Declarations that an isolated projection leaves out, because a comment hides a type error.
+  untrusted?: ReadonlySet<string>;
+  // A projection needs this to check classes.
+  methodSources?: MethodSources;
+  // Leave top-level functions out of the projection.
+  classesOnly?: boolean;
+}
 
 function annotateText(
   file: string,
   givenInput: string,
-  // Rewrite the declarations with contracts as a projection, which leaves out the rest of the file.
-  project = false,
-  float64 = false,
-  usage?: MethodFields,
-  packTypes: ReadonlySet<string> = new Set(),
-  // A projection drops a module's own forall, which must not become the quantifier. `ownFunction` has rejected
-  // a contract that calls the module's own version of the others, and code cannot call the contract function.
-  projected: boolean | 'flow' = false,
-  // Declarations that an isolated projection leaves out, because a comment hides a type error.
-  untrusted: ReadonlySet<string> = new Set(),
-  // A projection needs this to check classes.
-  methodSources?: MethodSources,
-  // Leave top-level functions out of the projection.
-  classesOnly = false,
+  {
+    project = false,
+    float64 = false,
+    usage,
+    packTypes = new Set(),
+    projected = false,
+    untrusted = new Set(),
+    methodSources,
+    classesOnly = false,
+  }: OptionsOfAnnotate,
 ): Parsed | Rejection | undefined {
   let input = givenInput;
   // The names of the inserted calls are reserved in every file.
@@ -1475,7 +1437,7 @@ function annotateText(
       source,
       unbound,
       diagnostic,
-      (text, typed) => annotate(file, text, false, false, undefined, undefined, typed ? 'flow' : true),
+      (text, typed) => annotate(file, text, { projected: typed ? 'flow' : true }),
       float64,
       usage,
       classesOnly,

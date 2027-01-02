@@ -1,3 +1,4 @@
+import type { MappedText } from './text-edits.js';
 import { configureSchemas, schemaDeclarationException } from './schema-providers.js';
 import { isolatedTypeScript } from './isolated-typescript.js';
 import { entryOnly } from './entry-value.js';
@@ -72,21 +73,19 @@ import type { indirectStores } from './outside-stores.js';
 import { wrongStores, type BrowserObject, type OtherMap, type SeenAs, type WrongStore } from './wrong-stores.js';
 
 /** The JavaScript form of a TypeScript class module, with the original types of its tagged parameters. */
-export interface ClassProjection {
+export interface ClassProjection extends MappedText {
   packageTypes: ReadonlyMap<string, ts.Type>;
   /** Private readonly fields whose typed array length gets a checked invariant, by class. */
   fixedViews: ReadonlyMap<string, readonly string[]>;
   /** Optional outputs whose first assignment supplies a checked zero literal. */
   outputDefaults: ReadonlySet<number>;
   emitterBases: ReadonlyMap<string, ReadonlySet<string>>;
-  text: string;
   packageField: (
     cls: string,
     key: string,
     member: string,
     call: boolean,
   ) => { declaration: ts.Declaration; name: string; package: string } | undefined;
-  origin: (offset: number) => number;
   source: ts.SourceFile;
   /** Fields whose original type permits only objects and undefined. */
   optionalObjects: ReadonlySet<string>;
@@ -645,25 +644,15 @@ function rewriteProgram(
     (path) => (dirname(path) === libraryFolder ? readLibrary(basename(path)) : read(path, ts.ScriptTarget.ES2022)),
     // The diagnostics come from the load of the whole program.
     () => (libs ??= loadContracts(readPacks(), packs).libs),
-    classes?.generated,
-    classes?.wrongStore,
-    classes?.seenAs,
-    classes?.unsetField ?? unsetField,
-    classes?.running ?? inputs.files,
-    classes?.otherMap,
-    classes?.replaced,
-    classes?.overridden,
-    classes?.mayDerive,
-    classes?.indirectStores,
-    classes?.mayWrite,
-    classes?.linked,
-    classes?.statics,
-    classes?.browserObject,
-    classes?.replacedNames,
-    config.useFrames ? config : undefined,
-    auditInputs,
-    asWritten,
-    inputs.stripped,
+    {
+      classes,
+      unsetField: classes?.unsetField ?? unsetField,
+      inputs: classes?.running ?? inputs.files,
+      frames: config.useFrames ? config : undefined,
+      auditInputs,
+      written: asWritten,
+      stripped: inputs.stripped,
+    },
   );
   // Functions that contracts call by name. Native clauses read only `implies` that way.
   const calls = new Set(native.size ? ['implies'] : []);
@@ -753,18 +742,15 @@ function rewriteProgram(
       if (untrusted && original.statements.some((node) => ts.isClassDeclaration(node) && hasContractTag(node)))
         for (const early of readsEarly(path)) untrusted.set(early.node.name!.text, early);
       if (!projected && inputs.files.includes(path)) proof = checkedImport(original, inputs.loadProof);
-      let annotated = annotate(
-        path,
-        proof?.text ?? original.text,
-        projected,
+      let annotated = annotate(path, proof?.text ?? original.text, {
+        project: projected,
         float64,
-        fields,
-        packTypes(),
-        false,
-        classes?.distrusted.get(path) ?? (untrusted && new Set(untrusted.keys())),
+        usage: fields,
+        packTypes: packTypes(),
+        untrusted: classes?.distrusted.get(path) ?? (untrusted && new Set(untrusted.keys())),
         methodSources,
         classesOnly,
-      );
+      });
       if (moved && annotated) annotated = remapAnnotation(annotated, moved.back);
       const found = projected && annotated && !('message' in annotated) ? literalInstance(path, original) : undefined;
       if (found) {
