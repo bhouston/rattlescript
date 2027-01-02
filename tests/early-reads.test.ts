@@ -1,7 +1,9 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, describe, expect, test } from 'vitest';
+import ts from 'typescript';
+import { afterAll, describe, expect, test, vi } from 'vitest';
+import { literalProperty } from '../packages/core/src/undone-checks.js';
 import { verify } from '../packages/core/src/verify.js';
 
 // A constructor that reads a field before it sets it gives `y` the value undefined in Node. The method promises a number.
@@ -3894,4 +3896,20 @@ export class Log { take(/** @type {C} */ c) {} }`,
     const good = await check(source(`this.y = a; ${action}`), { isolated });
     expect(good.verified, JSON.stringify(good.diagnostics)).toContain('C.read');
   });
+});
+
+test('repeated reads resolve a binding once per checker even when programs share a source file (#4231)', () => {
+  const file = join(directory, 'shared.ts');
+  const source = ts.createSourceFile(file, 'const { x } = { x: 42 }; x;', ts.ScriptTarget.Latest, true);
+  const useSite = (source.statements[1] as ts.ExpressionStatement).expression;
+  const options = { noLib: true, strict: true };
+  const host = ts.createCompilerHost(options);
+  host.getSourceFile = (path) => (path === file ? source : undefined);
+  for (const noUncheckedIndexedAccess of [false, true]) {
+    const checker = ts.createProgram([file], { ...options, noUncheckedIndexedAccess }, host).getTypeChecker();
+    const lookups = vi.spyOn(checker, 'getSymbolAtLocation');
+    for (let i = 0; i < 10; i++) expect(literalProperty(useSite, checker)?.getText()).toBe('42');
+    expect(lookups.mock.calls.filter(([at]) => at === useSite)).toHaveLength(1);
+    lookups.mockRestore();
+  }
 });

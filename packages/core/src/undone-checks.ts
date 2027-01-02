@@ -64,11 +64,22 @@ type WrongField = (field: ts.Symbol, path: ReadPath, object?: ts.Node) => string
 const allowsUnset = (type: ts.Type, { checker, wrong }: Pick<Context, 'checker' | 'wrong'>) =>
   !wrong && checker.isTypeAssignableTo(checker.getUndefinedType(), type);
 
+// Different project options can give the same syntax tree a different checker.
+const bindings = new WeakMap<ts.TypeChecker, WeakMap<ts.Identifier, ts.Symbol | null>>();
+
 /** The variable of a name, also in `{ n }`. */
-const nameSymbol = (name: ts.Identifier, checker: ts.TypeChecker) =>
-  ts.isShorthandPropertyAssignment(name.parent) && name.parent.name === name
-    ? checker.getShorthandAssignmentValueSymbol(name.parent)
-    : checker.getSymbolAtLocation(name);
+function nameSymbol(name: ts.Identifier, checker: ts.TypeChecker) {
+  let names = bindings.get(checker);
+  if (!names) bindings.set(checker, (names = new WeakMap()));
+  const known = names.get(name);
+  if (known !== undefined) return known ?? undefined;
+  const symbol =
+    ts.isShorthandPropertyAssignment(name.parent) && name.parent.name === name
+      ? checker.getShorthandAssignmentValueSymbol(name.parent)
+      : checker.getSymbolAtLocation(name);
+  names.set(name, symbol ?? null);
+  return symbol;
+}
 
 /** A property that a literal supplies, also when a pattern reads it. */
 export function literalProperty(value: ts.Expression, checker: ts.TypeChecker) {
@@ -1133,8 +1144,21 @@ export function unsetNames(
     const open = d && ts.isVariableDeclaration(d) && !d.type && !d.initializer;
     if (open || !allowsUnset(checker.getTypeOfSymbol(symbol), context)) passed.set(symbol, message);
   };
+  // Preserve the postorder of stores and calls on every pass. Only the syntax
+  // is stable. Each pass can find new messages for previously visited inputs.
+  const sites: ts.Node[] = [];
+  const collect = (node: ts.Node): void => {
+    ts.forEachChild(node, collect);
+    if (
+      ts.isCallExpression(node) ||
+      ts.isNewExpression(node) ||
+      ts.isForOfStatement(node) ||
+      (ts.isBinaryExpression(node) && storing.has(node.operatorToken.getText()))
+    )
+      sites.push(node);
+  };
+  files.forEach(collect);
   const visit = (node: ts.Node): void => {
-    ts.forEachChild(node, visit);
     for (const { target, message } of unsetStores(node, context))
       if (ts.isIdentifier(target)) add(nameSymbol(target, checker), message);
     if (!ts.isCallExpression(node) && !ts.isNewExpression(node)) return;
@@ -1239,7 +1263,7 @@ export function unsetNames(
   // A function can pass its parameter to another one.
   do {
     before = passed.size + memberCount;
-    files.forEach(visit);
+    sites.forEach(visit);
   } while (passed.size + memberCount > before);
   if (!wrong && files.some((file) => usesVoid(file, checker))) {
     const give = (to: ts.Symbol | undefined, value: ts.Expression) => {
