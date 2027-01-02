@@ -1169,8 +1169,7 @@ function annotateWithRecovery(
   options: OptionsOfAnnotate,
 ): Parsed | Rejection | undefined {
   // The contract tag is only in a comment, so most files need no copy.
-  const kind =
-    (options.project || options.projected === true) && typescriptFile.test(file) ? ts.ScriptKind.JS : undefined;
+  const kind = options.methodSources?.stripped.has(file) ? ts.ScriptKind.JS : undefined;
   const source =
     options.source ??
     (directiveWord.test(givenInput)
@@ -1334,7 +1333,7 @@ function annotateText(
   // The names of the inserted calls are reserved in every file.
   const tagged = [...input.matchAll(/@(\w+)/g)].some((m) => intended(m[1]!, knownTags));
   if (!project && !tagged && !input.includes(prefix)) return;
-  const kind = (project || projected === true) && typescriptFile.test(file) ? ts.ScriptKind.JS : undefined;
+  const kind = methodSources?.stripped.has(file) ? ts.ScriptKind.JS : undefined;
   const parse = (text: string) => ts.createSourceFile(file, text, ts.ScriptTarget.ES2022, true, kind);
   let source = original?.text === input ? original : parse(input);
   const expressions = boundExpressions(source);
