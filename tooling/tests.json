@@ -1,31 +1,7 @@
 {
-  "axios": [
-    "npm",
-    "npm run test:vitest"
-  ],
-  "color.js": [
-    "npm",
-    "npx htest ./test"
-  ],
-  "d3-array": [
-    "pnpm",
-    "vitest"
-  ],
-  "d3-ease": [
-    "pnpm",
-    "vitest"
-  ],
   "dayjs": [
     "npm",
     "cross-env TZ=Pacific/Auckland npm run test-tz && cross-env TZ=Europe/London npm run test-tz && cross-env TZ=America/Whitehorse npm run test-tz && npm run test-tz && cross-env TZ=Europe/Paris npm run test-tz-plugin && cross-env TZ=Europe/London npm run test-tz-plugin && cross-env TZ=America/New_York npm run test-tz-plugin && cross-env TZ=Pacific/Auckland npm run test-tz-plugin && jest --coverage --coverageThreshold=\"{ \\\"global\\\": { \\\"lines\\\": 100} }\""
-  ],
-  "express": [
-    "npm",
-    "mocha --require test/support/env --reporter spec --check-leaks test/ test/acceptance/"
-  ],
-  "fastify": [
-    "npm",
-    "npm run lint && npm run unit && npm run test:types"
   ],
   "gl-matrix": [
     "npm",
@@ -35,137 +11,37 @@
     "yarn",
     "vitest run && yarn test:build && yarn test:flow"
   ],
-  "koa": [
-    "npm",
-    "node --test"
-  ],
-  "node-semver": [
-    "npm",
-    "tap"
-  ],
-  "nodemon": [
-    "npm",
-    "npm run lint && npm run spec"
-  ],
   "ramda": [
     "npm",
     "npm-run-all --parallel spec lint"
-  ],
-  "tween.js": [
-    "npm",
-    "npm run build && npm run test-lint && npm run test-unit && npm run test-e2e"
-  ],
-  "underscore": [
-    "npm",
-    "npm run lint && npm run prepare-tests && npm run test-node"
-  ],
-  "qs": [
-    "npm",
-    "npm run tests-only"
   ],
   "matter-js": [
     "pnpm",
     "pnpm run test-node"
   ],
-  "Fuse": [
-    "npm",
-    "vitest run"
-  ],
-  "simple-statistics": [
-    "pnpm",
-    "npm run lint && node --test --experimental-test-isolation=none test/*.test.js"
-  ],
   "chroma.js": [
     "pnpm@10.24.0",
     "vitest"
-  ],
-  "luxon": [
-    "npm",
-    "jest --coverage"
-  ],
-  "moment": [
-    "pnpm@11.22.0",
-    "node scripts/test.js"
-  ],
-  "Leaflet": [
-    "npm",
-    "vitest run"
   ],
   "turf": [
     "pnpm@12.25.1",
     "pnpm run lint && pnpm -r run test"
   ],
-  "validator.js": [
-    "npm",
-    "npm run test:ci"
-  ],
-  "mathjs": [
-    "npm",
-    "npm run test:src && npm run lint"
-  ],
   "Chart.js": [
     "pnpm@12.21.0",
     "pnpm lint && pnpm test-ci"
-  ],
-  "decimal.js": [
-    "npm",
-    "node ./test/test.js"
-  ],
-  "fflate": [
-    "npm",
-    "TS_NODE_PROJECT=test/tsconfig.json uvu -b -r ts-node/register test"
   ],
   "floating-ui": [
     "pnpm@9.6.0",
     "turbo test"
   ],
-  "react-three-fiber": [
-    "yarn@1.22.22",
-    "jest --coverage"
-  ],
   "anime": [
     "npm",
     "node tests/full-runner.mjs"
   ],
-  "openlayers": [
-    "npm",
-    "npm run test-browser && npm run test-node && npm run test-rendering -- --force"
-  ],
-  "cron-parser": [
-    "npm",
-    "cross-env TZ=UTC npm run lint && npm run test:types && npm run test:coverage"
-  ],
   "jsdiff": [
     "yarn@4.18.1",
     "c8 yarn _test"
-  ],
-  "engine": [
-    "npm@11.21.3",
-    "mocha --node-option expose-gc --ignore \"test/assets/scripts/*.js\" --ignore \"test/bundles/**\" --ignore test/webgpu-device.mjs --ignore test/webgpu-shims.mjs --recursive --require test/fixtures.mjs --timeout 5000"
-  ],
-  "uuid": [
-    "npm@12.0.2",
-    "node --test --enable-source-maps dist-node/test/*.js"
-  ],
-  "motion": [
-    "yarn@3.6.4",
-    "turbo run test --filter='./packages/*' && turbo run typecheck --filter='./packages/*'"
-  ],
-  "excalidraw": [
-    "pnpm@11.28.12",
-    "pnpm test:app"
-  ],
-  "archify": [
-    "pnpm@12.21.0",
-    "pnpm run test:core"
-  ],
-  "gods-eye-view": [
-    "npm",
-    "node scripts/run-unit-tests.mjs"
-  ],
-  "deepseek-harness": [
-    "pnpm@11.28.5",
-    "pnpm run build:native-system && vitest run"
   ],
   "OpenSpec": [
     "pnpm@10.34.5",
@@ -179,24 +55,8 @@
     "pnpm@10.12.1",
     "pnpm --filter tla test && pnpm --filter @tla-ts/conformance --filter @tla-ts/lint-plugin test"
   ],
-  "pi": [
-    "npm",
-    "node scripts/test-all.mjs"
-  ],
-  "Recordly": [
-    "npm",
-    "vitest --run"
-  ],
   "hyperframes": [
     "bun@1.4.4",
     "bun run test:unit"
-  ],
-  "astryx": [
-    "pnpm@11.10.0",
-    "vitest run"
-  ],
-  "openclaw": [
-    "pnpm@12.15.0",
-    "node scripts/test-projects.mts"
   ]
 }

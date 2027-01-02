@@ -1,5 +1,8 @@
-import {readFileSync,existsSync} from 'node:fs';
+import {readFileSync,existsSync,renameSync} from 'node:fs';
 import {spawnSync} from 'node:child_process';
+for (const path of ['package.json','pnpm-workspace.yaml','pnpm-lock.yaml','tsconfig.json','vitest.config.ts']) {
+ if(existsSync(path))renameSync(path,path+'.parent');
+}
 const name = process.env.NAME;
 const [pkg, script] = JSON.parse(readFileSync('tooling/tests.json'))[name];
 const manifest=JSON.parse(readFileSync('target/package.json'));
@@ -15,4 +18,8 @@ else if(/^yarn@[34]/.test(pkg))run('npx',['--yes','--package','@yarnpkg/cli-dist
 else if(manager==='npm')run('npm',[existsSync('target/package-lock.json')?'ci':'install','--ignore-scripts','--no-audit','--no-fund']);
 else run('npx',['--yes',pkg,'install','--ignore-scripts','--frozen-lockfile']);
 console.log('Starting repository tests');
-run('npm',['test']);
+if (manager === 'pnpm' || manager === 'bun' || manager === 'yarn') {
+ const bin = pkg === 'pnpm' ? 'pnpm@12.16.1' : pkg === 'yarn' ? 'yarn@1.22.22' : pkg;
+ if (/^yarn@[34]/.test(pkg))run('npx',['--yes','--package','@yarnpkg/cli-dist@'+pkg.slice(5),'yarn','test']);
+ else run('npx',['--yes',bin,'test']);
+} else run('npm',['test']);
