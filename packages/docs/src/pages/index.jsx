@@ -208,6 +208,7 @@ const featureLinks = {
   ],
   'Reads Zod and Effect 3 schemas': [
     ['Effect 4 record inputs', '/docs/contracts#effect-4-input-records'],
+    ['T3 Code skill formatter', '/docs/case-studies/t3code#scope'],
     issue(3208, 'Effect 4 schema limits'),
   ],
   'null and undefined': [issue(2698, 'Unguarded reads with arbitrary dictionary keys')],

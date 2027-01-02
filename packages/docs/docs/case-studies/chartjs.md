@@ -157,3 +157,7 @@ We tried every function in `src`. The contracts cover the arithmetic of scales, 
 Most verified functions are calculations that the branch moves out of a larger function into a typed helper file, such as [`core.math.ts`](https://github.com/bhouston/Chart.js/blob/verifyscript-contracts/src/core/core.math.ts). The original functions call them. The unit tests of the project pass before and after these changes, with 333 tests. We did not run its browser tests, because their configuration turns off hardware rendering.
 
 Most contracts state part of the behavior, such as a range, an order or the result for a special value. Drawing on the canvas is not verified. The contract for a bug often looks at the calculation alone. We called the original library with an input for each one, on a canvas that records the calls.
+
+## Comparing check settings
+
+Both the [regular check](https://github.com/bhouston/verifyscript/actions/runs/53258978411) and the [modular check](https://github.com/bhouston/verifyscript/actions/runs/53278059223) exhausted the call stack before returning any outcomes. The worker had a 4 GiB heap. See [#4261](https://github.com/bhouston/verifyscript/issues/4261).

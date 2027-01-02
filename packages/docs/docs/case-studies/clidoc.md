@@ -71,3 +71,7 @@ The table lists all 34 functions that are not verified. Some have more than one 
 ## Scope
 
 The fallback hash of a route and the validation against the schema are outside the contracts.
+
+## Comparing check settings
+
+We ran the [five configurations](index.md#comparing-check-settings) locally against the [merged project](https://github.com/bhouston/clidoc/pull/262) with `vsc check --json --review --project packages/core`. All five verified the same 15 functions. Regular and modular checking kept 13 core proofs. Either extra assumption made all 15 proofs conditional.

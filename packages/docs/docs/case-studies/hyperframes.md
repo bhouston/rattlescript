@@ -216,3 +216,7 @@ The branch rewrites some code without a change in behavior:
 The tests of both packages give the same result with the contracts as without them: 2,820 tests of `packages/parsers` and 9,234 of `packages/core` pass, and 12 fail on our computer in both cases. One inline script is generated from the rewritten code. The branch regenerates it, also in the two expected pages of a test that contain it.
 
 [`verifyscript.test.mjs`](https://github.com/bhouston/hyperframes/blob/verifyscript-contracts/verifyscript.test.mjs) calls 22 properties with generated inputs, mostly for functions that VerifyScript cannot verify. It finds no failure, which proves nothing.
+
+## Comparing check settings
+
+The [regular check](https://github.com/bhouston/verifyscript/actions/runs/53258978411) reached the five-hour limit with a 4 GiB heap. See [#4190](https://github.com/bhouston/verifyscript/issues/4190).

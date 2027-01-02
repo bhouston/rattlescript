@@ -207,3 +207,7 @@ The contracts cover points, vectors, ranges, colors, keys, bounds, the types of 
 The branch gives many functions a plain record as a parameter, with only the fields that they read. The packages import each other by relative paths there, and stand-ins replace three modules with global types or WebAssembly while the check runs. The tests of the project give the same results before and after these changes: 3,364 pass.
 
 VerifyScript cannot check most of the functions with bugs as a whole, so each contract there describes the calculation in question on a small model. VerifyScript refuted it, and we confirmed each bug by calling the original function.
+
+## Comparing check settings
+
+With a 4 GiB heap, regular checking, modular checking and modular checking with no external aliases all stopped while looking for writes to fields. None returned a complete report. See [#3860](https://github.com/bhouston/verifyscript/issues/3860#issuecomment-8305853386).

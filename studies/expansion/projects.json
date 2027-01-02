@@ -4101,7 +4101,7 @@
   "Chart.js": {
     "upstream": "chartjs/Chart.js",
     "base": "4696ba4acb1f490a1de774b05490012261f9e809",
-    "ref": "45e48de33bf8a8eeefd3aa7b16165367adb06f86",
+    "ref": "b8e745e82552829a06fb19d09f59b943866702bd",
     "manager": "pnpm@12.21.0",
     "args": ["-p", "verifyscript.tsconfig.json"],
     "roots": ["src"],
@@ -4498,7 +4498,7 @@
   "react-three-fiber": {
     "upstream": "pmndrs/react-three-fiber",
     "base": "d23a8b4b6415ba8df3516a37d379c076c5343e28",
-    "ref": "179a8a88dd04ab35d051c3fba90c2d975e02659d",
+    "ref": "429c558a13038f882bb1aa8c58c52ef061979877",
     "manager": "yarn@1.22.22",
     "setup": ["dev", "patch-react-reconciler"],
     "args": ["-p", "verifyscript.tsconfig.json"],
@@ -7083,7 +7083,7 @@
   "excalidraw": {
     "upstream": "excalidraw/excalidraw",
     "base": "65d0ecd9010eb5aaba3e504ca7c5bf851e36489e",
-    "ref": "d5d44f08826a030a5c63f360de07013c59f4be5f",
+    "ref": "538888174a0bb0fd58f97d0f888c8c8f7f3ff19a",
     "manager": "pnpm@11.28.12",
     "args": ["-p", "verifyscript.tsconfig.json"],
     "roots": [
@@ -9899,7 +9899,7 @@
   "hyperframes": {
     "upstream": "heygen-com/hyperframes",
     "base": "b091a57706427a78f4cd726f586db7e374536c82",
-    "ref": "0cc0cb2ab10a1582491a26b461388393d6d16b3b",
+    "ref": "0b4469411b1c883a57ddb87f35bd833b23852352",
     "manager": "bun@1.4.4",
     "args": [],
     "roots": ["packages/parsers/src", "packages/core/src"],
@@ -10390,7 +10390,7 @@
   "astryx": {
     "upstream": "meta/astryx",
     "base": "6cdd510c624005381b1c4584d6ee00a161d587b0",
-    "ref": "7b8a84651aa7ccf027571fae596255c9cb1b8bda",
+    "ref": "06a37a440b24fdf24f7addfbaa5131eeb4000071",
     "manager": "pnpm@11.10.0",
     "setup": ["generate:i18n-runtime"],
     "args": [],
