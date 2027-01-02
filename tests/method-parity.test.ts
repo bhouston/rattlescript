@@ -643,6 +643,9 @@ test.each(methodRows)('with fields: $name', async (row) => {
 
 const operations = [
   ['increment', 'o.n++;', 'o.n === old(o.n) + 1n', 'o.n === old(o.n)'],
+  ['compare with null', 'o.m = null;', 'o.m === null', 'o.m !== null'],
+  ['compare a payload', 'o.m = o.n;', 'o.m === o.n', 'o.m !== o.n'],
+  ['decrement', '--o.n;', 'o.n === old(o.n) - 1n', 'o.n === old(o.n)'],
   ['nullish assignment', 'o.m ??= 1n;', 'o.m !== null', 'o.m === 1n'],
   ['nullish value', 'o.m = null; o.m ??= 1n;', 'o.m === 1n', 'o.m === null'],
   ['present value', 'o.m = 3n; o.m ??= 1n;', 'o.m === 3n', 'o.m === 1n'],
@@ -698,4 +701,28 @@ test.each(['method', 'writer'])('push then pop on an array field in a %s', async
   expect(right.verified).toContain(form === 'method' ? 'C.f' : 'f');
   const negative = await run(11n);
   expect(negative.messages).toEqual(['Postcondition failed']);
+});
+
+test.each(['method', 'writer'])('null and undefined stay distinct before ??= in a %s', async (form) => {
+  const run = (test: string) => {
+    const body = `/** @ensures result === ${test} && o.n === 1n && o.m === 1n */
+      ${form === 'method' ? 'f()' : 'export function f(o: { n: bigint | null | undefined; m: bigint | null | undefined })'}: boolean {
+        o.n = null;
+        o.m = undefined;
+        const equal = o.n === o.m;
+        o.n ??= 1n;
+        o.m ??= 1n;
+        return equal;
+      }`;
+    return check(
+      form === 'method'
+        ? `export class C { n: bigint | null | undefined = null; m: bigint | null | undefined = null;\n${body.replaceAll('o.', 'this.')} }`
+        : body,
+      'ts',
+    );
+  };
+  const right = await run('false');
+  expect(right.messages).toEqual([]);
+  expect(right.verified).toContain(form === 'method' ? 'C.f' : 'f');
+  expect((await run('true')).messages).toEqual(['Postcondition failed']);
 });

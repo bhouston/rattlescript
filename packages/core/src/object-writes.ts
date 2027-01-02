@@ -45,7 +45,7 @@ import {
   scalarIn,
   type Policy,
 } from './declared-sorts.js';
-import { type Access, directWrite, reflected, keyOf as syntaxKey } from './write-index.js';
+import { type Access, reflected, keyOf as syntaxKey } from './write-index.js';
 import { unionMembers } from './field-types.js';
 import { checked, taggedShape } from './tagged-unions.js';
 import { iterate, literalArgument } from './lower-arrays.js';
@@ -82,11 +82,13 @@ import { pairShape, reading, recordShape, refuseKey } from './records.js';
 import {
   assignFields,
   type FieldAssignment,
-  absentField,
+  strictComparison,
+  fieldUpdate,
+  storeIfAbsent,
   isNil,
   bindFields,
   readField,
-  writeSaved,
+  prepareField,
   combined,
   parallelStores,
   unroll,
@@ -248,8 +250,8 @@ const unwrap = (node: ts.Expression): ts.Expression =>
 
 /** The target of an assignment, `++` or `--`. */
 export function written(node: ts.Node): ts.Expression | undefined {
-  const write = directWrite(node);
-  if (write?.kind === 'assignment' || write?.kind === 'update') return unwrap(write.target);
+  const update = fieldUpdate(node);
+  return update && unwrap(update.target);
 }
 
 // Both the value and the cell must use exactly the same unconstrained T.
@@ -2311,8 +2313,9 @@ export class ObjectWrites {
       returning: boolean | { name: string; sort: Sort } = false,
       part?: { target: ts.Expression; value: ts.Expression },
     ): Stmt[] | { targets: FieldAssignment[] } | undefined => {
-      const target = part?.target ?? written(update);
-      if (!target) return;
+      const change = fieldUpdate(update);
+      if (!change) return;
+      const target = part?.target ?? unwrap(change.target);
       if (ts.isArrayLiteralExpression(target) && ts.isBinaryExpression(update) && !returning) {
         const all = parallelStores(
           lowering,
@@ -2354,7 +2357,7 @@ export class ObjectWrites {
       if (!ts.isPropertyAccessExpression(target) && !ts.isElementAccessExpression(target)) return;
       if (!refers(lowering, target.expression, scope)) return;
       const loc = location(part?.value ?? update);
-      const from = part?.value ?? (update as ts.BinaryExpression).right;
+      const from = part?.value ?? change.value;
       const { value: owner, shape } = object(lowering, target.expression, scope, {});
       const item = (owner.object as Reference).dictionary;
       if (item) {
@@ -2423,7 +2426,7 @@ export class ObjectWrites {
       if (field.dense) fail(target, 'Assign one array element or use push instead of replacing the whole array');
       const id = this.temporaries++;
       const name = (kind: string): Expr => ({ kind: 'var', name: kind + id, loc });
-      const before: Stmt[] = [{ kind: 'const', name: '#owner' + id, expr: owner.expr, loc }];
+      const { owner: saved, before, store: save, stored: resultValue } = prepareField(owner.expr, id, loc);
       if (place) {
         before.push(
           { kind: 'const', name: '#at' + id, expr: lowering.expected(place, scope, {}, 'number'), loc },
@@ -2441,7 +2444,7 @@ export class ObjectWrites {
           before.push({
             kind: 'const',
             name: '#operand' + id,
-            expr: { kind: 'field', object: name('#owner'), field: key, loc },
+            expr: { kind: 'field', object: saved, field: key, loc },
             loc,
           });
           operand = { sort: field.sort, expr: name('#operand') };
@@ -2450,8 +2453,7 @@ export class ObjectWrites {
         before.push({ kind: 'const', name: '#awaited' + id, expr: value.expr, loc }, ...afterWait(lowering, loc));
         lowering.updates.set(from, { sort: value.sort, expr: name('#awaited') });
       }
-      const nullish =
-        ts.isBinaryExpression(update) && update.operatorToken.kind === ts.SyntaxKind.QuestionQuestionEqualsToken;
+      const nullish = change.operator === ts.SyntaxKind.QuestionQuestionEqualsToken;
       let nested: FieldAssignment[] = [];
       let stored: Typed;
       if (nullish) {
@@ -2500,37 +2502,24 @@ export class ObjectWrites {
         owner.expr.kind === 'var' &&
         !owner.expr.guard &&
         owner.expr.name;
-      const write = (key: string, refinement: string | undefined, test?: Expr) =>
-        writeSaved(
-          {
-            object: name('#owner'),
-            key,
-            sort: field.sort,
-            refinement,
-            test,
-            objectParameter: direct || undefined,
-          },
-          '#stored' + id,
-          loc,
-        );
-      const writes: Stmt[] = [
-        { kind: 'const', name: '#stored' + id, expr: stored.expr, loc },
-        ...(place
-          ? shape.flatMap(({ name: own, refinement }, i) => write(own, refinement, isAt(name('#at'), i)))
-          : write(key, field.refinement)),
-      ];
+      const slot = { sort: field.sort, objectParameter: direct || undefined };
+      const writes = save(
+        stored.expr,
+        place
+          ? shape.map(({ name: key, refinement }, i) => ({ ...slot, key, refinement, test: isAt(name('#at'), i) }))
+          : [{ ...slot, key, refinement: field.refinement }],
+      );
       // Assignment expressions yield the stored scalar. A call on the right
       // can replace the path to its owner, so reading the field again is wrong.
       if (returning) {
         const sort = returning === true ? lowering.fn.sort : returning.sort;
-        const expr = convert({ sort: field.sort, expr: name('#stored') }, sort, update);
+        const expr = convert({ sort: field.sort, expr: resultValue }, sort, update);
         if (returning === true) writes.push({ kind: 'return', expr, loc });
         else writes.push({ kind: 'const', name: returning.name, expr, loc });
       }
       if (nullish) {
-        // Only the owner and field read run unconditionally. Keep calls and range checks inside the branch.
-        const test = absentField({ kind: 'field', object: name('#owner'), field: key, loc }, loc);
-        return [...before, { kind: 'if', test, yes: writes, else: [], loc }];
+        const value: Expr = { kind: 'field', object: saved, field: key, loc };
+        return [...before, storeIfAbsent(value, writes, loc)];
       }
       return { targets: [{ before, writes }, ...nested] };
     };
@@ -2583,40 +2572,39 @@ export class ObjectWrites {
           const found = optionalReference(lowering, node.operand, scope);
           if (found) return { sort: 'boolean', expr: found.compare('===') };
         }
-        if (ts.isBinaryExpression(node)) {
-          const op = node.operatorToken.getText();
-          if (op === '===' || op === '!==') {
-            const compared =
-              node.right.kind === ts.SyntaxKind.NullKeyword
-                ? node.left
-                : node.left.kind === ts.SyntaxKind.NullKeyword
-                  ? node.right
-                  : undefined;
-            const nullable = compared && optionalReference(lowering, compared, scope, 'null');
-            if (nullable) return { sort: 'boolean', expr: nullable.compare(op) };
-            const parameter = isUndefined(lowering, node.right, scope)
-              ? node.left
-              : isUndefined(lowering, node.left, scope)
-                ? node.right
+        const comparison = strictComparison(node);
+        if (comparison) {
+          const { left, right, op } = comparison;
+          const compared =
+            right.kind === ts.SyntaxKind.NullKeyword
+              ? left
+              : left.kind === ts.SyntaxKind.NullKeyword
+                ? right
                 : undefined;
-            if (
-              parameter &&
-              ts.isPropertyAccessExpression(parameter) &&
-              refers(lowering, parameter.expression, scope) &&
-              viewOf(checker.getNonNullableType(checker.getTypeAtLocation(parameter)))
-            ) {
-              const value = read(lowering, parameter, scope, mode, true);
-              if (value.object?.nil === 'undefined') {
-                const loc = location(node);
-                return {
-                  sort: 'boolean',
-                  expr: isNil(op, value.expr, loc),
-                };
-              }
+          const nullable = compared && optionalReference(lowering, compared, scope, 'null');
+          if (nullable) return { sort: 'boolean', expr: nullable.compare(op) };
+          const parameter = isUndefined(lowering, right, scope)
+            ? left
+            : isUndefined(lowering, left, scope)
+              ? right
+              : undefined;
+          if (
+            parameter &&
+            ts.isPropertyAccessExpression(parameter) &&
+            refers(lowering, parameter.expression, scope) &&
+            viewOf(checker.getNonNullableType(checker.getTypeAtLocation(parameter)))
+          ) {
+            const value = read(lowering, parameter, scope, mode, true);
+            if (value.object?.nil === 'undefined') {
+              const loc = location(node);
+              return {
+                sort: 'boolean',
+                expr: isNil(op, value.expr, loc),
+              };
             }
-            const found = parameter && optionalReference(lowering, parameter, scope);
-            if (found?.object.nil === 'undefined') return { sort: 'boolean', expr: found.compare(op) };
           }
+          const found = parameter && optionalReference(lowering, parameter, scope);
+          if (found?.object.nil === 'undefined') return { sort: 'boolean', expr: found.compare(op) };
         }
         if (ts.isIdentifier(node)) {
           const found = optionalReference(lowering, node, scope);
