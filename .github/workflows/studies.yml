@@ -8,13 +8,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        strategy: [1, 3]
+        strategy: [1, 3, 16]
     runs-on: ubuntu-latest
-    timeout-minutes: 65
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: edc9171320bab9ffbd865a09e7b68a2c2a585b46
+          ref: e863c4d43a94681a07a7316eef82dd391ef13d2a
           persist-credentials: false
       - uses: ./.github/actions/setup
       - uses: actions/checkout@v7
@@ -28,7 +28,7 @@ jobs:
           mv tsconfig.json tsconfig.worktree
           cd study
           npm ci --ignore-scripts
-          echo "export default { files:['src'], discover:true, batchSize: ${{ matrix.strategy }}, isolated:true, float64:true, coverage:true };" > verify.config.js
+          echo "export default { files:['src'], discover:true, batchSize: ${{ matrix.strategy }}, isolated:true, float64:true, heapSize:'2g', coverage:true };" > verify.config.js
           /usr/bin/time -v node ../packages/cli/dist/cli.js --json --progress >result.json || test "$?" = 1
           node -e "const r=require('./result.json'); console.log(r.complete,r.verified.length,r.diagnostics.length,r.coverage.total,r.coverage.verified);if(!r.complete) process.exit(1)"
       - if: always()
