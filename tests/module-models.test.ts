@@ -172,3 +172,27 @@ test.each(['const counter = new Counter(); return counter.count;', 'return new C
     ).not.toContain('subject');
   },
 );
+
+test('checker-specific record order preserves every readonly field and its domain', () => {
+  const a = '{ readonly name: string; readonly id?: number | undefined; }';
+  const b = '{ readonly id?: number | undefined; readonly name: string; }';
+  expect(sameInferredType(a, b)).toBe(true);
+  expect(
+    sameInferredType(
+      'readonly { readonly tag: "a" | "b"; readonly value: ' + a + '; }[]',
+      'readonly { readonly value: ' + b + '; readonly tag: "b" | "a"; }[]',
+    ),
+  ).toBe(true);
+  expect(sameInferredType(a, b.replace(' | undefined', ''))).toBe(false);
+  expect(sameInferredType(a, b.replace('number', 'string'))).toBe(false);
+  expect(sameInferredType(a, b.replace('id?', 'id').replace('name:', 'name?:'))).toBe(false);
+  expect(sameInferredType(a.replaceAll('readonly ', ''), b.replaceAll('readonly ', ''))).toBe(false);
+  for (const [first, second] of [
+    ['readonly a: 1;', 'readonly a: 2;'],
+    ['readonly [a]: 1;', 'readonly b: 2;'],
+    ['readonly [a: string]: number;', 'readonly b: 2;'],
+    ['readonly a: 1;', 'readonly "a": 2;'],
+    ['readonly a: 1;', 'b(): 2;'],
+  ])
+    expect(sameInferredType(`{ ${first} ${second} }`, `{ ${second} ${first} }`)).toBe(false);
+});
