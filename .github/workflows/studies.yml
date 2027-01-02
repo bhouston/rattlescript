@@ -8,7 +8,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        strategy: [all-3, all-16, tags-3, tags-0]
+        strategy: [tags-1, tags-16]
     runs-on: ubuntu-latest
     timeout-minutes: 65
     steps:
