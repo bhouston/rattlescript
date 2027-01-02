@@ -21,6 +21,7 @@ export type NullableDomain = {
   numeric?: string;
   text?: true | string;
   boolean?: true;
+  bigint?: true;
 };
 
 const isNull = (t: ts.TypeNode) => ts.isLiteralTypeNode(t) && t.literal.kind === ts.SyntaxKind.NullKeyword;
@@ -40,6 +41,7 @@ export function nullableDomain(type: ts.TypeNode | undefined): NullableDomain | 
   const numeric =
     only && (jsdocNumericName(only) ?? (only.kind === ts.SyntaxKind.NumberKeyword ? 'number' : undefined));
   if (numeric) domain.numeric = numeric;
+  if (only?.kind === ts.SyntaxKind.BigIntKeyword) domain.bigint = true;
   if (only?.kind === ts.SyntaxKind.BooleanKeyword) domain.boolean = true;
   if (only?.kind === ts.SyntaxKind.StringKeyword) domain.text = true;
   else if (only) {

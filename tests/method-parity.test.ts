@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
 import { verify } from '../packages/core/src/verify.js';
 
-// Each body runs as a top-level function and as a class method, under a true
+// Each body runs as a function, an object writer and a class method, under a true
 // contract and a false one. `gap` is part of the message that rejects the
 // method today. A gap that closes fails the test, so the list only shrinks.
 interface Row {
@@ -30,8 +30,8 @@ interface MethodRow extends Row {
 const dir = mkdtempSync(join(tmpdir(), 'verifyscript-parity-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let count = 0;
-async function check(source: string) {
-  const file = join(dir, `case${count++}.js`);
+async function check(source: string, extension = 'js') {
+  const file = join(dir, `case${count++}.${extension}`);
   writeFileSync(file, `import { decreases, invariant } from '@verifyscript/core';\n${source}`);
   const { verified, diagnostics } = await verify([file]);
   return { verified, messages: diagnostics.map((d) => d.message) };
@@ -523,7 +523,25 @@ test.each(rows)('$name', async (row) => {
   expect(wrong.verified).not.toContain('f');
   expect(wrong.messages.join('\n')).toContain('Postcondition failed');
   await checkMethod(row);
+  await checkWriter(row);
 });
+
+async function checkWriter(row: Row & Partial<MethodRow>) {
+  const rewrite = (text: string) => text.replaceAll('this.', 'state.');
+  const requires = [row.requires, row.invariant].filter(Boolean).join(' && ');
+  const writer = {
+    ...row,
+    params: { state: row.fields ? '{touched: boolean, total: int}' : '{touched: boolean}', ...row.params },
+    requires: rewrite(requires),
+    body: 'state.touched = true;\n' + rewrite(row.body),
+  };
+  const written = await asFunction(writer, rewrite(row.ensures));
+  expect(written.messages).toEqual([]);
+  expect(written.verified).toContain('f');
+  const negative = await asFunction(writer, rewrite(row.wrong));
+  expect(negative.verified).not.toContain('f');
+  expect(negative.messages.join('\n')).toContain('Postcondition failed');
+}
 
 const total = '/** @type {int} */\ntotal = 0;';
 const methodRows: MethodRow[] = [
@@ -602,4 +620,43 @@ return this.total;`,
   },
 ];
 
-test.each(methodRows)('method only: $name', checkMethod);
+test.each(methodRows)('with fields: $name', async (row) => {
+  await checkMethod(row);
+  await checkWriter(row);
+});
+
+const operations = [
+  ['increment', 'o.n++;', 'o.n === old(o.n) + 1n', 'o.n === old(o.n)'],
+  ['nullish assignment', 'o.m ??= 1n;', 'o.m !== null', 'o.m === 1n'],
+  ['nullish value', 'o.m = null; o.m ??= 1n;', 'o.m === 1n', 'o.m === null'],
+  ['present value', 'o.m = 3n; o.m ??= 1n;', 'o.m === 3n', 'o.m === 1n'],
+  ['parallel stores', '[o.n, o.k] = [1n, 2n];', 'o.n === 1n && o.k === 2n', 'o.n === 2n'],
+  ['swap', '[o.n, o.k] = [o.k, o.n];', 'o.n === old(o.k) && o.k === old(o.n)', 'o.k === old(o.k)'],
+  ['literal key', "o['n'] = 1n;", 'o.n === 1n', 'o.n === 0n'],
+  ['destructuring', 'const { n } = o; o.n = n + 1n;', 'o.n === old(o.n) + 1n', 'o.n === old(o.n)'],
+  ['counted loop', 'o.n = 0n; for (let i = 0; i < 3; i++) { o.n = 1n; }', 'o.n >= 0n', 'o.n === 0n'],
+] as const;
+
+test.each(operations)('field operation %s', async (_, body, ensures, wrong) => {
+  for (const method of [true, false]) {
+    const run = (clause: string) =>
+      check(
+        method
+          ? `export class C {
+      n: bigint = 0n; k: bigint = 0n; m: bigint | null = null;
+      /** @ensures ${clause} */
+      f(): void { ${body} }
+    }`.replace(/\bo\b/g, 'this')
+          : `interface P { n: bigint; k: bigint; m: bigint | null }
+    /** @ensures ${clause} */
+    export function f(o: P): void { ${body} }`,
+        'ts',
+      );
+    const right = await run(ensures);
+    expect(right.messages, method ? 'method' : 'function').toEqual([]);
+    expect(right.verified).toContain(method ? 'C.f' : 'f');
+    const negative = await run(wrong);
+    expect(negative.verified).not.toContain(method ? 'C.f' : 'f');
+    expect(negative.messages.join('\n')).toContain('Postcondition failed');
+  }
+});

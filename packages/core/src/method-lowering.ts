@@ -1,4 +1,5 @@
-import { validLoopCount, validMatrixIndex } from './verified-es.js';
+import { combined, parallelStores, unroll } from './object-fields.js';
+import { validMatrixIndex } from './verified-es.js';
 // Describes a method and its callees to lowerBody of frontend.ts, and lowers the forms that use objects:
 // `this`, fields, references and method calls. The design is in docs/design/object-ir.md. A method with
 // anything unsupported here is reported and not checked.
@@ -874,7 +875,8 @@ function lowerWith(
     return { sort: numericSort(refinement)!, numeric: true, ...(domain && { refinement }) };
   }
 
-  function scalarField({ numeric, text }: NullableDomain, node: ts.Node): Declared | undefined {
+  function scalarField({ numeric, text, bigint }: NullableDomain, node: ts.Node): Declared | undefined {
+    if (bigint) return { sort: 'bigint' };
     if (text) return { sort: 'string', ...(text !== true && { refinement: text }) };
     if (numeric) return numeric === 'number' ? number : numericType(numeric, node);
   }
@@ -3636,8 +3638,16 @@ function lowerWith(
       }
       const object = lowering.expression(node.expression, scope, mode);
       const path = object.object?.path;
-      if (ts.isPropertyAccessExpression(node)) {
-        const key = node.name.text;
+      const literal =
+        ts.isElementAccessExpression(node) &&
+        ts.isStringLiteralLike(node.argumentExpression) &&
+        !node.argumentExpression.text.startsWith('#') &&
+        object.object?.type &&
+        methods.fieldTypeNode(object.object.type, node.argumentExpression.text)
+          ? node.argumentExpression.text
+          : undefined;
+      if (ts.isPropertyAccessExpression(node) || literal !== undefined) {
+        const key = ts.isPropertyAccessExpression(node) ? node.name.text : literal!;
         const type = object.object?.type;
         if (kind === 'write' && key === 'length' && type && isContainer(type))
           fail(node, 'A write to the length of an array parameter is unsupported');
@@ -4514,11 +4524,13 @@ function lowerWith(
           ? test('&&', not(is(side, 0n)), not(is(side, 1n)))
           : not(is(side, domain!.null ? 0n : 1n));
       const comparedSort =
-        a?.domain?.boolean || b?.domain?.boolean
-          ? 'boolean'
-          : a?.domain?.text || b?.domain?.text
-            ? 'string'
-            : plainSort;
+        a?.domain?.bigint || b?.domain?.bigint
+          ? 'bigint'
+          : a?.domain?.boolean || b?.domain?.boolean
+            ? 'boolean'
+            : a?.domain?.text || b?.domain?.text
+              ? 'string'
+              : plainSort;
       const payload = (value: Typed | undefined, side: ts.Expression) =>
         value
           ? convert(value, comparedSort, side)
@@ -5942,7 +5954,48 @@ function lowerWith(
       let right = assignment ? node.right : left;
       const operator = assignment ? node.operatorToken.kind : node.operator;
       const op = compoundOperator(operator);
+      if (
+        operator === ts.SyntaxKind.QuestionQuestionEqualsToken &&
+        ts.isPropertyAccessExpression(left) &&
+        left.expression.kind === ts.SyntaxKind.ThisKeyword &&
+        isMethod
+      ) {
+        const target = nullish(lowering, left, scope, {}, 'write');
+        if (!target?.domain || !target.declared) return;
+        const loc = location(node);
+        access(self, left.name.text, 'read', left, {});
+        const absent = (value: bigint): Expr => ({
+          kind: 'binary',
+          op: '===',
+          left: target.kind,
+          right: { kind: 'literal', value, loc },
+          loc,
+        });
+        const test: Expr =
+          target.domain.null && target.domain.undefined
+            ? { kind: 'binary', op: '||', left: absent(0n), right: absent(1n), loc }
+            : absent(target.domain.null ? 0n : 1n);
+        return [{ kind: 'if', test, yes: storeNullish(lowering, target, left.getText(), right, scope), else: [], loc }];
+      }
       if (!op && operator !== ts.SyntaxKind.EqualsToken) return;
+      if (!op && ts.isArrayLiteralExpression(left)) {
+        return parallelStores(
+          lowering,
+          scope,
+          left,
+          right,
+          (receiver) => refers(lowering, receiver, scope, {}),
+          () => temporaries++,
+          (target, value) => {
+            const { object, key, index, declared } = place(lowering, target, scope, {}, 'write');
+            if (index || declared.sort === 'object' || sizesArray(key, object.object?.type))
+              fail(target, 'Write each field separately');
+            const part = { object: object.expr, key, declared, id: temporaries++ };
+            const lower = (node: ts.Expression) => lowering.expression(node, scope, {});
+            return assign([part], () => lower(value), value, lower);
+          },
+        );
+      }
       // Static registry contents are opaque. Only a standalone method can
       // write the registry, so no caller can assume that it stays unchanged.
       if (
@@ -6004,10 +6057,7 @@ function lowerWith(
       const value = () => {
         if (!op) return lowering.expression(right, scope, {});
         const old = lowering.expression(left, scope, {});
-        // `++` makes a number of a string, but `+=` joins it.
-        if (!assignment && old.sort === 'string') fail(node, 'Expected a number');
-        const operand = assignment ? lowering.expression(right, scope, {}) : integer(1, loc);
-        return binary(node, loc, op, left, old, right, operand, !integers, policy.mixed, fail);
+        return combined(lowering, node, scope, left, old.sort, old);
       };
       if (ts.isIdentifier(left)) {
         const binding = checker.getSymbolAtLocation(left)?.valueDeclaration;
@@ -6376,45 +6426,6 @@ function lowerWith(
         const lower = (part: ts.Expression) => lowering.expression(part, new Map(), {});
         return assign([place], () => lower(initializer), initializer, lower);
       });
-    }
-
-    /** Repeat the body of `for (let i = 0; i < n; i++)`, where n is a number or has an upper bound in a precondition. */
-    function unroll(lowering: Lowering, node: ts.ForStatement, scope: Scope): Stmt[] | undefined {
-      const { initializer: init, condition: test, incrementor: update, statement: body } = node;
-      const [counter, other] = init && ts.isVariableDeclarationList(init) ? init.declarations : [];
-      const isCounter = (x: ts.Node) => x.getText() === counter?.name.getText();
-      if (!counter?.initializer || other || !test || !ts.isBinaryExpression(test)) return;
-      const up = test.operatorToken.kind === ts.SyntaxKind.LessThanToken;
-      if (!up && test.operatorToken.kind !== ts.SyntaxKind.ExclamationEqualsEqualsToken) return;
-      if (!update || !(ts.isPostfixUnaryExpression(update) || ts.isPrefixUnaryExpression(update))) return;
-      const step = { [ts.SyntaxKind.PlusPlusToken]: 1, [ts.SyntaxKind.MinusMinusToken]: up ? 0 : -1 }[
-        update.operator as number
-      ];
-      if (!step || ![test.left, update.operand].every(isCounter)) return;
-      if (some(body, (x) => ts.isBreakStatement(x) || ts.isContinueStatement(x))) return;
-      const start = fixed(counter.initializer);
-      const stated = fixed(test.right, true);
-      const end = stated ?? (up ? bounds.get(test.right.getText()) : undefined);
-      if (start === undefined || end === undefined || !validLoopCount((end - start) * step)) return;
-      const loc = location(test);
-      const assert = (expr: Expr): Stmt => ({ kind: 'assert', expr, loc });
-      // An assignment to the counter does not lower, because the counter is not in scope.
-      const iterate = (value: number): Stmt[] =>
-        lowering.withCalls(test, () => {
-          counters.set(checker.getSymbolAtLocation(counter.name)!, value);
-          // The value of a field at entry need not be its value here.
-          const expr = ts.isNumericLiteral(test.right) ? undefined : lowering.expected(test, scope, {}, 'boolean');
-          if (value === end) return expr ? [assert({ kind: 'unary', op: '!', operand: expr, loc })] : [];
-          const inner = new Map(scope);
-          const statements = (ts.isBlock(body) ? body.statements : [body]).flatMap((s) => lowering.statement(s, inner));
-          const all = [...statements, ...iterate(value + step)];
-          if (stated !== undefined) return expr ? [assert(expr), ...all] : all;
-          return [{ kind: 'if', test: expr!, yes: all, else: [], loc }];
-        });
-      const statements = iterate(start);
-      // Another loop can have a var of the name, with the same symbol.
-      counters.delete(checker.getSymbolAtLocation(counter.name)!);
-      return statements;
     }
 
     /** The first assignment to `let x;` declares it. Until then it is not in scope, so nothing can read it. */
@@ -6996,10 +7007,9 @@ function lowerWith(
         return [{ kind: 'lemma', loc, expr: { kind: 'call', name, args, loc } }];
       }
       if (ts.isIterationStatement(node, false)) {
-        const first = ts.isBlock(node.statement) ? node.statement.statements[0] : undefined;
-        const annotation = first && ts.isExpressionStatement(first) ? first.expression : undefined;
-        const annotated = annotation && ts.isCallExpression(annotation) && marker(checker, annotation) === 'invariant';
-        const unrolled = !annotated && ts.isForStatement(node) ? unroll(lowering, node, scope) : undefined;
+        const unrolled = ts.isForStatement(node)
+          ? unroll(lowering, node, scope, { checker, counters, fixed, bounds })
+          : undefined;
         if (unrolled) return unrolled;
         found.loop = true;
         return;

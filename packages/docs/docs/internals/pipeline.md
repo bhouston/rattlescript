@@ -243,6 +243,8 @@ When an ordinary record parameter exceeds the field budget, `recordShape` can re
 
 **Writes to a record union.** In `object-writes.ts`, a synchronous function with a single union parameter and no call expansion can write required scalar fields shared by every member. `taggedShape` marks variant fields, tags and refinements. The heap omits all of them so a store cannot switch the tag.
 
+**Shared field operations.** `object-fields.ts` lowers compound assignments and increments with the field's numeric sort. A destructuring assignment saves all values before writing any target. Methods and functions that write to objects can also expand a small counted loop without a written invariant. In a method, `??=` on a nullable scalar of `this` tests the field's absence tag before evaluating the right side and writing the payload.
+
 **Computed reads of mutable fields.** `elementAt` in `object-writes.ts` evaluates the receiver and key once. It checks the key against the field names before choosing one of the current scalar values. For a readonly array of `keyof` strings, `obligation` adds the element restriction to the function requirements.
 
 **Optional module records.** `moduleRecord` in `var-scope.ts` accepts an uninitialized module `let` whose type is a local interface of readonly string fields or `undefined`. Each assignment must store a parameter of that interface directly. For a local `const` copy, `moduleSnapshot` in `lower-locals.ts` gives each copy an independent presence flag and unknown fields. `recordShape` checks the declared fields. A copy may be tested against `undefined` and each field read once, because a caller could retain the object and change it.
