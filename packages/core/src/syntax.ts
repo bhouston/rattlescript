@@ -413,10 +413,44 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
   return parsed.original({ file, line: line + 1, column: character + 1, message: confusedLimit(limit.text) });
 }
 
+// Limit native type lookup to class trees selected by the ordinary checker. In particular,
+// never treat a TypeScript JSDoc type as a checked annotation.
+interface ClassTree {
+  annotations: ReadonlyMap<number, ts.TypeNode>;
+  origin: (offset: number) => number;
+}
+const classTrees = new WeakMap<ts.SourceFile, ClassTree>();
+export function typedClassTree(
+  source: ts.SourceFile,
+  annotations: ClassTree['annotations'],
+  origin: ClassTree['origin'] = (offset) => offset,
+) {
+  classTrees.set(source, { annotations, origin });
+  return source;
+}
+
+function typedMember(node: ts.Node, type: ts.TypeNode | undefined) {
+  if (!type) return;
+  const tree = classTrees.get(node.getSourceFile());
+  if (!tree) return;
+  const checked = tree.annotations.get(tree.origin(type.getStart()));
+  // Keep local nodes for type queries in the program with the inserted contracts.
+  // An expanded alias instead points to its declared primitive.
+  return checked && checked.kind !== type.kind ? checked : type;
+}
+
 /** The type in the comment of a declaration. TypeScript reads one only in JavaScript, so it can be wrong elsewhere. */
 export const commentType = (node: ts.Node) =>
-  node.flags & ts.NodeFlags.JavaScriptFile ? ts.getJSDocType(node) : undefined;
+  node.flags & ts.NodeFlags.JavaScriptFile
+    ? ts.getJSDocType(node)
+    : ts.isParameter(node) || ts.isPropertyDeclaration(node)
+      ? typedMember(node, node.type)
+      : undefined;
 
 /** The same for the result of a function. */
 export const commentReturnType = (node: ts.Node) =>
-  node.flags & ts.NodeFlags.JavaScriptFile ? ts.getJSDocReturnType(node) : undefined;
+  node.flags & ts.NodeFlags.JavaScriptFile
+    ? ts.getJSDocReturnType(node)
+    : ts.isFunctionLike(node)
+      ? typedMember(node, node.type)
+      : undefined;

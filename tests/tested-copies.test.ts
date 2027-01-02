@@ -65,6 +65,7 @@ test.each<[body: string, members?: string]>([
   ['const c: Meter = this; if (c.last !== null) { this.last = null; this.shown = c.last; }'],
   ["const c: Meter = this; if (c.last !== null) { this['last'] = null; this.shown = c.last; }"],
   [between('Object.assign(this, { last: null });')],
+  [between("Reflect.set(this, 'last', null);")],
   [between("Object.defineProperty(this, 'last', { value: null });")],
   [between('[1].forEach(() => this.reset());')],
   // Code that runs without a call, or in a built-in function.

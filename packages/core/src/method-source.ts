@@ -1,3 +1,5 @@
+import { typedClassTree } from './syntax.js';
+import { memberPlace, type Overrider } from './patches.js';
 import { MethodSymbols } from './method-symbols.js';
 import { basename, resolve } from 'node:path';
 import ts from 'typescript';
@@ -204,9 +206,9 @@ export class MethodSources {
   /** What can stand for a built-in collection, from the {@link otherMaps} of an ordinary run. */
   readonly otherMap?: OtherMap;
   /** Why a file that no import connects can replace a method or an accessor of a class. */
-  readonly replaced?: ClassInputs['replaced'];
+  readonly replaced?: (cls: ts.ClassDeclaration, key: string) => string | undefined;
   /** The subclasses in other files that override a method, if an ordinary run has found that each can be checked. */
-  readonly overridden?: ClassInputs['overridden'];
+  readonly overridden?: (cls: ts.ClassDeclaration, key: string) => readonly Overrider[];
   /** Whether one class may derive from another one, if an ordinary run knows what the names in the files mean. */
   readonly mayDerive?: ClassInputs['mayDerive'];
   readonly indirectStores?: ClassInputs['indirectStores'];
@@ -216,7 +218,7 @@ export class MethodSources {
   readonly statics?: ClassInputs['statics'];
   readonly browserObject?: ClassInputs['browserObject'];
   /** The members of built-ins that other code may replace, if an ordinary run has read that code. */
-  readonly replacedNames?: ClassInputs['replacedNames'];
+  readonly replacedNames?: (file: string) => ReadonlyMap<string, boolean> | undefined;
   /** Present only when selecting calls for the checked field summary experiment. */
   readonly frames?: Pick<Options, 'onCheckedFrame'>;
   /** Include skipped files in isolated source audits without making them proof roots. */
@@ -254,15 +256,18 @@ export class MethodSources {
       this.wrongStore = classes.wrongStore;
       this.seenAs = classes.seenAs;
       this.otherMap = classes.otherMap;
-      this.replaced = classes.replaced;
-      this.overridden = classes.overridden;
+      const originalPath = (file: string) => classes.generated.get(resolve(file))?.source.fileName ?? file;
+      const place = (cls: ts.ClassDeclaration, key: string) =>
+        memberPlace(originalPath(cls.getSourceFile().fileName), cls, key);
+      this.replaced = (cls, key) => classes.replaced.get(place(cls, key));
+      this.overridden = (cls, key) => classes.overridden.get(place(cls, key)) ?? [];
       this.mayDerive = classes.mayDerive;
       this.indirectStores = classes.indirectStores;
       this.mayWrite = classes.mayWrite;
       this.linked = classes.linked;
       this.statics = classes.statics;
       this.browserObject = classes.browserObject;
-      this.replacedNames = classes.replacedNames;
+      this.replacedNames = (file) => classes.replacedNames.get(resolve(originalPath(file)));
     }
     this.symbols = new MethodSymbols(written);
   }
@@ -357,7 +362,14 @@ export class MethodSources {
     if (known) return known;
     const { host, options } = this;
     const { text: contracts, origin } = methodContracts(file);
-    const source = parseScript(file.fileName, contracts);
+    const annotations = this.generated?.get(resolve(file.fileName))?.typed;
+    const source = annotations
+      ? typedClassTree(
+          ts.createSourceFile(file.fileName, contracts, ts.ScriptTarget.ES2022, true, ts.ScriptKind.TS),
+          annotations,
+          origin,
+        )
+      : parseScript(file.fileName, contracts);
     // A comment such as `@ts-ignore` must not hide an error from `misfits`.
     Object.assign(source, { commentDirectives: undefined, checkJsDirective: undefined });
     const { parseDiagnostics } = source as ts.SourceFile & { parseDiagnostics: readonly ts.Diagnostic[] };
@@ -368,21 +380,26 @@ export class MethodSources {
     });
     const own = resolve(file.fileName);
     const programOf = (linked: boolean) =>
-      ts.createProgram([file.fileName], options, {
-        ...host,
-        getSourceFile: (givenPath) => {
-          const path = resolve(givenPath);
-          return path === own ? source : this.load(path);
+      // TypeScript would otherwise add a synthetic jsx-runtime import even to a plain .ts file.
+      ts.createProgram(
+        [file.fileName],
+        annotations && file.fileName.endsWith('.ts') ? { ...options, jsx: ts.JsxEmit.Preserve } : options,
+        {
+          ...host,
+          getSourceFile: (givenPath) => {
+            const path = resolve(givenPath);
+            return path === own ? source : this.load(path);
+          },
+          resolveModuleNameLiterals: (literals, ...from) =>
+            literals.map((literal) =>
+              linked || literal.text === core
+                ? host.resolveModuleNameLiterals!([literal], ...from)[0]!
+                : { resolvedModule: undefined },
+            ),
+          resolveTypeReferenceDirectiveReferences: (references) =>
+            references.map(() => ({ resolvedTypeReferenceDirective: undefined })),
         },
-        resolveModuleNameLiterals: (literals, ...from) =>
-          literals.map((literal) =>
-            linked || literal.text === core
-              ? host.resolveModuleNameLiterals!([literal], ...from)[0]!
-              : { resolvedModule: undefined },
-          ),
-        resolveTypeReferenceDirectiveReferences: (references) =>
-          references.map(() => ({ resolvedTypeReferenceDirective: undefined })),
-      });
+      );
     const program = programOf(false);
     const checker = program.getTypeChecker();
     // Each file has its own program. Avoid keeping the entire dependency graph alive for every file.
