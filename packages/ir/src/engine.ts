@@ -1037,6 +1037,18 @@ class Execution {
   private readonly parsed: Problem['parsed'] = [];
   private readonly guardedCalls: Problem['guardedCalls'] = [];
   private fresh = 0;
+  private approximations = 0;
+
+  /** Record a possible unreachable state even when the approximation introduces no symbol. */
+  private approximate() {
+    this.approximations++;
+  }
+
+  /** A nested call must see new approximations even if its caller already made one. */
+  private get abstractions() {
+    return this.fresh + this.approximations;
+  }
+
   // Accumulator symbols of reduce calls without an invariant, by source name.
   // `known` is what every callback query already says about the symbol.
   private readonly folds = new Map<string, { name: string; known?: Bool }>();
@@ -2838,7 +2850,7 @@ class Execution {
     const value = fp.constant(z);
     if (value !== undefined) return { sort: 'string', z: stringLiteral(ctx, String(value)) };
     // Otherwise `hosted` corrects the text in a model, which makes a counterexample concrete.
-    if (this.quantifierDepth) this.fresh++;
+    if (this.quantifierDepth) this.approximate();
     const any = ctx.Function.declare('#text', z.sort, ctx.String.sort()).call(z) as Seq;
     const zero = ctx.String.val('0');
     let text = this.special(z, ctx.If(z.isZero().or(any.length().le(0)), zero, any) as Seq);
@@ -2980,7 +2992,7 @@ class Execution {
       const whole = (value: number) => (Number.isSafeInteger(value) ? print(value.toString(base)) : undefined);
       this.formatted.push({ print: whole, args: [x], text, assumption });
     }
-    this.fresh++;
+    this.approximate();
     if (!this.quantifierDepth) {
       this.queries.push({ assume: text.eq(ctx.String.val('')).not() });
       this.hosted.push({ input: z, result: text, value: (input) => print(Number(input).toString(base)) });
@@ -3010,7 +3022,7 @@ class Execution {
     if (value) return { sort: 'bigint', z: value };
     // oxlint-disable-next-line unicorn/no-array-sort
     const other = ctx.Function.declare('#BigInt', ctx.String.sort(), ctx.Int.sort()).call(text) as Arith;
-    this.fresh++;
+    this.approximate();
     if (!this.quantifierDepth)
       for (const literal of this.texts) {
         const right = valueOf(literal);
@@ -3667,7 +3679,7 @@ class Execution {
         const text = (x: Expr) => (this.expr(x, env, path) as StringTerm).z;
         const { z } = this.expr(e.operand, env, path) as StringTerm;
         // Only facts about the parts are known, so a counterexample can be impossible.
-        this.fresh++;
+        this.approximate();
         const define = (assume: Bool) => this.queries.push({ assume });
         const array =
           e.kind === 'parts'
@@ -4776,17 +4788,17 @@ class Execution {
           if (e.op === '**') {
             const literalBase = floatingLiteral(e.left);
             if (literalBase !== undefined && Number.isFinite(literalBase) && literalBase > 1 && literalBase !== 2) {
-              this.fresh++;
+              this.approximate();
               return fp.literalPower(literalBase, b);
             }
             if (floatingLiteral(e.right) === 3 && floatingLiteral(e.left) !== 2) {
-              this.fresh++;
+              this.approximate();
               return fp.cube(a);
             }
             const square = floatingLiteral(e.right) === 2;
             if (!square && floatingLiteral(e.left) !== 2)
               throw new Unsupported(loc, 'Unsupported floating-point operation **');
-            if (fp.constant(b.z) === undefined || square) this.fresh++;
+            if (fp.constant(b.z) === undefined || square) this.approximate();
             if (square) return fp.square(a);
             const power = fp.powerOfTwo(b);
             if (!this.quantifierDepth && fp.constant(b.z) === undefined) {
@@ -4972,7 +4984,7 @@ class Execution {
           if (e.op === '*' && m !== undefined && n !== undefined)
             return fp.floating(this.ctx.Float.val(m * n, this.ctx.Float.sort64()));
           const result = fp.arithmetic(this.ctx, e.op, a, b);
-          if (e.op === '%' && !fp.isExactDivisor(fp.divisorSize(b.z))) this.fresh++;
+          if (e.op === '%' && !fp.isExactDivisor(fp.divisorSize(b.z))) this.approximate();
           const facts =
             result && !this.quantifierDepth
               ? result.remainder
@@ -5415,7 +5427,7 @@ class Execution {
             if (value.sort === 'float64') ({ dividend: a, divisor: b } = value.quotient ?? {});
           }
           if (a?.sort !== 'number' || b?.sort !== 'number') throw new Unsupported(loc, 'Expected safe integers');
-          if (e.method === 'round' && literalInteger(b.z) === undefined) this.fresh++;
+          if (e.method === 'round' && literalInteger(b.z) === undefined) this.approximate();
           this.queries.push({ loc: quotient.loc, message: 'Division by zero', formula: path.and(b.z.eq(0)) });
           return integerQuotient(this.ctx, e.method, a, b);
         }
@@ -5453,7 +5465,7 @@ class Execution {
             return fp.sqrt(terms[0]);
           }
           if (fp.abstractMathArity(e.method)) {
-            this.fresh++;
+            this.approximate();
             return fp.abstractMath(this.ctx, e.method, args);
           }
           if (e.method === 'fround' && terms[0].binary32) return terms[0];
@@ -5598,7 +5610,7 @@ class Execution {
           const z = ctx.Function.declare('#' + format, ...given.map((arg) => arg.sort), ctx.String.sort()).call(
             ...given,
           ) as Seq;
-          this.fresh++;
+          this.approximate();
           if (!this.quantifierDepth) {
             const assumption = { assume: ctx.Bool.val(true) };
             this.queries.push(assumption);
@@ -5672,7 +5684,7 @@ class Execution {
           const test = matchTest(args[0]!.z as Seq, e.regex!, lemma);
           // Only some matches are known for a large Unicode property, so a counterexample can be impossible.
           const { surely, maybe } = matchBounds(e.regex!);
-          if (surely !== maybe) this.fresh++;
+          if (surely !== maybe) this.approximate();
           this.testCased(args[0]!.z as Seq, test, e.regex!);
           const { start, end, runs = [] } = exactMatch(e.regex!) ?? {};
           const ranges = runs.flatMap(({ units }) => units.ranges);
@@ -5701,7 +5713,7 @@ class Execution {
           lemma(fact);
         };
         if (this.quantifierDepth && (e.method === 'encodeURIComponent' || e.method === 'decodeURIComponent')) {
-          this.fresh++;
+          this.approximate();
           return { sort: 'string', z: componentTerm(this.ctx, args[0]!.z as Seq, e.method) };
         }
         // The part of a split or the code unit is undefined in these cases. The frontend obliges it to be there where
@@ -5733,15 +5745,15 @@ class Execution {
         if (e.method === 'split' && !e.regex)
           this.numberParts(args as [StringTerm, StringTerm, Whole], result.z as Seq, missing);
         // Only the first matches are counted, so a counterexample with more of them can be impossible.
-        if (e.regex && e.method === 'split().length') this.fresh++;
+        if (e.regex && e.method === 'split().length') this.approximate();
         // The same holds for the index of a match that is only known to be there.
-        if (e.method === 'search' && !exactMatch(e.regex!)) this.fresh++;
+        if (e.method === 'search' && !exactMatch(e.regex!)) this.approximate();
         // The same holds for a replacement whose text is unknown.
         if ((e.method === 'replace' || e.method === 'replaceAll') && !exactReplacement(e.method, args, e.regex)) {
-          this.fresh++;
+          this.approximate();
           if (result.sort === 'string') this.approximateReplacements.add(result.z);
         }
-        if ((e.method === 'replaceBy' || e.method === 'match') && e.regex && !exactMatch(e.regex)) this.fresh++;
+        if ((e.method === 'replaceBy' || e.method === 'match') && e.regex && !exactMatch(e.regex)) this.approximate();
         if (missing.length)
           return {
             sort: 'nullable',
@@ -5763,20 +5775,20 @@ class Execution {
             to: e.method === 'toLowerCase' ? 'Lower' : 'Upper',
           });
           // The model leaves out the Unicode tables, so a counterexample can be impossible.
-          this.fresh++;
+          this.approximate();
         }
         if (e.method === 'radixText') {
           const [x, radix, upper] = args as Whole[];
           const base = Number(this.ctx.isIntVal(radix!.z) && radix!.z.value());
           const text = result.z as Seq;
           // Only the form of the text of a large bigint is known.
-          if (operands[0]!.sort === 'bigint') this.fresh++;
+          if (operands[0]!.sort === 'bigint') this.approximate();
           this.radixTexts.set(text.id(), { text, x: x!.z, safe: safe(x!.z), radix: base, upper: !!upper });
         }
         // The same holds for the tables of a normal form and of a language.
-        if (e.method === 'normalize' || e.method.includes('ocale')) this.fresh++;
+        if (e.method === 'normalize' || e.method.includes('ocale')) this.approximate();
         // Only a part of the text with a filler that is not constant is known.
-        if (e.method.startsWith('pad') && args[2] && constantText(args[2].z as Seq) === undefined) this.fresh++;
+        if (e.method.startsWith('pad') && args[2] && constantText(args[2].z as Seq) === undefined) this.approximate();
         if (result.sort === 'boolean' && e.args.length === 2)
           this.testCased(
             args[0]!.z as Seq,
@@ -5810,7 +5822,8 @@ class Execution {
           if (digits) this.digits.printed = true;
           if (digits && this.digits.allowed) counted(only!.z as Arith, text);
         }
-        if (['encodeURIComponent', 'decodeURIComponent', 'quote', 'replaceCapture'].includes(e.method)) this.fresh++;
+        if (['encodeURIComponent', 'decodeURIComponent', 'quote', 'replaceCapture'].includes(e.method))
+          this.approximate();
         const grows = /^(?:replace|pad|repeat|quote|encodeURIComponent)/.test(e.method);
         return result.sort === 'string' && grows ? this.concat(result.z, path) : result;
       }
@@ -5953,7 +5966,7 @@ class Execution {
           if (this.quantifierDepth)
             throw new Unsupported(loc, 'The text of an array is unsupported in a quantifier or an array callback');
           // Only the text of no elements is known.
-          this.fresh++;
+          this.approximate();
           const some = this.unknownJoin(array, separator).all;
           return this.concat(this.ctx.If(array.length.gt(0), some, this.ctx.String.val('')) as Seq, path);
         }
@@ -5977,7 +5990,7 @@ class Execution {
           lemma,
         );
         // Little is known about more elements, so a counterexample can be impossible.
-        if (!exact) this.fresh++;
+        if (!exact) this.approximate();
         return this.concat(z, path);
       }
       case 'array':
@@ -6176,7 +6189,7 @@ class Execution {
       const stores = writes.filter((s) => s.field === field.name || (isViewCells(s.field) && isViewCells(field.name)));
       if (!waits && !stores.length) continue;
       // Its values are not inputs, so a model can be unreachable.
-      this.fresh++;
+      this.approximate();
       const key = '.' + field.name;
       const previous = env.get(key) as FieldMap;
       const arbitrary = this.heap!.arbitrary(field, start, previous);
@@ -6533,7 +6546,7 @@ class Execution {
         // A typed array of another kind can share the buffer, except with a new one.
         for (const other of object.index && isViewCells(stmt.field) ? this.heap!.fields : [])
           if (other !== field && isViewCells(other.name)) {
-            this.fresh++;
+            this.approximate();
             const name = '.' + other.name;
             env.set(name, this.heap!.arbitrary(other, [], env.get(name) as FieldMap));
           }
@@ -6746,7 +6759,7 @@ class Execution {
     const { ctx } = this;
     // The time zone of the host stays the same, so there a getter is a function of the time. A subclass can have others.
     const some = (sort: AnySort) => {
-      if (!host) return ctx.Const('getter' + this.fresh, sort);
+      if (!host) return ctx.Const('getter' + this.fresh++, sort);
       const { z } = (this.wholeTimes && this.whole(time)) || time;
       return ctx.Function.declare('#' + name, z.sort, sort).call(z);
     };
@@ -6760,7 +6773,7 @@ class Execution {
 
   /** A value that a schema gives. Its string exists, like that of a parameter, so its length is a safe integer. */
   private anything(sort: Mixed, name: string, path: Bool): AnyTerm {
-    const { term, domain } = this.arbitrary(sort, 'external' + this.fresh, true);
+    const { term, domain } = this.arbitrary(sort, 'external' + this.fresh++, true);
     this.parsed.push(term);
     this.queries.push({ source: { kind: 'external', name }, assume: path.implies(domain) });
     return term;
@@ -6844,8 +6857,8 @@ class Execution {
           ? this.someTime()
           : isMixed(spec.sort as Sort)
             ? this.anything(spec.sort as Mixed, spec.name, path)
-            : this.symbol(this.termSort(spec.sort as Sort), 'external' + this.fresh);
-    this.fresh++;
+            : this.symbol(this.termSort(spec.sort as Sort), 'external' + this.fresh++);
+    this.approximate();
     if (result.sort === 'number')
       this.queries.push({ source: { kind: 'external', name: spec.name }, assume: path.implies(safe(result.z)) });
     if (result.sort === 'string')
@@ -6970,7 +6983,7 @@ class Execution {
       const changed = new Set([...this.running(fn.body)].flatMap((s) => (s.kind === 'write' ? [s.field] : [])));
       // Typed arrays of two kinds can share a buffer.
       const cells = [...changed].some(isViewCells);
-      this.fresh++;
+      this.approximate();
       for (const field of this.heap!.fields)
         if (changed.has(field.name) || (cells && isViewCells(field.name))) {
           const key = '.' + field.name;
@@ -7002,7 +7015,7 @@ class Execution {
         'An await in a loop is unsupported in a method that can break the invariant of an object that it does not know',
       );
     this.maintainAll(env, path, loc, 'await');
-    this.fresh++;
+    this.approximate();
     for (const field of this.heap!.fields) {
       const key = '.' + field.name;
       env.set(key, this.heap!.arbitrary(field, [], env.get(key) as FieldMap));
@@ -7046,7 +7059,7 @@ class Execution {
     const parts = resultArrays(fn);
     const loc = call ?? fn.loc;
     const entry = path;
-    const { fresh } = this;
+    const { abstractions } = this;
     const postScope = (name: string, value: AnyTerm) => {
       const scope = new Map(env).set(name, value);
       arrays.forEach((array, i) => this.arrays.set(name + parts[i]!.name, array));
@@ -7522,7 +7535,8 @@ class Execution {
     // such symbols this says nothing new, and Z3 would bit-blast all of it.
     // A throw also ends the path of the caller, so what follows the call runs only on a return path.
     // A handler sees the other paths too, so the statement of the call goes on with the path instead.
-    if (call && !thrown.length && (throws || this.fresh > fresh)) this.queries.push({ assume: entry.implies(path) });
+    if (call && !thrown.length && (throws || this.abstractions > abstractions))
+      this.queries.push({ assume: entry.implies(path) });
     // The paths of a caller repeat the comparisons of this body.
     if (call && this.heap) this.hasExpensiveMath = true;
     this.measures.delete(group);
@@ -7897,7 +7911,7 @@ class Execution {
       guardedCalls: this.guardedCalls,
       hosted: this.hosted,
       radixSamples: this.radixSamples(),
-      hasFreshSymbols: this.fresh > 0 || this.cells.size > 0,
+      mayBeAbstract: this.abstractions > 0 || this.cells.size > 0,
     };
   }
 }
