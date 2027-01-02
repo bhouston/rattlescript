@@ -110,12 +110,12 @@ index 3fdf23d..773f328 100644
  	return Math.max(
  		1,
 diff --git a/verify.config.js b/verify.config.js
-index a6c7a49..6415f8f 100644
+index a6c7a49..1cedf2a 100644
 --- a/verify.config.js
 +++ b/verify.config.js
 @@ -1 +1 @@
 -export default { project: "./verifyscript.tsconfig.json" };
-+export default { heapSize: '4g', project: "./verifyscript.tsconfig.json" };
++export default { heapSize: '8g', project: "./verifyscript.tsconfig.json" };
 diff --git a/verifyscript.tsconfig.json b/verifyscript.tsconfig.json
 index f04363d..5514a25 100644
 --- a/verifyscript.tsconfig.json
