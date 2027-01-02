@@ -137,6 +137,10 @@ function countFunctions(source: ts.SourceFile, includeMethods: boolean): number 
   return count;
 }
 
+// TypeScript lists every module specifier that it resolves, including import types and JSDoc.
+const moduleNames = (source: ts.SourceFile | undefined) =>
+  (source as { imports?: ts.StringLiteralLike[] } | undefined)?.imports ?? [];
+
 // Group roots sharing a relative dependency. Every implementation in the
 // group is checked exactly once, including imports omitted from the CLI.
 // A type import loads nothing, so the files behind it are only read for their types.
@@ -157,7 +161,7 @@ function connectedFiles(
     const written = [
       ...(source?.statements ?? []),
       // `@import` tags, and types such as `import('./b.js').T`. TypeScript lists every specifier that it resolves.
-      ...((source as { imports?: ts.StringLiteralLike[] } | undefined)?.imports ?? [])
+      ...moduleNames(source)
         .map(({ parent }) => parent)
         .filter((node) => ts.isJSDocImportTag(node) || ts.isLiteralTypeNode(node)),
     ];
@@ -239,7 +243,7 @@ function connectedFiles(
   }
   /** The files that `import('./b.js')` can load. */
   const dynamicImports = (file: string) =>
-    ((sourceOf(file) as { imports?: ts.StringLiteralLike[] } | undefined)?.imports ?? []).flatMap((name) => {
+    moduleNames(sourceOf(file)).flatMap((name) => {
       const target =
         ts.isCallExpression(name.parent) && checker.getSymbolAtLocation(name)?.declarations?.find(ts.isSourceFile);
       return target && (relativePath(name.text) || aliased(target)) ? [resolve(target.fileName)] : [];
@@ -1645,6 +1649,23 @@ function isScalar(sort: Param['sort']) {
   );
 }
 
+// A projection that refers to another class needs its JavaScript adapter as well.
+// Include type-only and dynamic imports, which can cross ordinary proof groups.
+function independentRoots(program: ts.Program, files: ReadonlySet<string>) {
+  const roots = new Set(files);
+  const checker = program.getTypeChecker();
+  const implementation = isImplementation(program);
+  for (const source of program.getSourceFiles().filter(implementation)) {
+    for (const name of moduleNames(source)) {
+      const target = checker.getSymbolAtLocation(name)?.declarations?.find(ts.isSourceFile);
+      if (!target || !implementation(target)) continue;
+      roots.delete(resolve(source.fileName));
+      roots.delete(resolve(target.fileName));
+    }
+  }
+  return roots;
+}
+
 // Choose the classes with contracts, which an ordinary check skips, and rewrite those in TypeScript.
 function classInputs(
   {
@@ -1704,10 +1725,11 @@ function classInputs(
       imported.add(file);
       return { from: from(file + '.js'), name: cls.name.text };
     };
+  let independent: Set<string> | undefined;
   const rewrite = (file: string, source: ts.SourceFile) => {
     try {
-      const direct =
-        files.size === 1 && files.has(file) ? sourceClasses(source, program.getSourceFile(file)!, checker) : undefined;
+      independent ??= independentRoots(program, files);
+      const direct = independent.has(file) ? sourceClasses(source, program.getSourceFile(file)!, checker) : undefined;
       const rewritten = direct ?? classesAsJavaScript(source, program.getSourceFile(file)!, checker, importClass(file));
       for (const { unsupported, message } of rewritten.problems)
         diagnostics.push({ ...location(unsupported), file, message });
@@ -1975,7 +1997,7 @@ function classInputs(
       otherMap: otherMaps(program, [...sources, ...others], original, builtinWrites),
       unsetField: (file, ...field) => unsetField?.(written(resolve(file)), ...field),
       linked: (file, name) => linked(written(resolve(file)), name),
-      running: [...running, ...generated.keys()],
+      running: [...new Set([...running, ...generated.keys()])],
     } satisfies ClassInputs,
   };
 }
