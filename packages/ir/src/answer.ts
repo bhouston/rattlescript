@@ -576,6 +576,7 @@ export class Answering {
         // end differently even if another attempt used up its resources.
         let limit: 'resources' | 'time' | undefined;
         const attempt = async <T extends string>(
+          tactic: string,
           strategy: QueryTiming['strategy'],
           resourceLimit: number,
           run: () => Promise<T>,
@@ -597,6 +598,7 @@ export class Answering {
             category: q.expectSat ? 'feasibility' : 'obligation',
             message: q.message,
             strategy,
+            tactic,
             resourceLimit,
             resources,
             timeoutMs,
@@ -609,7 +611,7 @@ export class Answering {
           !requireCertificates &&
           !q.expectSat &&
           problem.hasExpensiveMath &&
-          (await attempt('boolean', resourceLimits.boolean, async () => {
+          (await attempt('boolean-contradiction', 'boolean', resourceLimits.boolean, async () => {
             const formula = this.ctx.substitute(q.formula, ...problem.ratios) as Bool;
             // Only a quotient of integers depends on whether they are equal.
             const equalities = !formula.eqIdentity(q.formula);
@@ -621,6 +623,7 @@ export class Answering {
           continue;
         }
         const search = async (
+          tactic: string,
           facts: Bool[],
           resources: number,
           seed = 0,
@@ -630,13 +633,17 @@ export class Answering {
           limitSolver(other, resources, timeoutMs);
           if (seed) other.set('random_seed', seed);
           other.add(...facts);
-          const outcome = await attempt(strategy, resources, () => other.check(), other);
+          const outcome = await attempt(tactic, strategy, resources, () => other.check(), other);
           if (outcome === 'sat') retry = other;
           else other.release();
           return outcome;
         };
         // A weaker formula can add models. Never retain its solver or use its model as a witness.
-        const weaker = async (rest: Bool[] | undefined, strategy: 'boolean' | 'restated'): Promise<Answer> => {
+        const weaker = async (
+          tactic: string,
+          rest: Bool[] | undefined,
+          strategy: 'boolean' | 'restated',
+        ): Promise<Answer> => {
           if (!rest?.length) return 'unknown';
           const other = new rest[0]!.ctx.Solver();
           try {
@@ -644,7 +651,7 @@ export class Answering {
             limitSolver(other, most, timeoutMs);
             other.add(...rest);
             const originalLimit = limit;
-            const outcome = await attempt(strategy, most, () => other.check(), other);
+            const outcome = await attempt(tactic, strategy, most, () => other.check(), other);
             limit = originalLimit;
             return outcome === 'unsat' ? outcome : 'unknown';
           } finally {
@@ -652,7 +659,7 @@ export class Answering {
           }
         };
         // A goal may not depend on float values, but they would still become bits.
-        const apart = (facts: Bool[]) => weaker(withoutFloats(this.ctx, facts), 'boolean');
+        const apart = (facts: Bool[]) => weaker('without-floats', withoutFloats(this.ctx, facts), 'boolean');
         // Bit-blasting the rounded comparisons can use the whole limit even
         // when the unit bound suffices. Freeing them only adds models, so unsat
         // proves the goal and any other answer proves nothing. The same holds for the length of a text as a binary64.
@@ -680,7 +687,7 @@ export class Answering {
             const steps = problem.relaxFacts.length ? resourceLimits.quotient : resourceLimits.unit;
             limitSolver(unit, steps, timeoutMs);
             unit.add(relaxed);
-            const outcome = await attempt('boolean', steps, () => unit.check(), unit);
+            const outcome = await attempt('relaxed-bounds', 'boolean', steps, () => unit.check(), unit);
             if (outcome === 'unsat') return outcome;
             const model = outcome === 'sat' && limits.length && !tape ? modelOf(unit) : undefined;
             if (!model) return 'unknown';
@@ -693,6 +700,7 @@ export class Answering {
               const same = chosen.map(([term, value]) => term.eq(value) as Bool);
               const facts = this.ctx.substitute(this.ctx.substitute(all, ...forms(known)), ...chosen) as Bool;
               found = await search(
+                'check-bound-model',
                 [facts, ...same, ...(problem.sets ? [problem.sets] : [])],
                 resourceLimits.restricted,
               );
@@ -729,7 +737,8 @@ export class Answering {
               } else if (!bind(args[i]!, input.scalars.get(name)!)) return false;
             }
             const originalLimit = limit;
-            structured = (await search(facts, resourceLimits.sample)) === 'sat';
+            structured =
+              (await search(random ? 'random-record-sample' : 'record-sample', facts, resourceLimits.sample)) === 'sat';
             limit = originalLimit;
             return structured;
           }
@@ -752,7 +761,7 @@ export class Answering {
               (f) => ctx.substitute(ctx.substitute(f, ...inputs), ...calls) as Bool,
             );
             facts.push(...[...inputs, ...calls].map(([a, b]) => a.eq(b) as Bool));
-            if ((await search(facts, resourceLimits.sample)) === 'sat') return true;
+            if ((await search('trig-endpoints', facts, resourceLimits.sample)) === 'sat') return true;
           }
           const values = random ? undefined : numericSample(fn);
           const candidates = random ? boundedSamples(fn, q.loc, problem.functions) : values ? [values] : [];
@@ -794,7 +803,11 @@ export class Answering {
                   ...chosen.map(([a, b]) => a.eq(b) as Bool),
                 ]
               : facts;
-            if ((await search(violation, resourceLimits.sample)) === 'sat') return true;
+            if (
+              (await search(random ? 'random-numeric-sample' : 'numeric-sample', violation, resourceLimits.sample)) ===
+              'sat'
+            )
+              return true;
           }
           return false;
         };
@@ -810,13 +823,20 @@ export class Answering {
           try {
             limitSolver(operands, resourceLimits.fresh, timeoutMs);
             operands.add(...relaxed);
-            const outcome = await attempt('boolean', resourceLimits.fresh, () => operands.check(), operands);
+            const outcome = await attempt(
+              'zero-operands',
+              'boolean',
+              resourceLimits.fresh,
+              () => operands.check(),
+              operands,
+            );
             if (outcome !== 'sat' || tape) return outcome === 'unsat' ? outcome : 'unknown';
             const model = modelOf(operands);
             if (!model) return 'unknown';
             const chosen = inputs.map((z): [Z3Expr, Z3Expr] => [z, model.eval(z, true)]);
             model.release();
             const found = await search(
+              'check-zero-model',
               [
                 ...facts.map((fact) => this.ctx.substitute(fact, ...chosen) as Bool),
                 ...chosen.map(([z, value]) => z.eq(value) as Bool),
@@ -839,7 +859,11 @@ export class Answering {
           if (!chosen.length) return false;
           const originalLimit = limit;
           const facts = [...solver.assertions(), q.formula].map((f) => this.ctx.substitute(f, ...chosen) as Bool);
-          const found = await search([...facts, ...chosen.map(([a, b]) => a.eq(b) as Bool)], resourceLimits.fresh);
+          const found = await search(
+            'equal-inputs',
+            [...facts, ...chosen.map(([a, b]) => a.eq(b) as Bool)],
+            resourceLimits.fresh,
+          );
           limit = originalLimit;
           return found === 'sat';
         };
@@ -855,7 +879,13 @@ export class Answering {
           try {
             limitSolver(exact, resourceLimits.fresh, timeoutMs);
             exact.add(...[...facts, goal].flatMap(conjuncts).filter((fact) => !hasFloat(fact)));
-            const outcome = await attempt('boolean', resourceLimits.fresh, () => exact.check(), exact);
+            const outcome = await attempt(
+              'integer-projection',
+              'boolean',
+              resourceLimits.fresh,
+              () => exact.check(),
+              exact,
+            );
             return outcome === 'unsat' ? outcome : 'unknown';
           } finally {
             exact.release();
@@ -870,7 +900,7 @@ export class Answering {
             const easier = restate(ctx, facts);
             const order = ordered(ctx, easier?.formulas ?? facts);
             if (order) {
-              const found = await search(order.formulas, most, 0, 'restated');
+              const found = await search('float-order', order.formulas, most, 0, 'restated');
               if (found !== 'sat') return found;
               const model = modelOf(retry!);
               retry!.release();
@@ -883,14 +913,16 @@ export class Answering {
               model.release();
               const given = facts.map((fact) => ctx.substitute(fact, ...chosen) as Bool);
               const same = chosen.map(([term, value]) => term.eq(value) as Bool);
-              return (await search([...given, ...same], most, 0, 'restated')) === 'sat' ? 'sat' : 'unknown';
+              return (await search('check-order-model', [...given, ...same], most, 0, 'restated')) === 'sat'
+                ? 'sat'
+                : 'unknown';
             }
             if (!easier) return 'unknown';
-            const found = await search(easier.formulas, most, 0, 'restated');
+            const found = await search('restate-floats', easier.formulas, most, 0, 'restated');
             if (found !== 'sat' || !easier.safe.length) return found;
             retry!.release();
             retry = undefined;
-            const safe = await search([...easier.formulas, ...easier.safe], most, 0, 'restated');
+            const safe = await search('safe-restatement', [...easier.formulas, ...easier.safe], most, 0, 'restated');
             return safe === 'sat' ? safe : 'unknown';
           };
           const all = async (): Promise<Answer> => {
@@ -907,7 +939,7 @@ export class Answering {
               if (ctx.isFalse(formula)) continue;
               const same = chosen.map(([term, value]) => term.eq(value) as Bool);
               const resources = Math.min(left, resourceLimits.value);
-              if ((await search([formula, ...same], resources, 0, 'sample')) === 'sat') return 'sat';
+              if ((await search('simple-values', [formula, ...same], resources, 0, 'sample')) === 'sat') return 'sat';
               // An attempt without an answer took all its steps, and one with an answer few.
               left -= resources;
             }
@@ -933,7 +965,7 @@ export class Answering {
           // An inverse call may leave its quotient only in the assumptions.
           (this.options.inverseTrigImplementation || q.formula.sexpr().includes('(fp.div ')) &&
           (await this.aside([...solver.assertions(), q.formula], (copies, ctx) =>
-            weaker(ordered(ctx, copies, true)?.formulas, 'restated'),
+            weaker('trig-order', ordered(ctx, copies, true)?.formulas, 'restated'),
           )) === 'unsat'
         ) {
           if (goals || q.coverage) await record(q);
@@ -1069,7 +1101,8 @@ export class Answering {
                 ...(problem.sets ? [problem.sets] : []),
               );
               for (const [term, value] of chosen) sample.add(term.eq(value));
-              if ((await attempt('sample', steps, () => sample.check(), sample)) !== 'sat') continue;
+              if ((await attempt('feasibility-sample', 'sample', steps, () => sample.check(), sample)) !== 'sat')
+                continue;
               // As below, the answer alone is enough where only a mistake counts.
               const model = modelOf(sample);
               if (!model && !mistake) continue;
@@ -1101,7 +1134,7 @@ export class Answering {
         // The length of such a string is a constant, so nothing is hard about it.
         const short =
           first !== 'sat' && problem.relaxed.length && texts.length && !tape && !q.expectSat && !brief
-            ? await search([...solver.assertions(), ...texts], resourceLimits.restricted)
+            ? await search('short-text', [...solver.assertions(), ...texts], resourceLimits.restricted)
             : 'unknown';
         let status: Answer = first === 'sat' || short === 'sat' ? 'sat' : 'unknown';
         if (!tape && !q.expectSat && !brief)
@@ -1110,7 +1143,8 @@ export class Answering {
             const originalLimit = limit;
             const known = [...solver.assertions()].map((fact) => this.ctx.substitute(fact, ...chosen) as Bool);
             const same = chosen.map(([term, value]) => term.eq(value) as Bool);
-            if ((await search([...known, ...same], resourceLimits.restricted)) === 'sat') status = 'sat';
+            if ((await search('radix-sample', [...known, ...same], resourceLimits.restricted)) === 'sat')
+              status = 'sat';
             limit = originalLimit;
           }
         let translated = false;
@@ -1127,7 +1161,7 @@ export class Answering {
               const steps = Math.min(allowed, q.expectSat ? resourceLimits.sample : resourceLimits.fresh);
               limitSolver(other, steps, timeoutMs);
               other.add(...written.formulas);
-              const outcome = await attempt('restated', steps, () => other.check(), other);
+              const outcome = await attempt('write-elements', 'restated', steps, () => other.check(), other);
               if (outcome !== 'sat') return outcome;
               const model = q.expectSat && modelOf(other);
               return model && (await satisfies(ctx, copies, written, model)) ? outcome : 'unknown';
@@ -1142,8 +1176,12 @@ export class Answering {
           q.expectSat
             ? 'unknown'
             : this.aside([...facts, ...problem.relaxFacts], async (copies, ctx) => {
-                const order = await weaker(ordered(ctx, copies.slice(0, facts.length), true)?.formulas, 'restated');
-                return order === 'unknown' ? weaker(approximate(ctx, copies), 'restated') : order;
+                const order = await weaker(
+                  'rounded-order',
+                  ordered(ctx, copies.slice(0, facts.length), true)?.formulas,
+                  'restated',
+                );
+                return order === 'unknown' ? weaker('rounding-bounds', approximate(ctx, copies), 'restated') : order;
               });
         // The circuit of a square root in a call can use all the memory, even in the first steps. So the easier forms come first.
         const early = easier && expensive(facts);
@@ -1160,7 +1198,7 @@ export class Answering {
           quick.add(...earlier);
           quick.push();
           quick.add(...[...solver.assertions()].slice(earlier.length));
-          status = await attempt('solver', resourceLimits.quick, () => quick.check(), quick);
+          status = await attempt('quick-solver', 'solver', resourceLimits.quick, () => quick.check(), quick);
           limit = originalLimit;
           if (status === 'sat') retry = quick;
           else quick.release();
@@ -1175,11 +1213,11 @@ export class Answering {
             // After push() Z3 solves incrementally, which is far slower for bits alone than one translation of the query.
             else if (status === 'unknown' && !problem.sets && onlyFloats(facts)) {
               translated = true;
-              status = await search([...solver.assertions()], allowed);
+              status = await search('float-bits', [...solver.assertions()], allowed);
             } else if (status === 'unknown' && !problem.sets && !q.expectSat) {
               const plain = withoutCalls(this.ctx, restate(this.ctx, facts)?.formulas ?? facts);
               const originalLimit = limit;
-              const outcome = plain && (await search(plain, resourceLimits.restricted, 0, 'restated'));
+              const outcome = plain && (await search('without-calls', plain, resourceLimits.restricted, 0, 'restated'));
               limit = originalLimit;
               if (outcome === 'unsat') status = outcome;
               else if (outcome === 'sat') {
@@ -1189,11 +1227,11 @@ export class Answering {
             }
           }
         }
-        if (status === 'unknown') status = await attempt('solver', allowed, () => solver.check());
+        if (status === 'unknown') status = await attempt('main-solver', 'solver', allowed, () => solver.check());
         // The steps for earlier goals can lead the main solver astray. A new one finds the parts of a known string at once.
         const anew = allowed > resourceLimits.quick && !guessed && !brief && !translated && !eager;
         if (status === 'unknown' && anew && !tape && !requireCertificates) {
-          status = await search(facts, Math.min(allowed, resourceLimits.fresh));
+          status = await search('fresh-solver', facts, Math.min(allowed, resourceLimits.fresh));
           if (status === 'sat') first = 'sat';
         }
         // What the main solver learns from one goal helps it with the next. So it tries each goal first.
@@ -1211,14 +1249,14 @@ export class Answering {
           if (status === 'sat') {
             const some = Math.min(allowed, resourceLimits.restricted);
             limitSolver(solver, some, timeoutMs);
-            status = await attempt('solver', some, () => solver.check());
+            status = await attempt('quick-sets', 'solver', some, () => solver.check());
             limitSolver(solver, allowed, timeoutMs);
             // A few values are often enough to show that a claim is wrong.
             if (status === 'unknown')
               status =
-                !q.expectSat && (await search([...solver.assertions(), ...few], some)) === 'sat'
+                !q.expectSat && (await search('small-sets', [...solver.assertions(), ...few], some)) === 'sat'
                   ? 'sat'
-                  : await attempt('solver', allowed, () => solver.check());
+                  : await attempt('full-sets', 'solver', allowed, () => solver.check());
           }
         }
         if (allowed < budget) limitSolver(solver, budget, timeoutMs);
@@ -1228,7 +1266,7 @@ export class Answering {
           popGoal();
           solver.push();
           solver.add(q.library);
-          skipped = (await attempt('solver', budget, () => solver.check())) === 'unsat';
+          skipped = (await attempt('library-reachability', 'solver', budget, () => solver.check())) === 'unsat';
         }
         if (skipped) status = 'sat';
         else if (status === 'sat' && q.expectSat && !confirmed) {
@@ -1260,7 +1298,8 @@ export class Answering {
           if (alike) {
             const facts = all.map((fact) => this.ctx.substitute(fact, ...alike.rules, ...alike.elements) as Bool);
             const same = alike.elements.map(([cells, value]) => cells.eq(value) as Bool);
-            if ((await search([...facts, ...same], resourceLimits.restricted)) === 'sat') status = 'sat';
+            if ((await search('uniform-arrays', [...facts, ...same], resourceLimits.restricted)) === 'sat')
+              status = 'sat';
           }
           const fresh = Math.min(budget, resourceLimits.fresh);
           const nan = this.ctx.Float.NaN(this.ctx.Float.sort64());
@@ -1280,7 +1319,11 @@ export class Answering {
           // A violation can need one of the values.
           const allButOne = absent.length > 1 && absent.length < 5 ? absent.map((_, i) => absent.toSpliced(i, 1)) : [];
           for (const chosen of [absent, ...allButOne, mixed])
-            if (status === 'unknown' && chosen.length && (await search(withValues(chosen), fresh)) === 'sat')
+            if (
+              status === 'unknown' &&
+              chosen.length &&
+              (await search('missing-values', withValues(chosen), fresh)) === 'sat'
+            )
               status = 'sat';
           // A unit input cannot enter a branch guarded by a strict
           // fraction, and equal inputs can hide a difference. Try distinct
@@ -1291,7 +1334,8 @@ export class Answering {
                 ? [[arg.z, this.ctx.Float.val(-((-0.5) ** i), this.ctx.Float.sort64())]]
                 : [],
             );
-            if (dyadic.length > 1 && (await search(withValues(dyadic), fresh)) === 'sat') status = 'sat';
+            if (dyadic.length > 1 && (await search('dyadic-inputs', withValues(dyadic), fresh)) === 'sat')
+              status = 'sat';
           }
           const floating = args.some((arg) => arg.sort === 'float64');
           if (floating) {
@@ -1306,7 +1350,7 @@ export class Answering {
           if (few.length) restrictions.push(few);
           if (texts.length) restrictions.push(texts);
           for (const facts of status === 'sat' ? [] : restrictions) {
-            if ((await search([...all, ...facts], resourceLimits.restricted)) !== 'sat') continue;
+            if ((await search('restricted-inputs', [...all, ...facts], resourceLimits.restricted)) !== 'sat') continue;
             status = 'sat';
             break;
           }
@@ -1320,22 +1364,23 @@ export class Answering {
             const about = (fact: Bool) => !unknownFloats(fact).some((z) => others.some((x) => x.eqIdentity(z)));
             const few = all.filter(about);
             // Most proofs take few steps, but some choices of Z3 lead to many. So a second start helps more than a higher limit.
-            for (const seed of [0, 1]) if (status === 'unknown') status = await search(few, fresh, seed);
+            for (const seed of [0, 1])
+              if (status === 'unknown') status = await search('relevant-floats', few, fresh, seed);
             if (status === 'sat') {
               retry!.release();
               retry = undefined;
-              status = await search(withValues(others.map((z): [Z3Expr, Z3Expr] => [z, nan])), fresh);
+              status = await search('nan-witness', withValues(others.map((z): [Z3Expr, Z3Expr] => [z, nan])), fresh);
               if (status === 'unsat') status = 'unknown';
             }
           }
           // Finally retry without restrictions: after push() Z3 solves incrementally, which can be far slower than
           // bit-blasting the query once. Only this retry and the one with fewer facts can prove the goal.
           if (status === 'unknown' && !translated)
-            status = await search(all, floating ? Math.min(budget, resourceLimits.retry) : fresh);
+            status = await search('unrestricted-retry', all, floating ? Math.min(budget, resourceLimits.retry) : fresh);
           // An empty string says at once what each operation on it gives. This is last, as its terms could change the
           // retries above. It can only find a violation.
           const empty = args.flatMap((arg) => stringIn(arg)?.z.eq(this.ctx.String.val('')) ?? []);
-          if (status === 'unknown' && empty.length && (await search([...all, ...empty], fresh)) === 'sat')
+          if (status === 'unknown' && empty.length && (await search('empty-text', [...all, ...empty], fresh)) === 'sat')
             status = 'sat';
           // The same goes for elements that are not all equal: 1, 2 and 1 again.
           const elements = problem.free.flatMap(([i, sort]): [Z3Expr, Z3Expr][] => {
@@ -1351,7 +1396,8 @@ export class Answering {
             ];
           });
           if (status === 'unknown' && elements.length)
-            if ((await search([...withValues(elements), ...few], fresh)) === 'sat') status = 'sat';
+            if ((await search('alternating-elements', [...withValues(elements), ...few], fresh)) === 'sat')
+              status = 'sat';
         }
         const sampled = status === 'unknown' && (await sample(true));
         if (sampled) status = 'sat';
@@ -1365,8 +1411,8 @@ export class Answering {
           // Another model can still show a failure that happens. Short arrays are easier to find.
           const real = [...solver.assertions(), vague!.not()];
           const steps = Math.min(budget, resourceLimits.restricted);
-          status = few.length ? await search([...real, ...few], steps) : 'unknown';
-          if (status !== 'sat') status = await search(real, steps);
+          status = few.length ? await search('short-real-model', [...real, ...few], steps) : 'unknown';
+          if (status !== 'sat') status = await search('real-model', real, steps);
           if (status === 'unsat') status = 'unknown';
           found = status === 'sat' ? modelOf(retry ?? solver) : undefined;
         }
@@ -1387,7 +1433,7 @@ export class Answering {
           const other = right.map((call) => call.other ?? call.is.and(call.right));
           const steps = Math.min(budget, resourceLimits.fresh);
           for (const facts of round < 8 ? [same, other, []] : [])
-            if (!found && (await search([...facts, ...real], steps)) === 'sat') found = modelOf(retry!);
+            if (!found && (await search('host-values', [...facts, ...real], steps)) === 'sat') found = modelOf(retry!);
         }
         if (status === 'unknown' || (status === 'sat' && !q.expectSat && !found)) {
           // A rerun does not help code that needs an integer.
@@ -1663,7 +1709,13 @@ export class Answering {
                   limitSolver(simpler, resources, time);
                   simpler.add(simplified, ...preferences);
                   const before = resourceCount(simpler);
-                  const outcome = await attempt('simplify', resources, () => simpler.check(), simpler);
+                  const outcome = await attempt(
+                    'simplify-model',
+                    'simplify',
+                    resources,
+                    () => simpler.check(),
+                    simpler,
+                  );
                   left -= resourceDelta(before, resourceCount(simpler));
                   const candidate = outcome === 'sat' ? modelOf(simpler) : undefined;
                   // An array too long to print would make a concrete violation abstract.

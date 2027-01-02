@@ -65,6 +65,7 @@ test('reports attempts and reuses completed proofs even with a different trace l
   );
   expect(events.some((event) => event.outcome === 'unsat' && event.category === 'obligation')).toBe(true);
   for (const event of events) {
+    expect(event.tactic).toMatch(/^[a-z-]+$/);
     expect(event.elapsedMs).toBeGreaterThanOrEqual(0);
     expect(event.timeoutMs).toBe(10_000);
   }
@@ -81,7 +82,7 @@ test('the work for a function does not depend on earlier checks', async () => {
   const work = async () => {
     const events: QueryTiming[] = [];
     await verify([hard], { ...options, onQuery: (event) => events.push(event) });
-    return events.map(({ strategy, outcome, resources }) => ({ strategy, outcome, resources }));
+    return events.map(({ strategy, tactic, outcome, resources }) => ({ strategy, tactic, outcome, resources }));
   };
   const first = await work();
   await verify(['examples/native/samples.vts']);
@@ -115,7 +116,9 @@ test('explicit solver limits apply to main queries and invalidate session reuse'
     expect(result.diagnostics).toEqual([]);
     expect(result.reused).toBe(0);
     const { queryTimeoutMs: timeoutMs = 10000, queryResourceLimit: resourceLimit = 8000000 } = options as Options;
-    expect(events).toContainEqual(expect.objectContaining({ strategy: 'solver', timeoutMs, resourceLimit }));
+    expect(events).toContainEqual(
+      expect.objectContaining({ strategy: 'solver', tactic: 'main-solver', timeoutMs, resourceLimit }),
+    );
   }
   for (const name of ['queryTimeoutMs', 'queryResourceLimit'])
     for (const value of [0, -1, 1.5, NaN, Infinity, 2147483648])
