@@ -13,6 +13,10 @@ Follow [How a change reaches main](CONTRIBUTING.md#how-a-change-reaches-main). I
 - When `next` is red, read the failing job and push a fix to `next`. Do not revert, and do not wait for it to be green before merging other groups.
 - Do not merge `next` into a PR branch. The one exception is an `integration/` branch that conflicts with `next`.
 
+## Releasing VerifyScript
+
+Follow [RELEASING.md](RELEASING.md). For an authorized release, run the publishing workflow once. Skip the separate dry run because both modes run the same pre-publication checks. Use a dry run only when a preview is requested.
+
 ## Keeping the architecture docs current
 
 - The architecture is documented on the site, in [packages/docs/docs/internals](packages/docs/docs/internals/index.md). Update it in the same pull request as a change to the pipeline, the intermediate language, the engine, proof replay, certificates, what is trusted or the role of a module.
