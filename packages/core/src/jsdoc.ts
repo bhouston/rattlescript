@@ -1148,7 +1148,8 @@ export function annotate(
   options: OptionsOfAnnotate = {},
 ): Parsed | Rejection | undefined {
   // The contract tag is only in a comment, so most files need no copy.
-  const kind = (options[0] || options[4] === true) && typescriptFile.test(file) ? ts.ScriptKind.JS : undefined;
+  const kind =
+    (options.project || options.projected === true) && typescriptFile.test(file) ? ts.ScriptKind.JS : undefined;
   const source = directiveWord.test(givenInput)
     ? ts.createSourceFile(file, givenInput, ts.ScriptTarget.ES2022, true, kind)
     : undefined;
