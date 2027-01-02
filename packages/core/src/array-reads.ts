@@ -2,7 +2,7 @@ import ts from 'typescript';
 import { basename } from 'node:path';
 import { anything, arrayKinds, arrayType, scalarUnion } from './declared-sorts.js';
 import { builtIn } from './extensions.js';
-import { arrayWrites } from './write-index.js';
+import { arrayWrites, writesOf } from './write-index.js';
 import { writeAt } from './module-writes.js';
 export { arrayWrites } from './write-index.js';
 import { unwrapped } from './field-types.js';
@@ -278,6 +278,9 @@ export function checkArrayReads(
         ? checker.getShorthandAssignmentValueSymbol(use)
         : checker.getSymbolAtLocation(node);
       if (target !== symbol) return;
+      const index = writesOf(node.getSourceFile());
+      const mutation = index.receivers.get(node);
+      if (mutation && arrayWrites.has(index.calls.get(mutation)!.name)) changed(mutation);
       if ((ts.isPropertyAccessExpression(use) || ts.isElementAccessExpression(use)) && use.expression === node) {
         if (written(use)) changed(use);
         if (methodTest(use, checker) || (ts.isTypeOfExpression(use.parent) && builtInMethod(use, checker))) return;
@@ -285,7 +288,6 @@ export function checkArrayReads(
         if (ts.isCallExpression(use.parent) && use.parent.expression === use) {
           const method = use.name.text;
           if (reads.has(method)) return;
-          if (arrayWrites.has(method)) changed(use.parent);
           fail(use.parent, unsupportedMethod(method));
         }
       }

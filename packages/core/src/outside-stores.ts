@@ -3,7 +3,7 @@ import { calculates, changed, changedParameter, fieldChanges, placeValue, type F
 import { classesOf, classStandIns, misplaced, parameterAt, typeAt } from './class-types.js';
 import { hasContractTag } from './contract-expression.js';
 import { classInvariants, contractClass, isStaticMember, Methods } from './methods.js';
-import { mutators, writesOf } from './write-index.js';
+import { mutators, reflectedWrites, writesOf } from './write-index.js';
 import { accessKey, isAccess, memberKey, reflected, unwrap, wrapper, isPattern, modifies } from './module-writes.js';
 import { resolveSymbol } from './module-scope.js';
 import { classesIn, derivedClasses, mayDerive } from './patches.js';
@@ -81,8 +81,6 @@ const passes = (node: ts.Node): node is ts.Expression =>
   !ts.isConditionalExpression(node) &&
   !ts.isBinaryExpression(node);
 
-const storers = new Set(['assign', 'defineProperties', 'defineProperty', 'deleteProperty', 'set']);
-
 /** The name of a function that a declaration file gives an interface or a namespace, whatever name the code uses. */
 function declaredName(type: ts.Type, isOwner: (name: string) => boolean) {
   const declaration = type.getCallSignatures()[0]?.declaration;
@@ -123,7 +121,7 @@ export function indirectStores(program: ts.Program) {
     const visit = (node: ts.Node) => {
       if (ts.isCallExpression(node) && !reflected(node)) {
         const target = reflectedTarget(node, (value) => typeAt(value, checker));
-        if (target && storers.has(target.name)) {
+        if (target && reflectedWrites.has(target.name)) {
           const { name, args, apply } = target;
           const list = args[0];
           // A spread may include both the thisArg and the target of call or apply.
@@ -870,7 +868,7 @@ export function outsideStores(
     const found: Reflection[] = [];
     const visit = (node: ts.Node): void => {
       const call = ts.isCallExpression(node) && !checkedMember(node) && reflection(node);
-      if (call && storers.has(call.name)) found.push(call);
+      if (call && reflectedWrites.has(call.name)) found.push(call);
       ts.forEachChild(node, visit);
     };
     searched.forEach(visit);
@@ -956,7 +954,8 @@ export function outsideStores(
         const { parent } = use;
         const call = ts.isCallExpression(parent) && parent.expression === use;
         const key = keyOf(node);
-        if (call || (key !== 'length' && key !== undefined)) return;
+        // A numeric literal is both a known property key and an array index.
+        if (call || (key !== 'length' && key !== undefined && !/^\d+$/.test(key))) return;
         const index = ts.isElementAccessExpression(node) && typeAt(node.argumentExpression, checker);
         // The key of an object, not the index of an array.
         if (index && index.flags & ts.TypeFlags.StringLike) return;

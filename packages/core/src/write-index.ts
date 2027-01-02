@@ -1,20 +1,136 @@
 import ts from 'typescript';
-import { isGlobal } from './scopes.js';
-import {
-  accessKey,
-  constantKey,
-  constantValue,
-  directWrite,
-  isAccess,
-  isPattern,
-  memberKey,
-  reflectedName,
-  unwrap,
-} from './module-writes.js';
+import { bindingOf, isGlobal } from './scopes.js';
+
+export const wrapper = (
+  node: ts.Node,
+): node is ts.ParenthesizedExpression | ts.AssertionExpression | ts.SatisfiesExpression | ts.NonNullExpression =>
+  ts.isParenthesizedExpression(node) ||
+  ts.isAsExpression(node) ||
+  ts.isTypeAssertionExpression(node) ||
+  ts.isSatisfiesExpression(node) ||
+  ts.isNonNullExpression(node);
+
+export function unwrap(givenNode: ts.Expression): ts.Expression {
+  let node = givenNode;
+  while (wrapper(node)) node = node.expression;
+  return node;
+}
+
+export function literalKey(node: ts.Expression) {
+  return ts.isStringLiteralLike(node) || ts.isNumericLiteral(node) ? node.text : undefined;
+}
+
+/** The name of a member, or undefined for a key known only at run time. */
+export function memberKey(name: ts.PropertyName) {
+  return ts.isComputedPropertyName(name) ? literalKey(name.expression) : name.text;
+}
+
+export type Access = ts.PropertyAccessExpression | ts.ElementAccessExpression;
+export const isAccess = (node: ts.Node): node is Access =>
+  ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node);
+
+/** The name of the member that an access reads, or undefined for a key known only at run time. */
+export function accessKey(node: Access) {
+  if (ts.isPropertyAccessExpression(node)) return node.name;
+  const key = node.argumentExpression;
+  return ts.isStringLiteralLike(key) || ts.isNumericLiteral(key) ? key : undefined;
+}
+
+/** The value that a constant such as `assign` in `const assign = Object.assign` names, or the node itself. */
+export function constantValue(given: ts.Expression): ts.Expression {
+  const node = unwrap(given);
+  const name = ts.isIdentifier(node) ? bindingOf(node) : undefined;
+  const constant = name && ts.isVariableDeclaration(name.parent) && isConstant(name.parent) && name.parent.initializer;
+  return constant ? unwrap(constant) : node;
+}
+
+export const isConstant = (node: ts.Declaration) => !!(ts.getCombinedNodeFlags(node) & ts.NodeFlags.Const);
+
+/** The member of `Object` or `Reflect` that a node calls, also by the name of a constant that holds it. */
+export function reflected(node: ts.Node) {
+  if (!ts.isCallExpression(node)) return;
+  return reflectedName(node.expression);
+}
+
+export function reflectedName(expression: ts.Expression) {
+  const callee = constantValue(expression);
+  const name = ts.isIdentifier(callee) ? bindingOf(callee) : undefined;
+  if (name && ts.isBindingElement(name.parent) && isConstant(name.parent)) {
+    // `const { assign } = Object`
+    const { propertyName, dotDotDotToken, parent } = name.parent;
+    const from = !dotDotDotToken && ts.isVariableDeclaration(parent.parent) && parent.parent.initializer;
+    const key = propertyName ?? name;
+    if (!from || !reflects(from)) return;
+    return ts.isComputedPropertyName(key) ? constantKey(key.expression) : key.text;
+  }
+  if (!isAccess(callee) || !reflects(callee.expression)) return;
+  return ts.isPropertyAccessExpression(callee) ? callee.name.text : constantKey(callee.argumentExpression);
+}
+
+/** The text of a key, also of one in a constant, as in `Object[key]` with `const key = 'assign'`. */
+export function constantKey(key: ts.Expression): string | undefined {
+  let node = constantValue(key);
+  const seen = new Set<ts.Expression>();
+  while (ts.isIdentifier(node) && !seen.has(node)) {
+    seen.add(node);
+    node = constantValue(node);
+  }
+  return literalKey(node);
+}
+
+/** Whether an expression is `Object` or `Reflect`, or one that another module may export. */
+function reflects(expression: ts.Expression) {
+  // A name counts by itself, as one of a local constant can be the built-in.
+  const own = unwrap(expression);
+  const given = ts.isIdentifier(own) && ['Object', 'Reflect'].includes(own.text) ? own : constantValue(own);
+  const object = isAccess(given) ? accessKey(given) : given;
+  return !!object && 'text' in object && ['Object', 'Reflect'].includes(object.text as string);
+}
+
+/** Any assignment, including one that computes the stored value, such as `+=`. */
+export function modifies(node: ts.Node): node is ts.BinaryExpression {
+  if (!ts.isBinaryExpression(node)) return false;
+  const { kind } = node.operatorToken;
+  return kind >= ts.SyntaxKind.FirstAssignment && kind <= ts.SyntaxKind.LastAssignment;
+}
+
+/** The expression a write targets, before expanding a pattern. Also works on synthesized statements. */
+function classify(node: ts.Node) {
+  if (modifies(node))
+    return {
+      kind: 'assignment' as const,
+      target: node.left,
+      value: storing.has(ts.tokenToString(node.operatorToken.kind)!) ? node.right : undefined,
+    };
+  if (
+    (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) &&
+    (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken)
+  )
+    return { kind: 'update' as const, target: node.operand };
+  if (ts.isDeleteExpression(node)) return { kind: 'delete' as const, target: node.expression };
+  if ((ts.isForOfStatement(node) || ts.isForInStatement(node)) && !ts.isVariableDeclarationList(node.initializer))
+    return { kind: 'loop' as const, target: node.initializer };
+}
+
+// An array or object literal on the left of an assignment or of `for ... of`, or what it assigns, as `n` in `({ n } = q)`.
+export function isPattern(node: ts.Node): boolean {
+  const write = writeAt(node);
+  return (
+    write?.kind === 'loop' ||
+    (write?.kind === 'assignment' &&
+      ts.isBinaryExpression(write.target.parent) &&
+      write.target.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken)
+  );
+}
+
+// Other assignment operators store a number or a string.
+export const storing: ReadonlySet<string> = new Set(['=', '??=', '||=', '&&=']);
 
 const addingArrays = ['push', 'unshift', 'splice', 'fill'];
 export const arrayWrites = new Set([...addingArrays, 'pop', 'shift', 'sort', 'reverse', 'copyWithin']);
-export const mutators = new Set([...arrayWrites, 'set', 'add', 'delete', 'clear']);
+export const collectionWrites = new Set(['set', 'add', 'delete', 'clear', 'getOrInsert', 'getOrInsertComputed']);
+export const mutators = new Set([...arrayWrites, ...collectionWrites]);
+export const reflectedWrites = new Set(['assign', 'defineProperties', 'defineProperty', 'deleteProperty', 'set']);
 const changers = new Set([...addingArrays, 'set', 'add']);
 
 /** Values of an explicit list, including a list saved in a local constant. */
@@ -89,6 +205,7 @@ function mutation(invocationInfo: NonNullable<ReturnType<typeof invocation>>) {
   const single = name === 'fill' || name === 'set' || name === 'add';
   return {
     receiver,
+    method,
     name,
     via,
     values: changers.has(name) ? given.slice(start, single ? start + 1 : undefined) : [],
@@ -110,12 +227,20 @@ interface Write {
   values?: readonly ts.Expression[];
 }
 
+type Operation = NonNullable<ReturnType<typeof classify>> & {
+  /** Each leaf of a pattern, once. Keys and default expressions are reads. */
+  leaves: ts.Expression[];
+};
 interface Index {
+  /** The operation as it appears in the syntax tree and each target nested inside it. */
+  operations: Map<ts.Node, Operation>;
+  targets: Map<ts.Node, Operation>;
   list: Write[];
   /** Bare field references can carry a type comment without writing anything. */
   mentions: ts.Expression[];
   calls: Map<ts.CallExpression, Mutation>;
-  receivers: Map<ts.Node, Mutation>;
+  reflections: Map<ts.CallExpression, { name: string; args: readonly ts.Expression[] }>;
+  receivers: Map<ts.Node, ts.CallExpression>;
 }
 
 const indexes = new WeakMap<ts.SourceFile, Index>();
@@ -124,21 +249,34 @@ const indexes = new WeakMap<ts.SourceFile, Index>();
 export function writesOf(file: ts.SourceFile): Index {
   const cached = indexes.get(file);
   if (cached) return cached;
-  const index: Index = { list: [], mentions: [], calls: new Map(), receivers: new Map() };
+  const index: Index = {
+    operations: new Map(),
+    targets: new Map(),
+    list: [],
+    mentions: [],
+    calls: new Map(),
+    reflections: new Map(),
+    receivers: new Map(),
+  };
   const add = (write: Write) => index.list.push(write);
-  function target(given: ts.Expression, kind: Write['kind'], value?: ts.Expression) {
-    const node = unwrap(given);
+  function target(node: ts.Expression, operation: Operation, kind: Write['kind'] = operation.kind): void {
+    index.targets.set(node, operation);
+    if (wrapper(node)) return target(node.expression, operation, kind);
+    const value = kind === 'pattern' ? undefined : operation.value;
+    const part = (item: ts.Expression) => target(item, operation, 'pattern');
     if (ts.isArrayLiteralExpression(node)) {
-      for (const item of node.elements) target(item, 'pattern');
+      for (const item of node.elements) part(item);
     } else if (ts.isObjectLiteralExpression(node)) {
       for (const member of node.properties) {
-        if (ts.isPropertyAssignment(member)) target(member.initializer, 'pattern');
-        if (ts.isShorthandPropertyAssignment(member)) target(member.name, 'pattern');
-        if (ts.isSpreadAssignment(member)) target(member.expression, 'pattern');
+        index.targets.set(member, operation);
+        if (ts.isPropertyAssignment(member)) part(member.initializer);
+        if (ts.isShorthandPropertyAssignment(member)) part(member.name);
+        if (ts.isSpreadAssignment(member)) part(member.expression);
       }
-    } else if (ts.isSpreadElement(node)) target(node.expression, 'pattern');
-    else if (ts.isBinaryExpression(node)) target(node.left, 'pattern');
-    else if (isAccess(node))
+    } else if (ts.isSpreadElement(node)) part(node.expression);
+    else if (ts.isBinaryExpression(node)) part(node.left);
+    else if (isAccess(node)) {
+      operation.leaves.push(node);
       add({
         kind,
         node,
@@ -147,7 +285,10 @@ export function writesOf(file: ts.SourceFile): Index {
         keyExpression: ts.isElementAccessExpression(node) ? node.argumentExpression : undefined,
         value,
       });
-    else if (ts.isIdentifier(node)) add({ kind, node, value });
+    } else if (ts.isIdentifier(node)) {
+      operation.leaves.push(node);
+      add({ kind, node, value });
+    }
   }
   function call(node: ts.CallExpression) {
     const use = invocation(node);
@@ -156,7 +297,7 @@ export function writesOf(file: ts.SourceFile): Index {
     if (change) {
       const { receiver, name, values, via, key } = change;
       index.calls.set(node, change);
-      index.receivers.set(receiver, change);
+      index.receivers.set(receiver, node);
       add({
         kind: 'container',
         node,
@@ -171,6 +312,7 @@ export function writesOf(file: ts.SourceFile): Index {
     }
     const name = use.reflection;
     if (!name) return;
+    index.reflections.set(node, { name, args: use.args });
     const [object, key, value, receiver] = use.args as readonly (ts.Expression | undefined)[];
     if (!object) return;
     const via = use.via === 'direct' && ts.isIdentifier(use.method) ? 'alias' : use.via;
@@ -207,8 +349,13 @@ export function writesOf(file: ts.SourceFile): Index {
     }
   }
   function visit(node: ts.Node): void {
-    const write = directWrite(node);
-    if (write && !isPattern(node)) target(write.target, write.kind, write.value);
+    const operation = classify(node);
+    if (operation) {
+      const write: Operation = { ...operation, leaves: [] };
+      index.operations.set(node, write);
+      // A default in a pattern already belongs to the enclosing assignment.
+      if (!index.targets.has(node)) target(write.target, write);
+    }
     if (ts.isPropertyDeclaration(node))
       add({ kind: 'definition', node, object: node.parent, key: memberKey(node.name), value: node.initializer });
     if (ts.isParameterPropertyDeclaration(node, node.parent))
@@ -222,6 +369,16 @@ export function writesOf(file: ts.SourceFile): Index {
   return index;
 }
 
+/** The operation at this node, before expanding patterns. Synthesized operations can lack a source file. */
+export function directWrite(node: ts.Node) {
+  return node.pos < 0 || !node.parent ? classify(node) : writesOf(node.getSourceFile()).operations.get(node);
+}
+
+/** Whether a name or access is targeted, including through a wrapper or a nested pattern. */
+export function writeAt(node: ts.Node) {
+  return node.pos < 0 || !node.parent ? undefined : writesOf(node.getSourceFile()).targets.get(node);
+}
+
 export function containerWrite(call: ts.CallExpression) {
   const write = writesOf(call.getSourceFile()).calls.get(call);
   return write && changers.has(write.name) ? write : undefined;
@@ -229,8 +386,8 @@ export function containerWrite(call: ts.CallExpression) {
 
 /** The expression can also be an explicit receiver argument. */
 export function insertionAt(node: ts.Node) {
-  const write = writesOf(node.getSourceFile()).receivers.get(node);
-  return write && changers.has(write.name) ? write : undefined;
+  const call = writesOf(node.getSourceFile()).receivers.get(node);
+  return call && containerWrite(call);
 }
 
 export function descriptorValue(descriptor?: ts.Expression): ts.Expression | undefined {
