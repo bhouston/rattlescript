@@ -17,14 +17,14 @@ sidebar_label: Excalidraw
 
 ## Run it yourself
 
+Check out the branch and run the verification:
+
 ```sh
 git clone --branch verifyscript-contracts https://github.com/bhouston/excalidraw.git
 cd excalidraw
 pnpm install --frozen-lockfile
 pnpm verify
 ```
-
-The batch check did not finish. The table retains the previous review.
 
 ## Example contract
 

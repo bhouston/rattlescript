@@ -15,16 +15,14 @@ sidebar_label: date-fns
 
 ## Run it yourself
 
+Check out the branch and run the verification:
+
 ```sh
 git clone --branch verifyscript-contracts https://github.com/bhouston/date-fns.git
 cd date-fns
 pnpm install --frozen-lockfile --ignore-scripts
-NODE_OPTIONS=--max-old-space-size=4096 pnpm verify check --review
+pnpm verify
 ```
-
-The check reports no diagnostics. The [production inventory](https://github.com/bhouston/verifyscript/blob/main/studies/expansion/projects.json) counts functions and methods in `pkgs/core/src`, including callbacks and private helpers. It excludes constructors, tests and declarations without a body.
-
-On Node 26, run `node pkgs/core/verifyscript.test.mjs` to check selected properties with 5,000 generated inputs each. These tests are separate from the proof count.
 
 ## Example contract
 

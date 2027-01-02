@@ -15,16 +15,14 @@ sidebar_label: es-toolkit
 
 ## Run it yourself
 
+Check out the branch and run the verification:
+
 ```sh
 git clone --branch verifyscript-contracts https://github.com/bhouston/es-toolkit.git
 cd es-toolkit
 node .yarn/releases/yarn-4.12.0.cjs install --immutable --mode=skip-build
-node .yarn/releases/yarn-4.12.0.cjs verify check --review
+node .yarn/releases/yarn-4.12.0.cjs verify
 ```
-
-The check reports no diagnostics. The [production inventory](https://github.com/bhouston/verifyscript/blob/main/studies/expansion/projects.json) counts functions and methods in `src`, including callbacks and private helpers. It excludes constructors, tests and declarations without a body.
-
-On Node 26, run `node --import tsx verifyscript.test.mjs` to check selected properties with 5,000 generated inputs each. These tests are separate from the proof count.
 
 ## Example contract
 

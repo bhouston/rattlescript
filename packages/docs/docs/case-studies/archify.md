@@ -15,14 +15,14 @@ sidebar_label: Archify
 
 ## Run it yourself
 
+Check out the branch and run the verification:
+
 ```sh
 git clone --branch verifyscript-contracts https://github.com/bhouston/archify.git
 cd archify
 pnpm install --frozen-lockfile
 pnpm verify
 ```
-
-The batch review reproduced all 128 contract proofs.
 
 ## Example contract
 

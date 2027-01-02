@@ -15,14 +15,14 @@ sidebar_label: Immer
 
 ## Run it yourself
 
+Check out the branch and run the verification:
+
 ```sh
 git clone --branch verifyscript-contracts https://github.com/bhouston/immer.git
 cd immer
 yarn install --frozen-lockfile
 yarn verify
 ```
-
-The batch review reproduced all 13 contract proofs.
 
 ## Example contract
 

@@ -15,14 +15,14 @@ sidebar_label: Simple Statistics
 
 ## Run it yourself
 
+Check out the branch and run the verification:
+
 ```sh
 git clone --branch verifyscript-contracts https://github.com/bhouston/simple-statistics.git
 cd simple-statistics
 pnpm install --frozen-lockfile
 pnpm verify
 ```
-
-The batch review reproduced all 75 contract proofs.
 
 ## Example contract
 

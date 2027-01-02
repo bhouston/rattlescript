@@ -15,14 +15,14 @@ sidebar_label: yargs-file-commands
 
 ## Run it yourself
 
+Check out the branch and run the verification:
+
 ```sh
 git clone https://github.com/bhouston/yargs-file-commands.git
 cd yargs-file-commands
 pnpm install --frozen-lockfile
 pnpm verify
 ```
-
-The repository’s [CI checks](https://github.com/bhouston/yargs-file-commands/pull/128) run this command on pull requests and verify 5 functions.
 
 ## Example contract
 

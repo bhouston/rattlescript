@@ -1,7 +1,0 @@
---- a/shared/headline-words.ts
-+++ b/shared/headline-words.ts
-@@ -49 +49,3 @@
-- * @ensures sameWord: implies(word === "kills" || word === "killed" || word === "killing", result === "kill")
-+ * @ensures present: implies(word === "kills", result === "kill")
-+ * @ensures past: implies(word === "killed", result === "kill")
-+ * @ensures progressive: implies(word === "killing", result === "kill")

@@ -13,8 +13,8 @@ for (const [file, options] of Object.entries(modules)) {
   writeFileSync(join(target, 'self-' + file.split('/').at(-1) + '.json'), JSON.stringify(report));
 }
 
-// Use the fork's pinned inventory and a fresh solver per batch, as in check-three.ts.
-const baseline = readFileSync('target/verification/scripts/three-baseline.txt', 'utf8')
+// Track historical obligations separately from the command readers run on the fork.
+const baseline = readFileSync(new URL('../studies/expansion/three-baseline.txt', import.meta.url), 'utf8')
   .trim()
   .split(/\r?\n/)
   .slice(2)

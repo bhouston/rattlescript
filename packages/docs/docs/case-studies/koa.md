@@ -15,14 +15,14 @@ sidebar_label: Koa
 
 ## Run it yourself
 
+Check out the branch and run the verification:
+
 ```sh
 git clone --branch verifyscript-contracts https://github.com/bhouston/koa.git
 cd koa
 npm ci
 npm run verify
 ```
-
-The batch review reproduced all 13 contract proofs.
 
 ## Example contract
 

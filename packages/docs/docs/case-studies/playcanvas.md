@@ -15,14 +15,14 @@ sidebar_label: PlayCanvas
 
 ## Run it yourself
 
+Check out the branch and run the verification:
+
 ```sh
 git clone --branch verifyscript-contracts https://github.com/bhouston/engine.git
 cd engine
 npm ci
 npm run verify
 ```
-
-The batch review reproduced 383 of the 437 contract proofs and left 54 unmatched.
 
 ## Example contract
 

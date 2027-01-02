@@ -15,14 +15,14 @@ sidebar_label: uuid
 
 ## Run it yourself
 
+Check out the branch and run the verification:
+
 ```sh
 git clone --branch verifyscript-contracts https://github.com/bhouston/uuid.git
 cd uuid
 npm ci
 npm run verify
 ```
-
-The batch review reproduced all 31 contract proofs.
 
 ## Example contract
 

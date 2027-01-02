@@ -15,14 +15,14 @@ sidebar_label: fflate
 
 ## Run it yourself
 
+Check out the branch and run the verification:
+
 ```sh
 git clone --branch verifyscript-contracts https://github.com/bhouston/fflate.git
 cd fflate
 npm ci
 npm run verify
 ```
-
-The batch review reproduced 45 of the 47 contract proofs and left 2 unmatched (`gzhe`, `gzhl`). The checker flagged an indexed write to the filename field and ran out of processor time on a loop invariant. See [#3853](https://github.com/bhouston/verifyscript/issues/3853) and [#4226](https://github.com/bhouston/verifyscript/issues/4226).
 
 ## Example contract
 

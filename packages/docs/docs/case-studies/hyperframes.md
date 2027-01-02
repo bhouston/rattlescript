@@ -17,14 +17,14 @@ sidebar_label: HyperFrames
 
 ## Run it yourself
 
+Check out the branch and run the verification:
+
 ```sh
 git clone --branch verifyscript-contracts https://github.com/bhouston/hyperframes.git
 cd hyperframes
 bun install --frozen-lockfile
 bun run verify
 ```
-
-The batch check did not finish. The table retains the previous review.
 
 ## Example contract
 

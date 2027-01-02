@@ -15,14 +15,14 @@ sidebar_label: fastify-file-router
 
 ## Run it yourself
 
+Check out the branch and run the verification:
+
 ```sh
 git clone https://github.com/bhouston/fastify-file-router.git
 cd fastify-file-router
 pnpm install --frozen-lockfile
 pnpm verify
 ```
-
-The repository’s [CI checks](https://github.com/bhouston/fastify-file-router/pull/128) run this command on pull requests and verify 9 functions.
 
 ## Example contract
 

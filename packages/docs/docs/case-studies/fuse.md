@@ -15,14 +15,14 @@ sidebar_label: Fuse.js
 
 ## Run it yourself
 
+Check out the branch and run the verification:
+
 ```sh
 git clone --branch verifyscript-contracts https://github.com/bhouston/Fuse.git
 cd Fuse
 npm ci
 npm run verify
 ```
-
-The batch review reproduced 48 of the 49 contract proofs and left 1 unmatched (`computeScoreSingle`).
 
 ## Example contract
 

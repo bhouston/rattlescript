@@ -15,14 +15,14 @@ sidebar_label: Orca
 
 ## Run it yourself
 
+Check out the branch and run the verification:
+
 ```sh
-git clone --depth 1 --branch verifyscript-contracts https://github.com/bhouston/orca.git
+git clone --branch verifyscript-contracts https://github.com/bhouston/orca.git
 cd orca
 pnpm install --frozen-lockfile
 pnpm verify
 ```
-
-The batch review reproduced 181 of the 209 contract proofs and left 28 unmatched.
 
 ## Example contract
 
