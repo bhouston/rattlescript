@@ -12,7 +12,7 @@ sidebar_label: Luxon
 Check out the branch and run the verification:
 
 ```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/luxon.git
+git clone --branch verifyscript-case-study https://github.com/bhouston/luxon.git
 cd luxon
 npm ci
 npm run verify
@@ -20,7 +20,7 @@ npm run verify
 
 ## Example contract
 
-[`to24Hour`](https://github.com/bhouston/luxon/blob/verifyscript-contracts/src/impl/tokenParser.js) turns the hour of a 12-hour clock into an hour of the day. The three clauses together allow only one result for each input.
+[`to24Hour`](https://github.com/bhouston/luxon/blob/verifyscript-case-study/src/impl/tokenParser.js) turns the hour of a 12-hour clock into an hour of the day. The three clauses together allow only one result for each input.
 
 ```js
 /**
@@ -57,7 +57,7 @@ npm run verify
 
 **The contract.** `DateTime.utc` takes an options object as its last argument. The documentation gives no reason to expect a change to it, so its `zone` has to be the same before and after the call.
 
-**The error.** VerifyScript refutes this. [`DateTime.utc`](https://github.com/bhouston/luxon/blob/verifyscript-contracts/src/datetime.js) sets the zone to UTC on the object that it receives. The next call with the same object uses that zone.
+**The error.** VerifyScript refutes this. [`DateTime.utc`](https://github.com/bhouston/luxon/blob/verifyscript-case-study/src/datetime.js) sets the zone to UTC on the object that it receives. The next call with the same object uses that zone.
 
 ```js
 const options = { locale: 'fr' };
@@ -69,9 +69,9 @@ DateTime.local(2024, 1, 1, options).zoneName; // "UTC"
 
 ### Relative times lose a hundredth
 
-**The contract.** With `round: false`, [`toRelative`](https://github.com/bhouston/luxon/blob/verifyscript-contracts/src/datetime.js) prints two decimals. A number that has two decimals needs no rounding, so it has to stay as it is.
+**The contract.** With `round: false`, [`toRelative`](https://github.com/bhouston/luxon/blob/verifyscript-case-study/src/datetime.js) prints two decimals. A number that has two decimals needs no rounding, so it has to stay as it is.
 
-**The error.** VerifyScript finds 1.13 as the first number from 1 that changes. The default rounding method is `"trunc"`. The product `1.13 * 100` is slightly less than 113, so [`roundTo`](https://github.com/bhouston/luxon/blob/verifyscript-contracts/src/impl/util.js) cuts it to 112. The method `"ceil"` has the same problem in the other direction, for example with 1.09.
+**The error.** VerifyScript finds 1.13 as the first number from 1 that changes. The default rounding method is `"trunc"`. The product `1.13 * 100` is slightly less than 113, so [`roundTo`](https://github.com/bhouston/luxon/blob/verifyscript-case-study/src/impl/util.js) cuts it to 112. The method `"ceil"` has the same problem in the other direction, for example with 1.09.
 
 ```js
 const base = DateTime.utc(2024, 1, 1);
@@ -84,7 +84,7 @@ base.plus({ hours: 1.13 }).toRelative({ base, round: false }); // "in 1.12 hours
 
 **The contract.** The documentation of `shiftTo` promises “a consistent sign (either all positive or all negative)”. After a unit borrows from the next larger one, it must not keep the wrong sign.
 
-**The error.** [`unitsToBorrow`](https://github.com/bhouston/luxon/blob/verifyscript-contracts/src/duration.js) rounds away from zero with a formula for whole numbers. The proof needs whole numbers as a precondition. For a fraction between −1 and 0, VerifyScript shows that nothing is borrowed.
+**The error.** [`unitsToBorrow`](https://github.com/bhouston/luxon/blob/verifyscript-case-study/src/duration.js) rounds away from zero with a formula for whole numbers. The proof needs whole numbers as a precondition. For a fraction between −1 and 0, VerifyScript shows that nothing is borrowed.
 
 ```js
 Duration.fromObject({ hours: 1, minutes: -0.5 }).normalize().toObject();
@@ -97,7 +97,7 @@ Duration.fromObject({ hours: 1, minutes: -0.5 }).normalize().toObject();
 
 **The contract.** `fixOffset` finds the offset of a local time from a first guess. If the local time exists, the result has to be an offset that the zone uses at that moment.
 
-**The error.** VerifyScript proves this if the guess is one of the two offsets around the time change, and refutes it for other guesses. [`DateTime.fromISO`](https://github.com/bhouston/luxon/blob/verifyscript-contracts/src/datetime.js) uses the present offset of the zone as its guess. Samoa now uses +13:00, but its offset changed from −10:00 to −11:00 on April 2, 2011.
+**The error.** VerifyScript proves this if the guess is one of the two offsets around the time change, and refutes it for other guesses. [`DateTime.fromISO`](https://github.com/bhouston/luxon/blob/verifyscript-case-study/src/datetime.js) uses the present offset of the zone as its guess. Samoa now uses +13:00, but its offset changed from −10:00 to −11:00 on April 2, 2011.
 
 ```js
 DateTime.fromISO('2011-04-02T12:00', { zone: 'Pacific/Apia' }).toISO();
@@ -110,7 +110,7 @@ DateTime.fromISO('2011-04-02T12:00', { zone: 'Pacific/Apia' }).toISO();
 
 **The contract.** A minus sign before the `P` negates every part. The tests of the project expect that `-P-5Y-3M` is 5 years and 3 months. The milliseconds have to follow the seconds.
 
-**The error.** VerifyScript gives the case with both minus signs as a counterexample. [`extractISODuration`](https://github.com/bhouston/luxon/blob/verifyscript-contracts/src/impl/regexParser.js) negates the milliseconds if either sign is there, and does not cancel two signs.
+**The error.** VerifyScript gives the case with both minus signs as a counterexample. [`extractISODuration`](https://github.com/bhouston/luxon/blob/verifyscript-case-study/src/impl/regexParser.js) negates the milliseconds if either sign is there, and does not cancel two signs.
 
 ```js
 Duration.fromISO('-PT-5.5S').toObject(); // { seconds: 5, milliseconds: -500 }

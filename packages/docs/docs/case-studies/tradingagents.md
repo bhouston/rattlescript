@@ -12,7 +12,7 @@ sidebar_label: TradingAgents
 Check out the branch and run the verification:
 
 ```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/TradingAgents.git
+git clone --branch verifyscript-case-study https://github.com/bhouston/TradingAgents.git
 cd TradingAgents
 npm ci --ignore-scripts
 npm run verify

@@ -12,7 +12,7 @@ sidebar_label: DeepSeek Harness
 Check out the branch and run the verification:
 
 ```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/deepseek-harness.git
+git clone --branch verifyscript-case-study https://github.com/bhouston/deepseek-harness.git
 cd deepseek-harness
 pnpm install --frozen-lockfile
 pnpm verify
@@ -20,7 +20,7 @@ pnpm verify
 
 ## Example contract
 
-[`weekStartDay`](https://github.com/bhouston/deepseek-harness/blob/verifyscript-contracts/packages/util/time/src/rrule.ts) finds the first day of a week for repeating schedules. Days count from January 1, 1970, a Thursday. The contract says that the result is at most six days earlier and falls on the chosen weekday, also for days before 1970. Exactly one day meets both conditions.
+[`weekStartDay`](https://github.com/bhouston/deepseek-harness/blob/verifyscript-case-study/packages/util/time/src/rrule.ts) finds the first day of a week for repeating schedules. Days count from January 1, 1970, a Thursday. The contract says that the result is at most six days earlier and falls on the chosen weekday, also for days before 1970. Exactly one day meets both conditions.
 
 ```ts
 /**
@@ -52,7 +52,7 @@ function weekStartDay(day: number, weekStart: number): number {
 
 **The contract.** The documentation says that a “known conflicting suffix” is replaced by the one of the file type. A suffix that is not a known file type is part of the name, so the result has to start with the whole name.
 
-**The error.** [`resolveDragFileName`](https://github.com/bhouston/deepseek-harness/blob/verifyscript-contracts/packages/util/file-drag/src/index.ts) takes everything after the last dot as a suffix, and never tests whether a file type uses it. VerifyScript refutes the contract for the calculation of the suffix. The whole function calls the package `mime` through an object, which a contract cannot describe.
+**The error.** [`resolveDragFileName`](https://github.com/bhouston/deepseek-harness/blob/verifyscript-case-study/packages/util/file-drag/src/index.ts) takes everything after the last dot as a suffix, and never tests whether a file type uses it. VerifyScript refutes the contract for the calculation of the suffix. The whole function calls the package `mime` through an object, which a contract cannot describe.
 
 ```ts
 resolveDragFileName({ name: 'Report v1.2', mediaType: 'application/pdf' });
@@ -67,7 +67,7 @@ resolveDragFileName({ name: '2026.12.30 minutes', mediaType: 'text/plain' });
 
 **The contract.** The tool `edit` replaces one text with another. Everything outside the match stays the same. The function keeps this promise for line endings, which it restores after the edit.
 
-**The error.** [`fileOperation`](https://github.com/bhouston/deepseek-harness/blob/verifyscript-contracts/packages/util/file-operations/src/index.ts) reads the file with `TextDecoder`, which removes a byte order mark, and writes the text back without one. VerifyScript refutes that the decoded text equals the stored one. A patch reads its files in the same way.
+**The error.** [`fileOperation`](https://github.com/bhouston/deepseek-harness/blob/verifyscript-case-study/packages/util/file-operations/src/index.ts) reads the file with `TextDecoder`, which removes a byte order mark, and writes the text back without one. VerifyScript refutes that the decoded text equals the stored one. A patch reads its files in the same way.
 
 ```ts
 // a.txt contains '\uFEFFone\r\ntwo\r\n'
@@ -86,7 +86,7 @@ await localFileOperation({
 
 **The contract.** ripgrep describes each path and each line with `text`, or with `bytes` if it is not valid UTF-8. The documentation of `parseRecord` says that a line with `bytes` gets a placeholder “rather than failing the whole search”. A path with `bytes` needs a result too.
 
-**The error.** [`parseRecord`](https://github.com/bhouston/deepseek-harness/blob/verifyscript-contracts/packages/fs/tool-fs-search/src/grep.ts) reads only the `text` of a path. VerifyScript refutes that a path with `text` or `bytes` always gives a name.
+**The error.** [`parseRecord`](https://github.com/bhouston/deepseek-harness/blob/verifyscript-case-study/packages/fs/tool-fs-search/src/grep.ts) reads only the `text` of a path. VerifyScript refutes that a path with `text` or `bytes` always gives a name.
 
 ```ts
 parseGrepMatches(
@@ -101,7 +101,7 @@ parseGrepMatches(
 
 **The contract.** `markdownOf` returns the Markdown text without a leading front matter block. If the text starts with the lines `---` and `---`, the block is empty and the result is everything after the second line.
 
-**The error.** The regular expression in [`markdownOf`](https://github.com/bhouston/deepseek-harness/blob/verifyscript-contracts/packages/util/plugin-detail/src/document.ts) needs a line break before the closing `---` that is not the one after the opening `---`. It continues to the next horizontal rule. VerifyScript finds a counterexample for the same search in a text.
+**The error.** The regular expression in [`markdownOf`](https://github.com/bhouston/deepseek-harness/blob/verifyscript-case-study/packages/util/plugin-detail/src/document.ts) needs a line break before the closing `---` that is not the one after the opening `---`. It continues to the next horizontal rule. VerifyScript finds a counterexample for the same search in a text.
 
 ```ts
 markdownOf(new TextEncoder().encode('---\n---\n# Title\n\nText\n\n---\nMore\n'));
@@ -114,7 +114,7 @@ markdownOf(new TextEncoder().encode('---\n---\n# Title\n\nText\n\n---\nMore\n'))
 
 **The contract.** `foldText` prepares texts for a search that ignores upper and lower case. If a text contains a query, the folded text contains the folded query.
 
-**The error.** JavaScript turns `Σ` into `ς` at the end of a word and into `σ` elsewhere. [`foldText`](https://github.com/bhouston/deepseek-harness/blob/verifyscript-contracts/packages/util/text-search/src/index.ts) keeps this difference, so the end of a query does not match the middle of a word. The contract cannot be checked, because the function uses `normalize` and Unicode properties in regular expressions.
+**The error.** JavaScript turns `Σ` into `ς` at the end of a word and into `σ` elsewhere. [`foldText`](https://github.com/bhouston/deepseek-harness/blob/verifyscript-case-study/packages/util/text-search/src/index.ts) keeps this difference, so the end of a query does not match the middle of a word. The contract cannot be checked, because the function uses `normalize` and Unicode properties in regular expressions.
 
 ```ts
 const index = new TextSearchIndex(['ΚΟΣΤΑΣ'], (text) => ({ substring: [text] }));

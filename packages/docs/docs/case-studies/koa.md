@@ -12,7 +12,7 @@ sidebar_label: Koa
 Check out the branch and run the verification:
 
 ```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/koa.git
+git clone --branch verifyscript-case-study https://github.com/bhouston/koa.git
 cd koa
 npm ci
 npm run verify
@@ -22,7 +22,7 @@ npm run verify
 
 ### Header values
 
-The [request object](https://github.com/bhouston/koa/blob/verifyscript-contracts/src/request.ts) lowercases the first nonempty forwarded protocol before choosing a scheme. We extracted that final decision into [`forwardedProtocol`](https://github.com/bhouston/koa/blob/verifyscript-contracts/src/header-values.ts).
+The [request object](https://github.com/bhouston/koa/blob/verifyscript-case-study/src/request.ts) lowercases the first nonempty forwarded protocol before choosing a scheme. We extracted that final decision into [`forwardedProtocol`](https://github.com/bhouston/koa/blob/verifyscript-case-study/src/header-values.ts).
 
 ```ts
 /**
@@ -33,7 +33,7 @@ The [request object](https://github.com/bhouston/koa/blob/verifyscript-contracts
 
 Only the normalized value `https` selects HTTPS. Missing and unrecognized values select HTTP. The proof starts after header selection and normalization, so it says nothing about which proxies to trust.
 
-The same module contains two more checks. The extracted `searchValue` returns `null` for an empty query and prefixes every other string with `?`. We moved `getMediaType` out of [the utility module](https://github.com/bhouston/koa/blob/verifyscript-contracts/src/utils.ts) and replaced a limited `split` with a search for the first semicolon and a slice. VerifyScript checks that a missing input gives the empty string, the output is a prefix for any string, and `text/html; charset=utf-8` yields `text/html`.
+The same module contains two more checks. The extracted `searchValue` returns `null` for an empty query and prefixes every other string with `?`. We moved `getMediaType` out of [the utility module](https://github.com/bhouston/koa/blob/verifyscript-case-study/src/utils.ts) and replaced a limited `split` with a search for the first semicolon and a slice. VerifyScript checks that a missing input gives the empty string, the output is a prefix for any string, and `text/html; charset=utf-8` yields `text/html`.
 
 ## Bugs found
 

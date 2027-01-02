@@ -12,7 +12,7 @@ sidebar_label: Pretext
 Check out the branch and run the verification:
 
 ```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/pretext.git
+git clone --branch verifyscript-case-study https://github.com/bhouston/pretext.git
 cd pretext
 bun install --frozen-lockfile
 bun run verify
@@ -20,7 +20,7 @@ bun run verify
 
 ## Example contract
 
-[`findPreparedLineStart`](https://github.com/bhouston/pretext/blob/verifyscript-contracts/src/line-break.ts) finds the piece of text that the next line starts with. The contract says that a line never starts with a space or a soft hyphen that takes no room there, and that a line keeps its place if it can start where the last one ended.
+[`findPreparedLineStart`](https://github.com/bhouston/pretext/blob/verifyscript-case-study/src/line-break.ts) finds the piece of text that the next line starts with. The contract says that a line never starts with a space or a soft hyphen that takes no room there, and that a line keeps its place if it can start where the last one ended.
 
 ```ts
 /**

@@ -12,7 +12,7 @@ sidebar_label: pi
 Check out the branch and run the verification:
 
 ```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/pi.git
+git clone --branch verifyscript-case-study https://github.com/bhouston/pi.git
 cd pi
 npm ci --ignore-scripts
 npm run verify
@@ -20,7 +20,7 @@ npm run verify
 
 ## Example contract
 
-[`sliceHead`](https://github.com/bhouston/pi/blob/verifyscript-contracts/packages/coding-agent/src/core/tools/truncate.ts) shortens the output of a tool without half of an emoji at the end. The contract says that the result is the start of the text, that it is not longer than the limit, and that it leaves out at most one unit that would fit.
+[`sliceHead`](https://github.com/bhouston/pi/blob/verifyscript-case-study/packages/coding-agent/src/core/tools/truncate.ts) shortens the output of a tool without half of an emoji at the end. The contract says that the result is the start of the text, that it is not longer than the limit, and that it leaves out at most one unit that would fit.
 
 ```ts
 /**

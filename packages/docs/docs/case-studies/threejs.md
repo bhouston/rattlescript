@@ -5,14 +5,14 @@ sidebar_label: Three.js
 
 # Formal Verification of Three.js
 
-[Three.js](https://github.com/mrdoob/three.js) is a JavaScript library for rendering 3D scenes in a browser. We used VerifyScript to formally check contracts on **903 methods and accessors** and found **10 bugs**.
+[Three.js](https://github.com/mrdoob/three.js) is a JavaScript library for rendering 3D scenes in a browser. We used VerifyScript to formally check contracts on **920 functions and methods** and found **10 bugs**.
 
 ## Run it yourself
 
 Check out the branch and run the verification:
 
 ```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/three.js.git
+git clone --branch verifyscript-case-study https://github.com/bhouston/three.js.git
 cd three.js
 npm ci
 npm run verify
@@ -22,7 +22,7 @@ npm run verify
 
 `Line3.at` writes a point on a line segment into a vector supplied by the caller. Halfway from 1 to 5, the x-coordinate should be 3, even if the caller uses the starting point as the output vector.
 
-The x-coordinate clause on the study branch uses `old(...)` to read the endpoints as they were before the call.
+The x-coordinate clause in [Line3.js](https://github.com/bhouston/three.js/blob/verifyscript-case-study/src/math/Line3.js) uses `old(...)` to read the endpoints as they were before the call.
 
 ```js
 /**
@@ -46,13 +46,13 @@ The x-coordinate clause on the study branch uses `old(...)` to read the endpoint
 | **A large integer is rounded to its neighbor.** `euclideanModulo(2, Number.MAX_SAFE_INTEGER)` returns 1.                                                                                                    | `MathUtils.ceilPowerOfTwo`, `MathUtils.euclideanModulo`, `MathUtils.floorPowerOfTwo`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | **The documentation marks a required argument as optional.** `new Matrix3().set()` stores nine `undefined` values. The correction is [merged into Three.js](https://github.com/mrdoob/three.js/pull/36146). | `Audio.setPlaybackRate`, `Frustum.set`, `Matrix3.set`, `Matrix4.set`, `NodeBuilder.generateArray`, `NodeBuilder.generateArrayDeclaration`, `NodeBuilder.generateStruct`, `OBB.set`                                                                                                                                                                                                                                                                                                                                                                                        |
 
-The two rows on shared objects, the scene graph and the Bézier track take ordinary numbers. The rows on lost endpoints, overflow and large integers take extreme ones. We ran every case against [unmodified Three.js](https://github.com/mrdoob/three.js/tree/dev), once with separate objects and once with a shared one where that applies. The maintainers may not consider each case a bug, since a library can ask for a separate target. The [full report](https://github.com/bhouston/three.js/blob/verifyscript-contracts/verification/threejs-formal-verification.md) has the inputs and ratings. The sections below work through five examples.
+We reproduced the ten findings through the public API of [unmodified Three.js](https://github.com/mrdoob/three.js/tree/dev). The [study branch](https://github.com/bhouston/three.js/tree/verifyscript-case-study) adds contracts to the original implementations. The table includes findings from running examples and checking the documentation. A single verification run can produce several diagnostics for one mistake, and some findings have no corresponding diagnostic.
 
-Three.js methods usually write their result into a vector you pass in, which avoids allocating a new object on every call. Most of the findings come from reusing an input as that destination: the method overwrites the vector while it is still reading it. Nothing throws and no value is unusual.
+Many methods write into a vector provided by the caller to avoid allocating a new one. We compared using a fresh vector with reusing an input. Our contracts allow reuse unless they explicitly require separate objects. A caller who always provides a fresh vector avoids these particular failures.
 
 ### The midpoint of 1 and 5 comes out as 4
 
-`Line3.at` returns the point at a position along a segment. Storing the midpoint in the segment's own start is a natural way to shorten a line:
+`Line3.at` returns the point at a position along a segment. Storing the midpoint in the segment's own start is a natural way to shorten a line.
 
 ```js
 import { Line3, Vector3 } from './src/Three.Core.js';
@@ -63,144 +63,137 @@ const b = new Line3(new Vector3(1, 0, 0), new Vector3(5, 0, 0));
 console.log(b.at(0.5, b.start).x); // 4
 ```
 
-**The error.** This is the upstream body of `at`, and the `Line3.at` part of the output when it is checked under the [example contract](#example-contract). The long source line is cut.
+**The error.** The [implementation of `at`](https://github.com/bhouston/three.js/blob/verifyscript-case-study/src/math/Line3.js) computes the difference in the target vector.
 
 ```js
 return this.delta(target).multiplyScalar(t).add(this.start);
 ```
 
-```console
-$ npm run vsc -- check --isolated --float64 build/three/math/Line3.js
-build/three/math/Line3.js:160:14  Postcondition failed
-  160 | 	 * @ensures Object.is( target.x, t === 0 ? old( this.start.x ) : …
-      | 	            ^
-  Counterexample  t = 1, this.end.x = 1, this.start.x = 1, this.end.y = 1, this.start.y = 1, this.end.z = 1, this.start.z = 1, alias.target.this.start = true
-```
+When the target is the start, `delta` overwrites 1 with 4. The next step halves 4 to get 2. The addition reads the same vector again and adds 2 instead of the original 1.
 
-The useful part is `alias.target.this.start = true`: the target is the start. `delta(target)` writes `end - start` into the start, which is gone before `add(this.start)` reads it. In the counterexample the line runs from (1, 1, 1) to (1, 1, 1), and upstream returns (0, 0, 0).
+VerifyScript also finds this problem for a segment with both endpoints at (1, 1, 1). In the counterexample, `alias.target.this.start = true` means that the target and start are the same object. At `t = 1`, the method returns (0, 0, 0) instead of the endpoint.
 
-**The correct behavior.** The midpoint is 3, whichever vector receives it. On the fork, `at` calls a method that reads each component before overwriting it, and it verifies for separate and shared targets alike:
-
-```js
-return target.lerpVectors(this.start, this.end, t);
-```
+**The correct behavior.** The midpoint in the example should be 3 with either target. To compute it, the method must read the original coordinates before overwriting them.
 
 ### Reversing a segment collapses it
 
 ```js
+import { Line3, Vector3 } from './src/Three.Core.js';
+
 const line = new Line3(new Vector3(1, 0, 0), new Vector3(5, 0, 0));
 line.set(line.end, line.start);
 console.log(line.start.x, line.end.x); // 5 5
 ```
 
-**The contract.** `Line3.set` copies the two given vectors. On the fork:
+**The contract.** `Line3.set` copies the two given vectors. Its endpoints must be separate objects, but a caller can pass those same objects in reverse order.
 
 ```js
 /**
  * @requires this.start !== this.end
- * @ensures result === this
  * @ensures Object.is( this.start.x, old( start.x ) )
- * @ensures Object.is( this.start.y, old( start.y ) )
- * @ensures Object.is( this.start.z, old( start.z ) )
  * @ensures Object.is( this.end.x, old( end.x ) )
- * @ensures Object.is( this.end.y, old( end.y ) )
- * @ensures Object.is( this.end.z, old( end.z ) )
  */
 ```
 
-**The error.** The upstream body copies the start first:
+**The error.** The method copies the start first.
 
 ```js
 this.start.copy(start);
 this.end.copy(end);
 ```
 
-```console
-$ npm run vsc -- check --isolated --float64 build/three/math/Line3.js
-build/three/math/Line3.js:55:14  Postcondition failed
-  55 | 	 * @ensures Object.is( this.end.x, old( end.x ) )
-     | 	            ^
-  Counterexample  start.x = 0, start.y = 1, start.z = 1, end.x = 1, end.y = 1, end.z = 1, alias.end.this.start = true
-```
+VerifyScript reports `alias.end.this.start = true`. The incoming end is the current start. The first copy overwrites it, so the second copy reads 5 instead of 1.
 
-`alias.end.this.start = true` says that the incoming end is the line's current start. The first copy overwrites it, so the line's end gets `x = 0` instead of 1.
+**The correct behavior.** The line should run from 5 to 1. Saving the coordinates of the incoming end before the first copy would preserve both values.
 
-**The correct behavior.** `5 1`: each endpoint gets the value that its argument had when the method was called. The fork saves the incoming end before writing, and that version verifies:
+### A scene loses a subtree
+
+Moving an object under one of its descendants creates a cycle. The [`add` method](https://github.com/bhouston/three.js/blob/verifyscript-case-study/src/core/Object3D.js) removes `a` from the root before adding it to `b`. A traversal from `a` now visits the same two objects until the stack overflows.
 
 ```js
-const x = end.x,
-  y = end.y,
-  z = end.z;
+import { Object3D } from './src/Three.Core.js';
 
-this.start.copy(start);
-this.end.set(x, y, z);
+const [root, a, b] = [new Object3D(), new Object3D(), new Object3D()];
+root.add(a);
+a.add(b);
+b.add(a);
+console.log(root.children.length, a.parent === b, b.parent === a); // 0 true true
 ```
+
+The last call should leave the tree intact. This example checks the links directly, so it never starts the recursive traversal.
+
+### A Bézier track plays the wrong value
+
+The [Bézier interpolant](https://github.com/bhouston/three.js/blob/verifyscript-case-study/src/math/interpolants/BezierInterpolant.js) searches for the point on a curve that corresponds to the playback time. Here both time handles sit at the first key. The elapsed fraction is the cube of the curve parameter, so we can compute the expected value with a cube root.
+
+```js
+import { AnimationClip, AnimationMixer, InterpolateBezier, NumberKeyframeTrack, Object3D } from './src/Three.Core.js';
+
+const key = 0.9999;
+const track = new NumberKeyframeTrack('.position[x]', [key, key + 1], [0, 100], InterpolateBezier);
+track.settings = {
+  outTangents: new Float32Array([key, 100 / 3, 0, 0]),
+  inTangents: new Float32Array([0, 0, key, 200 / 3]),
+};
+const object = new Object3D();
+const mixer = new AnimationMixer(object);
+mixer.clipAction(new AnimationClip('move', 2, [track])).play();
+for (let i = 0; i < 60; i++) mixer.update(1 / 60);
+const fraction = (mixer.time - track.times[0]) / (track.times[1] - track.times[0]);
+console.log(object.position.x, 100 * Math.cbrt(fraction)); // about 6.44 and 4.64
+```
+
+Near the first key, the time curve is nearly flat. The search stops while the difference in value is still large. We found this with a synthetic animation track.
 
 ### A large finite sweep never returns
 
-`new EllipseCurve(0, 0, 1, 1, 0, 1e20).getPoint(0.5)` tried to [reduce the angle one turn at a time](https://github.com/bhouston/three.js/blob/verifyscript-contracts/src/extras/curves/EllipseCurve.js). At this magnitude, `1e20 - 2 * Math.PI === 1e20`. Neither this call nor its negative counterpart finished within 1.5 seconds in separate Node processes.
+`new EllipseCurve(0, 0, 1, 1, 0, 1e20).getPoint(0.5)` [reduces the angle one turn at a time](https://github.com/bhouston/three.js/blob/verifyscript-case-study/src/extras/curves/EllipseCurve.js). At this magnitude, `1e20 - 2 * Math.PI === 1e20`. The loop never makes progress. We ran the positive and negative cases in separate Node processes and stopped both after 1.5 seconds.
 
-**The correct behavior.** Both calls return finite points. The fix on the fork ([#443](https://github.com/bhouston/three.js/pull/443), [#444](https://github.com/bhouston/three.js/pull/444)) uses a remainder and at most one addition, and it preserves full turns. For 13 turns the rounded product leaves a tiny positive remainder, which without that care puts the midpoint at X = 1 instead of −1 on the unit circle. Tests cover both signs, subtraction overflow, zero sweeps, full turns and nearby partial turns. The ellipse method remains outside the proof count.
+**The correct behavior.** Each call should return a finite point. Reducing the sweep also has to preserve complete turns. For 13 turns on the unit circle, the midpoint has x-coordinate −1. A tiny positive remainder from floating-point division can put it near 1 instead. This is a runtime finding. The study has no postcondition on `EllipseCurve.getPoint`.
 
 ### Parameters that only look optional
 
-The Three.js documentation marked all nine arguments of `Matrix3.set` and all sixteen of `Matrix4.set` as optional. In JSDoc, the brackets around a name mean that a caller may leave the argument out. The method has no defaults and stores whatever it gets:
+The Three.js documentation marked all nine arguments of `Matrix3.set` and all sixteen of `Matrix4.set` as optional. In JSDoc, the brackets around a name mean that a caller may leave the argument out. The method has no defaults and stores whatever it gets.
 
 ```js
+import { Matrix3 } from './src/Three.Core.js';
+
 const m = new Matrix3().set();
 console.log(m.elements[0], m.determinant()); // undefined NaN
 ```
 
-**The contract.** Each argument ends up in its element of the matrix. These are its first lines, with the original brackets:
+**The contract.** Each argument goes into its corresponding matrix element. The [annotated method](https://github.com/bhouston/three.js/blob/verifyscript-case-study/src/math/Matrix3.js) requires all nine numbers. The first column starts with these two clauses.
 
 ```js
 /**
- * @param {float64} [n11] - 1-1 matrix element.
- * @param {float64} [n12] - 1-2 matrix element.
- * ...
- * @requires this.elements.length === 9
- * @ensures result === this
  * @ensures Object.is( this.elements[ 0 ], n11 )
  * @ensures Object.is( this.elements[ 1 ], n21 )
- * ...
  */
 ```
 
-**The error.** VerifyScript reads the brackets as they are written, so an argument can be `undefined`. The check fails at the first store:
+**The error.** The original brackets allowed callers to omit arguments. Reading a missing element during a determinant calculation gives `NaN`.
 
-```console
-$ npm run vsc -- check --isolated --float64 build/three/math/Matrix3.js
-build/three/math/Matrix3.js:114:13  Expected float64, got float64|undefined. Compare it with null or undefined first
-  114 | 		te[ 0 ] = n11; te[ 1 ] = n21; te[ 2 ] = n31;
-      | 		          ^
-build/three/math/Matrix3.js:138:2  Unverified callee Matrix3.set
-  138 | 	identity() {
-      | 	^
+**The correct behavior.** Callers must pass all nine arguments. The [documentation correction](https://github.com/mrdoob/three.js/pull/36146) covers this and the other affected methods in the table.
+
+VerifyScript points to a separate problem in the constructor. `new Matrix3(1)` passes the check that the first argument is defined. The constructor forwards all nine arguments to `set`, so eight missing values enter an array declared to hold numbers. This prevents proofs that rely on the element type.
+
+### Rounding and overflow change interpolation
+
+These calls exercise the original [math utilities](https://github.com/bhouston/three.js/blob/verifyscript-case-study/src/math/MathUtils.js) and [vector interpolation](https://github.com/bhouston/three.js/blob/verifyscript-case-study/src/math/Vector3.js) directly.
+
+```js
+import { MathUtils, Vector3 } from './src/Three.Core.js';
+
+console.log(MathUtils.smootherstep(0.999999, 0, 1)); // 1.0000000000000018
+console.log(new Vector3(1e16, 0, 0).lerp(new Vector3(1, 0, 0), 1).x); // 0
+console.log(MathUtils.inverseLerp(-1e308, 1e308, 0)); // 0
 ```
 
-Seven methods of `Matrix3` that call `set`, such as `identity` and `invert`, are rejected with `Unverified callee`, because their proofs depend on it.
-
-**The correct behavior.** All nine arguments of `Matrix3.set` are required. The correction is merged into Three.js in [mrdoob/three.js#36146](https://github.com/mrdoob/three.js/pull/36146), together with the same mismatch in `Frustum.set`, `Audio.setPlaybackRate`, `OBB.set` and three methods of `NodeBuilder`. A separate issue remains in the constructors. For example, `new Matrix2(1)` supplies the first argument, which passes the constructor’s guard, but forwards three missing values to `set`. The revised documentation alone cannot establish the matrix proofs.
+Rounding puts the first result just above the upper bound of 1. The second call should return the endpoint 1, but subtracting `1e16` from 1 loses the unit. The third call should give 0.5 at the midpoint. The distance between the endpoints overflows to infinity before division.
 
 ### A large divisor changes the remainder
 
-The contract for `euclideanModulo` bounds the divisor to keep the intermediate sum exact.
-
-```js
-/**
- * @param {int} n
- * @param {int} m
- * @return {int} The Euclidean modulo.
- * @requires m > 0 && m <= 4503599627370496
- * @ensures 0 <= result && result < m
- * @ensures result === (n % m < 0 ? n % m + m : n % m)
- */
-function euclideanModulo(n, m) {
-  return ((n % m) + m) % m;
-}
-```
-
-With `m` at most 2⁵², the sum in the middle is at most 2⁵³ − 1, the largest safe integer. Change the precondition to just `@requires m > 0` and VerifyScript reports `Unsafe integer arithmetic` for `n = 1` and `m = 9007199254740991`. The sum is still exactly representable for that input. Increasing `n` by one shows the first lost unit.
+The [implementation of `euclideanModulo`](https://github.com/bhouston/three.js/blob/verifyscript-case-study/src/math/MathUtils.js) computes `((n % m) + m) % m`. Adding the divisor makes a negative remainder positive. For a large positive divisor, that same addition can lose a unit.
 
 ```js
 import { MathUtils } from './src/Three.Core.js';
@@ -208,15 +201,10 @@ import { MathUtils } from './src/Three.Core.js';
 console.log(MathUtils.euclideanModulo(2, Number.MAX_SAFE_INTEGER)); // 1
 ```
 
-The answer should be 2. The sum 9,007,199,254,740,993 rounds down to 9,007,199,254,740,992 before the second remainder. This happens on both the fork and unmodified Three.js.
+The answer should be 2. The sum 9,007,199,254,740,993 rounds down to 9,007,199,254,740,992 before the second remainder. The study found this by testing integer bounds. The annotated source has no postcondition on this function.
 
 ## Why coverage stops here
 
-VerifyScript proved contracts on **513 methods and accessors** in the [full source check](https://github.com/bhouston/verifyscript/actions/runs/53313121243). The [study inventory](https://github.com/bhouston/verifyscript/issues/3322) tracks 903. A failed contract can also prevent checks of methods that depend on it.
+The [root configuration](https://github.com/bhouston/three.js/blob/verifyscript-case-study/verify.config.js) discovers annotated source files under `src`. Across 209 files, 48 functions, 775 methods and 97 accessors have postconditions. The command checks methods in isolation with 64-bit floating-point arithmetic and assumes runtime values match their declared types.
 
-- `Material` reads `roughness` before a subclass sets it. VerifyScript can also block methods in unrelated classes that share the same base class ([#2349](https://github.com/bhouston/verifyscript/issues/2349)).
-- A matrix constructor can pass `undefined` to a method that expects a number. This blocks checks that rely on the types of matrix elements.
-- `BufferGeometry.copy` reads a dictionary of objects by key. VerifyScript cannot yet track the types of those entries through the copy ([#761](https://github.com/bhouston/verifyscript/issues/761)).
-- A browser can round or reject a value written to a Web Audio object. The contract for `PositionalAudio.setRefDistance` would need to account for that behavior.
-
-The study checks individual methods in isolation. It assumes that runtime values match their declared types. Some contracts also require distinct objects. For example, `Line3.set` requires the segment’s endpoints to be different vectors.
+The check can stop before it reaches a postcondition. For example, a matrix constructor can pass missing arguments to `set`. A read during material construction can also block checks in related classes ([#2349](https://github.com/bhouston/verifyscript/issues/2349)). The [study issue](https://github.com/bhouston/verifyscript/issues/3322) tracks these limits.

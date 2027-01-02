@@ -12,7 +12,7 @@ sidebar_label: Anime.js
 Check out the branch and run the verification:
 
 ```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/anime.git
+git clone --branch verifyscript-case-study https://github.com/bhouston/anime.git
 cd anime
 npm ci
 npm run verify
@@ -20,7 +20,7 @@ npm run verify
 
 ## Example contract
 
-[`turnsTo`](https://github.com/bhouston/anime/blob/verifyscript-contracts/src/timer/timer.js) decides in which direction an animation plays after a turn. The contract says that the direction changes if the animation plays once or does not alternate. The `@requires` clause excludes endless loops because [some never reverse](#endless-alternating-animations-do-not-reverse).
+[`turnsTo`](https://github.com/bhouston/anime/blob/verifyscript-case-study/src/timer/timer.js) decides in which direction an animation plays after a turn. The contract says that the direction changes if the animation plays once or does not alternate. The `@requires` clause excludes endless loops because [some never reverse](#endless-alternating-animations-do-not-reverse).
 
 ```js
 /**
@@ -55,7 +55,7 @@ npm run verify
 
 ### Random numbers leave a range with decimal limits
 
-**The contract.** The comment of [`random`](https://github.com/bhouston/anime/blob/verifyscript-contracts/src/utils/random.js) calls the maximum “inclusive”. So every number has to be between the two limits:
+**The contract.** The comment of [`random`](https://github.com/bhouston/anime/blob/verifyscript-case-study/src/utils/random.js) calls the maximum “inclusive”. So every number has to be between the two limits:
 
 ```text
 @ensures inRange: min <= result && result <= max
@@ -81,7 +81,7 @@ random(0, 1.25, 1); // up to 1.3
 Counterexample  reversed = false, alternate = true, count = Infinity, duration = 1, $result = false
 ```
 
-**The error.** An alternating animation with an even number of iterations ends in the direction it started in, so [`alternate`](https://github.com/bhouston/anime/blob/verifyscript-contracts/src/timer/timer.js) keeps the direction for it. For an endless loop, the code uses the number of iterations that fit in 1,000,000,000,000 ms. Whether that number is even depends on the duration.
+**The error.** An alternating animation with an even number of iterations ends in the direction it started in, so [`alternate`](https://github.com/bhouston/anime/blob/verifyscript-case-study/src/timer/timer.js) keeps the direction for it. For an endless loop, the code uses the number of iterations that fit in 1,000,000,000,000 ms. Whether that number is even depends on the duration.
 
 ```js
 const target = { x: 0 };
@@ -102,7 +102,7 @@ animation.reversed; // false, and x is 35 after another 100 ms
 
 ### A loop of -1 ends at once
 
-**The contract.** The documentation of [`waapi.animate`](https://github.com/bhouston/anime/blob/verifyscript-contracts/src/waapi/waapi.js) lists `-1` beside `Infinity` and `true`, as “Repeat indefinitely”.
+**The contract.** The documentation of [`waapi.animate`](https://github.com/bhouston/anime/blob/verifyscript-case-study/src/waapi/waapi.js) lists `-1` beside `Infinity` and `true`, as “Repeat indefinitely”.
 
 ```text
 @ensures endless: implies(loop === -1, result === Infinity)
@@ -121,7 +121,7 @@ animation.animations[0].playState; // 'finished'
 
 ### A draggable object gets wrong bounds
 
-**The contract.** [`createDraggable`](https://github.com/bhouston/anime/blob/verifyscript-contracts/src/draggable/draggable.js) also accepts a plain object with `x`, `y`, `width` and `height`. The library then builds the box that `getBoundingClientRect` returns for an element. Its left side cannot be to the right of its right side:
+**The contract.** [`createDraggable`](https://github.com/bhouston/anime/blob/verifyscript-case-study/src/draggable/draggable.js) also accepts a plain object with `x`, `y`, `width` and `height`. The library then builds the box that `getBoundingClientRect` returns for an element. Its left side cannot be to the right of its right side:
 
 ```text
 @ensures horizontal: result.left <= result.right
@@ -148,7 +148,7 @@ createDraggable(box, { container: '#container', trigger: '#trigger' }).container
 Counterexample  p = 0, q = 1, t = 2.1666666666666665, $result = 0
 ```
 
-**The error.** [`hue2rgb`](https://github.com/bhouston/anime/blob/verifyscript-contracts/src/core/colors.js) adds or subtracts one turn at most.
+**The error.** [`hue2rgb`](https://github.com/bhouston/anime/blob/verifyscript-case-study/src/core/colors.js) adds or subtracts one turn at most.
 
 ```js
 utils.parseColor('hsl(720, 100%, 50%)'); // [0, 0, 0, 1]

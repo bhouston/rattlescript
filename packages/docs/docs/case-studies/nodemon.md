@@ -12,7 +12,7 @@ sidebar_label: nodemon
 Check out the branch and run the verification:
 
 ```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/nodemon.git
+git clone --branch verifyscript-case-study https://github.com/bhouston/nodemon.git
 cd nodemon
 npm ci
 npm run verify
@@ -43,7 +43,7 @@ These local checks cannot establish that the tokenizer calls the closing test at
 
 ### A single quoted word swallows the next option
 
-Passing a string to [the CLI parser](https://github.com/bhouston/nodemon/blob/verifyscript-contracts/lib/cli/index.js) gives different results for `src` and `"src"`. Run this from the repository root in Node.
+Passing a string to [the CLI parser](https://github.com/bhouston/nodemon/blob/verifyscript-case-study/lib/cli/index.js) gives different results for `src` and `"src"`. Run this from the repository root in Node.
 
 ```js
 const cli = require('./lib/cli');
@@ -55,11 +55,11 @@ cli.parse('node nodemon --watch "src" --verbose');
 
 The tokenizer sees the opening quote and then checks for a closing quote only on later words. It never emits the last group. We reproduced this on both the original code and the fork by calling the parser directly. A shell normally removes the quotes before passing an argument array.
 
-The [delay parser](https://github.com/bhouston/nodemon/blob/verifyscript-contracts/lib/cli/parse.js) also treats `1.5ms` as 1,500 milliseconds because only integer digits match its millisecond suffix rule. The [documentation](https://github.com/bhouston/nodemon/blob/verifyscript-contracts/README.md#delaying-restarting) shows fractional seconds and whole milliseconds.
+The [delay parser](https://github.com/bhouston/nodemon/blob/verifyscript-case-study/lib/cli/parse.js) also treats `1.5ms` as 1,500 milliseconds because only integer digits match its millisecond suffix rule. The [documentation](https://github.com/bhouston/nodemon/blob/verifyscript-case-study/README.md#delaying-restarting) shows fractional seconds and whole milliseconds.
 
 ## An inconsistent comparator without a visible effect
 
-The [watcher comparator](https://github.com/bhouston/nodemon/blob/verifyscript-contracts/lib/monitor/match.js) gives ignore rules priority. When both rules start with `!`, it returns -1 even for identical inputs. Adding `@ensures implies(a === b && r === 0, result === 0)` to `compareRules` produced `a = "!"`, `b = "!"`, `r = 0` and `result = -1`. Here `r` is the difference in path depth. We also ran the original sort callback in Node. It returned -1 for `!src` against itself and for `!src` and `!lib` in either order. This violates the comparator's ordering requirements. We did not establish that it changes which files restart nodemon.
+The [watcher comparator](https://github.com/bhouston/nodemon/blob/verifyscript-case-study/lib/monitor/match.js) gives ignore rules priority. When both rules start with `!`, it returns -1 even for identical inputs. Adding `@ensures implies(a === b && r === 0, result === 0)` to `compareRules` produced `a = "!"`, `b = "!"`, `r = 0` and `result = -1`. Here `r` is the difference in path depth. We also ran the original sort callback in Node. It returned -1 for `!src` against itself and for `!src` and `!lib` in either order. This violates the comparator's ordering requirements. We did not establish that it changes which files restart nodemon.
 
 ## Why coverage stops here
 

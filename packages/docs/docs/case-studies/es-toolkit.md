@@ -12,7 +12,7 @@ sidebar_label: es-toolkit
 Check out the branch and run the verification:
 
 ```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/es-toolkit.git
+git clone --branch verifyscript-case-study https://github.com/bhouston/es-toolkit.git
 cd es-toolkit
 node .yarn/releases/yarn-4.12.0.cjs install --immutable --mode=skip-build
 node .yarn/releases/yarn-4.12.0.cjs verify
@@ -20,7 +20,7 @@ node .yarn/releases/yarn-4.12.0.cjs verify
 
 ## Example contract
 
-[`every`](https://github.com/bhouston/es-toolkit/blob/verifyscript-contracts/src/set/every.ts)
+[`every`](https://github.com/bhouston/es-toolkit/blob/verifyscript-case-study/src/set/every.ts)
 
 ```ts
 /**
@@ -40,9 +40,9 @@ For a pure predicate, checking every value in a set must give the same answer as
 
 ### A string index can make pullAt delete a different property
 
-**The contract.** We tried to prove that an empty array has no valid index. VerifyScript found that [`isIndex("1", 0)`](https://github.com/bhouston/es-toolkit/blob/verifyscript-contracts/src/compat/_internal/isIndex.ts) returns `true`. The numeric check respects the length. The string check looks only at the digits.
+**The contract.** We tried to prove that an empty array has no valid index. VerifyScript found that [`isIndex("1", 0)`](https://github.com/bhouston/es-toolkit/blob/verifyscript-case-study/src/compat/_internal/isIndex.ts) returns `true`. The numeric check respects the length. The string check looks only at the digits.
 
-**The error.** [`pullAt`](https://github.com/bhouston/es-toolkit/blob/verifyscript-contracts/src/compat/array/pullAt.ts) reads the requested property, then converts the string to a number for deletion. Beyond the safe integer range, two keys can round to the same number. The TypeScript overloads specify numeric indexes, so this example uses the JavaScript API.
+**The error.** [`pullAt`](https://github.com/bhouston/es-toolkit/blob/verifyscript-case-study/src/compat/array/pullAt.ts) reads the requested property, then converts the string to a number for deletion. Beyond the safe integer range, two keys can round to the same number. The TypeScript overloads specify numeric indexes, so this example uses the JavaScript API.
 
 ```js
 import { pullAt } from './src/compat/array/pullAt.ts';
@@ -64,5 +64,7 @@ items['9007199254740993']; // 'target'
 **The correct behavior.** The mean of two equal finite numbers is that number. With `1e307` the four functions all return the expected value.
 
 ## Why coverage stops here
+
+The command reports 176 verified declarations, 16 diagnostics and 620 unchecked declarations. Some functions promise to narrow a type when they return true. The checker rejects several of those promises or cannot establish them. These diagnostics are separate from the public examples above.
 
 `every` assumes a pure predicate. A callback that increments a counter falls outside that assumption ([#491](https://github.com/bhouston/verifyscript/issues/491)). `difference` and `intersection` also construct a generic set from a read-only array, a case the verifier does not yet model ([#4251](https://github.com/bhouston/verifyscript/issues/4251)).

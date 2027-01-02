@@ -12,7 +12,7 @@ sidebar_label: jsdiff
 Check out the branch and run the verification:
 
 ```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/jsdiff.git
+git clone --branch verifyscript-case-study https://github.com/bhouston/jsdiff.git
 cd jsdiff
 yarn install --immutable
 yarn verify
@@ -20,7 +20,7 @@ yarn verify
 
 ## Example contract
 
-[`longestCommonPrefix`](https://github.com/bhouston/jsdiff/blob/verifyscript-contracts/src/util/string.ts) returns the text that two strings have in common at the start. The last clause says that no longer text would do.
+[`longestCommonPrefix`](https://github.com/bhouston/jsdiff/blob/verifyscript-case-study/src/util/string.ts) returns the text that two strings have in common at the start. The last clause says that no longer text would do.
 
 ```ts
 /**
@@ -90,7 +90,7 @@ structuredPatch('f', 'f', before, after, '', '', { oneChangePerToken: true }).hu
 
 **The contract.** The documentation says that “the context lines _immediately_ before and after an insertion must match exactly”, for any `fuzzFactor`. After an insertion, this duty has to last until the next line of context.
 
-**The error.** VerifyScript refutes this for a deletion that does not match at first. [`applyPatch`](https://github.com/bhouston/jsdiff/blob/verifyscript-contracts/src/patch/apply.ts) then skips a line of the text, and forgets the duty.
+**The error.** VerifyScript refutes this for a deletion that does not match at first. [`applyPatch`](https://github.com/bhouston/jsdiff/blob/verifyscript-case-study/src/patch/apply.ts) then skips a line of the text, and forgets the duty.
 
 ```js
 const hunk = '@@ -1,3 +1,3 @@\n a\n+x\n-b\n c\n';

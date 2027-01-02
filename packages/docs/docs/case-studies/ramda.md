@@ -12,7 +12,7 @@ sidebar_label: Ramda
 Check out the branch and run the verification:
 
 ```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/ramda.git
+git clone --branch verifyscript-case-study https://github.com/bhouston/ramda.git
 cd ramda
 npm ci
 npm run verify
@@ -20,7 +20,7 @@ npm run verify
 
 ## Example contract
 
-[`_nth`](https://github.com/bhouston/ramda/blob/verifyscript-contracts/source/internal/_nth.js) counts negative offsets from the end. For a read-only array of integers the contract accepts exactly the offsets that select an element.
+[`_nth`](https://github.com/bhouston/ramda/blob/verifyscript-case-study/source/internal/_nth.js) counts negative offsets from the end. For a read-only array of integers the contract accepts exactly the offsets that select an element.
 
 ```js
 /**
@@ -33,7 +33,7 @@ npm run verify
  */
 ```
 
-The [`_objectIs` fallback](https://github.com/bhouston/ramda/blob/verifyscript-contracts/source/internal/_objectIs.js) agrees with `Object.is` on binary64 numbers, including `NaN` and signed zero. [`_identity`](https://github.com/bhouston/ramda/blob/verifyscript-contracts/source/internal/_identity.js) preserves strings. The checks exclude the currying wrappers, dispatch to user methods and calls outside these input types.
+The [`_objectIs` fallback](https://github.com/bhouston/ramda/blob/verifyscript-case-study/source/internal/_objectIs.js) agrees with `Object.is` on binary64 numbers, including `NaN` and signed zero. [`_identity`](https://github.com/bhouston/ramda/blob/verifyscript-case-study/source/internal/_identity.js) preserves strings. The checks exclude the currying wrappers, dispatch to user methods and calls outside these input types.
 
 ## Bugs found
 
@@ -44,7 +44,7 @@ The [`_objectIs` fallback](https://github.com/bhouston/ramda/blob/verifyscript-c
 
 ### A large modulus changes a small remainder
 
-For positive integers smaller than the modulus, [`mathMod`](https://github.com/bhouston/ramda/blob/verifyscript-contracts/source/mathMod.js) should return the dividend. Running the production code in Node gives a counterexample with two safe integers.
+For positive integers smaller than the modulus, [`mathMod`](https://github.com/bhouston/ramda/blob/verifyscript-case-study/source/mathMod.js) should return the dividend. Running the production code in Node gives a counterexample with two safe integers.
 
 ```js
 import mathMod from './source/mathMod.js';
@@ -67,9 +67,9 @@ const values = Object.assign(Object.create(null), {
 reduce((sum, n) => sum + n, 0, values); // TypeError
 ```
 
-The [reduction dispatcher](https://github.com/bhouston/ramda/blob/verifyscript-contracts/source/internal/_createReduce.js) checks whether the input looks like an array before using its iterator. [`_isArrayLike`](https://github.com/bhouston/ramda/blob/verifyscript-contracts/source/internal/_isArrayLike.js) calls `x.hasOwnProperty(0)` directly. The object has a length, an indexed value and an iterator, but inherits no such method. Summing its values should give 42.
+The [reduction dispatcher](https://github.com/bhouston/ramda/blob/verifyscript-case-study/source/internal/_createReduce.js) checks whether the input looks like an array before using its iterator. [`_isArrayLike`](https://github.com/bhouston/ramda/blob/verifyscript-case-study/source/internal/_isArrayLike.js) calls `x.hasOwnProperty(0)` directly. The object has a length, an indexed value and an iterator, but inherits no such method. Summing its values should give 42.
 
-Both findings came from running boundary cases during the study. The [remainder helper](https://github.com/bhouston/ramda/blob/verifyscript-contracts/source/mathMod.js) has a narrower proof. For a safe integer dividend and a positive modulus at most 4,503,599,627,370,495, the result is nonnegative and strictly below the modulus. At this bound even the intermediate addition stays within the safe integer range.
+Both findings came from running boundary cases during the study. The [remainder helper](https://github.com/bhouston/ramda/blob/verifyscript-case-study/source/mathMod.js) has a narrower proof. For a safe integer dividend and a positive modulus at most 4,503,599,627,370,495, the result is nonnegative and strictly below the modulus. At this bound even the intermediate addition stays within the safe integer range.
 
 ## Why coverage stops here
 

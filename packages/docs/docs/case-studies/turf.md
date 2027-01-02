@@ -12,7 +12,7 @@ sidebar_label: Turf
 Check out the branch and run the verification:
 
 ```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/turf.git
+git clone --branch verifyscript-case-study https://github.com/bhouston/turf.git
 cd turf
 pnpm install --frozen-lockfile
 pnpm verify
@@ -20,7 +20,7 @@ pnpm verify
 
 ## Example contract
 
-[`bitCode`](https://github.com/bhouston/turf/blob/verifyscript-contracts/packages/turf-bbox-clip/lib/lineclip.ts) tells on which sides of a box a point lies, for the clipping of lines and polygons. The contract says that the code is 0 exactly for the points inside the box or on its edge.
+[`bitCode`](https://github.com/bhouston/turf/blob/verifyscript-case-study/packages/turf-bbox-clip/lib/lineclip.ts) tells on which sides of a box a point lies, for the clipping of lines and polygons. The contract says that the code is 0 exactly for the points inside the box or on its edge.
 
 ```ts
 /**
@@ -59,7 +59,7 @@ pnpm verify
 
 ### Lines to the west or south get a wrong mean direction
 
-**The contract.** The documentation measures `cartesianAngle` from due east, counterclockwise. The angle has to lie between −180 and 180, because [`bearingToCartesian`](https://github.com/bhouston/turf/blob/verifyscript-contracts/packages/turf-directional-mean/index.ts) in the same file expects and returns that range.
+**The contract.** The documentation measures `cartesianAngle` from due east, counterclockwise. The angle has to lie between −180 and 180, because [`bearingToCartesian`](https://github.com/bhouston/turf/blob/verifyscript-case-study/packages/turf-directional-mean/index.ts) in the same file expects and returns that range.
 
 **The error.** VerifyScript refutes the range for the second quadrant, where an angle of 96 becomes 276. It also refutes the direction for a cosine of zero and a negative sine, which is due south.
 
@@ -75,7 +75,7 @@ mean([-1, 1]); // cartesianAngle 315, bearingAngle -225
 
 ### Distances with an odd `p` are zero or `NaN`
 
-**The contract.** [`pNormDistance`](https://github.com/bhouston/turf/blob/verifyscript-contracts/packages/turf-distance-weight/index.ts) calculates the Minkowski distance for any `p` from 1. The sum below the root must not be negative.
+**The contract.** [`pNormDistance`](https://github.com/bhouston/turf/blob/verifyscript-case-study/packages/turf-distance-weight/index.ts) calculates the Minkowski distance for any `p` from 1. The sum below the root must not be negative.
 
 **The error.** VerifyScript gives two points with the sum −0.369. The function raises the differences to the power `p` without their absolute values, so negative differences subtract from the sum.
 
@@ -89,7 +89,7 @@ pNormDistance(point([1, 0]), point([0, 1]), 3); // 0
 
 ### Reducers without an initial value skip items
 
-**The contract.** The documentation of [`lineReduce` and `geomReduce`](https://github.com/bhouston/turf/blob/verifyscript-contracts/packages/turf-meta/index.ts) says that the first call receives the first two items if there is no initial value. The callback has to run for every item except the first.
+**The contract.** The documentation of [`lineReduce` and `geomReduce`](https://github.com/bhouston/turf/blob/verifyscript-case-study/packages/turf-meta/index.ts) says that the first call receives the first two items if there is no initial value. The callback has to run for every item except the first.
 
 **The error.** VerifyScript refutes this for the second line of a feature. Both functions recognize the first item by the index of its feature, which all lines of a `MultiLineString` share.
 
@@ -120,7 +120,7 @@ calls; // 0
 
 ### A second search returns the old distance
 
-**The contract.** The documentation of [`nearestPointToLine`](https://github.com/bhouston/turf/blob/verifyscript-contracts/packages/turf-nearest-point-to-line/index.ts) says that the returned point has a `dist` property with its distance to the line.
+**The contract.** The documentation of [`nearestPointToLine`](https://github.com/bhouston/turf/blob/verifyscript-case-study/packages/turf-nearest-point-to-line/index.ts) says that the returned point has a `dist` property with its distance to the line.
 
 **The error.** VerifyScript refutes this for a point that already has the property. The function puts the new distance first and the properties of the point over it. A comment lists this order, so a property of the caller may win on purpose. But the function also writes the result into the input, so its own earlier result wins too.
 
@@ -146,7 +146,7 @@ nearestPointToLine(
 
 ### Weights cancel out in the median center
 
-**The contract.** The documentation of [`centerMedian`](https://github.com/bhouston/turf/blob/verifyscript-contracts/packages/turf-center-median/index.ts) says that the center can be weighted. At the same distance, a point with a larger weight needs a larger share in the next candidate.
+**The contract.** The documentation of [`centerMedian`](https://github.com/bhouston/turf/blob/verifyscript-case-study/packages/turf-center-median/index.ts) says that the center can be weighted. At the same distance, a point with a larger weight needs a larger share in the next candidate.
 
 **The error.** VerifyScript refutes this for the weights 3.06 and 49 at the distance 3. The share is the weight divided by the product of weight and distance, so the weight disappears.
 

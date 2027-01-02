@@ -12,7 +12,7 @@ sidebar_label: Day.js
 Check out the branch and run the verification:
 
 ```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/dayjs.git
+git clone --branch verifyscript-case-study https://github.com/bhouston/dayjs.git
 cd dayjs
 npm ci
 npm run verify
@@ -20,7 +20,7 @@ npm run verify
 
 ## Example contract
 
-For a finite duration component, [`roundNumber`](https://github.com/bhouston/dayjs/blob/verifyscript-contracts/src/plugin/duration/index.js) cannot cross zero or increase the magnitude. For instance, −1.5 rounds to −1.
+For a finite duration component, [`roundNumber`](https://github.com/bhouston/dayjs/blob/verifyscript-case-study/src/plugin/duration/index.js) cannot cross zero or increase the magnitude. For instance, −1.5 rounds to −1.
 
 ```js
 /**
@@ -33,7 +33,7 @@ For a finite duration component, [`roundNumber`](https://github.com/bhouston/day
  */
 ```
 
-The same sign and magnitude bounds hold for [`absFloor`](https://github.com/bhouston/dayjs/blob/verifyscript-contracts/src/utils.js). They allow zero and do not specify the exact rounded value. Other contracts check the sign test in `isNegative`, the magnitude returned by `absolute` on finite numbers and the distinction between `undefined` and other values in `isUndefined`. Calendar arithmetic remains outside these proofs.
+The same sign and magnitude bounds hold for [`absFloor`](https://github.com/bhouston/dayjs/blob/verifyscript-case-study/src/utils.js). They allow zero and do not specify the exact rounded value. Other contracts check the sign test in `isNegative`, the magnitude returned by `absolute` on finite numbers and the distinction between `undefined` and other values in `isUndefined`. Calendar arithmetic remains outside these proofs.
 
 ## Bugs found
 
@@ -57,11 +57,11 @@ const text = dayjs.duration(-60, 'seconds').toISOString(); // '-PT1M'
 dayjs.duration(text).asSeconds(); // 60, expected -60
 ```
 
-We ran this example from the source checkout with `tsx`. In the [duration constructor](https://github.com/bhouston/dayjs/blob/verifyscript-contracts/src/plugin/duration/index.js), the regular expression captures the leading sign in group 1. The constructor takes `d.slice(2)` and computes the duration from the unit fields without applying that sign. The example exercises the parser and serializer together, beyond the arithmetic contracts.
+We ran this example from the source checkout with `tsx`. In the [duration constructor](https://github.com/bhouston/dayjs/blob/verifyscript-case-study/src/plugin/duration/index.js), the regular expression captures the leading sign in group 1. The constructor takes `d.slice(2)` and computes the duration from the unit fields without applying that sign. The example exercises the parser and serializer together, beyond the arithmetic contracts.
 
 ### Arabic time labels give midnight and noon the same marker
 
-In [the Arabic locale](https://github.com/bhouston/dayjs/blob/verifyscript-contracts/src/locale/ar.js), the formatter chooses the afternoon marker only when the hour is greater than 12. The same comparison appears in `ar-dz`, `ar-iq`, `ar-kw`, `ar-ly`, `ar-ma`, `ar-sa` and `ar-tn`. The Khmer locale `km` makes the same mistake. We ran the formatter for all nine locales.
+In [the Arabic locale](https://github.com/bhouston/dayjs/blob/verifyscript-case-study/src/locale/ar.js), the formatter chooses the afternoon marker only when the hour is greater than 12. The same comparison appears in `ar-dz`, `ar-iq`, `ar-kw`, `ar-ly`, `ar-ma`, `ar-sa` and `ar-tn`. The Khmer locale `km` makes the same mistake. We ran the formatter for all nine locales.
 
 ```js
 // With the Arabic locale loaded, using local time
@@ -76,11 +76,11 @@ dayjs(new Date(2024, 1, 2, 13, 30))
   .format('h:mm A'); // 1:30 م
 ```
 
-The contract on the fork describes the current cutoff. To reproduce the failure, change its postcondition to `@ensures result === (hour < 12 ? "ص" : "م")` and run `vsc check --isolated src/locale/ar.js`. VerifyScript gives `hour = 12` and returns the morning marker `ص`.
+The contract requires the afternoon marker starting at noon. Running `npm run verify` produces a counterexample with `hour = 12` in each of the nine locales. In Arabic the implementation returns `ص` where the contract requires `م`.
 
 ### Bengali dates get the ending of another day
 
-Bengali has five endings for the days of a month: লা for 1, রা for 2 and 3, ঠা for 4, ই for 5 to 18, and শে for 19 to 31. For example, 21 February, the Language Movement Day, is written ২১শে ফেব্রুয়ারি. The [locale for Bangladesh](https://github.com/bhouston/dayjs/blob/verifyscript-contracts/src/locale/bn-bd.js) looks the ending up like an English one, by the last digit, and its list has one রা instead of two.
+Bengali has five endings for the days of a month: লা for 1, রা for 2 and 3, ঠা for 4, ই for 5 to 18, and শে for 19 to 31. For example, 21 February, the Language Movement Day, is written ২১শে ফেব্রুয়ারি. The [locale for Bangladesh](https://github.com/bhouston/dayjs/blob/verifyscript-case-study/src/locale/bn-bd.js) looks the ending up like an English one, by the last digit, and its list has one রা instead of two.
 
 ```js
 // With the advancedFormat plugin and the locale bn-bd loaded
@@ -98,8 +98,10 @@ dayjs(new Date(2024, 0, 21))
   .format('Do'); // 21লা, expected 21শে
 ```
 
-We noticed this while writing the contract for `ordinal`. It states the endings of 1 and of 5 to 18, which are right. Of the 31 days of a month, 14 have a wrong ending.
+We noticed this while writing the contract for `ordinal`. The check now flags the third day. Its model gives `[3ঠা]` where the contract requires `[3রা]`. The public example above confirms that result. Of the 31 days of a month, 14 have a wrong ending.
 
 ## Why coverage stops here
+
+The command reports 85 verified declarations and 12 failed postconditions. Nine failures concern noon, two concern Swedish ordinals and one concerns Bengali dates. The duration round trip is a separate public example.
 
 A plugin receives the Day.js class and installs methods on its prototype. Nested functions in plugins such as `toObject` capture values from that setup ([#491](https://github.com/bhouston/verifyscript/issues/491)). The locale lookup in `resolveTemplate` also depends on calculated module constants ([#2785](https://github.com/bhouston/verifyscript/issues/2785)).

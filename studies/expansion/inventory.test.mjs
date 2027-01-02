@@ -86,7 +86,7 @@ test('fork manifests, reports, index and homepage agree', () => {
         '```',
       ]);
       expect(clone, slug).toMatch(
-        /^git clone (?:--branch verifyscript-contracts )?https:\/\/github\.com\/bhouston\/[^/ ]+\.git$/,
+        /^git clone (?:--branch verifyscript-case-study )?https:\/\/github\.com\/bhouston\/[^/ ]+\.git$/,
       );
       expect(cd, slug).toBe('cd ' + clone.split('/').at(-1).slice(0, -4));
       expect(install, slug).toMatch(/ (?:install|ci)(?: |$)/);
@@ -115,19 +115,20 @@ test('fork manifests, reports, index and homepage agree', () => {
 
       const repo = body
         .match(
-          /--branch verifyscript-contracts https:\/\/github\.com\/bhouston\/(\S+)\.git|bhouston\/([^/]+)\/tree\/verifyscript-contracts/,
+          /--branch verifyscript-case-study https:\/\/github\.com\/bhouston\/(\S+)\.git|bhouston\/([^/]+)\/tree\/verifyscript-case-study/,
         )
         ?.slice(1)
         .find(Boolean);
       if (!repo) continue;
       if (repo === 'three.js') {
-        // The Three.js regression inventory runs in scripts/extra-reviews.ts.
+        // The separate historical retry list covers a different set of declarations.
         expect(slug).toBe('threejs');
-        expect(body).toMatch(/\*\*903 (?:of 3,909 eligible declarations|methods and accessors)\*\*/);
+        expect(intro).toContain('**920 functions and methods**');
         continue;
       }
       checked.push(repo);
       const project = projects[repo];
+      expect(body, slug).not.toContain('/verifyscript-contracts/');
       expect(intro, slug).toContain('**' + project.proofs.length + ' functions and methods**');
     }
     return total;
@@ -173,7 +174,15 @@ test('study totals agree with the retained review evidence', () => {
   expect(counts).toHaveLength(entries.length);
   for (const [index, [, name, slug]] of entries.entries()) {
     const body = studyPage(slug);
-    const total = Number(body.match(/\*\*(\d+) (?:of |functions and methods|methods and accessors)/)[1]);
+    // Historical evidence for the retry experiment covers its fixed input list.
+    const total =
+      slug === 'threejs'
+        ? readFileSync(join(import.meta.dirname, 'three-baseline.txt'), 'utf8')
+            .trim()
+            .split('\n')
+            .slice(2)
+            .filter((line) => !line.startsWith('rejected:')).length
+        : Number(body.match(/\*\*(\d+) (?:of |functions and methods|methods and accessors)/)[1]);
     const [title, ...values] = counts[index];
     expect(title).toBe(name);
     const breakdown = rows(body.split('## Run it yourself')[0]).at(-1);

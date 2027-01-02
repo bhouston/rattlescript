@@ -18,7 +18,7 @@ The two [proof levels](../../packages/docs/docs/case-studies/../verification.md#
 
 These tables use the batch review of the study inventories. The [glMatrix](../../packages/docs/docs/case-studies/gl-matrix.md) row also includes a focused review of its three vector scaling functions. Individual project reviews in the scope sections can cover different sets of functions, including helpers. Read the two breakdowns separately. Each counts the same functions with nontrivial postconditions once. **Missing** counts study proofs without a matching result in the review run. Add it to either breakdown to recover the study total. A missing proof can reflect a failed check or an incomplete run.
 
-When a review does not finish, the table retains the previous measurement.
+These historical reviews predate the restoration of the original bugs. They record the evidence from that experiment. Consult each study page for the outcome of the published verification command. The Three.js retry list contained 903 entries. Its breakdown covers that list alone. The reader command discovers 920 annotated declarations in the source.
 
 | Project             | Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
 | ------------------- | ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |

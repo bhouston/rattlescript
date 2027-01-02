@@ -12,7 +12,7 @@ sidebar_label: HyperFrames
 Check out the branch and run the verification:
 
 ```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/hyperframes.git
+git clone --branch verifyscript-case-study https://github.com/bhouston/hyperframes.git
 cd hyperframes
 bun install --frozen-lockfile
 bun run verify
@@ -20,7 +20,7 @@ bun run verify
 
 ## Example contract
 
-[`wrapLoopedSourceTime`](https://github.com/bhouston/hyperframes/blob/verifyscript-contracts/packages/parsers/src/mediaTiming.ts) gives the time in a media file that loops. The contract says that a time before the end of the file stays as it is, that a file without a loop changes nothing, and that a loop never goes back before the start of the used part.
+[`wrapLoopedSourceTime`](https://github.com/bhouston/hyperframes/blob/verifyscript-case-study/packages/parsers/src/mediaTiming.ts) gives the time in a media file that loops. The contract says that a time before the end of the file stays as it is, that a file without a loop changes nothing, and that a loop never goes back before the start of the used part.
 
 ```ts
 /**
@@ -59,7 +59,7 @@ export function wrapLoopedSourceTime(target: number, mediaStart: number, sourceD
 
 **The contract.** A tween with `from` ends at the normal state of the element. For `autoAlpha`, the opacity of GSAP that also sets the visibility, this is 1. The table `CSS_IDENTITY` of the same package has this value.
 
-**The error.** The parser gives each element of a staggered tween two keyframes. `restValue` in [`gsapParserAcorn.ts`](https://github.com/bhouston/hyperframes/blob/verifyscript-contracts/packages/parsers/src/gsapParserAcorn.ts) knows the value 1 for `opacity` and the scales, and gives 0 for all other properties.
+**The error.** The parser gives each element of a staggered tween two keyframes. `restValue` in [`gsapParserAcorn.ts`](https://github.com/bhouston/hyperframes/blob/verifyscript-case-study/packages/parsers/src/gsapParserAcorn.ts) knows the value 1 for `opacity` and the scales, and gives 0 for all other properties.
 
 ```ts
 parseGsapScript('const tl = gsap.timeline(); tl.from(".item", { autoAlpha: 0, duration: 1, stagger: 0.1 }, 0);');
@@ -72,7 +72,7 @@ parseGsapScript('const tl = gsap.timeline(); tl.from(".item", { autoAlpha: 0, du
 
 **The contract.** `timingMismatches` reports `timeline-exceeds-root-duration` if the timeline ends after the composition.
 
-**The error.** In [`timingMismatches.ts`](https://github.com/bhouston/hyperframes/blob/verifyscript-contracts/packages/parsers/src/timingMismatches.ts), the end of a tween is its start plus its duration. A composition of 2 seconds with this tween gives no finding:
+**The error.** In [`timingMismatches.ts`](https://github.com/bhouston/hyperframes/blob/verifyscript-case-study/packages/parsers/src/timingMismatches.ts), the end of a tween is its start plus its duration. A composition of 2 seconds with this tween gives no finding:
 
 ```ts
 tl.to('#a', { x: 1, duration: 1, repeat: 2 }, 0); // ends at 3
@@ -86,7 +86,7 @@ A tween of 3 seconds without a repeat gives the finding with `timelineEnd: 3`.
 
 **The contract.** `addKeyframeToScript` adds a keyframe if the durations of the steps add up to the duration of the tween.
 
-**The error.** [`gsapObjectArrayTiming.ts`](https://github.com/bhouston/hyperframes/blob/verifyscript-contracts/packages/parsers/src/gsapObjectArrayTiming.ts) compares both numbers with a tolerance of `Number.EPSILON`. The sum 1.1 + 2.2 is 3.3000000000000003, and the difference to 3.3 is twice as large.
+**The error.** [`gsapObjectArrayTiming.ts`](https://github.com/bhouston/hyperframes/blob/verifyscript-case-study/packages/parsers/src/gsapObjectArrayTiming.ts) compares both numbers with a tolerance of `Number.EPSILON`. The sum 1.1 + 2.2 is 3.3000000000000003, and the difference to 3.3 is twice as large.
 
 ```ts
 tl.to(
@@ -104,13 +104,13 @@ tl.to(
 
 A new keyframe at 60% leaves this script unchanged. With 1, 2 and 3 seconds it is added.
 
-**The correct behavior.** The keyframe is added. `sameInstant` in [`timeSpans.ts`](https://github.com/bhouston/hyperframes/blob/verifyscript-contracts/packages/parsers/src/timeSpans.ts) of the same package compares times with a tolerance that grows with them.
+**The correct behavior.** The keyframe is added. `sameInstant` in [`timeSpans.ts`](https://github.com/bhouston/hyperframes/blob/verifyscript-case-study/packages/parsers/src/timeSpans.ts) of the same package compares times with a tolerance that grows with them.
 
 ### A click on an image with `scale-down` hits the wrong pixel
 
 **The contract.** `mapPointToImagePixel` gives the pixel of an image under a point, or `null` beside the image.
 
-**The error.** [`hitTest.ts`](https://github.com/bhouston/hyperframes/blob/verifyscript-contracts/packages/core/src/runtime/hitTest.ts) handles `cover`, `contain` and `none`, and treats every other value as `fill`.
+**The error.** [`hitTest.ts`](https://github.com/bhouston/hyperframes/blob/verifyscript-case-study/packages/core/src/runtime/hitTest.ts) handles `cover`, `contain` and `none`, and treats every other value as `fill`.
 
 ```ts
 const box = { left: 0, top: 0, width: 400, height: 300 };
@@ -123,7 +123,7 @@ mapPointToImagePixel(box, { width: 100, height: 100 }, 'scale-down', '50% 50%', 
 
 **The contract.** The comments on the curve promise that its progress never leaves the range from 0 to 1.
 
-**The error.** `viaConic` in [`audioAutomation.ts`](https://github.com/bhouston/hyperframes/blob/verifyscript-contracts/packages/core/src/audioAutomation.ts) divides by the distance between the point that bends the curve and the edge 0.001. A point at 0 is first moved to 0.001. The distance is then a tiny negative number, and the curve gets the wrong weight.
+**The error.** `viaConic` in [`audioAutomation.ts`](https://github.com/bhouston/hyperframes/blob/verifyscript-case-study/packages/core/src/audioAutomation.ts) divides by the distance between the point that bends the curve and the edge 0.001. A point at 0 is first moved to 0.001. The distance is then a tiny negative number, and the curve gets the wrong weight.
 
 ```ts
 const lane = {

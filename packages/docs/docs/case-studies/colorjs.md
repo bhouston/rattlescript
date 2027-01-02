@@ -12,7 +12,7 @@ sidebar_label: Color.js
 Check out the branch and run the verification:
 
 ```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/color.js.git
+git clone --branch verifyscript-case-study https://github.com/bhouston/color.js.git
 cd color.js
 npm install
 npm run verify

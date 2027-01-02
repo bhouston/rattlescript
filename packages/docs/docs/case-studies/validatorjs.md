@@ -12,7 +12,7 @@ sidebar_label: validator.js
 Check out the branch and run the verification:
 
 ```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/validator.js.git
+git clone --branch verifyscript-case-study https://github.com/bhouston/validator.js.git
 cd validator.js
 npm install
 npm run verify
@@ -20,7 +20,7 @@ npm run verify
 
 ## Example contract
 
-The last digit of an ISBN-13 is a check digit. [`hasIsbn13Checksum`](https://github.com/bhouston/validator.js/blob/verifyscript-contracts/src/lib/isISBN.js) compares it with the other twelve digits:
+The last digit of an ISBN-13 is a check digit. [`hasIsbn13Checksum`](https://github.com/bhouston/validator.js/blob/verifyscript-case-study/src/lib/isISBN.js) compares it with the other twelve digits:
 
 ```js
 /**
@@ -79,7 +79,7 @@ The first seventeen bugs appear with ordinary inputs. The others need unusual in
 
 **The contract.** `matchesProvider` tests a number against the pattern of one card provider. Card numbers have 13 to 19 digits, so the contract promises such a length for every accepted number.
 
-**The error.** VerifyScript finds a counterexample with 20 digits for Mastercard. The pattern is a list of alternatives without a group around it. Only the first one has to match at the start, and only the last one has to match at the end:
+**The error.** The `shortCard` postcondition checks the specific input `5108` for Mastercard. VerifyScript reports that `matchesProvider` accepts it. The Mastercard pattern is a list of alternatives without a group around it. Only the first alternative has to match at the start, and only the last one has to match at the end. Since `5108` also passes the checksum, the public API accepts it.
 
 ```js
 validator.isCreditCard('5108');

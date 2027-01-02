@@ -12,7 +12,7 @@ sidebar_label: Simple Statistics
 Check out the branch and run the verification:
 
 ```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/simple-statistics.git
+git clone --branch verifyscript-case-study https://github.com/bhouston/simple-statistics.git
 cd simple-statistics
 pnpm install --frozen-lockfile
 pnpm verify
@@ -20,7 +20,7 @@ pnpm verify
 
 ## Example contract
 
-[`quantileSorted`](https://github.com/bhouston/simple-statistics/blob/verifyscript-contracts/src/quantile_sorted.js) accepts only a valid probability and at least one value. It returns the ends of the sample for 0 and 1, and the value itself for a constant sample, also after interpolation.
+[`quantileSorted`](https://github.com/bhouston/simple-statistics/blob/verifyscript-case-study/src/quantile_sorted.js) accepts only a valid probability and at least one value. It returns the ends of the sample for 0 and 1, and the value itself for a constant sample, also after interpolation.
 
 ```js
 /**
@@ -47,9 +47,9 @@ pnpm verify
 
 ### Class breaks start with `undefined` when values repeat
 
-**The contract.** [`jenksBreaks`](https://github.com/bhouston/simple-statistics/blob/verifyscript-contracts/src/jenks_breaks.js) reads the first value of each class at the position `limit - 1`. That position has to be zero or more. The type of `jenks` promises an array of numbers, or `null` if there are more classes than values.
+**The contract.** [`jenksBreaks`](https://github.com/bhouston/simple-statistics/blob/verifyscript-case-study/src/jenks_breaks.js) reads the first value of each class at the position `limit - 1`. That position has to be zero or more. The type of `jenks` promises an array of numbers, or `null` if there are more classes than values.
 
-**The error.** The contract holds only if every limit is at least 1. VerifyScript shows the limit 0, which gives the position −1. Limits start at 0, and [`jenksMatrices`](https://github.com/bhouston/simple-statistics/blob/verifyscript-contracts/src/jenks_matrices.js) leaves some of them there when values repeat and there are almost as many classes as values.
+**The error.** The contract holds only if every limit is at least 1. VerifyScript shows the limit 0, which gives the position −1. Limits start at 0, and [`jenksMatrices`](https://github.com/bhouston/simple-statistics/blob/verifyscript-case-study/src/jenks_matrices.js) leaves some of them there when values repeat and there are almost as many classes as values.
 
 ```js
 jenks([1, 2, 2], 3); // [undefined, 1, 2, 2]
@@ -63,7 +63,7 @@ jenks([1, 1, 1, 1], 4); // TypeError
 
 **The contract.** The documentation defines the p-value as the probability of a difference “as or more extreme than what we did”. For the samples `[0.2, 0.3]` and `[0.1]`, the difference of the means is 0.15. The split into `[0.1, 0.2]` and `[0.3]` gives −0.15, so both are equally extreme.
 
-**The error.** VerifyScript refutes that the two differences have the same size. One mean is rounded up and the other is not, so [`permutationTest`](https://github.com/bhouston/simple-statistics/blob/verifyscript-contracts/src/permutation_test.js) does not count that split.
+**The error.** VerifyScript refutes that the two differences have the same size. One mean is rounded up and the other is not, so [`permutationTest`](https://github.com/bhouston/simple-statistics/blob/verifyscript-case-study/src/permutation_test.js) does not count that split.
 
 ```js
 permutationTest([2, 3], [1]); // about 0.67
@@ -74,9 +74,9 @@ permutationTest([0.2, 0.3], [0.1]); // about 0.33
 
 ### The density is `NaN` when the middle half of the sample is equal
 
-**The contract.** [`kernelDensityEstimation`](https://github.com/bhouston/simple-statistics/blob/verifyscript-contracts/src/kernel_density_estimation.js) returns a probability density function. Its default bandwidth is proportional to the smaller of the standard deviation and the scaled interquartile range. That spread has to be positive if the standard deviation is.
+**The contract.** [`kernelDensityEstimation`](https://github.com/bhouston/simple-statistics/blob/verifyscript-case-study/src/kernel_density_estimation.js) returns a probability density function. Its default bandwidth is proportional to the smaller of the standard deviation and the scaled interquartile range. That spread has to be positive if the standard deviation is.
 
-**The error.** VerifyScript gives a standard deviation of 1 and an interquartile range of 0 as a counterexample. The bandwidth is then zero, and the density divides zero by zero.
+**The error.** Running `pnpm verify` refutes the `positive` postcondition on `nrdSpread`. With a standard deviation of 1 and an interquartile range of 0, the helper returns 0. That makes the bandwidth zero, and the density divides zero by zero.
 
 ```js
 const density = kernelDensityEstimation([1, 2, 2, 2, 2, 3]);
@@ -88,7 +88,7 @@ density(5); // NaN
 
 ### Weights that leave one point give no line
 
-**The contract.** The documentation of [`weightedLinearRegression`](https://github.com/bhouston/simple-statistics/blob/verifyscript-contracts/src/weighted_linear_regression.js) says that “a weight of zero drops its observation from the fit”. For one point, the function and its sibling `linearRegression` return a flat line through it.
+**The contract.** The documentation of [`weightedLinearRegression`](https://github.com/bhouston/simple-statistics/blob/verifyscript-case-study/src/weighted_linear_regression.js) says that “a weight of zero drops its observation from the fit”. For one point, the function and its sibling `linearRegression` return a flat line through it.
 
 **The error.** The sum of squares that the slope divides by must not be zero. VerifyScript refutes this for the weights 1 and 0. The case of a single point only looks at the number of points, not at their weights.
 
@@ -118,5 +118,7 @@ weightedLinearRegression(
 | **Equal decimals count as different values.** `sampleSkewness([0.1, 0.1, 0.1])` returns −2.449, and three points above each other at 0.1 get a line with slope 10.67. The same calls with ones return `NaN`.                                                                                        | `sampleSkewness`, `sampleKurtosis`, `linearRegression`, `weightedLinearRegression`, `tTest` | The difference comes from ordinary rounding in the mean, and the documentation does not say what equal values give.                                                                |
 
 ## Why coverage stops here
+
+The command reports 74 verified declarations and one failed postcondition. The failure concerns the bandwidth used for kernel density estimation.
 
 Sample and quantile calculations rely on the input conditions in each contract, including sorted data for the relevant quantile helpers. `linearRegressionLine` returns a function that retains the regression coefficients ([#491](https://github.com/bhouston/verifyscript/issues/491)). A proof about one calculation leaves subsequent calls to that function open. Some checks use samples of two or three values. A proof at a fixed size leaves larger samples open.

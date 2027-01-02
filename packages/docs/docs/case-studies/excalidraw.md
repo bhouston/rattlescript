@@ -12,7 +12,7 @@ sidebar_label: Excalidraw
 Check out the branch and run the verification:
 
 ```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/excalidraw.git
+git clone --branch verifyscript-case-study https://github.com/bhouston/excalidraw.git
 cd excalidraw
 pnpm install --frozen-lockfile
 pnpm verify
@@ -20,7 +20,7 @@ pnpm verify
 
 ## Example contract
 
-[`rangeIntersection`](https://github.com/bhouston/excalidraw/blob/verifyscript-contracts/packages/math/src/range.ts) returns the part that two ranges share. Excalidraw uses it to find the overlap of two sides, for example when it snaps an element to others. The contract says when there is no shared part, that the result is inside both ranges, and that its ends come from the given ranges.
+[`rangeIntersection`](https://github.com/bhouston/excalidraw/blob/verifyscript-case-study/packages/math/src/range.ts) returns the part that two ranges share. Excalidraw uses it to find the overlap of two sides, for example when it snaps an element to others. The contract says when there is no shared part, that the result is inside both ranges, and that its ends come from the given ranges.
 
 ```ts
 /**
@@ -61,7 +61,7 @@ export const rangeIntersection = (a: InclusiveRange, b: InclusiveRange): Inclusi
 
 ### The resize cursor disappears over some rotated elements
 
-**The contract.** [`getCursorForResizingElement`](https://github.com/bhouston/excalidraw/blob/verifyscript-contracts/packages/element/src/resizeTest.ts) turns the cursor of a side with the element. There are four cursors, so the calculated index has to be between 0 and 3.
+**The contract.** [`getCursorForResizingElement`](https://github.com/bhouston/excalidraw/blob/verifyscript-case-study/packages/element/src/resizeTest.ts) turns the cursor of a side with the element. There are four cursors, so the calculated index has to be between 0 and 3.
 
 **The error.** VerifyScript gives the index −1. The function calculates `(index + steps) % 4`, and this remainder is negative for a negative angle.
 
@@ -80,7 +80,7 @@ The editor itself stores angles from 0 to 360°. A drawing from another program 
 
 ### A chart gets a value that is not a number
 
-**The contract.** [`tryParseNumber`](https://github.com/bhouston/excalidraw/blob/verifyscript-contracts/packages/excalidraw/charts/charts.parse.ts) returns the number in a cell, or `null` if the cell has no number. The result must not be `NaN`.
+**The contract.** [`tryParseNumber`](https://github.com/bhouston/excalidraw/blob/verifyscript-case-study/packages/excalidraw/charts/charts.parse.ts) returns the number in a cell, or `null` if the cell has no number. The result must not be `NaN`.
 
 **The error.** VerifyScript refutes this. The function accepts any text of digits, points and commas, so a cell with only `...` or `,` passes the test, and `parseFloat` returns `NaN`.
 
@@ -93,7 +93,7 @@ tryParseSpreadsheet('a\t1\nb\t...\nc\t3');
 
 ### Two different objects are equal if a value is `undefined`
 
-**The contract.** [`isShallowEqual`](https://github.com/bhouston/excalidraw/blob/verifyscript-contracts/packages/common/src/utils.ts) compares two objects by their keys and values. If they are equal, every key of the first object is also a key of the second one.
+**The contract.** [`isShallowEqual`](https://github.com/bhouston/excalidraw/blob/verifyscript-case-study/packages/common/src/utils.ts) compares two objects by their keys and values. If they are equal, every key of the first object is also a key of the second one.
 
 **The error.** VerifyScript gives two objects with one key each and different names. The function compares the number of keys and then reads each key of the first object in the second one. A missing key reads as `undefined`.
 
@@ -107,7 +107,7 @@ updateStable({ a: undefined }, { b: 1 }); // { a: undefined }
 
 ### A call during a flush is lost
 
-**The contract.** [`throttleRAF`](https://github.com/bhouston/excalidraw/blob/verifyscript-contracts/packages/common/src/utils.ts) keeps the arguments of the last call and passes them on in the next animation frame. `flush` passes them on at once. Arguments that arrive during `flush` have to wait for the next frame.
+**The contract.** [`throttleRAF`](https://github.com/bhouston/excalidraw/blob/verifyscript-case-study/packages/common/src/utils.ts) keeps the arguments of the last call and passes them on in the next animation frame. `flush` passes them on at once. Arguments that arrive during `flush` have to wait for the next frame.
 
 **The error.** VerifyScript refutes this for any arguments. `flush` calls the function first and deletes the stored arguments afterwards, so it also deletes new ones. `debounce` in the same file takes the arguments before it calls the function.
 
@@ -127,7 +127,7 @@ draw.flush();
 
 ### The crossing point depends on the order of two segments
 
-**The contract.** [`segmentsIntersectAt`](https://github.com/bhouston/excalidraw/blob/verifyscript-contracts/packages/math/src/segment.ts) returns the point at which two segments meet. If the start of a segment is on the other one, this point is the result.
+**The contract.** [`segmentsIntersectAt`](https://github.com/bhouston/excalidraw/blob/verifyscript-case-study/packages/math/src/segment.ts) returns the point at which two segments meet. If the start of a segment is on the other one, this point is the result.
 
 **The error.** VerifyScript gives a second segment that starts on the first one. The function returns `null` early for this position, although its last condition accepts it.
 

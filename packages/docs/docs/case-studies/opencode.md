@@ -12,7 +12,7 @@ sidebar_label: OpenCode
 Check out the branch and run the verification:
 
 ```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/opencode.git
+git clone --branch verifyscript-case-study https://github.com/bhouston/opencode.git
 cd opencode
 bun install --frozen-lockfile
 bun run verify
@@ -20,7 +20,7 @@ bun run verify
 
 ## Example contract
 
-[`centeredSpanStart`](https://github.com/bhouston/opencode/blob/verifyscript-contracts/packages/merman/src/core/geometry.ts) places a label in the middle of a free range of a diagram. The contract says that a label that fits stays inside the range, and that the space on both sides differs by at most one cell.
+[`centeredSpanStart`](https://github.com/bhouston/opencode/blob/verifyscript-case-study/packages/merman/src/core/geometry.ts) places a label in the middle of a free range of a diagram. The contract says that a label that fits stays inside the range, and that the space on both sides differs by at most one cell.
 
 ```ts
 /**
@@ -64,7 +64,7 @@ bun run verify
 inlineLatexText('\\frac{a}{b}^2'); // "a/b²"
 ```
 
-`linear` in [`inline.ts`](https://github.com/bhouston/opencode/blob/verifyscript-contracts/packages/latex/src/inline.ts) turns the fraction into a row with a slash and appends the exponent to the row. We could write no honest contract for this case.
+`linear` in [`inline.ts`](https://github.com/bhouston/opencode/blob/verifyscript-case-study/packages/latex/src/inline.ts) turns the fraction into a row with a slash and appends the exponent to the row. We could write no honest contract for this case.
 
 **The correct behavior.** `(a/b)²`.
 
@@ -78,7 +78,7 @@ inlineLatexText('\\frac{a}{b}^2'); // "a/b²"
 derive('a', chunks, 'a\r\nb\r\nd\r\n').content; // "a\nc\nd\r\n"
 ```
 
-The search ignores the `\r` at the end of a line, but the replacement in [`patch.ts`](https://github.com/bhouston/opencode/blob/verifyscript-contracts/packages/util/src/patch.ts) writes the lines of the patch, which have none.
+The search ignores the `\r` at the end of a line, but the replacement in [`patch.ts`](https://github.com/bhouston/opencode/blob/verifyscript-case-study/packages/util/src/patch.ts) writes the lines of the patch, which have none.
 
 **The correct behavior.** `"a\r\nc\r\nd\r\n"`.
 
@@ -86,7 +86,7 @@ The search ignores the `\r` at the end of a line, but the replacement in [`patch
 
 **The contract.** `Hans` in a language tag stands for the simplified script and `Hant` for the traditional one. The site itself uses `zh-Hans` and `zh-Hant` as the tags of its two translations.
 
-**The error.** `match` in [`index.ts`](https://github.com/bhouston/opencode/blob/verifyscript-contracts/packages/locale/src/index.ts) looks for `-hk`, `-tw` and `-mo` and never for `hans`.
+**The error.** `match` in [`index.ts`](https://github.com/bhouston/opencode/blob/verifyscript-case-study/packages/locale/src/index.ts) looks for `-hk`, `-tw` and `-mo` and never for `hans`.
 
 ```ts
 detectFromLanguages(['zh-Hans']); // "zh"
@@ -99,7 +99,7 @@ detectFromLanguages(['zh-Hans-HK']); // "zht"
 
 **The contract.** `\color` applies to the rest of its group, so it ends where the group ends.
 
-**The error.** [`parser.ts`](https://github.com/bhouston/opencode/blob/verifyscript-contracts/packages/latex/src/parser.ts) reads the rest of the row without the end of the surrounding construct. It reads on to `\right`, `&` or `\end` and stops there with an error.
+**The error.** [`parser.ts`](https://github.com/bhouston/opencode/blob/verifyscript-case-study/packages/latex/src/parser.ts) reads the rest of the row without the end of the surrounding construct. It reads on to `\right`, `&` or `\end` and stops there with an error.
 
 ```ts
 renderLatexToString('\\left(\\color{red}x\\right)'); // LatexParseError: Unexpected \right at offset 18

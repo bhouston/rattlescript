@@ -12,7 +12,7 @@ sidebar_label: Chart.js
 Check out the branch and run the verification:
 
 ```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/Chart.js.git
+git clone --branch verifyscript-case-study https://github.com/bhouston/Chart.js.git
 cd Chart.js
 pnpm install --frozen-lockfile
 pnpm verify
@@ -20,7 +20,7 @@ pnpm verify
 
 ## Example contract
 
-[`floatBarEnds`](https://github.com/bhouston/Chart.js/blob/verifyscript-contracts/src/controllers/controller.math.ts) finds which end of a floating bar is closer to zero. The first two clauses say that the bounds are in order and that they are the given values.
+[`floatBarEnds`](https://github.com/bhouston/Chart.js/blob/verifyscript-case-study/src/controllers/controller.math.ts) finds which end of a floating bar is closer to zero. The first two clauses say that the bounds are in order and that they are the given values.
 
 ```ts
 /**
@@ -50,7 +50,7 @@ pnpm verify
 
 **The contract.** The hidden slices are stored by index. If a value is added in front of them, each stored index has to grow by one. The update reads the indexes in ascending order and writes each new one into the same object, so a new index must not reach one that is still to be read.
 
-**The error.** VerifyScript refutes this for the indexes 0 and 1. Moving 0 to 1 overwrites the entry of 1, so [`moveNumericKeys`](https://github.com/bhouston/Chart.js/blob/verifyscript-contracts/src/core/core.controller.js) loses one hidden slice. A second contract shows that the entry of a removed value can move to a value that stays. If the third of four slices is hidden and `splice(1, 2)` removes it, the first slice is hidden.
+**The error.** VerifyScript refutes this for the indexes 0 and 1. Moving 0 to 1 overwrites the entry of 1, so [`moveNumericKeys`](https://github.com/bhouston/Chart.js/blob/verifyscript-case-study/src/core/core.controller.js) loses one hidden slice. A second contract shows that the entry of a removed value can move to a value that stays. If the third of four slices is hidden and `splice(1, 2)` removes it, the first slice is hidden.
 
 ```js
 chart.toggleDataVisibility(0);
@@ -67,7 +67,7 @@ chart.update();
 
 **The contract.** The elements in a range of values go from the ones found for its lower end to the ones found for its upper end. The result has to contain both.
 
-**The error.** The proof needs the lower end to come first. On a reversed axis it comes last, and VerifyScript shows a range that starts after its end. [`binarySearch`](https://github.com/bhouston/Chart.js/blob/verifyscript-contracts/src/core/core.interaction.ts) then returns an empty range. This happens if several points are within reach of the pointer.
+**The error.** The proof needs the lower end to come first. On a reversed axis it comes last, and VerifyScript shows a range that starts after its end. [`binarySearch`](https://github.com/bhouston/Chart.js/blob/verifyscript-case-study/src/core/core.interaction.ts) then returns an empty range. This happens if several points are within reach of the pointer.
 
 ```js
 const { x, y } = chart.getDatasetMeta(0).data[50];
@@ -81,7 +81,7 @@ chart.getElementsAtEventForMode(event, 'index', { intersect: true }, false); // 
 
 **The contract.** `start` and `end` are the ends of the value axis. On a horizontal axis these are the left and the right side.
 
-**The error.** VerifyScript refutes this. [`_getTargetPixel`](https://github.com/bhouston/Chart.js/blob/verifyscript-contracts/src/plugins/plugin.filler/filler.options.ts) always takes the bottom or the top of the scale. On a chart of 500 by 300 pixels, whose area goes from 20 to 494, `start` fills to `x = 300` and `end` to `x = 272`.
+**The error.** VerifyScript refutes this. [`_getTargetPixel`](https://github.com/bhouston/Chart.js/blob/verifyscript-case-study/src/plugins/plugin.filler/filler.options.ts) always takes the bottom or the top of the scale. On a chart of 500 by 300 pixels, whose area goes from 20 to 494, `start` fills to `x = 300` and `end` to `x = 272`.
 
 **The correct behavior.** The areas reach to `x = 20` and `x = 494`.
 
@@ -89,7 +89,7 @@ chart.getElementsAtEventForMode(event, 'index', { intersect: true }, false); // 
 
 **The contract.** The documentation says that “the label is hidden if it overlaps with another label”. Two rectangles that share an area have to count as overlapping.
 
-**The error.** [`isNotOverlapped`](https://github.com/bhouston/Chart.js/blob/verifyscript-contracts/src/scales/scale.radialLinear.js) only looks for corners of the new label inside the last visible one. VerifyScript finds a wide label that covers a narrow one without a corner inside it. A radar chart of 400 by 400 pixels with 60 labels that alternate between `P26` and `Product number 27` shows both of these labels, and they share 18 by 8 pixels.
+**The error.** [`isNotOverlapped`](https://github.com/bhouston/Chart.js/blob/verifyscript-case-study/src/scales/scale.radialLinear.js) only looks for corners of the new label inside the last visible one. VerifyScript finds a wide label that covers a narrow one without a corner inside it. A radar chart of 400 by 400 pixels with 60 labels that alternate between `P26` and `Product number 27` shows both of these labels, and they share 18 by 8 pixels.
 
 **The correct behavior.** The second label is hidden.
 
@@ -97,7 +97,7 @@ chart.getElementsAtEventForMode(event, 'index', { intersect: true }, false); // 
 
 **The contract.** The decimation works on columns of pixels and writes the points of a column when the next one starts. The last point must be alone in its column, or nothing writes the points before it.
 
-**The error.** VerifyScript refutes this for a width that is not a whole number. The last point is then in the same column as the points before it, and [`minMaxDecimation`](https://github.com/bhouston/Chart.js/blob/verifyscript-contracts/src/plugins/plugin.decimation.js) returns without them. Responsive charts can have such a width. We used 10,010 points on a chart 500.5 pixels wide, with a value of 99 at the position 10,005.
+**The error.** VerifyScript refutes this for a width that is not a whole number. The last point is then in the same column as the points before it, and [`minMaxDecimation`](https://github.com/bhouston/Chart.js/blob/verifyscript-case-study/src/plugins/plugin.decimation.js) returns without them. Responsive charts can have such a width. We used 10,010 points on a chart 500.5 pixels wide, with a value of 99 at the position 10,005.
 
 **The correct behavior.** The result ends with the last point and contains the peak, as it does at 500 pixels.
 

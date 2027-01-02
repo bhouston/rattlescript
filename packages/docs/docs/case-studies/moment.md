@@ -12,7 +12,7 @@ sidebar_label: Moment.js
 Check out the branch and run the verification:
 
 ```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/moment.git
+git clone --branch verifyscript-case-study https://github.com/bhouston/moment.git
 cd moment
 pnpm install --frozen-lockfile
 pnpm verify
@@ -20,7 +20,7 @@ pnpm verify
 
 ## Example contract
 
-A time zone offset has a sign, hours and minutes. [`signedOffset`](https://github.com/bhouston/moment/blob/verifyscript-contracts/src/lib/units/offset.js) turns them into minutes:
+A time zone offset has a sign, hours and minutes. [`signedOffset`](https://github.com/bhouston/moment/blob/verifyscript-case-study/src/lib/units/offset.js) turns them into minutes:
 
 ```js
 /**

@@ -12,7 +12,7 @@ sidebar_label: Axios
 Check out the branch and run the verification:
 
 ```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/axios.git
+git clone --branch verifyscript-case-study https://github.com/bhouston/axios.git
 cd axios
 npm ci
 npm run verify
@@ -20,7 +20,7 @@ npm run verify
 
 ## Example contract
 
-[`stripBOM`](https://github.com/bhouston/axios/blob/verifyscript-contracts/lib/utils.js) removes one leading byte order mark from a nonempty string and otherwise preserves the entire string.
+[`stripBOM`](https://github.com/bhouston/axios/blob/verifyscript-case-study/lib/utils.js) removes one leading byte order mark from a nonempty string and otherwise preserves the entire string.
 
 ```js
 /**

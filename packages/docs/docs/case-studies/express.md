@@ -12,7 +12,7 @@ sidebar_label: Express
 Check out the branch and run the verification:
 
 ```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/express.git
+git clone --branch verifyscript-case-study https://github.com/bhouston/express.git
 cd express
 npm ci
 npm run verify
@@ -22,7 +22,7 @@ npm run verify
 
 ### When can a response be fresh?
 
-The [request getters](https://github.com/bhouston/express/blob/verifyscript-contracts/lib/request.js) check the method and status before comparing cache validators. The first check accepts exactly `GET`, `HEAD` and `QUERY`. The second accepts every integer from 200 through 299 and the single status 304.
+The [request getters](https://github.com/bhouston/express/blob/verifyscript-case-study/lib/request.js) check the method and status before comparing cache validators. The first check accepts exactly `GET`, `HEAD` and `QUERY`. The second accepts every integer from 200 through 299 and the single status 304.
 
 ```js
 /**
@@ -35,7 +35,7 @@ function allowsFreshResponse(status) {
 }
 ```
 
-In the [response setter](https://github.com/bhouston/express/blob/verifyscript-contracts/lib/response.js), `isInvalidStatus` rejects exactly the integers outside 100 through 999. The setter checks integrality separately.
+In the [response setter](https://github.com/bhouston/express/blob/verifyscript-case-study/lib/response.js), `isInvalidStatus` rejects exactly the integers outside 100 through 999. The setter checks integrality separately.
 
 ## Bugs found
 

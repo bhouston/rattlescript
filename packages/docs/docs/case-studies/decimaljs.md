@@ -12,7 +12,7 @@ sidebar_label: decimal.js
 Check out the branch and run the verification:
 
 ```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/decimal.js.git
+git clone --branch verifyscript-case-study https://github.com/bhouston/decimal.js.git
 cd decimal.js
 npm install
 npm run verify
@@ -20,7 +20,7 @@ npm run verify
 
 ## Example contract
 
-Every rounded result of decimal.js depends on [`shouldRoundUp`](https://github.com/bhouston/decimal.js/blob/verifyscript-contracts/decimal.mjs). It has the rounding digit, whether other digits follow it, and one of nine rounding modes. The contract states each mode as the documentation describes it. In the modes 4 to 8, only an exact tie depends on the mode.
+Every rounded result of decimal.js depends on [`shouldRoundUp`](https://github.com/bhouston/decimal.js/blob/verifyscript-case-study/decimal.mjs). It has the rounding digit, whether other digits follow it, and one of nine rounding modes. The contract states each mode as the documentation describes it. In the modes 4 to 8, only an exact tie depends on the mode.
 
 ```js
 /**

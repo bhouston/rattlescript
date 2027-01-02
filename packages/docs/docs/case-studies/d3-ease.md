@@ -12,7 +12,7 @@ sidebar_label: D3 Ease
 Check out the branch and run the verification:
 
 ```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/d3-ease.git
+git clone --branch verifyscript-case-study https://github.com/bhouston/d3-ease.git
 cd d3-ease
 pnpm install --frozen-lockfile
 pnpm verify
@@ -20,7 +20,7 @@ pnpm verify
 
 ## Example contract
 
-The [quadratic](https://github.com/bhouston/d3-ease/blob/verifyscript-contracts/src/quad.js) and [cubic](https://github.com/bhouston/d3-ease/blob/verifyscript-contracts/src/cubic.js) functions start at zero and end at one. Their midpoints distinguish the curves.
+The [quadratic](https://github.com/bhouston/d3-ease/blob/verifyscript-case-study/src/quad.js) and [cubic](https://github.com/bhouston/d3-ease/blob/verifyscript-case-study/src/cubic.js) functions start at zero and end at one. Their midpoints distinguish the curves.
 
 | Function  | Progress halfway through | Proved range on the unit interval |
 | --------- | -----------------------: | --------------------------------- |

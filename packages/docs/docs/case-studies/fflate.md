@@ -12,7 +12,7 @@ sidebar_label: fflate
 Check out the branch and run the verification:
 
 ```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/fflate.git
+git clone --branch verifyscript-case-study https://github.com/bhouston/fflate.git
 cd fflate
 npm ci
 npm run verify
@@ -20,7 +20,7 @@ npm run verify
 
 ## Example contract
 
-[`ldsy`](https://github.com/bhouston/fflate/blob/verifyscript-contracts/src/index.ts) stores the length and the distance of a repeated sequence in one number. The contract says that the number cannot be confused with a literal byte, and that the reader gets both table index and extra bits back.
+[`ldsy`](https://github.com/bhouston/fflate/blob/verifyscript-case-study/src/index.ts) stores the length and the distance of a repeated sequence in one number. The contract says that the number cannot be confused with a literal byte, and that the reader gets both table index and extra bits back.
 
 ```ts
 /**
@@ -45,7 +45,7 @@ const ldsy = (l: number, d: number) => 268435456 | (l << 18) | d;
 
 **The contract.** A zero byte ends the file name in a GZIP header. No character of the name may give a zero byte.
 
-**The error.** VerifyScript refutes this for the character code 256. [`gznb`](https://github.com/bhouston/fflate/blob/verifyscript-contracts/src/index.ts) keeps the low 8 bits of each character, so every code that is a multiple of 256 ends the name early. The rest of the name is then read as compressed data. One of these characters is `一`, the Chinese word for “one”.
+**The error.** VerifyScript refutes this for the character code 256. [`gznb`](https://github.com/bhouston/fflate/blob/verifyscript-case-study/src/index.ts) keeps the low 8 bits of each character, so every code that is a multiple of 256 ends the name early. The rest of the name is then read as compressed data. One of these characters is `一`, the Chinese word for “one”.
 
 ```js
 const data = strToU8('hello');
@@ -59,7 +59,7 @@ gunzipSync(gzipSync(data, { filename: '一.txt' })); // Error: invalid block typ
 
 **The contract.** The year of a ZIP date has 7 bits and counts from 1980, so the result is between 1980 and 2107.
 
-**The error.** VerifyScript refutes this for the field 2147483648 and gives the year 1916. From 2044 on, the highest bit of the date is set, and [`zdy`](https://github.com/bhouston/fflate/blob/verifyscript-contracts/src/index.ts) moves it with `>>`, which keeps the sign.
+**The error.** VerifyScript refutes this for the field 2147483648 and gives the year 1916. From 2044 on, the highest bit of the date is set, and [`zdy`](https://github.com/bhouston/fflate/blob/verifyscript-case-study/src/index.ts) moves it with `>>`, which keeps the sign.
 
 ```js
 const zip = zipSync({ 'a.txt': [strToU8('hello'), { mtime: new Date(2050, 5, 15, 12) }] });

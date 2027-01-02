@@ -12,7 +12,7 @@ sidebar_label: Motion
 Check out the branch and run the verification:
 
 ```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/motion.git
+git clone --branch verifyscript-case-study https://github.com/bhouston/motion.git
 cd motion
 yarn install --immutable
 yarn verify
@@ -20,7 +20,7 @@ yarn verify
 
 ## Example contract
 
-[`setAxisDelta`](https://github.com/bhouston/motion/blob/verifyscript-contracts/packages/motion-dom/src/projection/geometry/delta-calc.ts) calculates how to move and scale an element so that it covers its old place, which is the start of a layout animation. The contract says that the scale is never `NaN`, also for an element without a size, and that changes too small to see become no change.
+[`setAxisDelta`](https://github.com/bhouston/motion/blob/verifyscript-case-study/packages/motion-dom/src/projection/geometry/delta-calc.ts) calculates how to move and scale an element so that it covers its old place, which is the start of a layout animation. The contract says that the scale is never `NaN`, also for an element without a size, and that changes too small to see become no change.
 
 ```ts
 /**
@@ -57,7 +57,7 @@ yarn verify
 
 **The contract.** An easing that starts slowly lies below the straight line from start to end. Both control points of its curve have to be below this line, and above it for an easing that ends slowly.
 
-**The error.** VerifyScript refutes this for the control points in [`supportedWaapiEasing`](https://github.com/bhouston/motion/blob/verifyscript-contracts/packages/motion-dom/src/animation/waapi/easing/supported.ts). Each of the two names has the curve of the other. Motion uses this table for the values that the browser animates, such as `opacity`, and its own functions for the others.
+**The error.** VerifyScript refutes this for the control points in [`supportedWaapiEasing`](https://github.com/bhouston/motion/blob/verifyscript-case-study/packages/motion-dom/src/animation/waapi/easing/supported.ts). Each of the two names has the curve of the other. Motion uses this table for the values that the browser animates, such as `opacity`, and its own functions for the others.
 
 ```ts
 animate(element, { opacity: [0, 1] }, { duration: 1, ease: 'circIn' });
@@ -72,7 +72,7 @@ animate(element, { x: [0, 100] }, { duration: 1, ease: 'circIn' });
 
 **The contract.** To animate a filter to `none`, Motion builds the same filter with neutral values. The function that splits the filter has to return each filter function as a whole.
 
-**The error.** The regular expression in [`filter.ts`](https://github.com/bhouston/motion/blob/verifyscript-contracts/packages/motion-dom/src/value/types/complex/filter.ts) ends a function at the first closing parenthesis. VerifyScript finds a `drop-shadow` that contains another one. The result has one parenthesis too few, and the browser rejects it.
+**The error.** The regular expression in [`filter.ts`](https://github.com/bhouston/motion/blob/verifyscript-case-study/packages/motion-dom/src/value/types/complex/filter.ts) ends a function at the first closing parenthesis. VerifyScript finds a `drop-shadow` that contains another one. The result has one parenthesis too few, and the browser rejects it.
 
 ```ts
 getAnimatableNone('filter', 'drop-shadow(0 0 10px rgba(0, 0, 0, 0.5)) blur(5px)');
@@ -85,7 +85,7 @@ getAnimatableNone('filter', 'drop-shadow(0 0 10px rgba(0, 0, 0, 0.5)) blur(5px)'
 
 **The contract.** Each element of a segment gets the same number of keyframes, which is their number in one play times the number of plays.
 
-**The error.** VerifyScript refutes this for the second element. [`createAnimationsFromSequence`](https://github.com/bhouston/motion/blob/verifyscript-contracts/packages/framer-motion/src/animation/sequence/create.ts) appends the repeated keyframes to an array that all elements of the segment share. The second element therefore repeats keyframes that already contain the repeats of the first.
+**The error.** VerifyScript refutes this for the second element. [`createAnimationsFromSequence`](https://github.com/bhouston/motion/blob/verifyscript-case-study/packages/framer-motion/src/animation/sequence/create.ts) appends the repeated keyframes to an array that all elements of the segment share. The second element therefore repeats keyframes that already contain the repeats of the first.
 
 ```ts
 animate([[[first, second], { x: [0, 100] }, { duration: 1, repeat: 1, ease: 'linear' }]]);
@@ -98,7 +98,7 @@ animate([[[first, second], { x: [0, 100] }, { duration: 1, repeat: 1, ease: 'lin
 
 **The contract.** The browser accepts keyframes only if their offsets lie between 0 and 1 and never go down.
 
-**The error.** For `opacity` and a scroll value, [`useTransform`](https://github.com/bhouston/motion/blob/verifyscript-contracts/packages/framer-motion/src/value/use-transform.ts) hands its input range to the browser as offsets, and does not check it. VerifyScript finds a range that goes down. The error is thrown while React attaches the element, so React removes the whole tree.
+**The error.** For `opacity` and a scroll value, [`useTransform`](https://github.com/bhouston/motion/blob/verifyscript-case-study/packages/framer-motion/src/value/use-transform.ts) hands its input range to the browser as offsets, and does not check it. VerifyScript finds a range that goes down. The error is thrown while React attaches the element, so React removes the whole tree.
 
 ```tsx
 const { scrollYProgress } = useScroll();
@@ -113,7 +113,7 @@ return <motion.div style={{ opacity }} />;
 
 **The contract.** CSS defines `skewX(t)` as `matrix(1, 0, tan(t), 1, 0, 0)`. The angle that Motion reads from this matrix has to be `t`.
 
-**The error.** In [`parse-transform.ts`](https://github.com/bhouston/motion/blob/verifyscript-contracts/packages/motion-dom/src/render/dom/parse-transform.ts), `skewX` reads the second number of the matrix and `skewY` the third. VerifyScript refutes the contract for every angle except 0. For a matrix in three dimensions, the same file reads the right numbers. The unit tests for the matrix in two dimensions have the same mistake: they call `matrix(1, 0.577350, 0, 1, 0, 0)` a `skewX`.
+**The error.** In [`parse-transform.ts`](https://github.com/bhouston/motion/blob/verifyscript-case-study/packages/motion-dom/src/render/dom/parse-transform.ts), `skewX` reads the second number of the matrix and `skewY` the third. VerifyScript refutes the contract for every angle except 0. For a matrix in three dimensions, the same file reads the right numbers. The unit tests for the matrix in two dimensions have the same mistake: they call `matrix(1, 0.577350, 0, 1, 0, 0)` a `skewX`.
 
 ```ts
 // CSS: transform: skewX(20deg)

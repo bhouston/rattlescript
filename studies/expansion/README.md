@@ -16,14 +16,18 @@ To inspect the checkout yourself, use the equivalent steps below. The runner rec
 name=fastify
 ref=$(node -p "require('./studies/expansion/projects.json')['$name'].ref")
 target=$(mktemp -d)
-git-dedup clone --branch verifyscript-contracts "https://github.com/bhouston/$name.git" "$target"
+git-dedup clone --branch verifyscript-case-study "https://github.com/bhouston/$name.git" "$target"
 git-dedup -C "$target" checkout --detach "$ref"
 node studies/expansion/compare.mjs "$name" "$target"
 ```
 
 ## Contracts on study branches
 
-For projects with a `proofs` list, the `verifyscript-contracts` branch contains the contracts. The manifest records the upstream repository, the original commit in `base` and the fork commit in `ref`. The job reads the root `verify.config.js` of the fork. The job saves `study-results/fork.json`. The list records evidence from publication. The survey counts verified declarations with nontrivial postconditions and records diagnostics separately. Each function counts once.
+The 67 reader branches use the published `verifyscript@0.0.27`. Each branch has a single study commit on its recorded upstream base. The original `verifyscript-contracts` branches and the separate [integration pins](../integration/projects.json) remain available for development. Three.js uses base `3927a1ffcee160651548290b611850d55962bc1b` and the revision recorded in the [extra reviews job](../../.github/workflows/studies.yml).
+
+The historical `proofs` lists identify declarations covered by each study. Some of these contracts intentionally fail on the original behavior. Read the page for the distinction between a public reproduction, a counterexample and an inconclusive result. Use the reader’s own package command to reproduce that snapshot. A development survey can produce different outcomes.
+
+For projects with a `proofs` list, the `verifyscript-case-study` branch contains the contracts. The manifest records the upstream repository, the original commit in `base` and the fork commit in `ref`. The job reads the root `verify.config.js` of the fork. The job saves `study-results/fork.json`. The list records evidence from publication. The survey counts verified declarations with nontrivial postconditions and records diagnostics separately. Each function counts once.
 
 Projects that need multiple verification settings declare named `checks` in their root `verify.config.js`. Keep each group's inputs, project and assumptions there. The CLI reads original sources, including TypeScript files checked in isolation. The study runner does not create JavaScript copies or supply additional file selections. Each comparison setting invokes the CLI once. An older comparison CLI must support the published configuration.
 
@@ -31,7 +35,7 @@ Read the combined top-level report. The CLI merges overlapping checks by declara
 
 [The inventory](inventory.mjs) counts JavaScript and TypeScript function bodies in the production paths listed in `roots` on the fork. That includes methods, accessors, arrows, nested functions and callbacks. It excludes constructors, declarations without bodies and test files. The count includes any helpers extracted on the branch. The reports describe those changes and each proof's input assumptions. A proof of a helper leaves its callers and the rest of the library unchecked.
 
-The [glMatrix contracts](https://github.com/bhouston/gl-matrix/tree/verifyscript-contracts/src) check the destination array and its returned identity together on the original JavaScript declarations. Each function has one entry in the inventory.
+The [glMatrix contracts](https://github.com/bhouston/gl-matrix/tree/verifyscript-case-study/src) check the destination array and its returned identity together on the original JavaScript declarations. Each function has one entry in the inventory.
 
 ## Contracts on the original project
 
@@ -43,7 +47,7 @@ Each study uses either a file and function inventory on a study branch or an inv
 
 For an optional audit of a previously clean inventory, append `--publication` to the direct `compare.mjs` command above. This checks the exact saved proof list, production count where recorded and absence of diagnostics against the workspace build. A mismatch calls for inspection. Studies that intentionally demonstrate a bug can fail this audit. It is neither a CI gate nor a prerequisite for publication. Always reproduce the reader's command with the pinned release.
 
-The [Three.js study](https://github.com/bhouston/three.js/tree/verifyscript-contracts) runs `npm run verify` from the root. The [historical inventory](three-baseline.txt) is only for maintainer comparisons. Its counts can differ from the published check because the review batches files separately. VerifyScript checks its own helpers through `verify` in regular CI.
+The [Three.js study](https://github.com/bhouston/three.js/tree/verifyscript-case-study) runs `npm run verify` from the root. The [historical inventory](three-baseline.txt) is only for maintainer comparisons. Its counts can differ from the published check because the review batches files separately. VerifyScript checks its own helpers through `verify` in regular CI.
 
 ## Measuring the effect of strict stores
 
@@ -70,7 +74,7 @@ To inspect permission inference on a single check, run `vsc check --json --study
 
 ## Collect proof levels and contract strength
 
-Keep the [review evidence](PROOF_REVIEW.md) here, separate from the public study pages. The ordinary workflow runs `--review` once per root configuration. It saves the same report under the inventory and strength filenames before checking the inventory. A failure in that inventory still fails the job. Compare the declarations in the report with the study before publishing counts. A review can include helpers without contracts, and a failed proof has no strength rating.
+Keep the [review evidence](PROOF_REVIEW.md) here, separate from the public study pages. The ordinary workflow runs `--review` once per root configuration. It saves the same report under the inventory and strength filenames for comparison with earlier measurements. The survey accepts complete reports with proof failures. Compare the declarations in the report with the study before publishing counts. A review can include helpers without contracts, and a failed proof has no strength rating.
 
 A full run also uploads a `reviews` artifact for VerifyScript and Three.js. The former uses the options from the self-check. The latter uses the declarations in the [maintainer inventory](three-baseline.txt), excluding the rejected entries. The Three.js `comparison.json` lists each baseline file and declaration name, its original batch report and, for a missing proof, a separate check of its source file with the same imports. A `verified` entry has a proof in the batch, regardless of the strength review. A `separate-only` entry warrants checking which dependency the batch adds. An `unverified` entry failed to reproduce either way. Only the batch reports count toward the original review. To collect those two locally, build the workspace packages, provide the pinned Three.js study checkout at `target` and run `pnpm exec tsx scripts/extra-reviews.ts`.
 

@@ -210,7 +210,7 @@ const featureLinks = {
     ['Effect 4 record inputs', '/docs/contracts#effect-4-input-records'],
     [
       'T3 Code skill formatter',
-      'https://github.com/bhouston/t3code/blob/verifyscript-contracts/packages/shared/src/skillDisplayName.ts',
+      'https://github.com/bhouston/t3code/blob/verifyscript-case-study/packages/shared/src/skillDisplayName.ts',
     ],
     issue(3208, 'Effect 4 schema limits'),
   ],

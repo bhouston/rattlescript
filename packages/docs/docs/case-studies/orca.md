@@ -12,7 +12,7 @@ sidebar_label: Orca
 Check out the branch and run the verification:
 
 ```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/orca.git
+git clone --branch verifyscript-case-study https://github.com/bhouston/orca.git
 cd orca
 pnpm install --frozen-lockfile
 pnpm verify
@@ -20,7 +20,7 @@ pnpm verify
 
 ## Example contract
 
-[`longImageTiles`](https://github.com/bhouston/orca/blob/verifyscript-contracts/src/shared/clipboard/long-image-tiles.ts) cuts a tall screenshot into tiles that an agent can read. The contract says that no tile is empty or reaches beyond the image.
+[`longImageTiles`](https://github.com/bhouston/orca/blob/verifyscript-case-study/src/shared/clipboard/long-image-tiles.ts) cuts a tall screenshot into tiles that an agent can read. The contract says that no tile is empty or reaches beyond the image.
 
 ```ts
 /**
@@ -46,7 +46,7 @@ A property with generated inputs adds that the tiles cover the whole image witho
 
 **The contract.** The table of known errors has an entry with its own translation for each message. A message that equals the text of an entry gets the key of this entry.
 
-**The error.** The inputs that VerifyScript generates refute this for the entry `Gemini project ID not found in API response`. [`findKnownRateLimitError`](https://github.com/bhouston/orca/blob/verifyscript-contracts/src/shared/agent-usage/status-copy/rate-limit-user-facing-error.ts) takes the first entry that the message equals or starts with. The shorter entry stands earlier in the table, so nothing reaches the longer one. It is the only entry with this problem.
+**The error.** The inputs that VerifyScript generates refute this for the entry `Gemini project ID not found in API response`. [`findKnownRateLimitError`](https://github.com/bhouston/orca/blob/verifyscript-case-study/src/shared/agent-usage/status-copy/rate-limit-user-facing-error.ts) takes the first entry that the message equals or starts with. The shorter entry stands earlier in the table, so nothing reaches the longer one. It is the only entry with this problem.
 
 ```ts
 getKnownRateLimitErrorKey('Gemini project ID not found in API response');
@@ -61,7 +61,7 @@ Orca creates this message itself when the answer of the Gemini API has no projec
 
 **The contract.** Every folder on the path of a changed entry gets a status in the File Explorer. For a changed submodule, a comment says that its path is the folder itself.
 
-**The error.** Git lists the files of an untracked folder one by one, but it lists a nested repository as a folder with a slash at the end. [`buildFolderStatusMap`](https://github.com/bhouston/orca/blob/verifyscript-contracts/src/shared/git/status/git-path-decoration.ts) removes the last part of each path that does not belong to a submodule. For `nested/`, nothing is left.
+**The error.** Git lists the files of an untracked folder one by one, but it lists a nested repository as a folder with a slash at the end. [`buildFolderStatusMap`](https://github.com/bhouston/orca/blob/verifyscript-case-study/src/shared/git/status/git-path-decoration.ts) removes the last part of each path that does not belong to a submodule. For `nested/`, nothing is left.
 
 ```ts
 const folders = buildFolderStatusMap([
@@ -78,7 +78,7 @@ getPathDecoration(folders, 'nested'); // null
 
 **The contract.** The text “(no commit message)” appears only for a commit without a message.
 
-**The error.** [`commitSubject`](https://github.com/bhouston/orca/blob/verifyscript-contracts/src/shared/git/history/git-history-log-parser.ts) takes the text before the first line break and does not look further if it is empty. The generated inputs refute the contract with a message of two blank lines and the letter `a`.
+**The error.** [`commitSubject`](https://github.com/bhouston/orca/blob/verifyscript-case-study/src/shared/git/history/git-history-log-parser.ts) takes the text before the first line break and does not look further if it is empty. The generated inputs refute the contract with a message of two blank lines and the letter `a`.
 
 ```sh
 git commit --allow-empty --cleanup=verbatim -m $'\nFix the parser'
@@ -94,7 +94,7 @@ The history in Orca shows “(no commit message)” for this commit. Tools that 
 
 **The promise.** The comment on the class says that it tracks new names “so delayed snapshot reads cannot revert them”. We cannot write this as a contract yet, because the class keeps its names in a `Map` with objects.
 
-**The error.** The first read that contains the new name makes [`reconcile`](https://github.com/bhouston/orca/blob/verifyscript-contracts/src/shared/agent-usage/rate-limits/antigravity-account-usage-name.ts) forget the change. A read that started before the rename and ends later then brings the old name back.
+**The error.** The first read that contains the new name makes [`reconcile`](https://github.com/bhouston/orca/blob/verifyscript-case-study/src/shared/agent-usage/rate-limits/antigravity-account-usage-name.ts) forget the change. A read that started before the rename and ends later then brings the old name back.
 
 ```ts
 const tracker = new AntigravityDisplayNameTracker();

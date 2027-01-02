@@ -14,12 +14,14 @@ Use the [CI strategy](CI_CASE_STUDY_STRATEGY.md) to protect a verifier feature. 
 
 Choose a maintained, permissively licensed project with testable behavior. Check its owner, fork status and default branch. Record the original revision and run the project’s tests before adding contracts. Use a fresh worktree and disable dependency lifecycle scripts when inspecting unfamiliar projects.
 
-- **Third-party projects** belong on `bhouston/<repo>`, branch `verifyscript-contracts`. Keep the original repository read-only. Never send it notifications through issues, PRs, comments or commit references. Check the push destination and preserve existing branch work.
+- **Third-party projects** belong on `bhouston/<repo>`, branch `verifyscript-case-study`. Keep the original repository read-only. Never send it notifications through issues, PRs, comments or commit references. Check the push destination and preserve existing branch work.
 - **Projects maintained by bhouston** use a PR to the original project’s default branch. Follow its contribution instructions, run CI including verification and merge after the checks pass. Follow [CONTRIBUTING.md](CONTRIBUTING.md) for VerifyScript itself.
+
+For a new fork study, start at the recorded upstream commit and publish one commit containing the contracts, the verification setup and any behavior-preserving refactors needed to state the contracts. Keep fixes and exploratory work off the reader’s branch. Compare the final tree with the base. Exercise the same public inputs on both versions, including boundary cases, mutation and aliasing. Retain a helper extraction only if callers still see the same behavior. Never overwrite another contributor’s work.
 
 ### 2. Set up one verification command
 
-Pin a published VerifyScript release as a dev dependency. Commit the lockfile, contracts, one root `verify.config.js` and one root package script, `"verify": "vsc"`. For example, to discover contracts in a source directory and produce a coverage report, use the following config.
+Pin the latest published VerifyScript release at the start of the study as a dev dependency. Commit the lockfile, contracts, one root `verify.config.js` and one root package script, `"verify": "vsc"`. For example, to discover contracts in a source directory and produce a coverage report, use the following config.
 
 ```js
 export default {
@@ -35,7 +37,7 @@ Use the same command and source files in the project’s own CI. Never require p
 
 ### 3. Check the contracts and findings
 
-- Start with documented behavior. Cover boundary values, mutation, aliasing and error cases. Preserve the original behavior and intended guarantees. Investigate changed proofs and document any genuine loss of coverage. Keep valid failing examples in the normal run. Never narrow a precondition just to make a failure disappear.
+- Start with documented behavior. Cover boundary values, mutation, aliasing and error cases. Preserve the original behavior and intended guarantees. Investigate changed proofs and document any genuine loss of coverage. State the intended behavior even when the current implementation violates it. Keep valid failing examples in the normal run. Never narrow a precondition just to make a failure disappear.
 - Use only VerifyScript’s contract review, replay and [generated inputs](packages/docs/docs/generated-inputs.md) to challenge the claims. Test discovery with a new annotated file and confirm that a deliberately false claim fails. Remove that temporary control before committing.
 - Count a bug once per mistake, even when it affects several functions. Confirm it through the original public API and check that the project did not intend the behavior. Count only findings made during the study. Keep uncertain cases separate.
 - Reproduce verifier bugs, confusing diagnostics and coverage blockers on the release and current main. Search open and closed issues first. File new cases in [VerifyScript](https://github.com/bhouston/verifyscript/issues) with a minimal example, command, actual and expected results, affected scope and appropriate labels. Prioritize false proofs and label them `bug` and `soundness`.
@@ -50,14 +52,14 @@ Use [Three.js](packages/docs/docs/case-studies/threejs.md) as the format. Link t
 > Check out the branch and run the verification:
 
 ```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/<repo>.git
+git clone --branch verifyscript-case-study https://github.com/bhouston/<repo>.git
 cd <repo>
 npm ci
 npm run verify
 ```
 
 - **Example contract**. Show one short contract and a concrete input.
-- **Bugs found**. Preserve the complete table and worked examples on refresh. List each confirmed mistake once with all affected public functions in backticks. Give the input, actual behavior and expected result. If there are none, say so. Only call a fix upstream after it lands there.
+- **Bugs found**. Preserve the complete table and worked examples on refresh. List each confirmed mistake once with all affected public functions in backticks. Give the input, actual behavior and expected result. Distinguish counterexamples printed by the command from findings made while writing contracts. Several diagnostics can describe one mistake, and some findings have no failing clause. If there are none, say so. Only call a fix upstream after it lands there.
 - **Why coverage stops here**. Retest the important blockers. Keep current examples, necessary assumptions and open issue links. Remove obsolete reasons and closed links. If a failure persists, reproduce it and find or file a follow-up. State the verified count here when it differs from the number checked.
 
 Omit proof-level tables, shared-input tutorials, integration history, locations of fixes, repeated guarantees and configuration trials. Keep suspected bugs only when there is evidence worth explaining.

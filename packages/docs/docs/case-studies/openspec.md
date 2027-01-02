@@ -12,7 +12,7 @@ sidebar_label: OpenSpec
 Check out the branch and run the verification:
 
 ```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/OpenSpec.git
+git clone --branch verifyscript-case-study https://github.com/bhouston/OpenSpec.git
 cd OpenSpec
 pnpm install --frozen-lockfile
 pnpm verify
@@ -20,7 +20,7 @@ pnpm verify
 
 ## Example contract
 
-[`unhonorable`](https://github.com/bhouston/OpenSpec/blob/verifyscript-contracts/src/utils/change-metadata.ts) prepares the reason why a marker in a file is not accepted. The reason can quote text from the file, and commands print it in the terminal. The contract says that no control character gets through, that the length stays the same, and that harmless text does not change.
+[`unhonorable`](https://github.com/bhouston/OpenSpec/blob/verifyscript-case-study/src/utils/change-metadata.ts) prepares the reason why a marker in a file is not accepted. The reason can quote text from the file, and commands print it in the terminal. The contract says that no control character gets through, that the length stays the same, and that harmless text does not change.
 
 ```ts
 /**
@@ -150,5 +150,7 @@ Without the mark, the same file is valid. `findMainSpecStructureIssues` compares
 | **A file keeps some `CRLF` line endings.** `applyLineEnding` turns `\r\r\n` into `\r\n` if it should write `\n`.                                                                                                             | `applyLineEnding`             | The documentation promises a uniform result, but two carriage returns in a row are rare.            |
 
 ## Why coverage stops here
+
+The command reports 114 verified declarations and 27 diagnostics. The exported `CANONICAL_INVOCATION` object can change outside the module. The checker also stops at calls to functions such as `resolveNextStep` when it lacks a proof for the callee.
 
 The text helpers operate on supplied file contents. They leave file access and asynchronous command execution unchecked. `findNestedChangesIn` uses nested functions ([#491](https://github.com/bhouston/verifyscript/issues/491)), and `getNestedValue` reads properties of an unknown value after a type check ([#2460](https://github.com/bhouston/verifyscript/issues/2460)).

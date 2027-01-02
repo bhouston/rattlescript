@@ -12,7 +12,7 @@ sidebar_label: Leaflet
 Check out the branch and run the verification:
 
 ```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/Leaflet.git
+git clone --branch verifyscript-case-study https://github.com/bhouston/Leaflet.git
 cd Leaflet
 npm ci
 npm run verify
@@ -20,7 +20,7 @@ npm run verify
 
 ## Example contract
 
-[`GridLayer`](https://github.com/bhouston/Leaflet/blob/verifyscript-contracts/src/layer/tile/GridLayer.js) calculates which tiles cover the visible pixels. The contract says that the last tile reaches the end of the range, and that no tile after it is needed.
+[`GridLayer`](https://github.com/bhouston/Leaflet/blob/verifyscript-case-study/src/layer/tile/GridLayer.js) calculates which tiles cover the visible pixels. The contract says that the last tile reaches the end of the range, and that no tile after it is needed.
 
 ```js
 /**
@@ -49,7 +49,7 @@ function lastTile(max, size) {
 
 ### A duration of 0 still animates the map
 
-**The contract.** The documentation of [`Map.panBy`](https://github.com/bhouston/Leaflet/blob/verifyscript-contracts/src/map/Map.js) calls `duration` the “duration of animated panning, in seconds”. For flights it says that an explicit `duration` takes precedence. So a given duration must be used:
+**The contract.** The documentation of [`Map.panBy`](https://github.com/bhouston/Leaflet/blob/verifyscript-case-study/src/map/Map.js) calls `duration` the “duration of animated panning, in seconds”. For flights it says that an explicit `duration` takes precedence. So a given duration must be used:
 
 ```text
 @ensures explicit: implies(duration !== undefined && duration >= 0, result === duration)
@@ -68,7 +68,7 @@ map.flyTo([40, 40], 6, { duration: 0.001 }); // moveend at once
 
 ### The center of a polygon on one line is off
 
-**The contract.** A comment in [`polygonCenter`](https://github.com/bhouston/Leaflet/blob/verifyscript-contracts/src/geometry/PolyUtil.js) says that the area is 0 when all points lie on one line, and that the function then takes the middle. A contract for three points on the line y = 3x fails:
+**The contract.** A comment in [`polygonCenter`](https://github.com/bhouston/Leaflet/blob/verifyscript-case-study/src/geometry/PolyUtil.js) says that the area is 0 when all points lie on one line, and that the function then takes the middle. A contract for three points on the line y = 3x fails:
 
 ```text
 @ensures flat: result === 0
@@ -110,7 +110,7 @@ new Polygon([
 Counterexample  lat = -Infinity, …, otherLat = -Infinity, …, $result = false
 ```
 
-**The error.** [`LatLng.equals`](https://github.com/bhouston/Leaflet/blob/verifyscript-contracts/src/geo/LatLng.js) compares the difference with the margin, and the difference of two infinite numbers is `NaN`.
+**The error.** [`LatLng.equals`](https://github.com/bhouston/Leaflet/blob/verifyscript-case-study/src/geo/LatLng.js) compares the difference with the margin, and the difference of two infinite numbers is `NaN`.
 
 ```js
 const position = new LatLng(0, -Infinity);
@@ -126,7 +126,7 @@ world.equals(world); // false
 
 ### A scale of 0 is ignored
 
-**The contract.** [`Transformation.transform`](https://github.com/bhouston/Leaflet/blob/verifyscript-contracts/src/geometry/Transformation.js) returns a transformed point, “optionally multiplied by the given scale”. A scale of 0 must give 0:
+**The contract.** [`Transformation.transform`](https://github.com/bhouston/Leaflet/blob/verifyscript-case-study/src/geometry/Transformation.js) returns a transformed point, “optionally multiplied by the given scale”. A scale of 0 must give 0:
 
 ```text
 @ensures zero: implies(scale === 0, Math.abs(result) === 0)

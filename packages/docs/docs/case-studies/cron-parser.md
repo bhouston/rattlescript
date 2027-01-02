@@ -12,7 +12,7 @@ sidebar_label: cron-parser
 Check out the branch and run the verification:
 
 ```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/cron-parser.git
+git clone --branch verifyscript-case-study https://github.com/bhouston/cron-parser.git
 cd cron-parser
 npm ci
 npm run verify
@@ -20,7 +20,7 @@ npm run verify
 
 ## Example contract
 
-[`findLastSecondBefore`](https://github.com/bhouston/cron-parser/blob/verifyscript-contracts/src/utils/calendar.ts) finds the moment of a clock change with a binary search. The contract says that the result lies in the range and that the change happens in the second after it.
+[`findLastSecondBefore`](https://github.com/bhouston/cron-parser/blob/verifyscript-case-study/src/utils/calendar.ts) finds the moment of a clock change with a binary search. The contract says that the result lies in the range and that the change happens in the second after it.
 
 ```ts
 /**
@@ -78,7 +78,7 @@ days; // [1968, 996, 1038, 1025, 1007, 958, 1008]
 
 ### Setting the current weekday moves a Sunday by a week
 
-**The contract.** [`getDay`](https://github.com/bhouston/cron-parser/blob/verifyscript-contracts/src/CronDate.ts) returns 0 for Sunday. Setting a date to the weekday that it already has must not move it.
+**The contract.** [`getDay`](https://github.com/bhouston/cron-parser/blob/verifyscript-case-study/src/CronDate.ts) returns 0 for Sunday. Setting a date to the weekday that it already has must not move it.
 
 **The error.** VerifyScript refutes this for a Sunday. `setDay` passes the number to Luxon, where Sunday is 7, so 0 means the Sunday before.
 
