@@ -83,3 +83,39 @@ jobs:
           name: ${{ matrix.name }}
           path: study-results/
           if-no-files-found: warn
+  three:
+    if: inputs.studies == 'three.js'
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: tooling
+      - uses: actions/checkout@v7
+        with:
+          path: target
+          persist-credentials: false
+          repository: bhouston/three.js
+          ref: f088c002a7ce49d9ec4929c7e1f8e121a37ea1c1
+          sparse-checkout: |
+            src
+            verification
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - working-directory: target
+        run: |
+          patch -p1 --fuzz=0 < ../tooling/three.diff
+          cd verification
+          npm ci --ignore-scripts
+          node_modules/.bin/vsc --version
+          npm test
+      - working-directory: target/verification
+        if: always()
+        run: npm run check
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: three
+          path: target/**/coverage/three/
