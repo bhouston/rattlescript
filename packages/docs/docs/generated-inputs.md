@@ -35,7 +35,7 @@ The checker also tries generated inputs of its own: short arrays of numeric reco
 
 ```sh
 vsc test bill.ts --seed 114 --inputs 100
-vsc test bill.ts --json --timeout 5000
+vsc test bill.ts --json --timeout 5s
 ```
 
 The command reads the JSDoc preconditions and postconditions. It does not check the function body or follow imports. Node must be able to import the file directly, including any TypeScript dependencies.

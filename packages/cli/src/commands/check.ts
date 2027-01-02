@@ -1,4 +1,4 @@
-import { heapMiB } from '../heap.js';
+import { heapMiB } from '../quantities.js';
 import { appendFileSync, writeFileSync } from 'node:fs';
 import { relative, resolve } from 'node:path';
 import { defineCommand } from 'yargs-file-commands';

@@ -83,6 +83,7 @@ export async function configArguments(args: string[]): Promise<Settings> {
   function applies(key: string) {
     if (build.includes(key)) return command === 'build';
     if (key === 'json') return command !== 'build';
+    if (key === 'timeout') return command === 'test' || command === 'replay';
     if (key === 'isolated') return command === 'check' || command === 'replay';
     if (sharedOptions.includes(key)) return command !== 'test';
     return command === 'check';

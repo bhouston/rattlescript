@@ -40,7 +40,7 @@ vsc check search.js
 - Without files or a configured selection, it checks the project of the [nearest `tsconfig.json`](tsconfig.md).
 - `--isolated` checks only the annotated functions and instance methods of a JavaScript file.
 - `--json` prints the report as JSON.
-- Each solver attempt gets 10 seconds of processor time by default. Use `vsc check --query-timeout-ms 30000` to allow 30 seconds per attempt. A function can require several attempts. If the solver cannot settle a query, the check reports an inconclusive result and continues with other functions.
+- Each solver attempt gets 10 seconds of processor time by default. Use `vsc check --query-timeout 30s` to allow 30 seconds per attempt. The CLI and config accept decimal seconds or milliseconds. For example, `queryTimeout: 1.5`, `queryTimeout: "1.5S"` and `queryTimeout: "1500ms"` are equivalent. Suffixes ignore case. Fractional milliseconds round up. For `vsc test` and `vsc replay`, `--timeout` and `timeout` use the same syntax and default to five seconds. A function can require several attempts. If the solver cannot settle a query, the check reports an inconclusive result and continues with other functions.
 - The CLI worker defaults to a 1 GiB JavaScript heap. Native allocations, solver memory and the parent process can bring total memory use above that limit. Use `vsc check --heap-size 4g` or `heapSize: "4gb"` in the config for 4 GiB per process. Numbers without units are bytes. Use an integer or decimal with an optional case-insensitive `b`, `k`, `kb`, `m`, `mb`, `g` or `gb` suffix. Units use powers of 1024, and the limit rounds up to whole MiB. For example, `1.5G` sets 1536 MiB. The flag overrides the config. Explicit Node heap limits take precedence over both. This option requires the executable because an existing Node process cannot resize its heap.
 - If the verifier stops early, `vsc` and `vsc check` print partial results and exit with code 2. With `--json`, look for `complete: false` and an `outcomes` array of provisional function results. It can be empty if checking stopped before the first proof. Only a complete report includes full diagnostics and proof assumptions. Run the command again to start a fresh check.
 - [`--clause-coverage`](diagnostics.md#find-clauses-that-did-not-get-a-proof) prints the status of each clause, including any the checker could not reach.
@@ -137,7 +137,7 @@ Run `vsc replay next.ts`. The checker reports the failed `grows` clause at zero.
 | `skipped`             | An unsupported case, such as an incomplete model, with a reason      |
 | `threw`               | The function threw                                                   |
 | `error`               | A loading error, a missing name or a failure evaluating the contract |
-| `timeout`             | The child exceeded `--timeout` (default 5000 milliseconds)           |
+| `timeout`             | The child exceeded `--timeout` (default 5s)                          |
 
 - Replay supports synchronous named function exports and named declarations such as `export default function label(s)`. The arguments can be scalars and one dense array of up to eight scalars or plain records with scalar fields. TypeScript must run under Node's built-in type stripping.
 - With `--isolated`, replay checks the file as `vsc check --isolated` does. It also accepts a CommonJS export and a method of an exported class.
