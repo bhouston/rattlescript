@@ -17,14 +17,12 @@ Point the `release` branch at the commit to publish. It must be a commit of `mai
 ```sh
 git fetch origin main
 git push origin origin/main:refs/heads/release
-gh workflow run release.yml --ref release -f dry_run=true
-```
-
-Review the preview, including the proposed version. Every release currently increments the patch version, including releases with new features or breaking changes. The `releaseRules` in `release.config.js` set this. Versions count up from the last `v*` tag on the `release` branch, so the first release needs a `v0.0.9` tag to become 0.0.10. With no tag, semantic-release starts at 1.0.0.
-
-```sh
 gh workflow run release.yml --ref release
 ```
+
+A separate dry run is unnecessary. The publishing workflow runs the same pre-publication checks. To preview a release without publishing, add `-f dry_run=true` to the workflow command.
+
+Every release currently increments the patch version, including releases with new features or breaking changes. The `releaseRules` in `release.config.js` set this. Versions count up from the last `v*` tag on the `release` branch, so the first release needs a `v0.0.9` tag to become 0.0.10. With no tag, semantic-release starts at 1.0.0.
 
 The workflow checks that the commit belongs to `main` and reruns CI. Do not push to `release` until it finishes. It publishes `@verifyscript/ir` first, then core, then the CLI and the TypeScript plugin. Each has an exact dependency on the matching version of the one before it: core on `@verifyscript/ir`, the CLI and the plugin on core. GitHub receives a version tag, release notes and the tarballs. The source manifests retain development versions.
 
