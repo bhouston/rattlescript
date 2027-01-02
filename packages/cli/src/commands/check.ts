@@ -1,3 +1,4 @@
+import { checkFlags, selectOptions } from '@verifyscript/core/option-policy';
 import { heapMiB } from '../quantities.js';
 import { appendFileSync, writeFileSync } from 'node:fs';
 import { relative, resolve } from 'node:path';
@@ -217,7 +218,17 @@ export const command = defineCommand({
       },
       watch: {
         type: 'boolean',
-        conflicts: ['json', 'evidence', 'assumptions', 'review', 'review-changes', 'gen-tests', 'format'],
+        conflicts: [
+          'json',
+          'evidence',
+          'assumptions',
+          'review',
+          'review-changes',
+          'gen-tests',
+          'format',
+          'modular',
+          'workers',
+        ],
         describe: 'Check again whenever an input or a file it imports changes',
       },
     } as const),
@@ -245,23 +256,13 @@ export const command = defineCommand({
       (!Number.isSafeInteger(args.workers) || args.workers < 1 || args.workers > 2147483647)
     )
       throw new Error('Expected workers to be a positive integer from 1 to 2147483647');
-    options.modular = args.modular;
+    Object.assign(options, selectOptions(args, checkFlags));
     const moduleBatches: number[] = [];
     if (args.modular) options.onModuleBatch = (batch) => moduleBatches.push(batch.length);
-    options.workers = args.workers;
     options.proofLevels = true;
-    options.isolated = args.isolated;
-    options.assumeStableGlobals = args.assumeStableGlobals;
-    options.assumeNoExternalAliasing = args.assumeNoExternalAliasing;
-    options.strictStores = args.strictStores;
-    options.closedRegexImports = args.closedRegexImports;
-    options.closedCollectionImports = args.closedCollectionImports;
-    options.closedHelperImports = args.closedHelperImports;
-    options.inverseTrigImplementation = args.inverseTrigImplementation;
     // A strict policy about contracts is a policy about the functions without one.
     options.contractsOnly =
       (!args.files.length || !!args.contractsOnly) && !args.all && !args.isolated && !args.requirePostconditions;
-    options.warnNumberTypes = args.warnNumberTypes;
     if (args.traceSolver)
       options.onQuery = (timing) => console.error(JSON.stringify({ argv: process.argv.slice(2), ...timing }));
     const { genTests, json } = args;

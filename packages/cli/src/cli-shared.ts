@@ -1,3 +1,4 @@
+import { sharedFlags, selectOptions } from '@verifyscript/core/option-policy';
 import { milliseconds } from './quantities.js';
 import { existsSync, globSync, readFileSync, statSync } from 'node:fs';
 import { relative, resolve } from 'node:path';
@@ -122,7 +123,7 @@ export const nullChecks = ({ strictNullChecks, strict }: Project['compilerOption
 export function verificationOptions(args: SourceArguments) {
   const summaries: ContractSummary[] = [];
   const options: Options = {
-    requirePostconditions: args.requirePostconditions,
+    ...selectOptions(args, sharedFlags),
     onSummary: (summary) => summaries.push(summary),
     numericMode: args.safeInteger ? 'safe-integer' : args.mixed ? 'mixed' : args.float64 ? 'float64' : undefined,
     schemaPlugins:
@@ -137,11 +138,7 @@ export function verificationOptions(args: SourceArguments) {
         : args.approvedContracts === 'none'
           ? []
           : expandGlobs(packs(args.approvedContracts)),
-    requireCertificates: args.requireCertificates,
-    inlineCalls: args.inlineCalls,
-    queryResourceLimit: args.queryResourceLimit,
     queryTimeoutMs: args.queryTimeout === undefined ? undefined : milliseconds(args.queryTimeout),
-    failFast: args.failFast,
   };
   return { options, summaries };
 }
