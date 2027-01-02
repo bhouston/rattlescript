@@ -1,4 +1,5 @@
 import ts from 'typescript';
+import { storedElements } from './write-index.js';
 import { typeAt } from './class-types.js';
 import { checksOf, passed as passedTests } from './checked-values.js';
 import { marker } from './lowering.js';
@@ -2049,14 +2050,12 @@ export function hiddenMisfits(file: ts.SourceFile, context: Context) {
       const target = map ? types[1] : set ? types[0] : type.getNumberIndexType();
       for (const value of write.values) item(value, target);
     } else if (types.length && node.arguments?.[0]) {
-      const list = unwrap(node.arguments[0]);
-      if (!ts.isArrayLiteralExpression(list)) return;
-      for (const entry of list.elements) {
-        const pair = unwrap(entry);
+      for (const entry of storedElements(node.arguments[0]) ?? []) {
         if (set) item(entry, types[0]);
-        else if (ts.isArrayLiteralExpression(pair)) {
-          item(pair.elements[0], types[0]);
-          item(pair.elements[1], types[1]);
+        else {
+          const pair = storedElements(entry);
+          item(pair?.[0], types[0]);
+          item(pair?.[1], types[1]);
         }
       }
     }

@@ -11,15 +11,23 @@ const cases = [
     'this.xs.splice(0, 0, p.x)',
     'this.xs[0] = p.x',
     'this.xs.push(...[p.x])',
+    'const vs = [p.x]; this.xs.push(...vs)',
+    'const vs = [p.x]; this.xs.push.apply(this.xs, vs)',
+    'const vs = [p.x]; Reflect.apply(Array.prototype.push, this.xs, vs)',
+    'this.xs.push(...Array.of(p.x))',
+    'const item = [p.x]; this.xs.splice(0, 0, ...item)',
     'this.xs.push.call(this.xs, p.x)',
     'Array.prototype.push.call(this.xs, p.x)',
     'Array.prototype.push.apply(this.xs, [p.x])',
     'Reflect.apply(Array.prototype.push, this.xs, [p.x])',
     "this.xs['unshift'](...[p.x])",
   ].map((write) => [write, ...array]),
-  ...["this.m.set('a', p.x)", "this.m.set('a', null as unknown as number)", "this.m = new Map([['a', p.x]])"].map(
-    (write) => [write, ...map],
-  ),
+  ...[
+    "const vs: [string, number][] = [['a', p.x]]; this.m = new Map(vs)",
+    "this.m.set('a', p.x)",
+    "this.m.set('a', null as unknown as number)",
+    "this.m = new Map([['a', p.x]])",
+  ].map((write) => [write, ...map]),
 ];
 
 test.each(cases)('a reader cannot rely on the value stored by %s', async (write, field, read) => {

@@ -1,4 +1,5 @@
 import ts from 'typescript';
+import { isGlobal } from './scopes.js';
 import {
   accessKey,
   constantKey,
@@ -16,13 +17,44 @@ export const arrayWrites = new Set([...addingArrays, 'pop', 'shift', 'sort', 're
 export const mutators = new Set([...arrayWrites, 'set', 'add', 'delete', 'clear']);
 const changers = new Set([...addingArrays, 'set', 'add']);
 
-/** Inline literal spreads only. Keep an opaque spread so callers can compare its element type. */
-function expanded(args: readonly ts.Expression[]): ts.Expression[] {
-  return args.flatMap((arg) => {
-    if (!ts.isSpreadElement(arg)) return arg;
-    const list = unwrap(arg.expression);
-    return ts.isArrayLiteralExpression(list) ? expanded(list.elements) : arg;
-  });
+/** Values of an explicit list, including a list saved in a local constant. */
+function elements(expression: ts.Expression) {
+  let list = unwrap(expression);
+  const seen = new Set<ts.Expression>();
+  while (ts.isIdentifier(list) && !seen.has(list)) {
+    seen.add(list);
+    list = constantValue(list);
+  }
+  if (ts.isArrayLiteralExpression(list)) return list.elements;
+  if (!ts.isCallExpression(list)) return;
+  const method = unwrap(list.expression);
+  if (!isAccess(method) || accessKey(method)?.text !== 'of') return;
+  const owner = unwrap(method.expression);
+  if (ts.isIdentifier(owner) && owner.text === 'Array' && isGlobal(owner)) return list.arguments;
+}
+
+/** A list can spread the same list twice. Preserve the first two positions for keys and
+ * splice offsets, then visit each spread only once to avoid exponential expansion. */
+function expanded(args: readonly ts.Expression[]) {
+  const result: ts.Expression[] = [];
+  const visited = new Map<readonly ts.Expression[], number>();
+  function visit(list: readonly ts.Expression[]) {
+    const position = Math.min(result.length, 2);
+    if (visited.get(list) === position) return;
+    visited.set(list, position);
+    for (const arg of list) {
+      const nested = ts.isSpreadElement(arg) && elements(arg.expression);
+      if (nested) visit(nested);
+      else result.push(arg);
+    }
+  }
+  visit(args);
+  return result;
+}
+
+export function storedElements(expression: ts.Expression) {
+  const list = elements(expression);
+  return list && expanded(list);
 }
 
 /** Resolve explicit receivers and literal argument lists before classifying the method. */
@@ -41,8 +73,7 @@ function invocation(call: ts.CallExpression) {
     const at = via === 'Reflect.apply' ? 1 : 0;
     receiver = args.at(at);
     const given = args.at(at + 1);
-    const list = given && unwrap(given);
-    args = via === 'call' ? args.slice(1) : list && ts.isArrayLiteralExpression(list) ? list.elements : [];
+    args = via === 'call' ? args.slice(1) : ((given && elements(given)) ?? []);
   } else if (isAccess(method)) receiver = method.expression;
   return { receiver, method, args, via, reflection: via === 'direct' ? reflection : reflectedName(method) };
 }
