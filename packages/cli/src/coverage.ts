@@ -47,7 +47,7 @@ export function mergeCoverage(reports: Coverage[]): Coverage {
       for (const entry of declarations) {
         const key = entry.line + ':' + entry.column;
         const previous = entries.get(key);
-        if (!previous?.level || entry.level === 'core') entries.set(key, entry);
+        if (!previous?.level || entry.level === 'conditional') entries.set(key, entry);
       }
     }
   return totals(Array.from(files, ([file, entries]) => ({ file, declarations: [...entries.values()] })));
