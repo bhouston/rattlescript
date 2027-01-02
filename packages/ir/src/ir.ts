@@ -174,7 +174,14 @@ export interface Diagnostic extends Location {
 }
 /** What the solver could not establish, for code that treats some failures differently. Never read it from the message. */
 export type FailureKind =
+  | 'inconclusive'
+  | 'division-by-zero'
+  | 'index-out-of-bounds'
+  | 'integer-conversion'
+  | 'precondition'
+  | 'infeasible-inputs'
   | 'postcondition'
+  | 'code-unit-conversion'
   | 'code-unit'
   | 'assertion'
   | 'needed-integer'
@@ -187,8 +194,26 @@ export const failed = { postcondition: 'Postcondition failed', assertion: 'Asser
 export interface ProofDiagnostic extends Diagnostic {
   /** Present on every failure from the solver, and absent on code that never reached it. */
   kind?: FailureKind;
+  /** The obligation that an inconclusive attempt was checking, for retries such as integer widening. */
+  obligation?: FailureKind;
+  /** The function whose precondition failed. */
+  callee?: string;
+  /** Diagnostic before appending the list of lines, for source remapping. */
+  loopMessage?: string;
   /** The loops that need an invariant. Their lines end the message. */
   loops?: Location[];
+}
+
+/** Attach loop locations after mapping them into the coordinate system of the diagnostic. */
+export function withLoopLines(d: ProofDiagnostic, loops: Location[]): ProofDiagnostic {
+  const loopMessage = d.loopMessage ?? d.message;
+  const lines = [...new Set(loops.map(({ line }) => line))].join(', ');
+  return {
+    ...d,
+    loopMessage,
+    loops,
+    message: loopMessage + '. No inferred invariant proves it. Write an invariant for the loop at line ' + lines,
+  };
 }
 /**
  * A field that only some members of a tagged union have: the values of the tag in those, as in `"square"|"circle"`. Or

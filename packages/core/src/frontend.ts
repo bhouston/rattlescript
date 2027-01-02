@@ -490,9 +490,13 @@ function unsupportedStatement(node: ts.Node, native: boolean) {
   if (ts.isClassDeclaration(node)) {
     if (native) return 'Unsupported top-level class in a .vts file. Declare classes in a .ts or .js file';
     const part = hasContractTag(node) && uncheckedPart(node);
-    return part
-      ? `Unsupported top-level class. Its contracts are not checked, because it ${part}. Remove that, or move the contracts to functions`
-      : 'Unsupported top-level class. Add JSDoc contracts to its methods to check them';
+    if (part)
+      return `Unsupported top-level class. Its contracts are not checked, because it ${part}. Remove that, or move the contracts to functions`;
+    throw new Unsupported(
+      node,
+      'Unsupported top-level class. Add JSDoc contracts to its methods to check them',
+      'unannotated-class',
+    );
   }
   if (addsToPrototype(node)) return oldClassUnsupported;
   if (commonJs(node)) return commonJsUnsupported;
@@ -4000,6 +4004,7 @@ export function lower(
         ? { ...location(external.use.node), message: importProblem(external.use, e.message, e.node) }
         : {
             ...location(e.node),
+            ...(e.reason === 'unannotated-class' && { unannotatedClass: true }),
             message: owner && assumed.has(owner) ? `Cannot trust ${declaredName(owner)}: ${e.message}` : e.message,
           };
       // Code such as `eval` stops the check of its function and then that of the file.

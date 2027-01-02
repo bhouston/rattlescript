@@ -3,6 +3,7 @@ import { parallelGroups } from './proof-workers.js';
 import { validQueryLimit } from './verified-es.js';
 import type { ClauseInventory } from './clause-coverage.js';
 import {
+  withLoopLines,
   type ProofTape,
   type ProofPass,
   type ProofGoal,
@@ -97,7 +98,7 @@ import { browserArguments, browserObjects, otherMaps, seenAs, wrongStores, type 
 import { namesOf } from './scopes.js';
 import { boundArrow, functionNames, loadsNothing, moduleSpecifier } from './module-scope.js';
 import { shownName } from './object-methods.js';
-import { findJsx, location } from './unsupported.js';
+import { findJsx, location, type FrontendDiagnostic } from './unsupported.js';
 import type { CompileOptions, CompileReport, Evidence, Options, Output } from './verify.js';
 
 /** Extra results that an entry point asks for. {@link analyze} adds to the lists that are present. */
@@ -670,8 +671,8 @@ function stoppedFunctions(
       const [first, last] = [node.getStart(source, true), node.end].map(
         (position) => source.getLineAndCharacterOfPosition(position).line + 1,
       );
-      const own = (d: Diagnostic) =>
-        (d.file === file && first! <= d.line && d.line <= last!) || d.message.startsWith(`${name.getText(source)} `);
+      const own = (d: FrontendDiagnostic) =>
+        (d.file === file && first! <= d.line && d.line <= last!) || d.subject === name.getText(source);
       if (diagnostics.some(own)) return [];
       const place = `${basename(cause.file)}:${cause.line}`;
       const message = `${shownName(name.getText(source))} is not checked. A problem in ${place} stops the check of all files that imports connect to it. ${cause.message}`;
@@ -1484,8 +1485,23 @@ async function checkProgram(
       result,
       replayTests(tests.file, firstCase, [...found, ...suppressed], original, groups, loaded, config.projected),
     );
-  if (!kinds) for (const d of original) delete d.kind;
+  for (const d of original as FrontendDiagnostic[]) {
+    delete d.subject;
+    if (!classes) {
+      delete d.loopMessage;
+      delete d.unresolvedClass;
+    }
+    if (!kinds) clearFailure(d);
+  }
   return { ...result, diagnostics: original, checked: { loaded, groups, names, types, running, apart, mayBe } };
+}
+
+/** Drop the internal details after all consumers have inspected the failure. */
+export function clearFailure(d: FrontendDiagnostic) {
+  delete d.kind;
+  delete d.callee;
+  delete d.obligation;
+  delete d.unannotatedClass;
 }
 
 /** The signature of a function with `@trusted`, whose declaration then has its place in the original source. */
@@ -1970,8 +1986,7 @@ function atLoops(d: ProofDiagnostic, place: (at: ProofDiagnostic) => ProofDiagno
     const { file, line, column } = place({ ...loop, message: '' });
     return { file, line, column };
   });
-  const lines = [...new Set(loops.map(({ line }) => line))].join(', ');
-  return { ...mapped, loops, message: mapped.message.replace(/[\d, ]+$/, ' ' + lines) };
+  return withLoopLines(mapped, loops);
 }
 
 const diagnosticKey = ({ file, line, column, message }: Diagnostic) => JSON.stringify([file, line, column, message]);
@@ -2042,22 +2057,25 @@ async function checkClasses(
   const goals = collectors.clauses?.goals;
   if (goals) for (let i = offset; i < goals.length; i++) goals[i] = locate(goals[i]);
   // The JavaScript form of a class has no schemas, so an error there does not name them.
-  const explain = (d: ProofDiagnostic): ProofDiagnostic => {
-    const at = locate(d);
+  const explain = (d: FrontendDiagnostic): ProofDiagnostic => {
+    const { unresolvedClass, ...at } = locate(d);
     const source = classes.generated.get(resolve(d.file))?.source;
     const members = source && !d.counterexample && classes.schemas.get(resolve(source.fileName));
     if (!members) return at;
     const offset = source.getPositionOfLineAndCharacter(at.line - 1, at.column - 1);
     const named = members.some(
       ({ member, names }) =>
-        (member.pos <= offset && offset < member.end) ||
-        names.some((name) => d.message.startsWith(`Cannot resolve ${name},`)),
+        (member.pos <= offset && offset < member.end) || names.some((name) => unresolvedClass === name),
     );
     return named ? { ...at, message: at.message + '. ' + schemaInClass } : at;
   };
   return {
     ...result,
-    diagnostics: result.diagnostics.map((d) => atLoops(d, (at) => (at === d ? explain(d) : locate(at)))),
+    diagnostics: result.diagnostics.map((d) => {
+      const mapped = atLoops(d, (at) => (at === d ? explain(d) : locate(at)));
+      delete mapped.loopMessage;
+      return mapped;
+    }),
     assumptions: result.assumptions.map(locate),
     evidence: result.evidence.map((item) => ({ ...locate(item), goals: item.goals.map(locate) })),
   };
@@ -2344,6 +2362,7 @@ export async function analyze(
     linkedFunctions(checked),
     config.assumeNoExternalAliasing,
   );
+  for (const issue of selected.diagnostics as FrontendDiagnostic[]) delete issue.subject;
   diagnostics.push(...selected.diagnostics);
   const used = new Set<string>();
   if (selected.classes.roots.length) {

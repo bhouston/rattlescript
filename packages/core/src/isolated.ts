@@ -53,7 +53,7 @@ import { bindingOf, bindingsFrom, bindingsOf, isGlobal, namesOf, scopeOf } from 
 import { pageObjects, timerFunctions } from './library.js';
 import { numberVariable, varProblem } from './var-scope.js';
 import { topLevel } from './untrusted.js';
-import { fail, findJsx, jsxUnsupported, location, Unsupported } from './unsupported.js';
+import { fail, findJsx, jsxUnsupported, location, Unsupported, UnresolvedClass } from './unsupported.js';
 import { flowSyntax, commentReturnType, commentType } from './syntax.js';
 
 /** Text of the projection, and where it comes from. */
@@ -67,7 +67,7 @@ type Piece = {
   /** The helper that this import takes from another file. */
   helper?: ts.Identifier;
 };
-type ErrorAt = (offset: number, message: string) => Diagnostic;
+type ErrorAt = (offset: number, message: string, recovery?: 'trailing') => Diagnostic;
 
 function closedNumericExpression(node: ts.Expression): boolean {
   if (ts.isNumericLiteral(node) || mathConstant(node) !== undefined) return true;
@@ -874,7 +874,10 @@ function project(
     if (e instanceof Unsupported) methodSources.reject(e.node);
     return e instanceof Unsupported
       ? { ...location(e.node), message: e.message }
-      : error(node.getStart(), (e as Error).message);
+      : {
+          ...error(node.getStart(), (e as Error).message),
+          ...(e instanceof UnresolvedClass && { unresolvedClass: e.reference }),
+        };
   }
   /** Refuse a trusted function that changes an object of its caller. Its body gets no other check. */
   function keepsArguments(statement: ts.Statement) {
@@ -1292,8 +1295,12 @@ function project(
   // The other members rely on the array, so none is checked if one of them is not.
   if (broken) return broken;
   for (const offset of unbound)
-    if (!classesOnly || source.statements.some((s) => ts.isClassDeclaration(s) && s.pos <= offset && offset < s.end))
-      return error(offset, strayTag(source, offset, 'Expected a contract on a function or instance method'));
+    if (!classesOnly || source.statements.some((s) => ts.isClassDeclaration(s) && s.pos <= offset && offset < s.end)) {
+      const problem = strayTag(source, offset);
+      return problem
+        ? error(offset, problem)
+        : error(offset, 'Expected a contract on a function or instance method', 'trailing');
+    }
   if (pieces.some((piece) => piece.construction))
     pieces.push({ origin: 0, text: "\nimport { assert as post$$assert } from '@verifyscript/core';\n" });
   // The functions share a lookup table, so it stays outside them.

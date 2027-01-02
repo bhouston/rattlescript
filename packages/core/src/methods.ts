@@ -1,3 +1,4 @@
+import { UnresolvedClass } from './unsupported.js';
 import { declares, resultAnnotation, MethodSymbols } from './method-symbols.js';
 import { tableOf } from './constant-tables.js';
 import { integerInRange } from './verified-es.js';
@@ -1944,7 +1945,8 @@ export class Methods {
         return;
       }
       if (!parent || seen.has(parent))
-        throw new Error(
+        throw new UnresolvedClass(
+          base.getText(),
           'Cannot resolve ' + base.getText() + ', the base class of ' + name + ', which may redefine its members',
         );
       cls = parent;
@@ -2732,14 +2734,18 @@ export class Methods {
           `${type.hidden} is a type parameter or a type of an inner scope here, so ${key} may be an accessor. Use the type of a class instead`,
         );
       if (type && (type.generic || this.imported(type) || this.bound(type)))
-        throw new Error(
+        throw new UnresolvedClass(
+          type.name,
           key === 'length' && !type.generic
             ? `${problem}. If ${type.name} is an array type, write it out, such as ${type.field ? '' : 'readonly '}number[]`
             : problem + (this.hasNoForm(type) ? '. ' + supportedClass : ''),
         );
       this.undeclared(type, key);
       if (type && !declaresData(type, key))
-        throw new Error(problem + '. Import the class with `import` or `@import`, or list the fields in a `@typedef`');
+        throw new UnresolvedClass(
+          type.name,
+          problem + '. Import the class with `import` or `@import`, or list the fields in a `@typedef`',
+        );
       const wrong = type && this.checked?.wrongStore?.(type, key);
       if (wrong) throw new Error(wrong);
       if (type) this.accessorOfObject(type, key);

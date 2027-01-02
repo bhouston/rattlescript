@@ -154,6 +154,12 @@ const directiveWord = new RegExp('@(?:' + directives.join('|') + ')\\b', 'i');
 
 const commentKeyword = /(?<=^(?:\/\/\s*|\/?[\s*]*))@(\w+)(?![\w-])/gm;
 
+type Recovery = 'trailing' | 'attached' | 'either';
+interface IgnoredTag {
+  offset: number;
+  message: string;
+  recovery: Recovery;
+}
 const unknownTag = (name: string, suggestion: string) =>
   'Unknown contract tag @' + name + '. Did you mean @' + suggestion + '?';
 
@@ -161,9 +167,9 @@ const unknownTag = (name: string, suggestion: string) =>
  * Find the contract tags that no checker reads because they are misspelled or sit
  * in an ordinary comment. Its author would take a passing file for a proof.
  */
-export function ignoredTags(source: ts.SourceFile): { offset: number; message: string }[] {
+export function ignoredTags(source: ts.SourceFile): IgnoredTag[] {
   const { text } = source;
-  const found: { offset: number; message: string }[] = [];
+  const found: IgnoredTag[] = [];
   function comment(start: number, end: number) {
     const jsdoc = text.startsWith('/**', start);
     // Only a tag that starts its line. Commented-out JSDoc in `//` lines has a `*` first.
@@ -195,7 +201,7 @@ export function ignoredTags(source: ts.SourceFile): { offset: number; message: s
         name === tag
           ? 'Contract tag @' + name + ' is ignored in an ordinary comment. Use a JSDoc comment that starts with /**'
           : unknownTag(name, tag);
-      found.push({ offset: start + match.index, message });
+      found.push({ offset: start + match.index, message, recovery: name === tag ? 'trailing' : 'either' });
     }
   }
   // Walk parsed tokens so that strings, templates and regex literals are not read as comments.
@@ -1140,12 +1146,26 @@ function boundExpressions(source: ts.SourceFile): string | undefined {
 }
 
 /** Why a file cannot be read. `others` has its further problems. */
-export type Rejection = Diagnostic & { others?: Diagnostic[] };
+type TagDiagnostic = Diagnostic & { recovery?: Recovery };
+export type Rejection = TagDiagnostic & { others?: TagDiagnostic[] };
 
 export function annotate(
   file: string,
   givenInput: string,
   options: OptionsOfAnnotate = {},
+): Parsed | Rejection | undefined {
+  const result = annotateWithRecovery(file, givenInput, options);
+  if (result && 'message' in result) {
+    delete result.recovery;
+    for (const problem of result.others ?? []) delete problem.recovery;
+  }
+  return result;
+}
+
+function annotateWithRecovery(
+  file: string,
+  givenInput: string,
+  options: OptionsOfAnnotate,
 ): Parsed | Rejection | undefined {
   // The contract tag is only in a comment, so most files need no copy.
   const source = directiveWord.test(givenInput)
@@ -1222,17 +1242,16 @@ export function annotate(
         if (problem.file !== file) return result;
         const offset = source.getPositionOfLineAndCharacter(problem.line - 1, problem.column - 1);
         const owner = owners.get(offset);
-        const recoverable = owner?.trailing
-          ? /^(?:Expected a contract |Unknown contract tag |Contract tag @)/
-          : /^(?:Expected one expression |Unknown contract tag )/;
-        if (!owner || !recoverable.test(problem.message)) return result;
+        const placement = owner?.trailing ? 'trailing' : 'attached';
+        if (!owner || (problem.recovery !== 'either' && problem.recovery !== placement)) return result;
+        const { recovery: _, ...diagnostic } = problem;
         owners.delete(offset);
         // Preserve the tag boundary so the text cannot extend a preceding type or clause.
         masked.fill('z', offset + 1, owner.end);
         invalidContracts.push({
           name: owner.name,
           ...(owner.other && { other: owner.other }),
-          problem: { ...problem, file: methodFile(file) },
+          problem: { ...diagnostic, file: methodFile(file) },
         });
       }
       const kept = annotateText(file, masked.join(''), options);
@@ -1314,9 +1333,9 @@ function annotateText(
     source = ts.createSourceFile(file, (input = expressions), ts.ScriptTarget.ES2022, true);
   const plain = withoutExamples(source);
   if (plain !== undefined) source = ts.createSourceFile(file, (input = plain), ts.ScriptTarget.ES2022, true);
-  function diagnostic(offset: number, message: string): Diagnostic {
+  function diagnostic(offset: number, message: string, recovery?: Recovery): TagDiagnostic {
     const pos = source.getLineAndCharacterOfPosition(offset);
-    return { file, line: pos.line + 1, column: pos.character + 1, message };
+    return { file, line: pos.line + 1, column: pos.character + 1, message, ...(recovery && { recovery }) };
   }
 
   const named = clauseNames(source);
@@ -1377,8 +1396,9 @@ function annotateText(
     }
   }
   // Every problem by its position, so that one run lists them all.
-  const problems = new Map<number, string>();
-  const reject = (offset: number, message: string) => problems.has(offset) || problems.set(offset, message);
+  const problems = new Map<number, TagDiagnostic>();
+  const reject = (offset: number, message: string, recovery?: Recovery) =>
+    problems.has(offset) || problems.set(offset, diagnostic(offset, message, recovery));
   function inspect(node: ts.Node): void {
     if (ts.isJSDoc(node)) {
       // Field permissions apply only to class members.
@@ -1392,7 +1412,7 @@ function annotateText(
         // TypeScript also parses inline mentions in prose as JSDoc tags.
         const start = tag.getStart();
         const line = input.slice(Math.max(node.pos + 3, input.lastIndexOf('\n', start) + 1), start);
-        if (/^\s*\*?\s*$/.test(line)) reject(start, unknownTag(name, suggestion));
+        if (/^\s*\*?\s*$/.test(line)) reject(start, unknownTag(name, suggestion), 'either');
       }
       return;
     }
@@ -1423,9 +1443,9 @@ function annotateText(
   if (limit) reject(limit.getStart(), confusedLimit(limit.text));
   const call = ownFunction(source, project && !classesOnly);
   if (call) reject(call.tag.getStart(), ownCall(call.name));
-  for (const { offset, message } of ignoredTags(source)) reject(offset, message);
+  for (const { offset, message, recovery } of ignoredTags(source)) reject(offset, message, recovery);
   const rejected = (): Rejection | undefined => {
-    const [first, ...others] = [...problems].map(([offset, message]) => diagnostic(offset, message));
+    const [first, ...others] = problems.values();
     return first && { ...first, ...(others.length && { others }) };
   };
   if (project) {
@@ -1435,7 +1455,7 @@ function annotateText(
       source,
       unbound,
       diagnostic,
-      (text, typed) => annotate(file, text, { projected: typed ? 'flow' : true }),
+      (text, typed) => annotateWithRecovery(file, text, { projected: typed ? 'flow' : true }),
       float64,
       usage,
       classesOnly,
@@ -1458,7 +1478,7 @@ function annotateText(
     return name && fn?.body ? [{ node, name: name.text, fn }] : [];
   });
   const inserted = insertClauses(file, input, functions, projected);
-  if (inserted.malformed) reject(inserted.malformed.getStart(), expressionExpected(inserted.malformed));
+  if (inserted.malformed) reject(inserted.malformed.getStart(), expressionExpected(inserted.malformed), 'attached');
   for (const { node } of functions) {
     const stated = lemmaTag(node);
     const spec = lemmaTag(node, 'spec');
@@ -1481,17 +1501,13 @@ function annotateText(
   for (const offset of unbound)
     if (
       !source.statements.some((s) => ts.isClassDeclaration(s) && s.pos <= offset && offset < s.end && hasContractTag(s))
-    )
-      reject(
-        offset,
-        strayTag(
-          source,
-          offset,
-          source.statements.some((s) => implementation(s) && s.pos <= offset && offset < s.end)
-            ? 'An overload signature cannot have a contract. Write the contract on the implementation'
-            : 'Expected a contract tag on a top-level function or const arrow function',
-        ),
-      );
+    ) {
+      const problem = strayTag(source, offset);
+      if (problem) reject(offset, problem);
+      else if (source.statements.some((s) => implementation(s) && s.pos <= offset && offset < s.end))
+        reject(offset, 'An overload signature cannot have a contract. Write the contract on the implementation');
+      else reject(offset, 'Expected a contract tag on a top-level function or const arrow function', 'trailing');
+    }
   if (problems.size || inserted.malformed || !inserted.count) return rejected();
   const end = inserted.text.length;
   const text =

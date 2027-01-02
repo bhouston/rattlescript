@@ -141,3 +141,11 @@ test('a result that depends on a search of an array does not end the run', async
   expect(d.message).toBe('Postcondition failed');
   expect(d.counterexample!.$result).toMatch(/^(?:unknown|-?[\d.e+-]+|NaN)$/);
 });
+
+test('an approximate operation without a fresh symbol still marks the model as abstract', async () => {
+  const d = await model(`export function normalized(s: string): string
+    ensures result === "a";
+  { return s.normalize(); }`);
+  expect(d).toMatchObject({ message: 'Postcondition failed', abstract: true });
+  expect(d.counterexample).toHaveProperty('s');
+});

@@ -230,7 +230,8 @@ test.each([false, true])('checks whether a retry found a genuine violation (with
       expect(report.diagnostics).toEqual([
         {
           ...loc,
-          kind: 'postcondition',
+          kind: 'inconclusive',
+          obligation: 'postcondition',
           message: 'Inconclusive solver result for unproved postcondition. The solver gave up. Tighter bounds may help',
         },
       ]);
@@ -252,7 +253,8 @@ test('an unanswered feasibility check does not claim that the preconditions conf
     expect((await solve([candidate], { queryResourceLimit })).diagnostics).toEqual([
       {
         ...loc,
-        kind: 'other',
+        kind: 'inconclusive',
+        obligation: 'infeasible-inputs',
         message:
           'Inconclusive solver result: could not confirm that any input satisfies the preconditions. The solver gave up. Tighter bounds may help',
       },
@@ -284,7 +286,8 @@ test.each([
       diagnostics: [
         {
           ...loc,
-          kind: sort === 'number' ? 'postcondition' : 'other',
+          kind: 'inconclusive',
+          obligation: sort === 'number' ? 'postcondition' : 'infeasible-inputs',
           message: `Inconclusive solver result${subject}. The solver gave up. Tighter bounds may help`,
         },
       ],
@@ -529,4 +532,22 @@ test('widened integer comparisons agree in both directions under a safe-integer 
     ],
   });
   expect(await solve([candidate])).toEqual({ verified: ['example'], diagnostics: [] });
+});
+
+test.each(['float32', 'float64'] as const)('a %s callback input must survive a conversion to float32', async (sort) => {
+  const callee = fn(zero, { name: 'run', functions: { f: { params: [sort], sort: 'float32' } } });
+  const body: Expr = { kind: 'convert', target: 'float32', operand: variable, loc };
+  const caller = fn({
+    kind: 'call',
+    name: 'run',
+    args: [],
+    functions: { f: { params: [{ name: 'x', sort }], body } },
+    loc,
+  });
+  const report = await solve([callee, caller]);
+  if (sort === 'float32') expect(report).toEqual({ verified: ['run', 'example'], diagnostics: [] });
+  else
+    expect(report.diagnostics).toMatchObject([
+      { ...loc, message: 'Conversion to float32 loses precision. Use Math.fround' },
+    ]);
 });
