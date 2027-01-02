@@ -60,6 +60,7 @@ import {
   changed,
   fieldChanges,
   heldField,
+  insertionAt,
   foreignName,
   placesOf,
   replaces,
@@ -3654,8 +3655,27 @@ export class Methods {
         // A store to this.p.x or to q.x after const q = this.p affects the member x of p.
         const field = member && !ts.isClassLike(object) ? heldField(object) : undefined;
         if (member && field?.key !== key) continue;
+        const insertion = directCollectionCall(node);
+        if (
+          insertion &&
+          userCollectionMethod(
+            this.origins(insertion.receiver).map((o) => o.cls),
+            insertion.name,
+          )
+        )
+          continue;
         const first = misfitOf(node, misfits, { key: member ? undefined : key, scalar, checking, mayCall });
         if (!first || this.mayHold(field?.object ?? object, cls) !== true) continue;
+        if (
+          !member &&
+          !first.invalidated &&
+          insertion?.name === 'add' &&
+          setObservation(cls, checking, key, () => {
+            const base = this.base(cls);
+            return base && this.classDeclaration(base);
+          })
+        )
+          continue;
         if (
           !member &&
           first.missing &&
@@ -4601,6 +4621,86 @@ export function storesFirst(node: ts.Node, key: string): boolean {
   );
 }
 
+/** Only a direct call on this.field. An alias, cast or adapter can supply another receiver. */
+export function directCollectionCall(node: ts.Node) {
+  if (!ts.isPropertyAccessExpression(node) || node.expression.kind !== ts.SyntaxKind.ThisKeyword) return;
+  const call = insertionAt(node);
+  if (call?.via === 'direct' && (call.name === 'set' || call.name === 'add')) return call;
+}
+
+/** The size, presence and clearing of a Set never use a stored entry as a typed value. */
+export function setObservation(
+  cls: ts.ClassDeclaration,
+  member: ts.ClassElement | undefined,
+  key: string,
+  resolveBase: () => ts.ClassDeclaration | undefined,
+) {
+  // A base consisting only of ordinary methods contributes no state or invariant.
+  if (cls.heritageClauses) {
+    const base = resolveBase();
+    if (
+      !base ||
+      base.heritageClauses ||
+      classInvariants(base).length ||
+      !base.members.every((m) => ts.isMethodDeclaration(m) && ts.isIdentifier(m.name) && m.name.text !== key)
+    )
+      return false;
+  }
+  if (
+    !member ||
+    (!ts.isMethodDeclaration(member) && !ts.isGetAccessorDeclaration(member)) ||
+    !member.body ||
+    !ts.isClassDeclaration(member.parent) ||
+    member.parent.name?.text !== cls.name?.text ||
+    isStaticMember(member) ||
+    namedWrites(cls.getSourceFile()).properties.has('add') ||
+    classInvariants(cls).length ||
+    !cls.members.some(
+      (m) =>
+        ts.isPropertyDeclaration(m) &&
+        !isStaticMember(m) &&
+        memberKey(m.name) === key &&
+        m.initializer &&
+        ts.isNewExpression(m.initializer) &&
+        ts.isIdentifier(m.initializer.expression) &&
+        m.initializer.expression.text === 'Set' &&
+        isGlobal(m.initializer.expression),
+    )
+  )
+    return false;
+  function other(node: ts.Node): boolean {
+    if (
+      ts.isPropertyAccessExpression(node) &&
+      node.expression.kind === ts.SyntaxKind.ThisKeyword &&
+      node.name.text === key
+    ) {
+      const access = node.parent;
+      if (!ts.isPropertyAccessExpression(access) || access.expression !== node) return true;
+      const call = access.parent;
+      return (
+        access.name.text !== 'size' &&
+        !(ts.isCallExpression(call) && call.expression === access && ['has', 'clear'].includes(access.name.text))
+      );
+    }
+    if (ts.isCallExpression(node)) {
+      const fn = node.expression;
+      if (ts.isIdentifier(fn) && fn.text === 'implies') return node.arguments.some(other);
+      if (!ts.isPropertyAccessExpression(fn) || !isOwnField(fn.expression, key)) return true;
+    }
+    if (node.kind === ts.SyntaxKind.ThisKeyword) return !ts.isPropertyAccessExpression(node.parent);
+    return !!ts.forEachChild(node, other);
+  }
+  if (other(member.body) || !contains(member.body, (n) => ts.isPropertyAccessExpression(n) && isOwnField(n, key)))
+    return false;
+  for (const tag of ts.getJSDocTags(member)) {
+    if (['returns', 'return', 'type', 'param', 'ignore', 'private', 'public'].includes(tag.tagName.text)) continue;
+    if (tag.tagName.text !== 'ensures' || typeof tag.comment !== 'string') return false;
+    const clause = clauseSyntax(tag.comment, tag);
+    if (clause.diagnostics.length || other(clause.source)) return false;
+  }
+  return true;
+}
+
 /** A reader and its contracts must use only known members, without passing the record on. */
 export function readsOnly(checking: ts.Node, key: string, safe: (member: string) => boolean) {
   if (
@@ -4763,6 +4863,22 @@ export function misfitOf(
   return found && { ...found, passed: !within(whole, found) && [...args].some((giver) => given(giver, found)) };
 }
 
+/** A method defined by an ordinary class updates its own fields, not collection entries. */
+export function userCollectionMethod(owners: readonly (ts.ClassLikeDeclaration | undefined)[], name: string) {
+  return (
+    owners.length > 0 &&
+    owners.every(
+      (owner) =>
+        owner &&
+        !owner.heritageClauses?.length &&
+        !namedWrites(owner.getSourceFile()).properties.has(name) &&
+        owner.members.some(
+          (m) => ts.isMethodDeclaration(m) && !isStaticMember(m) && !!m.body && memberKey(m.name) === name,
+        ),
+    )
+  );
+}
+
 const callsIn = new WeakMap<ts.SourceFile, (ts.CallExpression | ts.NewExpression)[]>();
 /**
  * What the calls of functions with the same name in the file give a parameter, or the stores that run a setter. A call
@@ -4789,7 +4905,10 @@ function argumentsFor(
   )
     return [];
   if (ts.isSetAccessor(fn))
-    return fieldChanges(source).flatMap(({ key, node }) => (key === undefined || key === name.text ? node.parent : []));
+    return fieldChanges(source).flatMap(({ key, node }) =>
+      // Mutating the object obtained by a property read cannot invoke the property's setter.
+      (key === undefined || key === name.text) && !insertionAt(node) ? node.parent : [],
+    );
   let calls = callsIn.get(source);
   if (!calls) {
     const found: (ts.CallExpression | ts.NewExpression)[] = [];
