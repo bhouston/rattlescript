@@ -559,12 +559,12 @@ The rules stand in `.pipe(...)`, and all of them hold together.
 
 ### Effect 4 input records
 
-A project check can use the TypeScript fields of an Effect 4 parameter declared as `typeof S.Type` or a simple alias. Use a top-level `const` and a direct `Schema.Struct` call. Each entry must be a named property with a required readonly output of type `string`, `number` or `boolean`.
+A project check can use the TypeScript fields of an Effect 4 parameter declared as `typeof S.Type` or a simple alias. Use a top-level `const` and a direct `Schema.Struct` call. Use named, readonly fields. They can hold strings, numbers or booleans, including optional and nullable values. A required field can itself be a closed Struct. A missing optional field must not expose an inherited member such as `toString`.
 
 ```ts
 import * as Schema from 'effect/Schema';
 
-const Job = Schema.Struct({ id: Schema.String, attempts: Schema.Int });
+const Job = Schema.Struct({ id: Schema.String, attempts: Schema.Int, name: Schema.optional(Schema.String) });
 type Job = typeof Job.Type;
 
 /** @ensures result === (job.attempts > 0) */
@@ -573,7 +573,18 @@ export function started(job: Job): boolean {
 }
 ```
 
-The proof uses only the declared record type. For example, `job.attempts` has type `number`, so a claim that it is always an integer can fail with `0.5`. The check still rejects incompatible writes and accessors. Optional fields, nested records, schema results and decoder calls remain outside this support.
+Use the built-in `Pick` to select fields. You can intersect the parameter type with a type literal that adds distinct readonly scalar fields.
+
+```ts
+/** @ensures job.title !== undefined || result === job.id */
+export function display(job: Pick<Job, 'id'> & { readonly title?: string }): string {
+  return job.title ?? job.id;
+}
+```
+
+The proof uses only the declared record type. For example, `job.attempts` has type `number`, so a claim that it is always an integer can fail with `0.5`. A union of string literals is checked over all strings. A counterexample can therefore contain a string outside the union. A readonly string array can be present if the function never reads it.
+
+The checker rejects accessors, incompatible writes and fields that a constructor can expose before initialization. Optional nested objects, schema results and decoder calls remain outside this support.
 
 ### What is rejected in Effect
 

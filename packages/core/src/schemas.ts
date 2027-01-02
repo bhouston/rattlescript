@@ -1,5 +1,6 @@
 import { basename } from 'node:path';
 import ts from 'typescript';
+import { platformFile } from './library.js';
 import { hasStoreChecks, shapeStore, uninitializedKey } from './class-fields.js';
 import type { TrustedDeclaration, Expr, Location, Nullable, Param, Scalar, Shape, Sort } from '@verifyscript/ir';
 import {
@@ -18,6 +19,7 @@ import { resolveSymbol } from './module-scope.js';
 import { explain, maybeElement, maybeOf, mixedElement, presentType, reasonOf, refuseKey } from './records.js';
 import { ifPresent } from './tagged-unions.js';
 import {
+  inputField,
   type Condition,
   type Test,
   type Schema,
@@ -99,11 +101,15 @@ function agrees(schema: Schema, type: ts.Type, checker: ts.TypeChecker, optional
   }
   if (!(value.flags & ts.TypeFlags.Object) || checker.getIndexInfosOfType(value).length) return false;
   if (value.getCallSignatures().length || value.getConstructSignatures().length) return false;
+  return fieldsAgree(fields!, value, checker);
+}
+
+function fieldsAgree(fields: NonNullable<Schema['fields']>, value: ts.Type, checker: ts.TypeChecker): boolean {
   const properties = checker.getPropertiesOfType(value);
   return (
-    properties.length === fields!.size &&
+    properties.length === fields.size &&
     properties.every((property) => {
-      const field = fields!.get(property.name);
+      const field = fields.get(property.name);
       // Nothing is known of a field that was not read.
       if (!field || field instanceof Unsupported) return !!field;
       return agrees(field, checker.getTypeOfSymbol(property), checker, !!(property.flags & ts.SymbolFlags.Optional));
@@ -336,6 +342,93 @@ export function schemaTypeName(symbol: ts.Symbol | undefined, checker: ts.TypeCh
     ? target!.declarations!.find(ts.isTypeAliasDeclaration)
     : undefined;
 }
+
+// Resolve proof-only types while retaining the exact original type for the store audit.
+function structural(node: ts.TypeNode, checker: ts.TypeChecker, depth = 0): Schema | undefined {
+  if (depth > 12) return;
+  if (ts.isParenthesizedTypeNode(node)) return structural(node.type, checker, depth + 1);
+  if (ts.isTypeReferenceNode(node)) {
+    const sym = resolveSymbol(node.typeName, checker);
+    const alias = sym?.declarations?.find(ts.isTypeAliasDeclaration);
+    if (!alias) return;
+    if (!node.typeArguments && !alias.typeParameters) return structural(alias.type, checker, depth + 1);
+    if (sym?.name !== 'Pick' || !platformFile(alias.getSourceFile()) || node.typeArguments?.length !== 2) return;
+    const base = structural(node.typeArguments[0]!, checker, depth + 1);
+    if (!base?.fields) return;
+    const value = checker.getTypeFromTypeNode(node);
+    const fields: NonNullable<Schema['fields']> = new Map();
+    for (const p of checker.getPropertiesOfType(value)) {
+      const original = base.fields.get(p.name);
+      if (
+        !original ||
+        original instanceof Unsupported ||
+        p.declarations?.length !== 1 ||
+        p.declarations[0] !== original.node
+      )
+        return;
+      fields.set(p.name, original);
+    }
+    const schema = { node, nil: none, fields };
+    if (fields.size && agrees(schema, value, checker)) return schema;
+  } else if (ts.isIntersectionTypeNode(node) && node.types.length === 2) {
+    const [main, extra] = node.types;
+    if (!ts.isTypeLiteralNode(extra)) return;
+    const base = structural(main, checker, depth + 1);
+    if (!base?.fields) return;
+    const value = checker.getTypeFromTypeNode(node);
+    if (
+      checker.getIndexInfosOfType(value).length ||
+      value.getCallSignatures().length ||
+      value.getConstructSignatures().length
+    )
+      return;
+    const fields = new Map(base.fields);
+    for (const m of extra.members) {
+      if (
+        !ts.isPropertySignature(m) ||
+        !ts.isIdentifier(m.name) ||
+        !m.modifiers?.some((x) => x.kind === ts.SyntaxKind.ReadonlyKeyword) ||
+        !m.type
+      )
+        return;
+      const key = m.name.text;
+      if (fields.has(key) || key === '__proto__') return;
+      const prop = value.getProperty(key);
+      if (!prop || prop.declarations?.length !== 1 || prop.declarations[0] !== m) return;
+      const scalar = inputField(m, prop, checker)?.scalar;
+      if (!scalar) return;
+      fields.set(key, scalar);
+    }
+    if (fieldsAgree(fields, value, checker)) return { node, nil: none, fields };
+  } else if (ts.isTypeQueryNode(node) && ts.isQualifiedName(node.exprName) && !node.typeArguments) {
+    const { left, right } = node.exprName;
+    const provider = providerOf(checker.getSymbolAtLocation(right));
+    if (provider?.queryMember !== right.text || !provider.inputRecord) return;
+    const value = checker.getTypeFromTypeNode(node);
+    const decl = schemaConst(left, checker);
+    const record = decl && provider.inputRecord(decl.initializer!, value, checker);
+    if (record && agrees(record, value, checker)) {
+      requireProvider(provider, checker, node);
+      return record;
+    }
+  }
+  return;
+}
+
+function auditStructural(at: ts.TypeNode, type: ts.Type, shape: Schema, checker: ts.TypeChecker): void {
+  for (const [key, child] of shape.fields ?? []) {
+    // Mapped fields can lack a valueDeclaration, so check initialization conservatively by key.
+    const missing = uninitializedKey(key, checker);
+    if (missing) fail(at, `A class can expose ${key} before initialization. ${missing}`);
+    const problem = shapeStore(type, key, checker);
+    if (problem) fail(at, problem);
+    if (!(child instanceof Unsupported) && child.fields) {
+      const field = type.getProperty(key)!;
+      auditStructural(at, checker.getTypeOfSymbol(field), child, checker);
+    }
+  }
+}
+
 function schemaOfType(
   given: ts.TypeNode | undefined,
   checker: ts.TypeChecker,
@@ -351,27 +444,19 @@ function schemaOfType(
     return own && { node: type, nil: none, element: own };
   }
 
+  // Plain aliases are followed by the ordinary type reader below.
+  if (parameter && hasStoreChecks(checker) && !(ts.isTypeReferenceNode(type) && !type.typeArguments)) {
+    const record = structural(type, checker);
+    if (record) {
+      auditStructural(type, checker.getTypeFromTypeNode(type), record, checker);
+      return record;
+    }
+  }
   if (ts.isTypeQueryNode(type) && ts.isQualifiedName(type.exprName) && !type.typeArguments) {
     const { left, right } = type.exprName;
     const provider = providerOf(checker.getSymbolAtLocation(right));
     if (provider?.queryMember === right.text) {
       const value = checker.getTypeFromTypeNode(type);
-      if (parameter && provider.inputRecord && hasStoreChecks(checker)) {
-        const declaration = schemaConst(left, checker);
-        const record = declaration && provider.inputRecord(declaration.initializer!, value, checker);
-        if (record && agrees(record, value, checker)) {
-          requireProvider(provider, checker, type);
-          for (const key of record.fields!.keys()) {
-            // A mapped property can lack a valueDeclaration. The ordinary
-            // missingMember lookup needs one, so conservatively check by key.
-            const missing = uninitializedKey(key, checker);
-            if (missing) fail(type, `A class can expose ${key} before initialization. ${missing}`);
-            const problem = shapeStore(value, key, checker);
-            if (problem) fail(type, problem);
-          }
-          return record;
-        }
-      }
       return found(left, value, type, checker, provider).schema;
     }
   }

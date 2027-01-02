@@ -1,5 +1,6 @@
 import ts from 'typescript';
 import type { Expr, Location, Scalar } from '@verifyscript/ir';
+import { nilOf } from './declared-sorts.js';
 import { fail, Unsupported } from './unsupported.js';
 
 // What schema readers share: the schema that they give, its facts, and the installed package.
@@ -50,6 +51,33 @@ export interface SchemaPackage {
   name: string;
   title: string;
   versions: Record<string, Range>;
+}
+
+/** The read type of a structural input field. Nothing about decoding or validation is assumed. */
+export function inputField(node: ts.Node, field: ts.Symbol, checker: ts.TypeChecker) {
+  const value = checker.getTypeOfSymbolAtLocation(field, node);
+  const nil = nilOf(value);
+  if (!!(field.flags & ts.SymbolFlags.Optional) !== nil.undefined) return;
+  // A missing own property would expose a method instead of undefined.
+  if (nil.undefined && field.name in Object.prototype)
+    fail(node, `Every object has a member ${field.name}, so this field cannot be optional`);
+  const present = checker.getNonNullableType(value);
+  if (present.flags & ts.TypeFlags.Any || value.flags & ts.TypeFlags.Unknown) return;
+  const kind =
+    present === checker.getNumberType()
+      ? 'float64'
+      : present === checker.getStringType()
+        ? 'string'
+        : present === checker.getBooleanType()
+          ? 'boolean'
+          : undefined;
+  const scalars: Alternative[] = [];
+  if (kind) scalars.push({ kind, type: kind === 'float64' ? 'number' : kind, tests: [] });
+  else if (present.isUnion() && present.types.every((t) => t.isStringLiteral())) {
+    // Compare the literal domain with TypeScript, then prove over all strings.
+    for (const t of present.types) scalars.push({ kind: 'string', type: JSON.stringify(t.value), tests: [] });
+  }
+  return { present, nil, scalar: scalars.length ? { node, nil, scalars } : undefined };
 }
 
 /** The file of the package that declares a symbol, and what its package.json says. */

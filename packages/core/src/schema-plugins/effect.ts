@@ -3,9 +3,10 @@ import type { SchemaProvider } from '../schema-providers.js';
 import ts from 'typescript';
 import { schemaConst } from '../schema-calls.js';
 import { resolveSymbol } from '../module-scope.js';
-import { fail } from '../unsupported.js';
+import { fail, Unsupported } from '../unsupported.js';
 import {
   installed,
+  inputField,
   short,
   compare,
   conditionForm,
@@ -287,7 +288,8 @@ function decodesWith(id: ts.Identifier, checker: ts.TypeChecker) {
 
 // Only the TypeScript input shape of a closed Effect 4 Struct. A field
 // declared with Int, a filter or a transformation gets no rule from it.
-function inputRecord(node: ts.Expression, type: ts.Type, checker: ts.TypeChecker): Schema | undefined {
+function inputRecord(node: ts.Expression, type: ts.Type, checker: ts.TypeChecker, depth = 0): Schema | undefined {
+  if (depth > 4) return;
   if (!ts.isCallExpression(node) || node.arguments.length !== 1 || node.typeArguments || node.questionDotToken) return;
   const source = node.arguments[0]!;
   if (
@@ -309,34 +311,37 @@ function inputRecord(node: ts.Expression, type: ts.Type, checker: ts.TypeChecker
     !ts.isTypeLiteralNode(printed) ||
     printed.members.length !== source.properties.length ||
     !printed.members.every(
-      (m) =>
-        ts.isPropertySignature(m) &&
-        !m.questionToken &&
-        m.modifiers?.some((x) => x.kind === ts.SyntaxKind.ReadonlyKeyword),
+      (m) => ts.isPropertySignature(m) && m.modifiers?.some((x) => x.kind === ts.SyntaxKind.ReadonlyKeyword),
     )
   )
     return;
-  const fields = new Map<string, Schema>();
+  const fields: NonNullable<Schema['fields']> = new Map();
   for (const prop of source.properties) {
     if (!ts.isPropertyAssignment(prop) || !ts.isIdentifier(prop.name) || prop.name.text === '__proto__') return;
     const key = prop.name.text;
     const field = checker.getPropertyOfType(type, key);
     if (!field || fields.has(key) || field.declarations?.length !== 1 || field.declarations[0] !== prop) return;
-    const value = checker.getTypeOfSymbolAtLocation(field, node);
-    const kind =
-      value === checker.getNumberType()
-        ? 'float64'
-        : value === checker.getStringType()
-          ? 'string'
-          : value === checker.getBooleanType()
-            ? 'boolean'
-            : undefined;
-    if (!kind) return;
-    fields.set(key, {
-      node: prop,
-      nil: none,
-      scalars: [{ kind, type: kind === 'float64' ? 'number' : kind, tests: [] }],
-    });
+    const part = inputField(prop, field, checker);
+    if (!part) return;
+    const { scalar, present, nil } = part;
+    if (scalar) {
+      fields.set(key, scalar);
+      continue;
+    }
+    if (
+      checker.isArrayType(present) &&
+      present.getSymbol()?.name === 'ReadonlyArray' &&
+      checker.getIndexTypeOfType(present, ts.IndexKind.Number) === checker.getStringType()
+    ) {
+      // No semantics for this field. Any attempt to read it will fail.
+      fields.set(key, new Unsupported(prop, 'A structural record cannot read its array fields'));
+      continue;
+    }
+    if (nil.null || nil.undefined) return;
+    const inner = schemaConst(prop.initializer, checker)?.initializer ?? prop.initializer;
+    const nested = inputRecord(inner, present, checker, depth + 1);
+    if (!nested) return;
+    fields.set(key, nested);
   }
   return { node, fields, nil: none };
 }
