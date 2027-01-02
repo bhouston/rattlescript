@@ -1,0 +1,63 @@
+diff --git a/bun.lock b/bun.lock
+index fffc2914..cd13c4c9 100644
+--- a/bun.lock
++++ b/bun.lock
+@@ -20,14 +20,14 @@
+         "@types/mime-types": "3.0.1",
+         "@types/react": "19.2.17",
+         "@typescript/native": "catalog:",
+-        "@verifyscript/core": "0.0.24",
++        "@verifyscript/core": "0.0.26",
+         "glob": "13.0.5",
+         "husky": "9.1.7",
+         "oxlint": "1.93.0",
+         "prettier": "3.6.2",
+         "semver": "^7.6.0",
+         "turbo": "2.10.2",
+-        "verifyscript": "0.0.24",
++        "verifyscript": "0.0.26",
+       },
+     },
+     "packages/ai": {
+@@ -2074,9 +2074,9 @@
+ 
+     "@valibot/to-json-schema": ["@valibot/to-json-schema@1.8.0", "", { "peerDependencies": { "valibot": "^1.5.0" } }, "sha512-a0M+uwCuQZEPAo65NYkFSJ14O5c213KoSZmPdoCfuFvUhfULi4T2Z6Tpjv6lTVMW9RoLm74RpRAjNEa43KcN+g=="],
+ 
+-    "@verifyscript/core": ["@verifyscript/core@0.0.24", "", { "dependencies": { "@verifyscript/ir": "0.0.24", "typescript": "~6.0.3" } }, "sha512-wAw9pCtoBa9yHR5hXHkqg4Blve6pCSrsm0Fd7s3mSqaiO39TX+7AvPtkXPNv5xWdEDVa2CMRfx1BsLKpEbnYDw=="],
++    "@verifyscript/core": ["@verifyscript/core@0.0.26", "", { "dependencies": { "@verifyscript/ir": "0.0.26", "typescript": "~6.0.3" } }, "sha512-QyqQPvZCMvg88Dt+GqTt7N9KnADrf0AToK5wH3BINzBNdQsQ4VFAc8Js6T12jF3JEaesYEzPFJyfpdISd0bX2w=="],
+ 
+-    "@verifyscript/ir": ["@verifyscript/ir@0.0.24", "", { "dependencies": { "@eslint-community/regexpp": "^4.12.4", "refa": "^0.12.1", "z3-solver": "^5.5.0" } }, "sha512-ZMDhzKMH09GzP5nr1Vw4LwYTsTRUwpeY/LdEjtc/0B3JRtRnh9lCu/m1SYS9EbMXb9buvidYdLpHPaeCMQ0xeQ=="],
++    "@verifyscript/ir": ["@verifyscript/ir@0.0.26", "", { "dependencies": { "@eslint-community/regexpp": "^4.12.4", "refa": "^0.12.1", "z3-solver": "^5.5.0" } }, "sha512-MKqZDtR13olvFf+jA9xSHMgNrBhsDCiEscncjJZ7ITdOiMk4EpGVp3o9y2wDrptTfZtCJq2+ZDjqlqL3VDI33g=="],
+ 
+     "@vitejs/plugin-react": ["@vitejs/plugin-react@4.7.0", "", { "dependencies": { "@babel/core": "^7.28.0", "@babel/plugin-transform-react-jsx-self": "^7.27.1", "@babel/plugin-transform-react-jsx-source": "^7.27.1", "@rolldown/pluginutils": "1.0.0-beta.27", "@types/babel__core": "^7.20.5", "react-refresh": "^0.17.0" }, "peerDependencies": { "vite": "^4.2.0 || ^5.0.0 || ^6.0.0 || ^7.0.0" } }, "sha512-gUu9hwfWvvEDBBmgtAowQCojwZmJ5mcLn3aufeCsitijs3+f2NsrPtlAWIR6OPiqljl96GVCUbLe0HyqIpVaoA=="],
+ 
+@@ -3246,7 +3246,7 @@
+ 
+     "vary": ["vary@1.1.2", "", {}, "sha512-BNGbWLfd0eUPabhkXUVm0j8uuvREyTh5ovRa/dyow/BqAbZJyC+5fU+IzQOzmAKzYqYRAISoRhdQr3eIZ/PXqg=="],
+ 
+-    "verifyscript": ["verifyscript@0.0.24", "", { "dependencies": { "@clidoc/core": "^1.1.3", "@clidoc/yargs": "^1.1.3", "@verifyscript/core": "0.0.24", "jiti": "^2.7.0", "typescript": "~6.0.3", "yargs": "^18.0.0", "yargs-file-commands": "^2.1.2", "zod": "^4.6.7" }, "bin": { "vsc": "./dist/cli.js", "verifyscript": "./dist/cli.js" } }, "sha512-s8ijliAESF7iRTW4st/+gltECMuCXS0lwGWB++ZsZ6TAPPlrrKxGdsdLqPBgs5hnSW8v1EDMF6P30GDinXPMlg=="],
++    "verifyscript": ["verifyscript@0.0.26", "", { "dependencies": { "@clidoc/core": "^1.1.3", "@clidoc/yargs": "^1.1.3", "@verifyscript/core": "0.0.26", "jiti": "^2.7.0", "typescript": "~6.0.3", "yargs": "^18.0.0", "yargs-file-commands": "^2.1.2", "zod": "^4.6.7" }, "bin": { "vsc": "./dist/cli.js", "verifyscript": "./dist/cli.js" } }, "sha512-6ncra1sBShF3pU86+gakRc4+8Htd50JZhhL023CSVjwm9CZ079oGP1Eh337ACllKAhFF4XVgNXehpiNk7C10+A=="],
+ 
+     "vfile": ["vfile@6.0.3", "", { "dependencies": { "@types/unist": "^3.0.0", "vfile-message": "^4.0.0" } }, "sha512-KzIbH/9tXat2u30jf+smMwFCsno4wHVdNmzFyL+T/L3UGqqk6JKfVqOFOZEpZSHADH1k40ab6NUIXZq422ov3Q=="],
+ 
+diff --git a/package.json b/package.json
+index e64a5f38..2e9f69f6 100644
+--- a/package.json
++++ b/package.json
+@@ -118,14 +118,14 @@
+     "@types/mime-types": "3.0.1",
+     "@types/react": "19.2.17",
+     "@typescript/native": "catalog:",
+-    "@verifyscript/core": "0.0.24",
++    "@verifyscript/core": "0.0.26",
+     "glob": "13.0.5",
+     "husky": "9.1.7",
+     "oxlint": "1.93.0",
+     "prettier": "3.6.2",
+     "semver": "^7.6.0",
+     "turbo": "2.10.2",
+-    "verifyscript": "0.0.24"
++    "verifyscript": "0.0.26"
+   },
+   "dependencies": {
+     "@opencode/plugin": "workspace:*",

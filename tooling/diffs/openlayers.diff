@@ -75,3 +75,15 @@ index b69af71..554284a 100644
      "vite": "^8.1.5",
      "vitest": "^4.1.8",
      "walk": "^2.3.9",
+diff --git a/verify.config.js b/verify.config.js
+index 70d2428..2ba7b09 100644
+--- a/verify.config.js
++++ b/verify.config.js
+@@ -1,6 +1,7 @@
+ import { globSync, readFileSync } from 'node:fs';
+ 
+ export default {
++  heapSize: '8g',
+   isolated: true,
+   files: globSync('src/**/*.js')
+     .filter(file => readFileSync(file, 'utf8').includes('@ensures'))

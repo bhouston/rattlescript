@@ -603,7 +603,7 @@ if (import.meta.main) {
     load(file, context, next) {
       const r = next(file, context);
       if (file === url) {
-        const adapted = adapt(String(r.source));
+        const adapted = adapt(String(r.source)).replace("const limits = executable", "const limits = ['openlayers','engine'].includes(name) ? ['--heap-size','8g'] : name === 'excalidraw' ? ['--heap-size','4g'] : executable");
         r.source = plan ? instrumentCompare(adapted) : adapted;
       }
       if (plan && file === checkURL) r.source = instrumentCheck(String(r.source));
