@@ -1,3 +1,4 @@
+import { TextBuilder, type MappedText } from './text-edits.js';
 import ts from 'typescript';
 import { frozenValue } from './constant-tables.js';
 import { memberKey, moduleWrites, unwrap } from './module-writes.js';
@@ -32,10 +33,7 @@ export const shownName = (name: string) =>
     )
     .join('');
 
-export interface CopiedMethods {
-  text: string;
-  /** The position in the source of one in `text`. */
-  origin(offset: number): number;
+export interface CopiedMethods extends MappedText {
   problems: { offset: number; message: string }[];
 }
 
@@ -284,19 +282,11 @@ export function copyObjectMethods(source: ts.SourceFile): CopiedMethods | undefi
     }
   }
   if (!pieces.length && !problems.length) return;
-  const starts: number[] = [];
-  let result = chars.join('');
+  const output = new TextBuilder();
+  output.copy(chars.join(''), 0);
   for (const piece of pieces) {
-    starts.push(result.length);
-    result += piece.text;
+    if (piece.copy) output.copy(piece.text, piece.from);
+    else output.append(piece.text, piece.from);
   }
-  return {
-    text: result,
-    problems,
-    origin(offset) {
-      const i = starts.findLastIndex((start) => start <= offset);
-      const piece = pieces[i];
-      return !piece ? offset : piece.copy ? piece.from + offset - starts[i]! : piece.from;
-    },
-  };
+  return { ...output.finish(), problems };
 }
