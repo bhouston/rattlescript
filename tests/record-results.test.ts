@@ -256,3 +256,22 @@ test('empty literal results declared as any still have a proof obligation', asyn
   writeFileSync(file, source.replace('true', 'result.count === 1'));
   expect((await verify([file])).diagnostics.length).toBeGreaterThan(0);
 });
+
+test('the length of a string result field is bounded but the string can be empty', async () => {
+  const path = join(dir, 'strings.ts');
+  writeFileSync(
+    path,
+    `import type { int } from '@verifyscript/core';
+/** @ensures true */
+export function text(x: string): { readonly s: string } { return { s: x }; }
+/** @ensures result <= 9007199254740991 */
+export function length(x: string): int { const y = text(x); return y.s.length; }
+/** @ensures result > 0 */
+export function positive(x: string): int { const y = text(x); return y.s.length; }`,
+  );
+  const report = await verify([path]);
+  expect(report.verified).toEqual(['text', 'length']);
+  expect(report.diagnostics).toMatchObject([
+    { line: 6, message: 'Postcondition failed', counterexample: { $result: '0' } },
+  ]);
+});

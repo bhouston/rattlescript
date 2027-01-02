@@ -959,7 +959,6 @@ interface DomainOptions {
   callback?: boolean;
   /** Avoid a solver term for an unread float32 input. */
   skipRounding?: boolean;
-  field?: boolean;
 }
 
 // Analyze one function at a time. A path formula records exactly when a
@@ -1368,7 +1367,6 @@ class Execution {
       const args = value.params.map(({ sort }) => {
         const { term, domain: admitted } = this.arbitrary(sort, 'argument' + this.fresh++, {
           callback: true,
-          skipRounding: true,
         });
         if (admitted) domain = domain.and(admitted);
         return term;
@@ -1530,7 +1528,7 @@ class Execution {
   /** A callee result can already have a term from its effects or an exact integer postcondition. */
   private scalarDomain(type: Sort, term: AnyTerm, options: DomainOptions = {}): Bool | undefined {
     if (term.sort === 'number') return safe(term.z);
-    if (term.sort === 'string' && !options.field)
+    if (term.sort === 'string')
       return options.given ? this.give(term) : options.callback ? lengthBound(term) : this.sized(term);
     if (type === 'float32' && term.sort === 'float64' && !options.skipRounding) return term.z.eq(fp.fround(term.z));
     return undefined;
@@ -7204,7 +7202,7 @@ class Execution {
       const source = { kind: 'callee', name: fn.relies?.[0] ?? fn.name } as const;
       const holds = this.proved(fn, args, path);
       for (const field of fn.fields ?? []) {
-        const { term, domain } = this.arbitrary(field.sort, 'field' + this.fresh++, { field: true });
+        const { term, domain } = this.arbitrary(field.sort, 'field' + this.fresh++);
         if (domain) this.queries.push({ assume: holds.implies(domain) });
         output.push(term);
       }
