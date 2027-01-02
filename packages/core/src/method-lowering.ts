@@ -9,8 +9,6 @@ import { written as isWritten } from './array-reads.js';
 import { checkEntryValue } from './entry-value.js';
 import { builtIn } from './extensions.js';
 import { isScalar } from './local-functions.js';
-import { switchStatement } from './lower-switch.js';
-import { componentSwitch } from './component-switch.js';
 import {
   isDate,
   arraySort,
@@ -7189,56 +7187,6 @@ function lowerWith(
         const taken = test ? node.thenStatement : node.elseStatement;
         if (test === undefined) return;
         return taken ? lowering.statement(taken, scope) : [];
-      }
-      if (
-        ts.isSwitchStatement(node) &&
-        ts.isMethodDeclaration(method) &&
-        ts.isPropertyAccessExpression(node.expression)
-      ) {
-        const selector = node.expression;
-        const source = selector.expression;
-        // A throwing component default is an obligation on the caller. Keep its dedicated check.
-        const throwing = node.caseBlock.clauses.some(
-          (clause) => ts.isDefaultClause(clause) && clause.statements.some(ts.isThrowStatement),
-        );
-        if (source.kind === ts.SyntaxKind.ThisKeyword && !throwing) return switchStatement(lowering, node, scope);
-        const tagged = ts.isIdentifier(source) && lowering.recordParams.get(checker.getSymbolAtLocation(source)!);
-        if (
-          tagged &&
-          typeof tagged.sort !== 'string' &&
-          tagged.sort.some((field) => field.tag && field.name === selector.name.text)
-        )
-          return switchStatement(lowering, node, scope);
-      }
-      if (ts.isSwitchStatement(node) && ts.isMethodDeclaration(method) && ts.isIdentifier(node.expression)) {
-        const selector = node.expression;
-        const parameter = method.parameters.find((p) => p.name.getText() === selector.text);
-        const type = parameter && commentType(parameter);
-        if (type && ts.isUnionTypeNode(type) && type.types.every(ts.isLiteralTypeNode))
-          return switchStatement(lowering, node, scope);
-      }
-      if (ts.isSwitchStatement(node) && ts.isMethodDeclaration(method) && componentSwitch(method)) {
-        const selector = lowering.expression(node.expression, scope, {});
-        return node.caseBlock.clauses.reduceRight<Stmt[]>((rest, clause) => {
-          // The default throws, so no call may reach it.
-          if (ts.isDefaultClause(clause))
-            return [{ kind: 'assert', expr: { kind: 'literal', value: false, loc: location(clause) }, loc }];
-          const label = lowering.expression(clause.expression, scope, {});
-          const { expr: test } = binary(
-            node,
-            loc,
-            '===',
-            node.expression,
-            selector,
-            clause.expression,
-            label,
-            !integers,
-            policy.mixed,
-            fail,
-          );
-          const body = clause.statements.filter((s) => !ts.isBreakStatement(s));
-          return [{ kind: 'if', test, yes: body.flatMap((s) => lowering.statement(s, scope)), else: rest, loc }];
-        }, []);
       }
       if (ts.isVariableStatement(node) && node.declarationList.declarations.every(isOpen)) {
         for (const { name } of node.declarationList.declarations)
