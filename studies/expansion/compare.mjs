@@ -33,7 +33,7 @@ for (const file of ['annotations.patch', 'predicates.patch']) {
   if (existsSync(join(here, name, file))) applyPatch(file);
 }
 
-// JSR repackaged four archives. Keep pnpm's frozen install and registry checks for both comparisons.
+// JSR repackaged five archives. Keep pnpm's frozen install and registry checks for both comparisons.
 if (name === 'date-fns') applyPatch('lockfile.patch');
 
 if (manager === 'npm') run('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund']);
@@ -57,8 +57,9 @@ for (const { source: input, output } of strip ?? []) {
 
 mkdirSync('study-results', { recursive: true });
 function verify(label, params = args, executable = cli) {
-  // These whole-project checks exhaust the default 4 GiB heap on Linux runners.
+  // These whole-project checks need more than the default CLI worker heap.
   const nodeArgs = ['hono', 'motion', 'react-three-fiber'].includes(name) ? ['--max-old-space-size=8192'] : [];
+  if (name === 'date-fns') nodeArgs.push('--max-old-space-size=4096');
   const report = runCheck(cwd, resolve('study-results', label), [...nodeArgs, executable], params);
   console.log(label, report.verified.length, 'verified,', report.diagnostics.length, 'diagnostics');
   for (const d of report.diagnostics) console.log(d.file, d.line, d.message);

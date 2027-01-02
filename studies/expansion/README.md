@@ -6,7 +6,7 @@ If the verifier exits without a usable report, the job still fails. Look for `<l
 
 When a study has `annotations.patch` or `predicates.patch` in its project directory, the job applies them in that order to the disposable checkout before installation. Both the baseline and the expanded checks use these annotations. A patch that no longer applies cleanly stops the job.
 
-The date-fns job applies [a lockfile patch](date-fns/lockfile.patch) to the disposable checkout before installation. JSR regenerated the npm archives for `@jsr/deno__graph` 0.86.9, `@jsr/std__fmt` 1.0.8, `@jsr/std__internal` 1.0.10 and `@jsr/std__path` 1.1.1. The patch pins their published URLs and SHA-512 digests for both checks. Hono and React Three Fiber checks use an 8 GiB Node old-space limit because checking each TypeScript project exceeds the default 4 GiB on Linux runners.
+The date-fns job applies [a lockfile patch](date-fns/lockfile.patch) to the disposable checkout before installation. JSR regenerated the npm archives for `@jsr/deno__graph` 0.86.9, `@jsr/std__fmt` 1.0.8, `@jsr/std__fs` 1.0.19, `@jsr/std__internal` 1.0.10 and `@jsr/std__path` 1.1.1. The patch pins their published URLs and SHA-512 digests for both checks. The whole-project checks need more than the default CLI worker heap. The date-fns job uses a 4 GiB Node old-space limit. Hono, Motion and React Three Fiber use 8 GiB.
 
 To check a single project locally, build VerifyScript with `pnpm build` and use a disposable checkout of the study fork. For example, from the VerifyScript root, run the following commands.
 
