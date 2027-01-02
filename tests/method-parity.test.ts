@@ -630,6 +630,9 @@ const operations = [
   ['nullish assignment', 'o.m ??= 1n;', 'o.m !== null', 'o.m === 1n'],
   ['nullish value', 'o.m = null; o.m ??= 1n;', 'o.m === 1n', 'o.m === null'],
   ['present value', 'o.m = 3n; o.m ??= 1n;', 'o.m === 3n', 'o.m === 1n'],
+  ['chained assignment', 'o.n = o.k = o.k + 1n;', 'o.n === old(o.k) + 1n && o.k === o.n', 'o.k === old(o.k)'],
+  ['renamed binding', 'const { n: v } = o; o.n = 2n; o.k = v;', 'o.k === old(o.n)', 'o.k === o.n'],
+  ['compound assignment', 'o.n += o.k;', 'o.n === old(o.n) + o.k', 'o.n === old(o.n)'],
   ['parallel stores', '[o.n, o.k] = [1n, 2n];', 'o.n === 1n && o.k === 2n', 'o.n === 2n'],
   ['swap', '[o.n, o.k] = [o.k, o.n];', 'o.n === old(o.k) && o.k === old(o.n)', 'o.k === old(o.k)'],
   ['literal key', "o['n'] = 1n;", 'o.n === 1n', 'o.n === 0n'],
@@ -659,4 +662,24 @@ test.each(operations)('field operation %s', async (_, body, ensures, wrong) => {
     expect(negative.verified).not.toContain(method ? 'C.f' : 'f');
     expect(negative.messages.join('\n')).toContain('Postcondition failed');
   }
+});
+
+test.each(['method', 'writer'])('push then pop on an array field in a %s', async (form) => {
+  const run = (value: bigint) => {
+    const body = `/** @requires o.xs.length === 0
+      * @ensures o.xs.length === 1 && o.xs[0] === ${value}n */
+      ${form === 'method' ? 'f()' : 'export function f(o: { xs: bigint[] })'}: void {
+        o.xs.push(42n, 11n);
+        o.xs.pop();
+      }`;
+    return check(
+      form === 'method' ? `export class C { xs: bigint[] = [];\n${body.replaceAll('o.', 'this.')} }` : body,
+      'ts',
+    );
+  };
+  const right = await run(42n);
+  expect(right.messages).toEqual([]);
+  expect(right.verified).toContain(form === 'method' ? 'C.f' : 'f');
+  const negative = await run(11n);
+  expect(negative.messages).toEqual(['Postcondition failed']);
 });

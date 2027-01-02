@@ -187,6 +187,11 @@ export function bindFields(
   return result;
 }
 
+/** A missing object has the null heap reference. */
+export const isNil = (op: '===' | '!==', left: Expr, loc = left.loc): Expr => {
+  return { kind: 'binary', op, left, right: { kind: 'null', loc }, loc };
+};
+
 /** A nullable scalar uses null/undefined directly or a separate presence tag on a class. */
 export function absentField(value: Expr, loc: Expr['loc'], tags?: { null: boolean; undefined: boolean }): Expr {
   if (!tags) return { kind: 'binary', op: '==', left: value, right: { kind: 'literal', value: null, loc }, loc };
@@ -281,5 +286,22 @@ export function pushArray(
     ...values.flatMap((value, i): Stmt[] =>
       cells && value ? [{ kind: 'write', object: array, field: cells, index: i ? after(i) : end, value, loc }] : [],
     ),
+  ];
+}
+
+/** The target of one assignment. `before` includes evaluation of the owner and
+ * index. `writes` can bind the result for the next outer target or a return. */
+export interface FieldAssignment {
+  before: Stmt[];
+  writes: Stmt[];
+}
+
+/** a.x = b.y = rhs saves both owners left to right before evaluating rhs.
+ * A call in rhs can replace either path. Then write from right to left. */
+export function assignFields(targets: readonly FieldAssignment[], rhs: Stmt[] = []): Stmt[] {
+  return [
+    ...targets.flatMap((target) => target.before),
+    ...rhs,
+    ...targets.toReversed().flatMap((target) => target.writes),
   ];
 }

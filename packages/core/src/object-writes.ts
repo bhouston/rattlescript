@@ -78,7 +78,18 @@ import { platformFile, platformGlobal } from './library.js';
 import { parameterType } from './signature-types.js';
 import { isObjectKeys } from './lower-records.js';
 import { pairShape, reading, recordShape, refuseKey } from './records.js';
-import { absentField, bindFields, readField, writeSaved, combined, parallelStores, unroll } from './object-fields.js';
+import {
+  assignFields,
+  type FieldAssignment,
+  absentField,
+  isNil,
+  bindFields,
+  readField,
+  writeSaved,
+  combined,
+  parallelStores,
+  unroll,
+} from './object-fields.js';
 import { compoundOperator, type ObjectType, type Typed } from './scalar.js';
 import { arrowBinding, declarations, functionBinding, inertArrowBinding, resolveSymbol } from './module-scope.js';
 import {
@@ -1637,13 +1648,7 @@ export class ObjectWrites {
       if (scope.get(name) !== 'object' || !object?.nil || (nil && object.nil !== nil)) return;
       const loc = location(node);
       const value: Expr = { kind: 'var', name, loc };
-      const compare = (op: '===' | '!=='): Expr => ({
-        kind: 'binary',
-        op,
-        left: value,
-        right: { kind: 'null', loc },
-        loc,
-      });
+      const compare = (op: '===' | '!=='): Expr => isNil(op, value);
       return { value, compare, object, loc };
     };
 
@@ -1764,13 +1769,7 @@ export class ObjectWrites {
         return once(lowering, { sort: 'object', expr }, ({ expr }) => ({
           sort: 'object',
           object: { shape: [], view: field.view } as Reference,
-          expr: checked(
-            lowering.freshCallbackBinding(),
-            expr,
-            { kind: 'binary', op: '!==', left: expr, right: { kind: 'null', loc }, loc },
-            key + ' can be undefined',
-            loc,
-          ),
+          expr: checked(lowering.freshCallbackBinding(), expr, isNil('!==', expr, loc), key + ' can be undefined', loc),
         }));
       }
       return result;
@@ -2317,13 +2316,13 @@ export class ObjectWrites {
     };
 
     /** An assignment to a field, also `a.x += 1` and `a.x++` as statements. */
-    const store = (
+    const prepareStore = (
       lowering: Lowering,
       update: ts.Expression,
       scope: Scope,
       returning: boolean | { name: string; sort: Sort } = false,
       part?: { target: ts.Expression; value: ts.Expression },
-    ): Stmt[] | undefined => {
+    ): Stmt[] | { targets: FieldAssignment[] } | undefined => {
       const target = part?.target ?? written(update);
       if (!target) return;
       if (ts.isArrayLiteralExpression(target) && ts.isBinaryExpression(update) && !returning) {
@@ -2465,6 +2464,7 @@ export class ObjectWrites {
       }
       const nullish =
         ts.isBinaryExpression(update) && update.operatorToken.kind === ts.SyntaxKind.QuestionQuestionEqualsToken;
+      let nested: FieldAssignment[] = [];
       let stored: Typed;
       if (nullish) {
         if (field.shape || place) fail(target, 'Use ??= on a named scalar field');
@@ -2487,9 +2487,9 @@ export class ObjectWrites {
           ) {
             if (waitsToStore(right)) return fail(right, 'Give the awaited value a name first, then assign the fields');
             const result = { name: '#assigned' + id, sort: field.sort };
-            const inner = store(lowering, right, scope, result);
-            if (!inner) return fail(right, 'Write each field in a separate statement');
-            before.push(...inner);
+            const inner = prepareStore(lowering, right, scope, result);
+            if (!inner || Array.isArray(inner)) return fail(right, 'Write each field in a separate statement');
+            nested = inner.targets;
             stored = { sort: field.sort, expr: name('#assigned') };
           } else stored = { sort: field.sort, expr: lowering.expected(from, scope, {}, field.sort) };
         }
@@ -2544,7 +2544,12 @@ export class ObjectWrites {
         const test = absentField({ kind: 'field', object: name('#owner'), field: key, loc }, loc);
         return [...before, { kind: 'if', test, yes: writes, else: [], loc }];
       }
-      return [...before, ...writes];
+      return { targets: [{ before, writes }, ...nested] };
+    };
+
+    const store = (...args: Parameters<typeof prepareStore>): Stmt[] | undefined => {
+      const result = prepareStore(...args);
+      return !result || Array.isArray(result) ? result : assignFields(result.targets);
     };
 
     return {
@@ -2617,7 +2622,7 @@ export class ObjectWrites {
                 const loc = location(node);
                 return {
                   sort: 'boolean',
-                  expr: { kind: 'binary', op, left: value.expr, right: { kind: 'null', loc }, loc },
+                  expr: isNil(op, value.expr, loc),
                 };
               }
             }

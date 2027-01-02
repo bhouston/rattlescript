@@ -1,8 +1,11 @@
 import {
+  assignFields,
+  type FieldAssignment,
   arrayLength,
   popArray,
   pushArray,
   absentField,
+  isNil,
   bindFields,
   readField,
   writeSaved,
@@ -3094,11 +3097,6 @@ function lowerWith(
         nil: bothMissing.has(name) ? 'null or undefined' : nil,
       };
     }
-
-    const isNil = (op: '===' | '!==', left: Expr): Expr => {
-      const { loc } = left;
-      return { kind: 'binary', op, left, right: { kind: 'null', loc }, loc };
-    };
 
     /** The same object, where it is there. */
     const there = (lowering: Lowering, value: Typed, message: string): Typed => ({
@@ -6382,34 +6380,30 @@ function lowerWith(
             loc,
           },
         ];
-      const statements = places.map(({ object, id }): Stmt => ({
-        kind: 'const',
-        name: '#owner' + id,
-        expr: object,
-        loc,
-      }));
+      const rhs: Stmt[] = [];
       if (places.length > 1) {
         const shared = '#value' + temporaries++;
-        statements.push({ kind: 'const', name: shared, expr: stored.expr, loc });
+        rhs.push({ kind: 'const', name: shared, expr: stored.expr, loc });
         stored = { ...stored, expr: { kind: 'var', name: shared, loc } };
       }
-      for (const { key, declared, id, resizes: array } of places.toReversed()) {
-        statements.push({ kind: 'const', name: '#stored' + id, expr: assigned(stored, declared, right), loc });
-        statements.push(
+      const targets = places.map(({ object, key, declared, id, resizes }): FieldAssignment => ({
+        before: [{ kind: 'const', name: '#owner' + id, expr: object, loc }],
+        writes: [
+          { kind: 'const', name: '#stored' + id, expr: assigned(stored, declared, right), loc },
           ...writeSaved(
             {
               key,
               object: name(id, '#owner'),
               sort: declared.sort,
               refinement: declared.refinement,
-              resize: array ? (next, old) => shorter('#shorter' + id, next, old) : undefined,
+              resize: resizes ? (next, old) => shorter('#shorter' + id, next, old) : undefined,
             },
             '#stored' + id,
             loc,
           ),
-        );
-      }
-      return statements;
+        ],
+      }));
+      return assignFields(targets, rhs);
     }
 
     /** The fields that a class declares with a value. Parameters are not in scope there. */
