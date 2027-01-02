@@ -4966,7 +4966,7 @@
   "engine": {
     "upstream": "playcanvas/engine",
     "base": "c76b6ff5c608484d46be0047803697ef97634b68",
-    "ref": "bbe832da747e7fcf78c654f9baba90b92d895310",
+    "ref": "b24c2d356730f26851a6d39454301e9b4512f92b",
     "roots": ["src"],
     "total": 10452,
     "proofs": [

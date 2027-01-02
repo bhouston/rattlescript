@@ -152,4 +152,6 @@ formatBytes(1_048_575); // '1024 KB'
 
 ## Why coverage stops here
 
+VerifyScript 0.0.27 verified 86 declarations and reported 50 diagnostics. For example, it could not establish the type of `options.label` in `question-state.ts` because code outside the checked functions writes to that field in `evidence-store.ts`.
+
 The financial helpers operate on supplied data. They leave model calls, external data services and terminal interaction unchecked. Ranking depends on callbacks ([#491](https://github.com/bhouston/verifyscript/issues/491)), and the result of `calcTool` combines a named type with additional fields ([#2197](https://github.com/bhouston/verifyscript/issues/2197)). Where a bug breaks a contract, the precondition excludes its triggering inputs.

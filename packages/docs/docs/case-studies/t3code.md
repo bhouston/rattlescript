@@ -95,6 +95,8 @@ formatDuration(1000); // "1s"
 
 ## Why coverage stops here
 
+Of the 270 declarations the command verifies, 264 have a nontrivial postcondition. The remaining diagnostic concerns the exported `WRAPPED_VENDOR_NAMES` object, which other modules can change.
+
 The study covers `packages/shared/src`. T3 Code uses Effect 4 schemas for messages between the server and the apps. The verifier supports [readonly record parameters](../contracts.md#effect-4-input-records) with optional scalar fields, required nested records and selected `Pick` fields. Optional nested records, schema results and decoder calls remain outside that support ([#3208](https://github.com/bhouston/verifyscript/issues/3208)).
 
 The checks assume the declared types of inputs from outside each group. Text positions generally need to be integers within the string, and `countBelow` needs a sorted list. The command palette assumes that a thread’s project title and environment label stay stable while matching a query. Three contracts assume that callbacks have no side effects. The verification project uses `noUncheckedIndexedAccess` to match the workspace packages.

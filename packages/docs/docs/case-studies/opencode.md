@@ -125,4 +125,6 @@ renderLatexToString('\\left(\\color{red}x\\right)'); // LatexParseError: Unexpec
 
 ## Why coverage stops here
 
+The command reports 145 verified declarations and 65 diagnostics. For instance, a write to a session identifier can supply a string outside the declared format. Some callers also rely on regular expressions that the verifier cannot show are unchanged.
+
 The study covers selected utilities for diagrams, locales, LaTeX and the terminal. Coordinate proofs require bounded integers, usually up to one million. The shortening functions exclude limits of zero and one. Callbacks that change a diagram and local functions that share arrays, such as those in `dataCodewords`, require reasoning about captured state ([#491](https://github.com/bhouston/verifyscript/issues/491)). The check assumes that `string-width` returns a nonnegative integer and that `decodeHTMLStrict` leaves text without an ampersand unchanged.
