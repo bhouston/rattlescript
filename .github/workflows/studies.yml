@@ -73,6 +73,7 @@ jobs:
           MODES: ${{ inputs.modes }}
           ONLY_MODE: ${{ inputs.only_mode }}
         run: |
+          if [ "$NAME" = immer ]; then mv package.json parent.json; fi
           export VS_SOURCE="$PWD/release" STUDY_METADATA="$PWD/tooling/repos.json"
           if test -f "tooling/diffs/$NAME.diff"; then
             export CANDIDATE_DIFF="$PWD/tooling/diffs/$NAME.diff"

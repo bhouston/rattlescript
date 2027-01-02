@@ -1,0 +1,148 @@
+diff --git a/package.json b/package.json
+index 091577a..524f4b8 100644
+--- a/package.json
++++ b/package.json
+@@ -12,6 +12,6 @@
+     "oxlint": "^1.65.0",
+     "oxlint-tsgolint": "^0.22.1",
+     "vitest": "^4.1.6",
+-    "verifyscript": "0.0.24"
++    "verifyscript": "0.0.26"
+   }
+ }
+diff --git a/pkgs/core/package.json b/pkgs/core/package.json
+index 1b6025e..c51090e 100644
+--- a/pkgs/core/package.json
++++ b/pkgs/core/package.json
+@@ -8183,7 +8183,7 @@
+     "@date-fns/tz": "workspace:*",
+     "@date-fns/utc": "workspace:*",
+     "@octokit/core": "^3.6.0",
+-    "@verifyscript/core": "0.0.24",
++    "@verifyscript/core": "0.0.26",
+     "@size-limit/esbuild": "^11.2.0",
+     "@size-limit/file": "^11.2.0",
+     "@types/lodash": "^4.17.20",
+diff --git a/pnpm-lock.yaml b/pnpm-lock.yaml
+index c4feab4..a120424 100644
+--- a/pnpm-lock.yaml
++++ b/pnpm-lock.yaml
+@@ -21,8 +21,8 @@ importers:
+         specifier: ^0.22.1
+         version: 0.22.1
+       verifyscript:
+-        specifier: 0.0.24
+-        version: 0.0.24
++        specifier: 0.0.26
++        version: 0.0.26
+       vitest:
+         specifier: ^4.1.6
+         version: 4.1.6(@opentelemetry/api@1.9.0)(@types/node@25.7.0)(@vitest/browser-playwright@4.1.6)(@vitest/coverage-v8@4.1.6)(vite@7.0.6(@types/node@25.7.0)(jiti@2.7.0)(terser@5.47.1)(tsx@4.22.3)(yaml@2.8.0))
+@@ -75,8 +75,8 @@ importers:
+         specifier: 7.0.0-dev.20260421.2
+         version: 7.0.0-dev.20260421.2
+       '@verifyscript/core':
+-        specifier: 0.0.24
+-        version: 0.0.24
++        specifier: 0.0.26
++        version: 0.0.26
+       '@vitest/browser':
+         specifier: ^4.1.6
+         version: 4.1.6(vite@7.0.6(@types/node@25.7.0)(jiti@2.7.0)(terser@5.47.1)(tsx@4.22.3)(yaml@2.8.0))(vitest@4.1.6)
+@@ -1681,31 +1681,31 @@ packages:
+     resolution: {integrity: sha512-aHcnmRRVOxQ03lGBys6rfapCQDKxQ4E4iJfjKRZ3Qy6oYgrhoe/K5HF2NIu0uR74SlKh1Zsi5uq13P9FL9LUNA==, tarball: https://npm.jsr.io/~/11/@jsr/deno__cache-dir/0.14.0.tgz}
+ 
+   '@jsr/deno__doc@0.181.0':
+-    resolution: {integrity: sha512-bzWq2fQEB6zQ/Rjd04mTcM7NvIEoGxxJhMuEyo3hqw9cnx1Y7EoOF+swayvi1towgZ/oLVzWBj4si+w1yyy6aA==, tarball: https://npm.jsr.io/~/11/@jsr/deno__doc/0.181.0.tgz}
++    resolution: {integrity: sha512-iEauoyTf3YfqLDmmR/tRzkZUVvEbcVd7jUSAy4pxEz36Y3x5GCG5uodBFsBqI/hQK8U2JdzU20GbKJHc9uCP0g==, tarball: https://npm.jsr.io/@jsr/deno__doc/-/deno__doc-0.181.0.tgz}
+ 
+   '@jsr/deno__graph@0.82.3':
+-    resolution: {integrity: sha512-MAXLdNqjkbHWg/e0teacvRkE8MOR8GYLcQwF301QK4cIBslZmmIgvXiRN5SiCdbEiGWBDm3XQ/oFgGcQGyyFGg==, tarball: https://npm.jsr.io/~/11/@jsr/deno__graph/0.82.3.tgz}
++    resolution: {integrity: sha512-QXzBrS+/UzmEiLVNCBjYUHQfmJCmx+p9BYxB/tB8bZKDosjUi9GyIO/FL7eOyKiUcQIH3/IMSaKhN2KNDiZMmw==, tarball: https://npm.jsr.io/@jsr/deno__graph/-/deno__graph-0.82.3.tgz}
+ 
+   '@jsr/deno__graph@0.86.9':
+-    resolution: {integrity: sha512-+qrrma5/bL+hcG20mfaEeC8SLopqoyd1RjcKFMRu++3SAXyrTKuvuIjBJCn/NyN7X+kV+QrJG67BCHX38Rzw+g==, tarball: https://npm.jsr.io/~/11/@jsr/deno__graph/0.86.9.tgz}
++    resolution: {integrity: sha512-LGBEIC0BkOXRyouISXJezux42QvvXIVkyN2TiA8sy5O9h5PWXAy+emasgYEopvi2nAbSCzlidDw67JBgnNu3sQ==, tarball: https://npm.jsr.io/@jsr/deno__graph/-/deno__graph-0.86.9.tgz}
+ 
+   '@jsr/std__bytes@1.0.6':
+     resolution: {integrity: sha512-St6yKggjFGhxS52IFLJWvkchRFbAKg2Xh8UxA4S1EGz7GJ2Ui+ssDDldj/w2c8vCxvl6qgR0HaYbKeFJNqujmA==, tarball: https://npm.jsr.io/~/11/@jsr/std__bytes/1.0.6.tgz}
+ 
+   '@jsr/std__fmt@1.0.8':
+-    resolution: {integrity: sha512-miZHzj9OgjuajrcMKzpqNVwFb9O71UHZzV/FHVq0E0Uwmv/1JqXgmXAoBNPrn+MP0fHT3mMgaZ6XvQO7dam67Q==, tarball: https://npm.jsr.io/~/11/@jsr/std__fmt/1.0.8.tgz}
++    resolution: {integrity: sha512-lYNOIvWp402v8GKpX90+rIkcSd2/wP8PFNxonNrXmBWnODJYhSALIUrb9B9yZY98jtoD2EQABWC7xz1bmDukKQ==, tarball: https://npm.jsr.io/@jsr/std__fmt/-/std__fmt-1.0.8.tgz}
+ 
+   '@jsr/std__fs@1.0.19':
+-    resolution: {integrity: sha512-TEjyE8g+46jPlu7dJHLrwc8NMGl8zfG+JjWxyNQyDbxP0RtqZ4JmYZfR9vy4RWYWJQbLpw6Kbt2n+K/2zAO/JA==, tarball: https://npm.jsr.io/~/11/@jsr/std__fs/1.0.19.tgz}
++    resolution: {integrity: sha512-mdYesmL1UIWt4q3YURMNf/+pprWIk/FscfddNKky4D339k5F6mANXMRdNJB/+jb02+/I9t/Yq0W5xVd6wEt1Jg==, tarball: https://npm.jsr.io/@jsr/std__fs/-/std__fs-1.0.19.tgz}
+ 
+   '@jsr/std__internal@1.0.10':
+-    resolution: {integrity: sha512-fmD6yKep/sMnB2yPQU/REZG7Z4N9SZwcUBNnceo4QkXk67l3JEfxHoROQ/YHeVSOmq6x55Ra6nuMjz2ib3nj3g==, tarball: https://npm.jsr.io/~/11/@jsr/std__internal/1.0.10.tgz}
++    resolution: {integrity: sha512-6ktLH24uN7nvtBP6wpFxx3O4NQwhZSTjPS6g8Bngy5nNSCjyjxJ+YWSYMbN3d1BMe7Hq68gxF631C4CaV5ppPA==, tarball: https://npm.jsr.io/@jsr/std__internal/-/std__internal-1.0.10.tgz}
+ 
+   '@jsr/std__io@0.225.2':
+     resolution: {integrity: sha512-QNImMbao6pKXvV4xpFkY2zviZi1r+1KpYzgMqaa2gHDPZhXQqlia/Og+VqMxxfAr8Pw6BF3tw/hSw3LrWWTRmA==, tarball: https://npm.jsr.io/~/11/@jsr/std__io/0.225.2.tgz}
+ 
+   '@jsr/std__path@1.1.1':
+-    resolution: {integrity: sha512-+x5LgcNUSpMzOZIRmFSjqrMTCxHlgXjWzK8ZFr7lwgHfWZxoVXeis3MFQlkR5mN5uQ61Y1P30Li1PU0yx9uluA==, tarball: https://npm.jsr.io/~/11/@jsr/std__path/1.1.1.tgz}
++    resolution: {integrity: sha512-5rwmOzT9wvPmf27EGBSJCa3Fjc0Js/u2qlVXKs5E9k0W58t9gPQTOSq6B59ORePnRBu6Nt5vJJd3J7yWI4JmYg==, tarball: https://npm.jsr.io/@jsr/std__path/-/std__path-1.1.1.tgz}
+ 
+   '@kwsites/file-exists@1.1.1':
+     resolution: {integrity: sha512-m9/5YGR18lIwxSFDwfE3oA7bWuq9kdau6ugN4H2rJeyhFQZcG9AgSHkQtSD15a8WvTgfz9aikZMrKPHvbpqFiw==}
+@@ -3059,12 +3059,12 @@ packages:
+     resolution: {integrity: sha512-WmoN8qaIAo7WTYWbAZuG8PYEhn5fkz7dZrqTBZ7dtt//lL2Gwms1IcnQ5yHqjDfX8Ft5j4YzDM23f87zBfDe9g==}
+     deprecated: Potential CWE-502 - Update to 1.3.1 or higher
+ 
+-  '@verifyscript/core@0.0.24':
+-    resolution: {integrity: sha512-wAw9pCtoBa9yHR5hXHkqg4Blve6pCSrsm0Fd7s3mSqaiO39TX+7AvPtkXPNv5xWdEDVa2CMRfx1BsLKpEbnYDw==}
++  '@verifyscript/core@0.0.26':
++    resolution: {integrity: sha512-QyqQPvZCMvg88Dt+GqTt7N9KnADrf0AToK5wH3BINzBNdQsQ4VFAc8Js6T12jF3JEaesYEzPFJyfpdISd0bX2w==}
+     engines: {node: '>=22.12'}
+ 
+-  '@verifyscript/ir@0.0.24':
+-    resolution: {integrity: sha512-ZMDhzKMH09GzP5nr1Vw4LwYTsTRUwpeY/LdEjtc/0B3JRtRnh9lCu/m1SYS9EbMXb9buvidYdLpHPaeCMQ0xeQ==}
++  '@verifyscript/ir@0.0.26':
++    resolution: {integrity: sha512-MKqZDtR13olvFf+jA9xSHMgNrBhsDCiEscncjJZ7ITdOiMk4EpGVp3o9y2wDrptTfZtCJq2+ZDjqlqL3VDI33g==}
+     engines: {node: '>=22.12'}
+ 
+   '@vitest/browser-playwright@4.1.6':
+@@ -5249,8 +5249,8 @@ packages:
+     resolution: {integrity: sha512-OljLrQ9SQdOUqTaQxqL5dEfZWrXExyyWsozYlAWFawPVNuD83igl7uJD2RTkNMbniIYgt8l81eCJGIdQF7avLQ==}
+     engines: {node: ^14.17.0 || ^16.13.0 || >=18.0.0}
+ 
+-  verifyscript@0.0.24:
+-    resolution: {integrity: sha512-s8ijliAESF7iRTW4st/+gltECMuCXS0lwGWB++ZsZ6TAPPlrrKxGdsdLqPBgs5hnSW8v1EDMF6P30GDinXPMlg==}
++  verifyscript@0.0.26:
++    resolution: {integrity: sha512-6ncra1sBShF3pU86+gakRc4+8Htd50JZhhL023CSVjwm9CZ079oGP1Eh337ACllKAhFF4XVgNXehpiNk7C10+A==}
+     engines: {node: '>=22.12'}
+     hasBin: true
+ 
+@@ -7876,12 +7876,12 @@ snapshots:
+ 
+   '@ungap/structured-clone@1.3.0': {}
+ 
+-  '@verifyscript/core@0.0.24':
++  '@verifyscript/core@0.0.26':
+     dependencies:
+-      '@verifyscript/ir': 0.0.24
++      '@verifyscript/ir': 0.0.26
+       typescript: 6.0.3
+ 
+-  '@verifyscript/ir@0.0.24':
++  '@verifyscript/ir@0.0.26':
+     dependencies:
+       '@eslint-community/regexpp': 4.12.4
+       refa: 0.12.1
+@@ -10551,11 +10551,11 @@ snapshots:
+ 
+   validate-npm-package-name@5.0.1: {}
+ 
+-  verifyscript@0.0.24:
++  verifyscript@0.0.26:
+     dependencies:
+       '@clidoc/core': 1.1.3
+       '@clidoc/yargs': 1.1.3
+-      '@verifyscript/core': 0.0.24
++      '@verifyscript/core': 0.0.26
+       jiti: 2.7.0
+       typescript: 6.0.3
+       yargs: 18.2.1

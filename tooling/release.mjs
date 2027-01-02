@@ -573,6 +573,7 @@ if (import.meta.main) {
     apply(target, join(here, name, "expanded.patch"), true);
   let expanded = false;
   globalThis.studyPatch = (cwd, file) => {
+    if (name === "date-fns" && basename(file) === "lockfile.patch" && CANDIDATE_DIFF) return;
     apply(cwd, file);
     if (basename(file) === "expanded.patch") expanded = true;
   };
