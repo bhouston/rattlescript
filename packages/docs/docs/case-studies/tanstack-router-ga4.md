@@ -7,7 +7,7 @@ sidebar_label: tanstack-router-ga4
 
 [tanstack-router-ga4](https://github.com/bhouston/tanstack-router-ga4) connects TanStack Router to Google Analytics 4 and sends a page view when a visitor navigates to a different pathname. We verified contracts on **5 of 11 functions** and found that page views could reach a previous analytics stream.
 
-[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 5 study proofs
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the review of 5 study proofs
 
 | Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
 | ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
@@ -22,7 +22,7 @@ pnpm install --frozen-lockfile
 pnpm verify
 ```
 
-The check verifies 5 functions. Last checked with VerifyScript 0.0.24.
+The repository’s [CI checks](https://github.com/bhouston/tanstack-router-ga4/pull/114) run this command on pull requests and verify 5 functions.
 
 ## Example contract
 
@@ -82,14 +82,18 @@ The table lists all 6 functions that are not verified. Some have more than one b
 
 ## How it was integrated
 
-We wrote the contracts in JSDoc and installed `verifyscript` as a development dependency. The `verify` script runs `vsc` against `packages/tanstack-router-ga4`. GitHub Actions checks pull requests.
+We wrote the contracts in JSDoc and installed `verifyscript` as a development dependency. The `verify` script runs `vsc` against `packages/tanstack-router-ga4`.
 
 The contracts ([#100](https://github.com/bhouston/tanstack-router-ga4/pull/100/files), [#104](https://github.com/bhouston/tanstack-router-ga4/pull/104)) put 16 postconditions on `isDuplicatePageView`, `pageViewParams`, `isGtagLoader` and `loaderUrl`.
 
-The [study contracts](https://github.com/bhouston/tanstack-router-ga4/blob/main/packages/tanstack-router-ga4/src/lib/pageView.ts) require the loader URL to be longer than the measurement ID and check the exact query string for an empty ID.
+The [source contracts](https://github.com/bhouston/tanstack-router-ga4/blob/main/packages/tanstack-router-ga4/src/lib/pageView.ts) require the loader URL to be longer than the measurement ID and check the exact query string for an empty ID.
 
 ## Scope
 
 The total counts the functions in `packages/tanstack-router-ga4/src`. It leaves out callbacks and functions inside other functions, such as the commands that `useGoogleAnalytics` returns.
 
-[`vsc check --review`](../ai-agents.md#review-the-contract) finds that 2 of the 5 contracts allow only one result for each permitted input. The review gives no answer for the other 3.
+The fallback `gtag` appends its arguments to the queue, so the queue is nonempty on return. The review flags one use outside verified code, where the library assigns [`gtag`](https://github.com/bhouston/tanstack-router-ga4/blob/main/packages/tanstack-router-ga4/src/lib/getGtag.ts#L30) to `window.gtag`. The proof does not establish that the browser invokes it.
+
+## Comparing check settings
+
+The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258249073) verified 5 contracts in each of five runs on the same inputs. Modular checking kept each invocation in one batch. Either extra assumption made all 4 core proofs conditional. See [how to interpret these checks](index.md#comparing-check-settings).

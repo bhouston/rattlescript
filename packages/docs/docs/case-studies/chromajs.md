@@ -22,7 +22,7 @@ pnpm install --frozen-lockfile
 pnpm verify
 ```
 
-The check verifies 62 functions. Last checked with VerifyScript 0.0.24.
+The batch review reproduced all 62 contract proofs.
 
 ## Example contract
 
@@ -112,3 +112,7 @@ We went through every function in `src`. Where functions share a form that Verif
 Most verified functions are calculations that the branch moves out of a larger function. The public functions call them. The 2,841 tests of the project pass before and after these changes.
 
 Many contracts state part of the behavior, such as the result for black and white, the sign or the value of one channel, and not the full formula. They assume inputs in the documented ranges. The contract of `wrapHue` leaves out negative hues above `-1e-13` and hues of more than one turn, because of the bugs above.
+
+## Comparing check settings
+
+The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53259913938) verified 62 contracts in each of five runs on the same inputs. Modular checking split the work into separate batches. Assuming stable globals or no external aliases added no coverage. See [how to interpret these checks](index.md#comparing-check-settings).

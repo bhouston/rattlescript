@@ -5,15 +5,13 @@ sidebar_label: OpenClaw
 
 # Formal Verification of OpenClaw
 
-[OpenClaw](https://github.com/openclaw/openclaw) is a personal AI assistant that answers in many chat apps. We verified contracts on **250 of 2,533 functions and methods** for its schedules, session costs and shared helpers and found that a cache hit rate of 57% is shown as 56.99%, and that streamed answers lose words or keep text that the finished answer removes.
+[OpenClaw](https://github.com/openclaw/openclaw) is a personal AI assistant that answers in many chat apps. We previously verified contracts on **250 of 2,533 functions and methods** for its schedules, session costs and shared helpers and found that a cache hit rate of 57% is shown as 56.99%, and that streamed answers lose words or keep text that the finished answer removes.
 
 [Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 250 study proofs
 
 | Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
 | ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
-|  142 |                67 |                39 |             21 |   137 |        12 |      41 |
-
-41 study proofs have no matching result in the review run.
+|  115 |                63 |                34 |             17 |   119 |         8 |      72 |
 
 ## Run it yourself
 
@@ -24,7 +22,7 @@ pnpm install --frozen-lockfile
 pnpm verify:contracts
 ```
 
-The check verifies 250 functions. Last checked with VerifyScript 0.0.24.
+The batch review reproduced 178 of the 250 contract proofs and left 72 unmatched.
 
 ## Example contract
 
@@ -205,3 +203,7 @@ The branch changes code only in types: some parameters and one result that hold 
 We ran the tests of the studied code before and after these changes, with the same results: all 2,354 tests of the unit, utility and cost suites, and 563 of the 567 tests of the shared code. One of the others is skipped. The other 3 cover Windows paths and also fail on macOS without our changes. We did not run the other tests of the project.
 
 [`verifyscript.test.mjs`](https://github.com/bhouston/openclaw/blob/verifyscript-contracts/verifyscript.test.mjs) checks 40 properties with generated inputs, mostly for functions that VerifyScript cannot verify. It finds no failure, which proves nothing.
+
+## Comparing check settings
+
+The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258978411) verified 178 contracts in each of five runs on the same inputs. Modular checking kept each invocation in one batch. Either extra assumption made all 115 core proofs conditional. The singleton registry writes to globalThis through a symbol key. The review reported 49 shadowed-intrinsic diagnostics. Even with the stable-globals option, the direct alias of globalThis remains in the project. See [#4260](https://github.com/bhouston/verifyscript/issues/4260). See [how to interpret these checks](index.md#comparing-check-settings).

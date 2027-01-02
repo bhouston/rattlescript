@@ -5,15 +5,13 @@ sidebar_label: Luxon
 
 # Formal Verification of Luxon
 
-[Luxon](https://github.com/moment/luxon) is a library for dates, times, durations and time zones in JavaScript. We verified contracts on **74 of 586 functions and methods** and found that `DateTime.utc` changes the options of its caller, that relative times lose a hundredth, and that normalized durations can mix signs.
+[Luxon](https://github.com/moment/luxon) is a library for dates, times, durations and time zones in JavaScript. We previously verified contracts on **74 of 586 functions and methods** and found that `DateTime.utc` changes the options of its caller, that relative times lose a hundredth, and that normalized durations can mix signs.
 
 [Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 74 study proofs
 
 | Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
 | ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
 |    0 |                67 |                15 |              3 |    24 |        25 |       7 |
-
-7 study proofs have no matching result in the review run.
 
 ## Run it yourself
 
@@ -24,7 +22,7 @@ npm ci
 npm run verify
 ```
 
-The check verifies 74 functions. Last checked with VerifyScript 0.0.24.
+The batch review reproduced 67 of the 74 contract proofs and left 7 unmatched.
 
 ## Example contract
 
@@ -176,3 +174,7 @@ We tried every function in `src`. The contracts cover leap years, month lengths,
 Many verified functions are calculations that the branch moves out of a larger function, such as [`quarterOf`](https://github.com/bhouston/luxon/blob/verifyscript-contracts/src/datetime.js). The public functions call them. The project has 1,222 tests. Before and after these changes, 1,213 pass and the same 9 fail, because they expect other `Intl` output than the installed Node.js version gives.
 
 Most contracts state part of the behavior, such as a range, a sign or a length. Dates cover the years that JavaScript supports, or a smaller range that the contract names. The data and rules of time zones come from `Intl` and are not verified. The contract for a bug often looks at the calculation alone. We called the original function with an input for each one.
+
+## Comparing check settings
+
+The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258249073) verified 67 contracts in each of five runs on the same inputs. Modular checking kept each invocation in one batch. Assuming stable globals or no external aliases added no coverage. See [how to interpret these checks](index.md#comparing-check-settings).

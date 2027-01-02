@@ -22,7 +22,7 @@ pnpm install --frozen-lockfile
 pnpm verify
 ```
 
-The check verifies 330 functions. Last checked with VerifyScript 0.0.24.
+The batch review reproduced all 330 contract proofs.
 
 ## Example contract
 
@@ -116,3 +116,7 @@ The contracts cover hashes and fingerprints, comparison, binary searches, bit op
 The branch also calls the functions with [generated inputs](../generated-inputs.md): 467 of the functions with a contract, which includes 137 that the solver does not prove, and 24 functions of `values.ts` that compare, hash and combine TLA+ values. All of them keep their contracts.
 
 We found no change in the results of the project's unit tests. On our computer, 127 of the 12,611 tests fail without our changes. The same tests fail on the branch, and one more ran into its time limit of 30 seconds, which passes when it runs alone.
+
+## Comparing check settings
+
+The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258978411) verified 330 contracts in each of five runs on the same inputs. Modular checking kept each invocation in one batch. Either extra assumption made all 132 core proofs conditional. See [how to interpret these checks](index.md#comparing-check-settings).

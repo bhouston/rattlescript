@@ -5,15 +5,13 @@ sidebar_label: Orca
 
 # Formal Verification of Orca
 
-[Orca](https://github.com/stablyai/orca) is a desktop app that runs several coding agents side by side, each in its own Git worktree. We verified contracts on **209 of 919 functions and methods** in nine of its folders and found 4 bugs. For example, an untracked folder that is a Git repository of its own gets no status in the File Explorer.
+[Orca](https://github.com/stablyai/orca) is a desktop app that runs several coding agents side by side, each in its own Git worktree. We previously verified contracts on **209 of 919 functions and methods** in nine of its folders and found 4 bugs. For example, an untracked folder that is a Git repository of its own gets no status in the File Explorer.
 
 [Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 209 study proofs
 
 | Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
 | ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
-|  132 |                76 |                26 |             15 |   147 |        20 |       1 |
-
-One study proof has no matching result in the review run.
+|  116 |                65 |                26 |             12 |   128 |        15 |      28 |
 
 ## Run it yourself
 
@@ -24,7 +22,7 @@ pnpm install --frozen-lockfile
 pnpm verify
 ```
 
-The check verifies 209 functions. Last checked with VerifyScript 0.0.24.
+The batch review reproduced 181 of the 209 contract proofs and left 28 unmatched.
 
 ## Example contract
 
@@ -191,3 +189,7 @@ The branch rewrites some code without a change in behavior:
 We ran the 43 test files that import a file of these folders, before and after these changes, with the same results: 484 tests pass, 17 are skipped, and 2 fail on our computer with and without the changes. We did not run the other tests of the project.
 
 [`verifyscript.test.mjs`](https://github.com/bhouston/orca/blob/verifyscript-contracts/verifyscript.test.mjs) calls 71 properties with generated inputs, mostly for functions that VerifyScript cannot verify. It leaves out the inputs of the bugs above and finds no other failure, which proves nothing.
+
+## Comparing check settings
+
+The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53263480116) verified 181 contracts in each of five runs on the same inputs. Modular checking kept each invocation in one batch. Either extra assumption made all 116 core proofs conditional. A computed key on a fresh object passed to JSON.stringify invalidates fields such as baseRef and usageMetadata.source. See [#4212](https://github.com/bhouston/verifyscript/issues/4212#issuecomment-8304462563). See [how to interpret these checks](index.md#comparing-check-settings).

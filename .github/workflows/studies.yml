@@ -91,7 +91,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: bhouston/three.js
-          ref: f088c002a7ce49d9ec4929c7e1f8e121a37ea1c1
+          ref: c108156bb9513da9c43f152d055ce4661a3a8c9f
           path: target
           sparse-checkout: |
             src

@@ -7,7 +7,7 @@ sidebar_label: node-prewarm
 
 [node-prewarm](https://github.com/bhouston/node-prewarm) warms up Node’s compile cache by starting an application, waiting for it to accept connections and shutting it down. We verified contracts on **8 of 19 functions** and found that the probe could use the wrong port or hang past the listen timeout.
 
-[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 8 study proofs
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the review of 8 study proofs
 
 | Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
 | ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
@@ -22,7 +22,7 @@ pnpm install --frozen-lockfile
 pnpm verify
 ```
 
-The check verifies 8 functions. Last checked with VerifyScript 0.0.24.
+The repository’s [CI checks](https://github.com/bhouston/node-prewarm/pull/100) run this command on pull requests and verify 8 functions.
 
 ## Example contract
 
@@ -91,11 +91,11 @@ The table lists all 11 functions that are not verified. Some have more than one 
 
 ## How it was integrated
 
-We wrote the [contracts](https://github.com/bhouston/node-prewarm/pull/86/files) in JSDoc and installed `verifyscript` as a development dependency. The `verify` script runs `vsc` against the root TypeScript project. GitHub Actions checks pull requests.
+We wrote the [contracts](https://github.com/bhouston/node-prewarm/pull/86/files) in JSDoc and installed `verifyscript` as a development dependency. The `verify` script runs `vsc` against the root TypeScript project.
 
-## Additional study guarantees
+## What the contracts guarantee
 
-The [additional study contracts](https://github.com/bhouston/node-prewarm/blob/main/src/prewarm.ts) show that an accepted timeout stays positive and within 2,147,483,647 ms after conversion. They also check how the formatters choose precision and assemble the result.
+The [contracts](https://github.com/bhouston/node-prewarm/blob/main/src/prewarm.ts) show that an accepted timeout stays positive and within 2,147,483,647 ms after conversion. They also check how the formatters choose precision and assemble the result.
 
 - For byte counts with magnitude below 1,024, the formatter uses the sign, the absolute value formatted with `toFixed(0)` and the suffix ` B`. The loop invariant uses `Object.is` to distinguish positive and negative zero.
 - For durations of at least one second that round to less than a minute, the formatter uses one decimal place below ten seconds and zero decimal places otherwise, followed by `s`.
@@ -104,4 +104,8 @@ The [additional study contracts](https://github.com/bhouston/node-prewarm/blob/m
 
 The total counts the named top-level functions in `src`. It leaves out callbacks and functions inside other functions.
 
-[`vsc check --review`](../ai-agents.md#review-the-contract) finds that 5 of the 8 contracts allow only one result for each permitted input. The other 3 allow more than one result for some input.
+The review flags nine uses outside verified code. For example, the log message calls [`formatDuration`](https://github.com/bhouston/node-prewarm/blob/main/src/prewarm.ts#L349), whose contract assumes a finite duration between 0 and 2,147,483.647 seconds.
+
+## Comparing check settings
+
+The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258249073) verified 8 contracts in each of five runs on the same inputs. Modular checking kept each invocation in one batch. Either extra assumption made all 2 core proofs conditional. See [how to interpret these checks](index.md#comparing-check-settings).

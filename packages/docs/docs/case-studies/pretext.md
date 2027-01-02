@@ -22,7 +22,7 @@ bun install --frozen-lockfile
 bun run verify
 ```
 
-The check verifies 68 functions. Last checked with VerifyScript 0.0.24.
+The batch review reproduced all 68 contract proofs.
 
 ## Example contract
 
@@ -100,3 +100,7 @@ The contracts cover line starts and line ends, white space, the kinds of text se
 The function `hasProperty` looks up Unicode properties with regular expressions. VerifyScript does not check it and takes its contract as given. The contract says which characters below U+0370 are combining marks, and that the two zero-width joiners are not.
 
 Some verified functions are calculations that the branch moves out of a larger function, and the original functions call them. The 341 tests of the project pass before and after these changes. The branch also checks the public functions with generated inputs and a simple canvas: every way to lay out a text gives the same lines, a wider box never needs more lines, and paragraphs prepared apart have as many lines as the whole text.
+
+## Comparing check settings
+
+The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258978411) verified 68 contracts in each of five runs on the same inputs. Modular checking kept each invocation in one batch. Either extra assumption made all 31 core proofs conditional. See [how to interpret these checks](index.md#comparing-check-settings).

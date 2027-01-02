@@ -5,15 +5,13 @@ sidebar_label: Fuse.js
 
 # Formal Verification of Fuse.js
 
-[Fuse.js](https://github.com/krisk/Fuse) is a fuzzy search library for lists of texts and objects. We verified contracts on **49 of 261 functions and methods** and found that highlighted ranges are shifted after characters such as `İ` and `ß`, and that some invalid weights and operators are not recognized.
+[Fuse.js](https://github.com/krisk/Fuse) is a fuzzy search library for lists of texts and objects. We previously verified contracts on **49 of 261 functions and methods** and found that highlighted ranges are shifted after characters such as `İ` and `ß`, and that some invalid weights and operators are not recognized.
 
 [Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 49 study proofs
 
 | Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
 | ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
 |   32 |                16 |                15 |              5 |    20 |         8 |       1 |
-
-One study proof has no matching result in the review run.
 
 ## Run it yourself
 
@@ -24,7 +22,7 @@ npm ci
 npm run verify
 ```
 
-The check verifies 49 functions. Last checked with VerifyScript 0.0.24.
+The batch review reproduced 48 of the 49 contract proofs and left 1 unmatched (`computeScoreSingle`).
 
 ## Example contract
 
@@ -164,3 +162,7 @@ Other limitations made us rewrite code or drop a claim:
 - Two contracts name limits that callers can exceed. `isAllowedWeight` requires a finite weight, and `isKnownOperator` requires a name that starts with `$`. Without them, the check reports the counterexamples described above.
 - Some calculations are functions of their own, so that they can have a contract. The project's 692 tests pass before and after these changes.
 - The study covers the folder `src`.
+
+## Comparing check settings
+
+The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258249073) verified 48 contracts in each of five runs on the same inputs. Modular checking kept each invocation in one batch. Either extra assumption made all 32 core proofs conditional. See [how to interpret these checks](index.md#comparing-check-settings).

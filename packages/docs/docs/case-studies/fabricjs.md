@@ -22,7 +22,7 @@ pnpm install --frozen-lockfile
 pnpm verify
 ```
 
-The check verifies 184 functions. Last checked with VerifyScript 0.0.22.
+The batch review reproduced all 184 contract proofs.
 
 ## Example contract
 
@@ -263,3 +263,7 @@ Many contracts state a range or a special value and not the exact result. Most o
 The counterexamples above come from contracts on the calculations inside the functions. Where a function on the branch has a contract, a `@requires` clause excludes the input. We confirmed every bug by calling the original code in Chrome.
 
 The project's tests give the same results with and without our changes in Chrome with hardware rendering: 2,269 pass, and one test for finding objects by pixels fails in both cases. We did not run the end-to-end tests.
+
+## Comparing check settings
+
+The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258978411) verified 184 contracts in each of five runs on the same inputs. Modular checking kept each invocation in one batch. Either extra assumption made all 60 core proofs conditional. See [how to interpret these checks](index.md#comparing-check-settings).

@@ -7,7 +7,7 @@ sidebar_label: yargs-file-commands
 
 [yargs-file-commands](https://github.com/bhouston/yargs-file-commands) builds a yargs command-line interface from a directory of files, where files define commands and subdirectories group them. We verified contracts on **5 of 25 functions** and found that hidden files and test fixtures became commands and that array exports lost their handlers.
 
-[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 5 study proofs
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the review of 5 study proofs
 
 | Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
 | ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
@@ -22,7 +22,7 @@ pnpm install --frozen-lockfile
 pnpm verify
 ```
 
-The check verifies 5 functions. Last checked with VerifyScript 0.0.24.
+The repository’s [CI checks](https://github.com/bhouston/yargs-file-commands/pull/128) run this command on pull requests and verify 5 functions.
 
 ## Example contract
 
@@ -83,12 +83,14 @@ The table lists all 20 functions that are not verified. Some have more than one 
 
 ## How it was integrated
 
-We wrote the [contracts](https://github.com/bhouston/yargs-file-commands/pull/114/files) in JSDoc and installed `verifyscript` as a development dependency. The `verify` script runs `vsc` against `packages/yargs-file-commands`. GitHub Actions checks pull requests.
+We wrote the [contracts](https://github.com/bhouston/yargs-file-commands/pull/114/files) in JSDoc and installed `verifyscript` as a development dependency. The `verify` script runs `vsc` against `packages/yargs-file-commands`.
 
-The [study contracts](https://github.com/bhouston/yargs-file-commands/tree/main/packages/yargs-file-commands/src/lib) check that both default command names map to `$0` and that every registered positional is missing when none are declared.
+The [source contracts](https://github.com/bhouston/yargs-file-commands/tree/main/packages/yargs-file-commands/src/lib) check that both default command names map to `$0` and that every registered positional is missing when none are declared.
 
 ## Scope
 
 The total counts the functions in `packages/yargs-file-commands/src`, including six functions of the command files in `src/lib/fixtures`. It leaves out callbacks and functions inside other functions.
 
-[`vsc check --review`](../ai-agents.md#review-the-contract) finds that 3 of the 5 contracts allow only one result for each permitted input, and 1 of these repeats the body of the function. The review gives no answer for the other 2.
+## Comparing check settings
+
+The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258249073) verified 5 contracts in each of five runs on the same inputs. Modular checking kept each invocation in one batch. Either extra assumption made all 5 core proofs conditional. See [how to interpret these checks](index.md#comparing-check-settings).

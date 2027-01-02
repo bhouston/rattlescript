@@ -5,26 +5,25 @@ sidebar_label: React
 
 # Formal Verification of React
 
-[React](https://github.com/react/react) is a library for user interfaces. We verified contracts on **298 of 5,778 functions and methods** and found six bugs. For example, a custom composition event can throw before React calls the input handler. React also misses a nesting warning for a `<caption>` outside a table, where hydration fails.
+[React](https://github.com/react/react) is a library for user interfaces. We verified contracts on **305 of 5,778 functions and methods** and found six bugs. For example, a custom composition event can throw before React calls the input handler. React also misses a nesting warning for a `<caption>` outside a table, where hydration fails.
 
-[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 298 study proofs
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 305 study proofs
 
 | Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
 | ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
-|    0 |               293 |                39 |             76 |   135 |        43 |       5 |
-
-5 study proofs have no matching result in the review run.
+|    0 |               305 |                39 |             76 |   145 |        45 |       0 |
 
 ## Run it yourself
 
 ```sh
 git clone --branch verifyscript-contracts https://github.com/bhouston/react.git
 cd react
-yarn install --frozen-lockfile
+yarn install --ignore-scripts --frozen-lockfile
 yarn verify
+node --test verifyscript.test.mjs
 ```
 
-The check verifies 298 functions. Last checked with VerifyScript 0.0.25.
+The check verifies 305 functions. Last checked with VerifyScript 0.0.26.
 
 ## Example contract
 
@@ -192,7 +191,7 @@ Counterexample  propName = "", $result = maxLength + 2
 
 ## Why coverage stops here
 
-Most React packages use Flow. VerifyScript accepts simple annotations after `// @flow`, but React's multiline header gives a TypeScript error ([#4138](https://github.com/bhouston/verifyscript/issues/4138)). We changed the types in the files that we checked to Flow's comment form, `/*: T */`. Flow still checks them, and VerifyScript sees comments. Contracts have their own types in JSDoc. For the TypeScript files of the compiler and the ESLint plugin, a script removes the types before the check.
+Most React packages use Flow. A checked function with a Flow signature can hide the JSDoc types of other functions in the same file ([#4252](https://github.com/bhouston/verifyscript/issues/4252)). The study uses Flow comments such as `/*: T */` alongside JSDoc for the checked signatures. For the TypeScript files of the compiler and the ESLint plugin, a script removes the types before the check.
 
 This works well for calculations: lanes, text, attribute names, tags and predicates. Most other functions work on fibers, tasks, DOM nodes or syntax trees, change module variables or contain other functions. Another 223 functions have nothing to state. Support for nested functions and callbacks would extend coverage the most.
 
@@ -201,7 +200,7 @@ This works well for calculations: lanes, text, attribute names, tags and predica
 | A nested function, or a function that contains, receives or returns one                                    | 1,843     | `act`                        | [#491](https://github.com/bhouston/verifyscript/issues/491)                                                                                                                                                                                                   |
 | A parameter that refers to its own type, such as a fiber, a task, a DOM node or a syntax tree              | 665       | `isFiberContainedByFragment` | [#2194](https://github.com/bhouston/verifyscript/issues/2194)                                                                                                                                                                                                 |
 | A module variable that changes                                                                             | 509       | `getWorkInProgressRoot`      | [#2166](https://github.com/bhouston/verifyscript/issues/2166), [#1719](https://github.com/bhouston/verifyscript/issues/1719)                                                                                                                                  |
-| `__DEV__`, a constant that only the build defines                                                          | 502       | `popActScope`                | [#4137](https://github.com/bhouston/verifyscript/issues/4137)                                                                                                                                                                                                 |
+| `__DEV__`, a constant that only the build defines                                                          | 502       | `popActScope`                | See below                                                                                                                                                                                                                                                     |
 | An import by package name, such as `shared/ReactFeatureFlags`                                              | 361       | `cacheSignal`                | [#2260](https://github.com/bhouston/verifyscript/issues/2260)                                                                                                                                                                                                 |
 | A file that uses `eval`                                                                                    | 254       | `hasGCedResponse`            | [On purpose](../supported/older-javascript.md#eval-and-function)                                                                                                                                                                                              |
 | Nothing to state: the function is empty, always throws, returns a constant or only passes its arguments on | 223       | `useState`                   | None                                                                                                                                                                                                                                                          |
@@ -217,17 +216,14 @@ This works well for calculations: lanes, text, attribute names, tags and predica
 | A method of an object literal, or a function without a name                                                | 24        | `keyCode`                    | [#1841](https://github.com/bhouston/verifyscript/issues/1841)                                                                                                                                                                                                 |
 | Other causes, including the examples below                                                                 | 70        | `murmurhash3_32_gc`          | See below                                                                                                                                                                                                                                                     |
 
-Each function counts once, under the first cause. We tried contracts on several functions for most causes and sorted the others by a search for the same construct. The table counts functions with the parsers of Flow and Babel, which find 36 fewer functions than the total above. That total comes from the TypeScript parser, which misreads some Flow types.
+This survey groups functions by the first source pattern we found. We tried contracts on several examples in most groups and searched for similar code. The Flow and Babel parsers used for this survey find 36 fewer functions than the TypeScript parser used for the total. The survey includes seven Flight helpers that now have proofs. The production inventory leaves 5,473 functions without proofs.
 
-The table groups the remaining work by source pattern. A row can include cases that work on their own. For example, a direct `if (__DEV__)` works in isolation, but `if (__DEV__ && requested)` fails. We found this compound form in 71 functions across 19 files. We did not retry every function in each group.
+A pattern alone need not prevent verification. For instance, 71 functions across 19 files use a compound guard with `__DEV__`. An isolated check can reason about `if (__DEV__ && requested)` with a Boolean parameter, but a guard in React can also depend on a build flag or a field of a mutable task.
 
 These examples show where further coverage stops.
 
 - `byteLengthOfChunk` needs `Buffer.byteLength` in the Node and Bun streams. With `--isolated --types node`, VerifyScript recognizes `Buffer` only as a type ([#4139](https://github.com/bhouston/verifyscript/issues/4139)).
-- For `hyphenateStyleName`, the solver allows a result other than `-ms-transition` for `msTransition`. Replay skips this default export ([#4141](https://github.com/bhouston/verifyscript/issues/4141)).
-- Checking the writes in `markRootPinged` reaches the Flow declarations in `ReactInternalTypes.js`, where the check stops with an invalid JavaScript diagnostic.
-
-The CLI also suggests changing the spelling of unrelated labels such as `@setSelection:` in ordinary comments ([#4143](https://github.com/bhouston/verifyscript/issues/4143)). These warnings do not affect the proof count.
+- For `fromHex`, VerifyScript cannot establish that parsing the empty string with radix 16 yields `NaN` ([#4250](https://github.com/bhouston/verifyscript/issues/4250)).
 
 ## Scope
 
@@ -235,8 +231,14 @@ The total covers the production code of `react`, `react-dom`, `react-dom-binding
 
 The contracts cover lanes and event priorities, the comparison of scheduled tasks, tree identifiers, escaping of HTML, headers and the Server Components protocol, attribute names and styles, nested tags, hydration text, the choice of events, the messages of the ESLint rules, small helpers of the servers, and the type predicates, results, sets and printers of the compiler. They cover 100 of 588 files. [Generated inputs](https://github.com/bhouston/react/blob/verifyscript-contracts/verifyscript.test.mjs) also check Enter, control characters and printable keys in `getEventCharCode`, and how four warning helpers describe missing and empty values.
 
-The contract review finds 115 contracts that allow only one result. Of those, 76 repeat the body. Another 140 allow more than one result, for example because they cover only certain tags or events. The review does not support the remaining 43. Many parameters have a smaller type in the contract than in React, with only the fields that the function reads. Where React accepts any type, as in the fields of `Result` in the compiler, the contract covers one type, such as a text.
+In [ReactFlightServer.js](https://github.com/bhouston/react/blob/verifyscript-contracts/packages/react-server/src/ReactFlightServer.js), six encoders produce the expected tag and a nonempty suffix. Their contracts fix the full encoding of IDs 0 and 16. The decoder `fromHex` maps `10` to 16 and both `ff` and `FF` to 255. Generated tests also round-trip IDs from 0 through 16,777,215 and try both letter cases. The general round trip remains unproved. Both Flight server tests pass before and after the edits.
+
+The contract review finds 115 contracts that allow only one result. Of those, 76 repeat the body. Another 145 allow more than one result, for example because they cover only certain tags or events. The review leaves the remaining 45 undecided. Many parameters have a smaller type in the contract than in React, with only the fields that the function reads. Where React accepts any type, as in the fields of `Result` in the compiler, the contract covers one type, such as a text.
 
 The bugs occur with the default feature flags of the stable release channel. We confirmed them on the original code through the public API. The contract for key codes assumes that the event has both `charCode` and `keyCode`. It leaves out the fallback for older browsers.
 
 Rewrites keep the behavior: some calculations are now small functions, constants of combined lanes are written as numbers, and `indexOf(x) !== -1` is `includes(x)`. The compiler's type predicates have moved to a file without an `enum`. The stable-channel React Children and DOM Fizz Server suites pass all 277 tests before and after these changes. We installed the dependencies with install scripts disabled.
+
+## Comparing check settings
+
+The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258158011) verified 298 contracts in each of five runs on the same inputs. Modular checking kept each invocation in one batch. Assuming stable globals or no external aliases added no coverage. The trial used the inventory before the seven serializer and parser contracts were added. The complete branch verifies 305 functions without switching on either assumption. See [how to interpret these checks](index.md#comparing-check-settings).

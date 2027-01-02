@@ -5,15 +5,13 @@ sidebar_label: World Monitor
 
 # Formal Verification of World Monitor
 
-[World Monitor](https://github.com/koala73/worldmonitor) is a dashboard that shows news, markets and infrastructure on a live map. We verified contracts on **314 of 3,581 functions and methods** in its shared code and utilities. We found 10 bugs. For example, in a brief with several bold words, the bold and the plain text change places.
+[World Monitor](https://github.com/koala73/worldmonitor) is a dashboard that shows news, markets and infrastructure on a live map. We previously verified contracts on **314 of 3,581 functions and methods** in its shared code and utilities. We found 10 bugs. For example, in a brief with several bold words, the bold and the plain text change places.
 
 [Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 314 study proofs
 
 | Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
 | ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
 |  171 |               122 |                24 |              7 |   241 |        21 |      21 |
-
-21 study proofs have no matching result in the review run.
 
 ## Run it yourself
 
@@ -24,7 +22,7 @@ npm ci --ignore-scripts
 npm run verify
 ```
 
-The check verifies 314 functions. Last checked with VerifyScript 0.0.24.
+The batch review reproduced 293 of the 314 contract proofs and left 21 unmatched.
 
 ## Example contract
 
@@ -197,3 +195,7 @@ The branch rewrites some code so that VerifyScript can check it:
 `verifyscript-types/runtime.d.ts` stands in for the application runtime, which one checked file imports. No verified function calls it.
 
 We ran the project's tests that belong to the chosen folders: 7,433 tests with Node and 877 for the page. The results are the same before and after the changes. One test fails in both cases, because it compares generated files that are out of date. The branch also checks more functions with generated inputs, which are samples and not a proof.
+
+## Comparing check settings
+
+The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258978411) verified 293 contracts in each of five runs on the same inputs. Modular checking kept each invocation in one batch. Either extra assumption made all 171 core proofs conditional. Adding the URL-state module brought the Clerk declaration error into the check and stopped the whole group. The study leaves that module outside the verification config. See [#2203](https://github.com/bhouston/verifyscript/issues/2203). See [how to interpret these checks](index.md#comparing-check-settings).

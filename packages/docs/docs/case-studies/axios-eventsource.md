@@ -7,7 +7,7 @@ sidebar_label: axios-eventsource
 
 [axios-eventsource](https://github.com/bhouston/axios-eventsource) reconnects an HTTP client when a stream of server-sent events ends, tracking the last event ID and the wait before each reconnect. We verified contracts on **7 of 30 functions** and found that reconnect delays, event IDs, abort listeners and authentication were mishandled.
 
-[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 7 study proofs
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the review of 7 study proofs
 
 | Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
 | ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
@@ -22,7 +22,7 @@ pnpm install --frozen-lockfile
 pnpm verify
 ```
 
-The check verifies 7 functions. Last checked with VerifyScript 0.0.24.
+The repository’s [CI checks](https://github.com/bhouston/axios-eventsource/pull/128) run this command on pull requests and verify 7 functions.
 
 ## Example contract
 
@@ -156,16 +156,20 @@ The table lists all 23 functions that are not verified. Some have more than one 
 
 ## How it was integrated
 
-We wrote the [contracts](https://github.com/bhouston/axios-eventsource/pull/108/files) in JSDoc and installed `verifyscript` as a development dependency. The `verify` script runs `vsc` against `packages/axios-eventsource`. GitHub Actions checks pull requests.
+We wrote the [contracts](https://github.com/bhouston/axios-eventsource/pull/108/files) in JSDoc and installed `verifyscript` as a development dependency. The `verify` script runs `vsc` against `packages/axios-eventsource`.
 
 The [reconnect configuration contract](https://github.com/bhouston/axios-eventsource/pull/115/files) checks the final object for both finite and unlimited retry policies. It orders the delays between zero and the timer limit and preserves a supplied retry count, including zero.
 
-## Additional study guarantees
+## What the contracts guarantee
 
-We checked five [additional study contracts](https://github.com/bhouston/axios-eventsource/blob/main/packages/axios-eventsource/src/reconnect.ts) on the same reconnect helpers. With no options, the first delay is 1,000 ms and the maximum is 30,000 ms. The retry limit stays undefined exactly when the caller omits it or supplies `undefined`. A valid maximum takes effect unless the initial delay is larger. A missing or `NaN` maximum uses the same rule with 30,000 ms. Each backoff step doubles the delay up to the effective maximum.
+We checked five [contracts](https://github.com/bhouston/axios-eventsource/blob/main/packages/axios-eventsource/src/reconnect.ts) on the same reconnect helpers. With no options, the first delay is 1,000 ms and the maximum is 30,000 ms. The retry limit stays undefined exactly when the caller omits it or supplies `undefined`. A valid maximum takes effect unless the initial delay is larger. A missing or `NaN` maximum uses the same rule with 30,000 ms. Each backoff step doubles the delay up to the effective maximum.
 
 ## Scope
 
 The total counts the functions, methods and accessors in `packages/axios-eventsource/src`. It leaves out constructors, callbacks and functions inside other functions.
 
-[`vsc check --review`](../ai-agents.md#review-the-contract) finds that 3 of the 7 contracts allow only one result for each permitted input. One more allows more than one result for some input. The review gives no answer for the other 3.
+The review flags the reconnect loop’s call to [`getNextDelay`](https://github.com/bhouston/axios-eventsource/blob/main/packages/axios-eventsource/src/index.ts#L407). The proof assumes the current delay lies between zero and the maximum. The loop must maintain those bounds across retries.
+
+## Comparing check settings
+
+The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258249073) verified 7 contracts in each of five runs on the same inputs. Modular checking kept each invocation in one batch. Either extra assumption made all 3 core proofs conditional. See [how to interpret these checks](index.md#comparing-check-settings).

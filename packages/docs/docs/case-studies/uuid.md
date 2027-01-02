@@ -22,7 +22,7 @@ npm ci
 npm run verify
 ```
 
-The check verifies 31 functions. Last checked with VerifyScript 0.0.22.
+The batch review reproduced all 31 contract proofs.
 
 ## Example contract
 
@@ -68,7 +68,7 @@ v3(name, v3.DNS); // Node: 0baab095-1ca4-37c6-8b87-ae811f3591ef
 
 ## Why coverage stops here
 
-Most functions of uuid create, fill or return a `Uint8Array`, and VerifyScript 0.0.22 can only read one. The contracts therefore cover the calculations that produce the bytes. Support for changing and returning a `Uint8Array` would extend coverage the most.
+Most functions of uuid create, fill or return a `Uint8Array`, and the checks cover reads. The contracts therefore cover the calculations that produce the bytes. Support for changing and returning a `Uint8Array` would extend coverage the most.
 
 The table lists all 27 functions that are not verified. Each counts once, under its first blocker.
 
@@ -98,3 +98,7 @@ We tried every function in `src`, without the tests. The contracts cover the byt
 The branch moves calculations into 17 small functions, and the original functions call them. The 84 tests of the project pass before and after these changes. The contracts of `getOutputLength` and `getPaddingIndex` require a message below 256 MiB because of the bug above.
 
 We suspected the bug while we read the code to write its contracts. VerifyScript refuted the contract, and we confirmed the bug by calling the original function.
+
+## Comparing check settings
+
+The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258249073) verified 31 contracts in each of five runs on the same inputs. Modular checking kept each invocation in one batch. Either extra assumption made all 21 core proofs conditional. See [how to interpret these checks](index.md#comparing-check-settings).

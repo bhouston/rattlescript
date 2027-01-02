@@ -22,7 +22,7 @@ npm ci
 npm run verify
 ```
 
-The check verifies 237 functions and the 135 output routines. Last checked with VerifyScript 0.0.24.
+The batch review reproduced all 237 contract proofs.
 
 ## Example contract
 
@@ -122,3 +122,7 @@ The contracts describe [ordinary dense arrays](../supported/arrays.md) of exact 
 A [study script](https://github.com/bhouston/gl-matrix/blob/verifyscript-contracts/verification/writes.mjs) also copies the statements before the final `return out` of 135 routines into typed functions that return nothing, and checks the writes there. These copies are **excluded from the verified function count**. They include the three vector `scale` functions.
 
 [`vsc check --review`](../ai-agents.md#review-the-contract) finds that 11 of the 237 contracts allow only one result for each permitted input, and 8 of these repeat the body of the function. Another 45 allow more than one result for some input. The review gives no answer for the other 181.
+
+## Comparing check settings
+
+The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258249073) compared the same inputs with five settings. Regular checking verified 236 contracts. Modular checking verified 236 contracts. Modular checking with no external aliases verified 237 contracts. Modular checking with stable globals verified 236 contracts. Modular checking with both assumptions verified 236 contracts. The solver ran out of processor time on the translation contract in mat4.js in four runs. The run with the alias assumption alone finished the proof, but combining both assumptions did not repeat it. The study keeps the ordinary check. A [repeat check](https://github.com/bhouston/verifyscript/actions/runs/53271424079) reproduced all 237 ordinary proofs. All 135 supplementary write checks passed separately. See [how to interpret these checks](index.md#comparing-check-settings).

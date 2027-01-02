@@ -22,7 +22,7 @@ npm ci
 npm run verify
 ```
 
-The check verifies 67 functions. Last checked with VerifyScript 0.0.24.
+The batch review reproduced all 67 contract proofs.
 
 ## Example contract
 
@@ -203,3 +203,7 @@ The contracts cover calculations that the public methods use: points, bounds, li
 The counterexamples above come from contracts on such calculations. Where a function on the branch has a contract, a `@requires` clause excludes the input. We confirmed every bug by calling the original code, in a browser where it needs one.
 
 All 1,611 tests of the project pass with and without our changes, in Chromium with hardware rendering.
+
+## Comparing check settings
+
+The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258249073) verified 67 contracts in each of five runs on the same inputs. Modular checking split the work into separate batches. Assuming stable globals or no external aliases added no coverage. The modular run split the files into two groups of 16. Peak resident memory fell from 2,474 MiB to 1,651 MiB. The [repeat check](https://github.com/bhouston/verifyscript/actions/runs/53263646312) confirmed the modular default. See [how to interpret these checks](index.md#comparing-check-settings).

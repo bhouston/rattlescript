@@ -22,7 +22,7 @@ pnpm install --frozen-lockfile
 pnpm verify
 ```
 
-The check verifies 26 functions. Last checked with VerifyScript 0.0.24.
+The batch review reproduced all 26 contract proofs.
 
 ## Example contract
 
@@ -76,3 +76,7 @@ The original source has 44 functions, including 24 nested functions and callback
 A separate attempt to bound `quadOut` over the whole interval reached the solver's resource limit. So did the range proof for `sinInOut` and finiteness checks for the elastic family's sine arguments. The checked contracts assume normalized numeric inputs and leave monotonicity open. The [comparison script](https://github.com/bhouston/d3-ease/blob/verifyscript-contracts/verifyscript-equivalence.mjs) matched 207,858 results against the original source, including customized curves, boundary values and randomized times.
 
 [`vsc check --review`](../ai-agents.md#review-the-contract) finds that 1 of the 26 contracts allows only one result for each permitted input, by repeating the body of the function. Another 25 allow more than one result for some input.
+
+## Comparing check settings
+
+The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53259409430) verified 26 contracts in each of five runs on the same inputs. Modular checking kept each invocation in one batch. Either extra assumption made all 17 core proofs conditional. See [how to interpret these checks](index.md#comparing-check-settings).

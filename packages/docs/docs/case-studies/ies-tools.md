@@ -7,7 +7,7 @@ sidebar_label: ies-tools
 
 [ies-tools](https://github.com/bhouston/ies-tools) converts and charts IES photometric files, which describe how much light a fixture emits in different directions. We verified contracts on **38 of 102 functions** and found that a logarithmic chart could loop forever.
 
-[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 38 study proofs
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the review of 38 study proofs
 
 | Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
 | ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
@@ -22,7 +22,7 @@ pnpm install --frozen-lockfile
 pnpm verify
 ```
 
-The check verifies 38 functions. Last checked with VerifyScript 0.0.24.
+The repository’s [CI checks](https://github.com/bhouston/ies-tools/pull/220) run this command on pull requests and verify 38 functions.
 
 ## Example contract
 
@@ -54,11 +54,11 @@ For `finite`, the caller must supply ordered bounds. If the function returns, it
 
 ## How it was integrated
 
-We wrote the contracts in JSDoc and installed `verifyscript` as a development dependency. The `verify` script runs `vsc` against `packages/core`. GitHub Actions checks pull requests.
+We wrote the contracts in JSDoc and installed `verifyscript` as a development dependency. The `verify` script runs `vsc` against `packages/core`.
 
 The contracts ([#204](https://github.com/bhouston/ies-tools/pull/204/files), [#208](https://github.com/bhouston/ies-tools/pull/208)) include checks of radians, linear interpolation, the tolerance for classifying luminous dimensions, ratios and rounded percentages. For example, `ratio` must return `null` when the denominator is zero, and changing `whole > 0` to `whole >= 0` fails that postcondition.
 
-The [study contracts](https://github.com/bhouston/ies-tools/tree/main/packages/core/src) check angle wrapping for integer inputs from −360 to 360 degrees, dimension scaling, spacing, option selection, line flattening and the final source position for nonempty input.
+The [source contracts](https://github.com/bhouston/ies-tools/tree/main/packages/core/src) check angle wrapping for integer inputs from −360 to 360 degrees, dimension scaling, spacing, option selection, line flattening and the final source position for nonempty input.
 
 ## Why coverage stops here
 
@@ -93,4 +93,8 @@ The table lists all 64 functions that are not verified. Some have more than one 
 
 The contracts on conversion and validation leave the termination of the tick loop open.
 
-[`vsc check --review`](../ai-agents.md#review-the-contract) finds that 8 of the 38 contracts allow only one result for each permitted input, and 1 of these repeats the body of the function. Another 16 allow more than one result for some input. The review gives no answer for the other 14.
+The review flags 69 uses outside verified code. For example, [`finite`](https://github.com/bhouston/ies-tools/blob/main/packages/core/src/charts.ts#L58) assumes the minimum does not exceed the maximum. The caller that samples the light profile must respect this ordering.
+
+## Comparing check settings
+
+The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258249073) verified 38 contracts in each of five runs on the same inputs. Modular checking kept each invocation in one batch. Either extra assumption made all 14 core proofs conditional. See [how to interpret these checks](index.md#comparing-check-settings).

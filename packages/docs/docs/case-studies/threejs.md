@@ -5,30 +5,36 @@ sidebar_label: Three.js
 
 # Formal Verification of Three.js
 
-[Three.js](https://github.com/mrdoob/three.js) is a JavaScript library for rendering 3D scenes in a browser. Its math classes often let callers reuse an object to store the result. We verified contracts on **903 of 3,909 eligible declarations** (23.1%), including 381 of the 541 functions and methods in `src/math` (70.4%), and found 50 methods that give a wrong result when an object is used twice in one call.
+[Three.js](https://github.com/mrdoob/three.js) is a JavaScript library for rendering 3D scenes in a browser. Its math classes often let callers reuse an object to store the result. The [study inventory](https://github.com/bhouston/three.js/blob/verifyscript-contracts/verification/scripts/three-baseline.txt) tracks **903 of 3,909 eligible declarations**. The batch review verifies **688** of those declarations. The fork’s own check verifies **682** and fails its coverage requirement. We found 50 methods that give a wrong result when an object is used twice in one call.
 
-[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 903 study proofs
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) for the 903 inventory entries in the batch review
 
 | Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
 | ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
 |    0 |               688 |                23 |             18 |     5 |       642 |     215 |
 
-The batch review did not reproduce 215 study proofs. Checking the same files individually recovered 25 of those proofs. We keep them out of the batch totals because the files checked together can affect which proofs succeed. See [the inventory investigation](https://github.com/bhouston/verifyscript/issues/3322).
+The [batch review](https://github.com/bhouston/verifyscript/blob/next/scripts/extra-reviews.ts) takes three files at a time in inventory order. Of the 215 missing entries, 25 verify when checked one file at a time and 190 still do not. The table counts only the batch results. The 642 undecided entries all verified, but the review could not determine how tightly their contracts constrain the result.
+
+The [fork’s check](https://github.com/bhouston/three.js/blob/verifyscript-contracts/verification/scripts/check-three.ts) groups annotated math files separately from the rest of the source. Both runs verify 679 of the same entries. Nine more verify only in the batch review and three only in the fork’s check. For example, `EventNode.isCacheable` verifies in the fork’s check but encounters a constructor diagnostic when the review includes `CubeMapNode.js` in the same batch. The [inventory investigation](https://github.com/bhouston/verifyscript/issues/3322) tracks these dependencies.
 
 ## Run it yourself
 
-On the [study branch](https://github.com/bhouston/three.js/tree/proofscript-math), run `npm ci` and `npm run verify` to check `Line3.js`. `verify.config.js` holds the options.
-
-For the full study, run these commands from the root of the [fork](https://github.com/bhouston/three.js/tree/proofscript-math).
+The [study branch](https://github.com/bhouston/three.js/tree/verifyscript-contracts) pins the verifier in its private verification package. The full regression baseline remains in place.
 
 ```sh
-cd verification
-npm ci
+git clone --branch verifyscript-contracts https://github.com/bhouston/three.js.git
+cd three.js/verification
+npm ci --ignore-scripts
 npm test
+npm run vsc -- check --no-config --isolated --float64 ../src/math/Line3.js
 npm run check
 ```
 
-The example verifies twelve methods of `Line3`, and `npm run check` reports 903 functions and methods. The [inventory investigation](https://github.com/bhouston/verifyscript/issues/3322) tracks which of these proofs reproduce in the study workflow. Checking `UniformsGroup.js` alone proves both methods. Including `BackgroundBlurGenerator.js` brings in a computed read in `Material.setValues` during construction. In contrast, `new Matrix2(1)` passes three omitted arguments to `set` and stores undefined in a numeric array even when checked alone. To see a failure, replace the body of `at` or `set` in a temporary copy of the source with the upstream body [below](#bugs-found) or put the brackets back in `Matrix3.js`, then check the copy with `npm run vsc -- check --isolated --float64 path/to/Line3.js`.
+All 43 tests passed. The single-file command verifies 11 of the 12 tracked methods of `Line3`, including `at` and `set`. It rejects `applyMatrix4` because the `Matrix4` constructor can pass omitted arguments into `set`. The [full check](https://github.com/bhouston/verifyscript/actions/runs/53258734974) reports 221 missing entries and exits with an error. It also prints a success for the static method `LoaderUtils.extractUrlBase`, which the inventory excludes.
+
+The failed inventory check prevents the script from running its second stage. Running `npx tsx scripts/check-three-regressions.ts` separately stops at `Sphere.containsPoint`. The proposed geometric bound has a concrete counterexample, but an earlier matrix diagnostic hides it in the [property suggestion result](https://github.com/bhouston/verifyscript/issues/4254).
+
+For a negative control, replace the body of `at` or `set` in a temporary copy of the source with the upstream body [below](#bugs-found), then repeat the single-file command. Keep sibling files in their original relative locations.
 
 ## Example contract
 
@@ -58,7 +64,7 @@ For a segment from 1 to 5 on the x-axis, the midpoint must be 3 even when the ca
 | **A large integer is rounded to its neighbor.** `euclideanModulo(2, Number.MAX_SAFE_INTEGER)` returns 1.                                                                                                    | `MathUtils.ceilPowerOfTwo`, `MathUtils.euclideanModulo`, `MathUtils.floorPowerOfTwo`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | **The documentation marks a required argument as optional.** `new Matrix3().set()` stores nine `undefined` values. The correction is [merged into Three.js](https://github.com/mrdoob/three.js/pull/36146). | `Audio.setPlaybackRate`, `Frustum.set`, `Matrix3.set`, `Matrix4.set`, `NodeBuilder.generateArray`, `NodeBuilder.generateArrayDeclaration`, `NodeBuilder.generateStruct`, `OBB.set`                                                                                                                                                                                                                                                                                                                                                                                        |
 
-The two rows on shared objects, the scene graph and the Bézier track take ordinary numbers. The rows on lost endpoints, overflow and large integers take extreme ones. We ran every case against [unmodified Three.js](https://github.com/mrdoob/three.js/tree/dev), once with separate objects and once with a shared one where that applies. The maintainers may not consider each case a bug, since a library can ask for a separate target. The [full report](https://github.com/bhouston/three.js/blob/proofscript-math/verification/threejs-formal-verification.md) has the inputs and ratings. The sections below work through five examples.
+The two rows on shared objects, the scene graph and the Bézier track take ordinary numbers. The rows on lost endpoints, overflow and large integers take extreme ones. We ran every case against [unmodified Three.js](https://github.com/mrdoob/three.js/tree/dev), once with separate objects and once with a shared one where that applies. The maintainers may not consider each case a bug, since a library can ask for a separate target. The [full report](https://github.com/bhouston/three.js/blob/verifyscript-contracts/verification/threejs-formal-verification.md) has the inputs and ratings. The sections below work through five examples.
 
 Three.js methods usually write their result into a vector you pass in, which avoids allocating a new object on every call. Most of the findings come from reusing an input as that destination: the method overwrites the vector while it is still reading it. Nothing throws and no value is unusual.
 
@@ -150,7 +156,7 @@ this.end.set(x, y, z);
 
 ### A large finite sweep never returns
 
-`new EllipseCurve(0, 0, 1, 1, 0, 1e20).getPoint(0.5)` tried to [reduce the angle one turn at a time](https://github.com/bhouston/three.js/blob/proofscript-math/src/extras/curves/EllipseCurve.js). At this magnitude, `1e20 - 2 * Math.PI === 1e20`. Neither this call nor its negative counterpart finished within 1.5 seconds in separate Node processes.
+`new EllipseCurve(0, 0, 1, 1, 0, 1e20).getPoint(0.5)` tried to [reduce the angle one turn at a time](https://github.com/bhouston/three.js/blob/verifyscript-contracts/src/extras/curves/EllipseCurve.js). At this magnitude, `1e20 - 2 * Math.PI === 1e20`. Neither this call nor its negative counterpart finished within 1.5 seconds in separate Node processes.
 
 **The correct behavior.** Both calls return finite points. The fix on the fork ([#443](https://github.com/bhouston/three.js/pull/443), [#444](https://github.com/bhouston/three.js/pull/444)) uses a remainder and at most one addition, and it preserves full turns. For 13 turns the rounded product leaves a tiny positive remainder, which without that care puts the midpoint at X = 1 instead of −1 on the unit circle. Tests cover both signs, subtraction overflow, zero sweeps, full turns and nearby partial turns. The ellipse method remains outside the proof count.
 
@@ -192,7 +198,7 @@ build/three/math/Matrix3.js:138:2  Unverified callee Matrix3.set
 
 Seven methods of `Matrix3` that call `set`, such as `identity` and `invert`, are rejected with `Unverified callee`, because their proofs depend on it.
 
-**The correct behavior.** The code is right for every caller in the library, and the documentation was wrong. Without the brackets, the contract verifies, and so do the seven methods. The correction is merged into Three.js in [mrdoob/three.js#36146](https://github.com/mrdoob/three.js/pull/36146), together with the same mismatch in `Frustum.set`, `Audio.setPlaybackRate`, `OBB.set` and three methods of `NodeBuilder`. The matrix constructors keep their optional arguments, because they test whether the first one is there.
+**The correct behavior.** All nine arguments of `Matrix3.set` are required. The correction is merged into Three.js in [mrdoob/three.js#36146](https://github.com/mrdoob/three.js/pull/36146), together with the same mismatch in `Frustum.set`, `Audio.setPlaybackRate`, `OBB.set` and three methods of `NodeBuilder`. A separate issue remains in the constructors. For example, `new Matrix2(1)` supplies the first argument, which passes the constructor’s guard, but forwards three missing values to `set`. The revised documentation alone cannot establish the matrix proofs.
 
 ### A large divisor changes the remainder
 
@@ -267,9 +273,9 @@ Pass copies of the points, planes or coefficients to preserve their original val
 
 ## Where the contracts and fixes are
 
-The contracts and the fixes are on the fork, [bhouston/three.js](https://github.com/bhouston/three.js/tree/proofscript-math), branch `proofscript-math`. The [expanded contracts](https://github.com/bhouston/three.js/pull/449) are part of the branch and leave the implementation unchanged.
+The contracts and the fixes are on the fork, [bhouston/three.js](https://github.com/bhouston/three.js/tree/verifyscript-contracts), branch `verifyscript-contracts`. The [expanded contracts](https://github.com/bhouston/three.js/pull/449) are part of the branch and leave the implementation unchanged.
 
-- **Fixed on the fork:** `Line3.at`, `Line3.set` and most other methods with a shared input and output. The [report](https://github.com/bhouston/three.js/blob/proofscript-math/verification/threejs-formal-verification.md) says for each finding whether the fork fixes it.
+- **Fixed on the fork:** `Line3.at`, `Line3.set` and most other methods with a shared input and output. The [report](https://github.com/bhouston/three.js/blob/verifyscript-contracts/verification/threejs-formal-verification.md) says for each finding whether the fork fixes it.
 - **Open on the fork:** the error of `BezierInterpolant.evaluate` near a flat time handle, `Object3D.add` with an ancestor as the child, and many of the cases with extreme numbers.
 - **Patches against the original code,** without contracts, are pull requests on the fork: [#395](https://github.com/bhouston/three.js/pull/395) for `Line3`, [#396](https://github.com/bhouston/three.js/pull/396) for `Ray`, [#397](https://github.com/bhouston/three.js/pull/397) for `BezierInterpolant` and [#378](https://github.com/bhouston/three.js/pull/378) for the other shared vectors.
 
@@ -296,16 +302,16 @@ The getter rewrite changes what subclasses can observe. For example, overriding 
 
 The code changes where the fork fixes a finding. [One rewrite](https://github.com/bhouston/three.js/pull/432) supports proofs for 21 functions.
 
-Of the 903, 425 are among the 3,178 functions and methods outside math, and 97 among the 190 accessors. Constructors, static members and members with computed names are not counted.
+The inventory tracks 381 of the 541 functions and methods in `src/math`, 425 of the 3,178 outside math and 97 of the 190 accessors. The batch review verifies 304 math entries, 340 outside math and 44 accessors. The fork’s check verifies 304, 335 and 43 respectively. Constructors, static members and members with computed names are excluded.
 
 The separate check of the static method `LoaderUtils.extractUrlBase` verifies that a URL without a slash yields `./` and that any other URL retains its prefix through the last slash. It falls outside the inventory.
 
-## What the contracts guarantee
+## What the contracts specify
 
 - **Spherical harmonics.** For `add`, `addScaledSH` and `lerp`, each of the nine output vectors must match the componentwise calculation on the original coefficients. Both arrays must have nine entries. A destination must be distinct from every later input and destination so that updates cannot erase values needed later.
 - **Ray distance.** For finite origins, points and projected coordinates, `Ray.distanceSqToPoint` must return a nonnegative squared distance. The formula uses the origin for a point behind the ray and the projection otherwise.
 - **Plane projection.** `Vector3.projectOnPlane` subtracts the component along the plane normal. A normal with zero squared length contributes a zero vector. The normal’s components must be free of NaNs.
-- **Projection conversions.** For each of the [two conversions](https://github.com/bhouston/three.js/pull/440/files), the contract checks all 16 matrix entries against the original matrix.
+- **Projection conversions.** For each of the [two conversions](https://github.com/bhouston/three.js/pull/440/files), the contract compares all 16 matrix entries with the original matrix. Both conversions are among the missing proofs.
 - **`fromArray`.** [Five contracts](https://github.com/bhouston/three.js/pull/441/files) cover any valid offset in a large enough array. For example, `Vector3.fromArray([9, 1, 2, 3], 1)` must read 1, 2 and 3.
 - **Line curves.** [Six contracts](https://github.com/bhouston/three.js/pull/443/files) cover `getPointAt`, `getTangent` and `getTangentAt` on the 2D and 3D line curves. The wrappers require a supplied target. The tangent contracts compare each component with the normalized difference of the original endpoints.
 
@@ -313,7 +319,9 @@ The separate check of the static method `LoaderUtils.extractUrlBase` verifies th
 
 Three.js writes its types in comments for its documentation, and no compiler checks them. Many parameters and fields have no type, and many files name a class that they do not import. VerifyScript needs both, so types would extend coverage the most. We added the missing types and imports in a copy of the code to find out where these functions stop after that. The first row counts the ones that still stop at a type.
 
-The table lists all 3,006 functions and methods that are not verified. Some have more than one blocker, and the table counts them once, under the first one that VerifyScript reports.
+The table covers the 3,006 eligible declarations outside the tracked inventory. Each appears under its first blocker. The 215 missing review entries are separate from these rows.
+
+In targeted checks of `Matrix2.js` and the batches containing `Material.js` and `UniformsGroup.js`, `--modular` gave the same results as the regular check. Adding both `--assume-stable-globals` and `--assume-no-external-aliasing` also left the diagnostics in place. Neither assumption applies to a constructor that reads a field too early or supplies an omitted argument.
 
 | Limitation                                                                                                                                                                                                                                       | Functions | Example                             | Issue                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------- | ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

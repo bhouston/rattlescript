@@ -22,7 +22,7 @@ npm ci
 npm run verify
 ```
 
-The check verifies 13 functions. Last checked with VerifyScript 0.0.24.
+The batch review reproduced all 13 contract proofs.
 
 ## Example contract
 
@@ -85,3 +85,7 @@ The proofs of `getMediaType` and `hostWithoutPort` cover the rewritten code with
 The two regular expressions are private to the helper module. If they were exported, the check would need the option [`--closed-regex-imports`](../strings.md#name-a-regular-expression).
 
 [`vsc check --review`](../ai-agents.md#review-the-contract) finds that 9 of the 13 contracts allow only one result for each permitted input, and 4 of these repeat the body of the function. Another 4 allow more than one result for some input.
+
+## Comparing check settings
+
+The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258249073) verified 13 contracts in each of five runs on the same inputs. Modular checking kept each invocation in one batch. Either extra assumption made all 12 core proofs conditional. See [how to interpret these checks](index.md#comparing-check-settings).

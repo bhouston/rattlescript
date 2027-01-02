@@ -5,15 +5,13 @@ sidebar_label: Astryx
 
 # Formal Verification of Astryx
 
-[Astryx](https://github.com/meta/astryx) is a design system with React components, charts and a Markdown renderer. We verified contracts on **188 of 2,470 functions and methods** in the code for charts, dates, tables, Markdown and similar calculations. We found 11 bugs. For example, while a Markdown text streams in, everything after `a[0]` disappears from the line, and a list item that starts with `*` shows an extra star at its end.
+[Astryx](https://github.com/meta/astryx) is a design system with React components, charts and a Markdown renderer. We previously verified contracts on **188 of 2,470 functions and methods** in the code for charts, dates, tables, Markdown and similar calculations. We found 11 bugs. For example, while a Markdown text streams in, everything after `a[0]` disappears from the line, and a list item that starts with `*` shows an extra star at its end.
 
 [Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 188 study proofs
 
 | Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
 | ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
-|   67 |                96 |                19 |              5 |   126 |        13 |      25 |
-
-25 study proofs have no matching result in the review run.
+|   60 |                59 |                14 |              3 |    94 |         8 |      69 |
 
 ## Run it yourself
 
@@ -26,7 +24,7 @@ pnpm verify
 
 If you install without scripts, run `pnpm generate:i18n-runtime` before the check. It writes the message files that the code imports.
 
-The check verifies 188 functions. The command reports 189, because it also checks a function without a contract that one of them calls. Last checked with VerifyScript 0.0.24.
+The batch review reproduced 119 of the 188 contract proofs and left 69 unmatched.
 
 ## Example contract
 
@@ -236,3 +234,7 @@ The branch rewrites some code so that VerifyScript can check it:
 - `joinPieces` writes out `||=`, two parameters are called `parsed` in place of `result`, and some calculated values get a name.
 
 We ran the 8,651 tests of the project for these folders. 8,552 pass before and after these changes. The same 99 fail in both runs, because the `Temporal` object of Node.js 26.3 does not support every calendar yet. The branch also checks functions with generated inputs, which are samples and not a proof. Eleven of these properties fail, one for each bug above.
+
+## Comparing check settings
+
+With an 8 GiB heap, [regular, modular and no-external-alias checking](https://github.com/bhouston/verifyscript/actions/runs/53265651948) each verified 120 functions, including 119 eligible contracts. Modular checking kept all files in one batch. Assuming no external aliases made all 60 eligible core proofs conditional. The job reached its time limit before completing the stable-globals comparisons. See [#4157](https://github.com/bhouston/verifyscript/issues/4157).

@@ -5,15 +5,13 @@ sidebar_label: Anime.js
 
 # Formal Verification of Anime.js
 
-[Anime.js](https://github.com/juliangarnier/anime) is a JavaScript animation library. We verified contracts on **91 of 806 functions and methods** and found that random numbers can leave their range, that `reverse()` does not turn many endless animations around, that a documented loop value ends an animation at once, and nine other bugs.
+[Anime.js](https://github.com/juliangarnier/anime) is a JavaScript animation library. We previously verified contracts on **91 of 806 functions and methods** and found that random numbers can leave their range, that `reverse()` does not turn many endless animations around, that a documented loop value ends an animation at once, and nine other bugs.
 
 [Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 91 study proofs
 
 | Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
 | ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
 |    0 |                82 |                10 |              7 |    56 |         9 |       9 |
-
-9 study proofs have no matching result in the review run.
 
 ## Run it yourself
 
@@ -24,7 +22,7 @@ npm ci
 npm run verify
 ```
 
-The check verifies 89 functions and reports 2 diagnostics because of [#2402](https://github.com/bhouston/verifyscript/issues/2402) in VerifyScript 0.0.24. Release 0.0.22 verifies 91 functions without diagnostics.
+The batch review reproduced 82 of the 91 contract proofs and left 9 unmatched.
 
 ## Example contract
 
@@ -224,3 +222,7 @@ We tried every function in `src`. The contracts cover clamping, rounding and sna
 Many verified functions are calculations that the branch moves out of a larger function, which then calls them. Several contracts state a range or the result for a special value and not the exact result, such as the ones for easing functions and random numbers.
 
 The counterexamples above come from contracts on such calculations. We called the original code for every bug, in Chrome where it needs a browser. The project's type checks, 323 tests in Node and 1,390 tests in Chrome pass with and without our changes. Four Node tests about compiler optimization fail in both cases.
+
+## Comparing check settings
+
+The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258249073) verified 82 contracts in each of five runs on the same inputs. Modular checking kept each invocation in one batch. Assuming stable globals or no external aliases added no coverage. See [how to interpret these checks](index.md#comparing-check-settings).

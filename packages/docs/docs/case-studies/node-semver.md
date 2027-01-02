@@ -22,7 +22,7 @@ npm install
 npm run verify
 ```
 
-The check verifies 19 functions. Last checked with VerifyScript 0.0.24.
+The batch review reproduced all 19 contract proofs. A contract that describes cache membership after `LRUCache.get` stops at the `unknown` return type. See [#4248](https://github.com/bhouston/verifyscript/issues/4248).
 
 ## Example contract
 
@@ -94,3 +94,7 @@ The table lists all 122 functions that are not verified. Some have more than one
 Twelve checked functions exist in the original code. The other seven extract decisions from larger functions. Each proof assumes the declared input types and preconditions of its function. The eleven selected test files for the version classes, comparison, differences, truncation, subsets, identifiers, whitespace and the cache all passed.
 
 [`vsc check --review`](../ai-agents.md#review-the-contract) finds that 15 of the 19 contracts allow only one result for each permitted input, and 4 of these repeat the body of the function. Another 3 allow more than one result for some input. The review gives no answer for the other one.
+
+## Comparing check settings
+
+The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258249073) verified 19 contracts in each of five runs on the same inputs. Modular checking kept each invocation in one batch. Assuming stable globals or no external aliases added no coverage. See [how to interpret these checks](index.md#comparing-check-settings).

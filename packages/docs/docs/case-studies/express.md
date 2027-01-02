@@ -22,7 +22,7 @@ npm ci
 npm run verify
 ```
 
-The check verifies 15 functions. Last checked with VerifyScript 0.0.24.
+The batch review reproduced all 15 contract proofs.
 
 ## Example contract
 
@@ -83,3 +83,7 @@ The check uses safe-integer arithmetic for string positions and binary64 for coo
 For `forwardedHost`, the study checks length bounds. The [prefix property](https://github.com/bhouston/verifyscript/blob/main/tests/query-strings.test.ts) also follows when the input has a comma. Taking the substring before it and trimming only the end preserves a prefix, even when the first field is empty. Trimming the start would lose the leading space in `" host,proxy"`.
 
 [`vsc check --review`](../ai-agents.md#review-the-contract) finds that 10 of the 15 contracts allow only one result for each permitted input, and 2 of these repeat the body of the function. Another 5 allow more than one result for some input.
+
+## Comparing check settings
+
+The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258249073) verified 15 contracts in each of five runs on the same inputs. Modular checking kept each invocation in one batch. Assuming stable globals or no external aliases added no coverage. See [how to interpret these checks](index.md#comparing-check-settings).

@@ -5,15 +5,13 @@ sidebar_label: Floating UI
 
 # Formal Verification of Floating UI
 
-[Floating UI](https://github.com/floating-ui/floating-ui) positions tooltips, menus and other floating elements, and handles their keyboard and pointer events in React. We verified contracts on **71 of 783 functions and methods** and found that typing in a list never reaches a second item with the same label, that the up arrow in a grid can select a disabled item, and that `limitShift` can move an element that already fits.
+[Floating UI](https://github.com/floating-ui/floating-ui) positions tooltips, menus and other floating elements, and handles their keyboard and pointer events in React. We previously verified contracts on **71 of 783 functions and methods** and found that typing in a list never reaches a second item with the same label, that the up arrow in a grid can select a disabled item, and that `limitShift` can move an element that already fits.
 
 [Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 71 study proofs
 
 | Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
 | ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
 |   32 |                21 |                14 |              3 |    32 |         4 |      18 |
-
-18 study proofs have no matching result in the review run.
 
 ## Run it yourself
 
@@ -24,7 +22,7 @@ pnpm install --frozen-lockfile
 pnpm verify
 ```
 
-The check verifies 71 functions. Last checked with VerifyScript 0.0.24.
+The batch review reproduced 53 of the 71 contract proofs and left 18 unmatched.
 
 ## Example contract
 
@@ -188,3 +186,7 @@ The total covers the `src` folders of the packages `utils`, `core`, `dom`, `reac
 The contracts cover placements and sides, overflow and shifting, the available size, scale and rounding, the position of the arrow, list and grid navigation, pointer checks and the safe area for hovering. Most of the verified functions are calculations that the branch moves out of a larger function, and the original functions call them. The unit tests of the project give the same results before and after these changes, with 480 passed and 37 skipped. We did not run its visual tests in a browser.
 
 Many contracts state part of the behavior, such as a range or the result for a special value. A clause that is narrower than the documentation names a known limit. The contract for a bug often looks at the calculation alone, in a small model with single numbers. We confirmed each bug by calling the original library. The tests for the React bugs run in jsdom.
+
+## Comparing check settings
+
+The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258249073) verified 53 contracts in each of five runs on the same inputs. Modular checking kept each invocation in one batch. Either extra assumption made all 32 core proofs conditional. See [how to interpret these checks](index.md#comparing-check-settings).

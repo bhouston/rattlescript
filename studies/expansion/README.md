@@ -6,8 +6,6 @@ If the verifier exits without a usable report, the job still fails. Look for `<l
 
 When a study has `annotations.patch` or `predicates.patch` in its project directory, the job applies them in that order to the disposable checkout before installation. Both the baseline and the expanded checks use these annotations. A patch that no longer applies cleanly stops the job.
 
-The date-fns job applies [a patch](date-fns/lockfile.patch) to the disposable checkout before the frozen install. It omits the `@deno/doc` development dependency of the documentation workspace and its ten JSR lockfile entries. The core TypeScript project reads the documentation exports but does not use the generator. This keeps changes to the published JSR archives from blocking verification. The whole-project checks need more than the default CLI worker heap. The date-fns job uses a 4 GiB Node old-space limit. Hono, Motion and React Three Fiber use 8 GiB.
-
 To check a single project locally, build VerifyScript with `pnpm build` and use a disposable checkout of the study fork. For example, from the VerifyScript root, run the following commands.
 
 ```sh
@@ -35,10 +33,10 @@ A TypeScript type guard makes a claim about both branches. The following studies
 
 - anime rejects `NaN`, Luxon rejects nonintegers and orca rejects strings outside a hexadecimal format. The callers in Luxon and orca repeat a `typeof` check already implied by success so TypeScript can narrow their arguments.
 - gods-eye-view checks coordinate limits that the point type does not express.
-- excalidraw, hyperframes, Recordly and worldmonitor check for finite or bounded numbers, and Recharts rejects `NaN`. The type `number` also contains the rejected values.
+- excalidraw, hyperframes, Recordly and worldmonitor check for finite or bounded numbers, and the Recharts study branch rejects `NaN`. The type `number` also contains the rejected values.
 - deepseek-harness, hyperframes, TradingAgents and worldmonitor have record guards that exclude functions, and most of them exclude arrays too. TypeScript can give both the type `Record<string, unknown>`, through a type such as `{ length: number }`. The callers assert the record type on values that the original guard narrowed.
 - astryx excludes blank text.
-- es-toolkit accepts some boxed primitives, excludes some numbers and checks both Blob and File. The weak collection predicates retain their type guards with the full `WeakKey` domain. The two type tests that expect a number after `isFinite` or `isSafeInteger` rely on the original annotations and do not type-check on this disposable copy.
+- The es-toolkit study branch accepts some boxed primitives, excludes some numbers and checks both Blob and File. The weak collection predicates retain their type guards with the full `WeakKey` domain. The two type tests that expect a number after `isFinite` or `isSafeInteger` rely on the original annotations and do not type-check on that branch.
 
 The t3code and Understand-Anything forks carry the boolean checks directly. The first accepts only some tag names and the second requires a line range in ascending order.
 
@@ -46,13 +44,11 @@ The t3code and Understand-Anything forks carry the boolean checks directly. The 
 
 An `upstreamProofs` list names the verified functions on the pinned revision of the original project. The runner requires a nontrivial postcondition for each, checks the complete list, rejects diagnostics and saves `upstream.json`. The node-prewarm report counts named top-level functions in `src`, excluding nested callbacks.
 
-## Projects with additional patches
+## Reading the reviews
 
-For entries with an `added` list, the job checks the pinned checkout, applies the corresponding `expanded.patch` and checks the same files again. The patches belong to this study. Upstream CI runs its own contracts.
+Each study uses either a file and function inventory on a study branch or an inventory from the project's own CI. The runner saves the reviewed reports as `strength.json` and numbered siblings. Keep the full inventory when a review loses proofs. The missing column records the gap. Diagnostics and missing proofs still fail the check.
 
-Each job uploads both JSON reports, and a third one from `vsc check --review` of the patched files, whose `strength` says [how much each contract rules out](../../packages/docs/docs/ai-agents.md#review-the-contract). It requires all original proof names and each additional entry in `added`, including repeated names. A contract can also strengthen an existing proof without adding a function. The study counts explicitly contracted functions once. CLI output can include unannotated dependencies. PixiJS has a known diagnostic for replacement of `Rectangle.containsRect` in `init.ts`, and Recharts has one for the hidden type errors that `RechartsAnimation` depends on. The job accepts each only if it also occurs on the unpatched checkout.
-
-The [Three.js study](https://github.com/bhouston/three.js/tree/proofscript-math/verification) maintains its contracts and checks the full inventory on the fork. VerifyScript checks its own helpers through `check:core` in regular CI.
+The [Three.js study](https://github.com/bhouston/three.js/tree/verifyscript-contracts/verification) maintains its contracts and checks the full inventory on the fork. VerifyScript checks its own helpers through `check:core` in regular CI.
 
 ### Narrowing in study callers
 

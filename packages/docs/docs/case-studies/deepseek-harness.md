@@ -5,15 +5,13 @@ sidebar_label: DeepSeek Harness
 
 # Formal Verification of DeepSeek Harness
 
-[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) runs AI agents that edit files, search code and work on a schedule, with a web interface and a desktop application. We verified contracts on **97 of 1,265 functions and methods** in its packages for schedules, files and utilities, and found that an edit removes the byte order mark of a file, that one file name that is not valid UTF-8 makes a whole search fail, and that a dragged file named `Report v1.2` becomes `Report v1.pdf`.
+[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) runs AI agents that edit files, search code and work on a schedule, with a web interface and a desktop application. We previously verified contracts on **97 of 1,265 functions and methods** in its packages for schedules, files and utilities, and found that an edit removes the byte order mark of a file, that one file name that is not valid UTF-8 makes a whole search fail, and that a dragged file named `Report v1.2` becomes `Report v1.pdf`.
 
 [Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 97 study proofs
 
 | Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
 | ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
 |   65 |                23 |                22 |              4 |    45 |        17 |       9 |
-
-9 study proofs have no matching result in the review run.
 
 ## Run it yourself
 
@@ -24,7 +22,7 @@ pnpm install --frozen-lockfile
 pnpm verify
 ```
 
-The check verifies 97 functions. Last checked with VerifyScript 0.0.24.
+The batch review reproduced 88 of the 97 contract proofs and left 9 unmatched.
 
 ## Example contract
 
@@ -199,3 +197,7 @@ We ran the unit tests of the three folders before and after the changes: 122 tes
 The generated inputs of `findCounterexample` test 39 more properties, mostly of functions that VerifyScript cannot check, such as the parsers for `cron` expressions and patches. This proves nothing about them.
 
 The contract for a bug looks at the calculation alone, in a small model. We confirmed each bug by calling the original code in Node.
+
+## Comparing check settings
+
+The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258978411) verified 88 contracts in each of five runs on the same inputs. Modular checking kept each invocation in one batch. Either extra assumption made all 65 core proofs conditional. See [how to interpret these checks](index.md#comparing-check-settings).

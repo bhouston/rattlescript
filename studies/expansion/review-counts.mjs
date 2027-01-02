@@ -87,7 +87,7 @@ function summarize(dir) {
       .filter((f) => /^strength\d*\.json$/.test(f))
       .map((f) => read(join(path, f)));
     if (!reports.length) continue;
-    if (name === 'date-fns' || name === 'es-toolkit') {
+    if (!projects[name].proofs && (name === 'date-fns' || name === 'es-toolkit')) {
       const saved = read(join(import.meta.dirname, '../projects', name + '.json'));
       const proofs = projectCandidates(name, saved);
       // These lists also contain blocked candidates. They filter helpers,

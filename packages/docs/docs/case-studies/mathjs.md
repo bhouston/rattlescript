@@ -22,7 +22,7 @@ npm ci
 npm run verify
 ```
 
-The check verifies 160 functions. Last checked with VerifyScript 0.0.24.
+The batch review reproduced all 160 contract proofs.
 
 ## Example contract
 
@@ -229,3 +229,7 @@ Some functions come from other projects: the sparse matrix helpers (`cs…`) fro
 The number functions call `Math.cbrt`, `Math.log2` and similar functions directly, without the fallback for old browsers.
 
 The counterexamples above come from contracts on such calculations. Where a function on the branch has a contract, a `@requires` clause excludes the input. We confirmed every bug by calling the original code. All 6,723 unit tests of the project pass with and without our changes.
+
+## Comparing check settings
+
+The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258249073) verified 160 contracts in each of five runs on the same inputs. Modular checking split the work into separate batches. Assuming stable globals or no external aliases added no coverage. See [how to interpret these checks](index.md#comparing-check-settings).

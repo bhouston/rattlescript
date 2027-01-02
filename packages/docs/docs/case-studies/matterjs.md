@@ -22,7 +22,7 @@ pnpm install --frozen-lockfile
 pnpm verify
 ```
 
-The check verifies 76 functions. Last checked with VerifyScript 0.0.24.
+The batch review reproduced all 76 contract proofs.
 
 ## Example contract
 
@@ -217,3 +217,7 @@ The counterexamples above come from contracts on such extracted calculations. Wh
 Some contracts are partial. For example, the one for `Vertices.contains` covers the edge from the last vertex to the first, the exact value of `Vertices.area` is checked for triangles, and the averages are checked for at most one element. The contract for the snapped frame rate allows any whole number from 1, because a closer bound is inconclusive.
 
 The test suite compares 46 example simulations with the previous release. It gives the same result with and without our changes. We did not run the browser demos.
+
+## Comparing check settings
+
+The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258249073) verified 76 contracts in each of five runs on the same inputs. Modular checking split the work into separate batches. Assuming stable globals or no external aliases added no coverage. The two batches contained 16 and three files. Peak resident memory fell from 1,071 MiB to 962 MiB, with about 11 seconds of additional running time. The [repeat check](https://github.com/bhouston/verifyscript/actions/runs/53263646312) confirmed the modular default. See [how to interpret these checks](index.md#comparing-check-settings).

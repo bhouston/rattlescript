@@ -5,15 +5,13 @@ sidebar_label: validator.js
 
 # Formal Verification of validator.js
 
-[validator.js](https://github.com/validatorjs/validator.js) checks and cleans up text, such as email addresses, card numbers, tax numbers and dates. We verified contracts on **280 of 379 functions and methods** and found that `isCreditCard` accepts `5108`, and that the rules for many countries reject valid numbers or accept invalid ones.
+[validator.js](https://github.com/validatorjs/validator.js) checks and cleans up text, such as email addresses, card numbers, tax numbers and dates. We previously verified contracts on **280 of 379 functions and methods** and found that `isCreditCard` accepts `5108`, and that the rules for many countries reject valid numbers or accept invalid ones.
 
 [Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 280 study proofs
 
 | Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
 | ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
-|  212 |                64 |               102 |             15 |   152 |         7 |       4 |
-
-4 study proofs have no matching result in the review run.
+|  207 |                64 |               102 |             15 |   147 |         7 |       9 |
 
 ## Run it yourself
 
@@ -24,7 +22,7 @@ npm install
 npm run verify
 ```
 
-The check verifies 281 functions and leaves one contract of `isEAN` undecided in VerifyScript 0.0.24. Release 0.0.22 verifies all contracts.
+The batch review reproduced 271 of the 280 contract proofs and left 9 unmatched.
 
 ## Example contract
 
@@ -213,3 +211,7 @@ Other limitations made us rewrite code or drop a claim:
 - `assertString` and `isDate` are trusted and not checked.
 - Checksums work on arrays of digits, and tables of patterns are `switch` statements. Many country rules are functions of their own. The project's 323 tests pass before and after these changes. One behavior differs: `isPostalCode`, `isMobilePhone` and `isCreditCard` throw their own error for a name such as `constructor`, where the original code throws a `TypeError`.
 - The study covers the folder `src`.
+
+## Comparing check settings
+
+The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258249073) verified 271 contracts in each of five runs on the same inputs. Modular checking kept each invocation in one batch. Either extra assumption made all 207 core proofs conditional. The review flagged assignments in merge.js and timed out on four postconditions. A check depending on one of those postconditions could not use it. See [how to interpret these checks](index.md#comparing-check-settings).

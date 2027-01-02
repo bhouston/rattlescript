@@ -5,13 +5,13 @@ sidebar_label: qs
 
 # Formal Verification of qs
 
-[qs](https://github.com/ljharb/qs) parses and creates query strings with nested objects and arrays. We verified contracts on **30 of 104 functions and methods** and found that `qs.parse` loses parameters when a limit or an array index is very large.
+[qs](https://github.com/ljharb/qs) parses and creates query strings with nested objects and arrays. We previously verified contracts on **30 of 104 functions and methods** and found that `qs.parse` loses parameters when a limit or an array index is very large.
 
 [Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 30 study proofs
 
 | Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
 | ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
-|    0 |                30 |                17 |              1 |    12 |         0 |       0 |
+|    0 |                29 |                16 |              1 |    12 |         0 |       1 |
 
 ## Run it yourself
 
@@ -22,7 +22,7 @@ npm install
 npm run verify
 ```
 
-The check verifies 30 functions. Last checked with VerifyScript 0.0.24.
+The batch review reproduced 29 of the 30 contract proofs and left 1 unmatched (`utf8LeadByte`).
 
 ## Example contract
 
@@ -147,3 +147,7 @@ Other limitations made us rewrite code or drop a claim:
 - Three contracts name limits that a caller of qs can exceed: `getSplitLimit`, `fitsInArray` and `indexAfter`. Without these limits, the check reports the counterexamples described above.
 - Checked functions are function declarations, because VerifyScript does not read contracts on function expressions. Some calculations are functions of their own, and two lookup tables are conditions or replacements. The project's 2,672 test assertions pass before and after these changes.
 - The study covers the folder `lib`.
+
+## Comparing check settings
+
+The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258249073) verified 29 contracts in each of five runs on the same inputs. Modular checking kept each invocation in one batch. Assuming stable globals or no external aliases added no coverage. See [how to interpret these checks](index.md#comparing-check-settings).
