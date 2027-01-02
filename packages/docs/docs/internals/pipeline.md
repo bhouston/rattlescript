@@ -1067,6 +1067,8 @@ The solver does not connect a suffix with the slice of the same length. For a st
 | `sat`                 | The model is a counterexample. `display` prints its values          |
 | `unknown`             | The check fails with `Inconclusive solver result`, never as a proof |
 
+**Abstract counterexamples.** `Execution` numbers fresh symbols and records approximations separately. A call that introduces either can add an assumption about its return paths. Either can also make a counterexample abstract, even when the approximation uses only existing terms.
+
 **States that may be impossible.** `Problem.vague` lists where the engine knows too little about a value to trust a model, such as the rows of a slice loop with a float64 stride (`chunks` in `engine.ts`). If a model is in such a state, the query is tried again without these states. Without another model, the answer is inconclusive.
 
 **Progress during review.** Within each group, `solve` reports verification through `Options.onProgress`. The separate `ReviewOptions.onProgress` brackets the replacement trials and strength analysis for each function, including helpers tried only for replacements. The pipeline maps both sets of events to source names. The CLI counts completed checks and reviews independently across groups for `--progress`.

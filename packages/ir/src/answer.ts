@@ -370,8 +370,8 @@ export interface Problem {
   hosted: HostCall[];
   /** Values for some terms that can show a violation, to try before a long search. */
   radixSamples: [Z3Expr, Z3Expr][][];
-  /** Some symbol is not an input, so a model can describe an unreachable state. */
-  hasFreshSymbols: boolean;
+  /** Fresh symbols or approximations can let a model describe an unreachable state. */
+  mayBeAbstract: boolean;
   /** Calls that can enter a catch or finally block for lack of stack. */
   guardedCalls: { dateSetter: string; literalArguments: boolean; loc: Location; interrupted: Bool }[];
 }
@@ -1618,7 +1618,7 @@ export class Answering {
               (array) =>
                 !problem.inputs.has(array) || !Object.hasOwn(counterexample, shownArray(problem.inputs.get(array)!)),
             );
-            const abstract = problem.hasFreshSymbols || partial || impossible || fn.params.some((p) => p.range);
+            const abstract = problem.mayBeAbstract || partial || impossible || fn.params.some((p) => p.range);
             const witness =
               this.options.captureReplay && problem.inputs.size
                 ? captureInputs(this.ctx, model, problem, CELLS)
