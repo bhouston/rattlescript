@@ -2,13 +2,15 @@
 
 Read [what case-study CI checks](../../CI_CASE_STUDY_STRATEGY.md) for the purpose of the workflow and its pass criteria.
 
-Run [Study coverage](https://github.com/bhouston/verifyscript/actions/workflows/studies.yml) with **Run workflow**. Enter project names to run only those studies. Each job checks out one source revision from [projects.json](projects.json) and runs the workspace verifier. Where dependencies are needed, the job installs them with lifecycle scripts disabled.
+The nightly survey skips an unchanged `next` regardless of the previous nightly’s outcome. For a manual survey, run [Study coverage](https://github.com/bhouston/verifyscript/actions/workflows/studies.yml) with **Run workflow**. Enter project names to run only those studies. Each job checks out one source revision from [projects.json](projects.json) and runs the workspace verifier. Where dependencies are needed, the job installs them with lifecycle scripts disabled.
 
 If the verifier exits without a usable report, the job still fails. Look for `<label>.partial.json` in the job artifact. It records the exit status or signal and the provisional outcomes saved before the interruption. A failure during project analysis can leave the list empty. The pinned comparison verifier predates progress logging and cannot supply partial outcomes. Only complete reports enter inventory checks and comparisons.
 
 Check the pinned source directly. The workflow must never patch a checkout before verification. Follow the [publication requirements](../../CASE_STUDY_RECIPE.md#publication-requirements).
 
-To check a single project locally, build VerifyScript with `pnpm build` and use a disposable checkout of the study fork. For example, from the VerifyScript root, run the following commands.
+After `pnpm build`, use `pnpm studies coverage fastify` for a disposable checkout. Read `study-results/measurement.json` for the last successful ordinary measurement. The workflow compares this data with previous measurements of the same input. A project with no complete report contributes no gains or losses.
+
+To inspect the checkout yourself, use the equivalent steps below. The runner records the revision from the manifest, so always check out that exact commit.
 
 ```sh
 name=fastify
@@ -21,7 +23,7 @@ node studies/expansion/compare.mjs "$name" "$target"
 
 ## Contracts on study branches
 
-For projects with a `proofs` list, the `verifyscript-contracts` branch contains the contracts. The manifest records the upstream repository, the original commit in `base` and the fork commit in `ref`. The job reads the root `verify.config.js` of the fork. The job saves `study-results/fork.json`. It checks each file and function name against the list, requires a nontrivial postcondition and rejects diagnostics. Each function counts once.
+For projects with a `proofs` list, the `verifyscript-contracts` branch contains the contracts. The manifest records the upstream repository, the original commit in `base` and the fork commit in `ref`. The job reads the root `verify.config.js` of the fork. The job saves `study-results/fork.json`. The list records evidence from publication. The survey counts verified declarations with nontrivial postconditions and records diagnostics separately. Each function counts once.
 
 Projects that need multiple verification settings declare named `checks` in their root `verify.config.js`. Keep each group's inputs, project and assumptions there. The CLI reads original sources, including TypeScript files checked in isolation. The study runner does not create JavaScript copies or supply additional file selections. Each comparison setting invokes the CLI once. An older comparison CLI must support the published configuration.
 
@@ -33,17 +35,19 @@ The [glMatrix contracts](https://github.com/bhouston/gl-matrix/tree/verifyscript
 
 ## Contracts on the original project
 
-An `upstreamProofs` list names the verified functions on the pinned revision of the original project. The runner requires a nontrivial postcondition for each, checks the complete list, rejects diagnostics and saves `upstream.json`. The node-prewarm report counts named top-level functions in `src`, excluding nested callbacks.
+An `upstreamProofs` list names the verified functions on the pinned revision of the original project. The runner saves `upstream.json` and measures these projects using the same criteria as forks. The node-prewarm report counts named top-level functions in `src`, excluding nested callbacks.
 
 ## Reading the reviews
 
-Each study uses either a file and function inventory on a study branch or an inventory from the project's own CI. The runner saves the combined reviewed report as `strength.json`. Keep the full inventory when a review loses proofs. The missing column records the gap. Diagnostics and missing proofs still fail the check.
+Each study uses either a file and function inventory on a study branch or an inventory from the project's own CI. The runner saves the combined reviewed report as `strength.json`. Keep the full inventory when a review loses proofs. The missing column records the gap. Changes in diagnostics and proof sets are observations.
+
+For an optional audit of a previously clean inventory, append `--publication` to the direct `compare.mjs` command above. This checks the exact saved proof list, production count where recorded and absence of diagnostics against the workspace build. A mismatch calls for inspection. Studies that intentionally demonstrate a bug can fail this audit. It is neither a CI gate nor a prerequisite for publication. Always reproduce the reader's command with the pinned release.
 
 The [Three.js study](https://github.com/bhouston/three.js/tree/verifyscript-contracts) runs `npm run verify` from the root. The [historical inventory](three-baseline.txt) is only for maintainer comparisons. Its counts can differ from the published check because the review batches files separately. VerifyScript checks its own helpers through `verify` in regular CI.
 
 ## Measuring the effect of strict stores
 
-Select `strict_stores` in **Study coverage** or add `--strict-stores` after the target directory in the local command. For each project the runner checks the same contracted source twice, once with the default settings and once with `--strict-stores`. The comparison skips inventory assertions and contract review. Run ordinary coverage separately to check the inventory.
+Select `strict_stores` in **Study coverage** or add `--strict-stores` after the target directory in the local command. For each project the runner checks the same contracted source twice, once with the default settings and once with `--strict-stores`. The comparison skips contract review. Run ordinary coverage separately to collect a historical measurement.
 
 Each project's artifact includes `default.json`, `strict.json` and `strict-stores.json`. The comparison counts each file and qualified name once if its verified contract has a nontrivial postcondition. It lists losses and gains separately, records the baseline diagnostic count and includes new diagnostics with their reasons. A diagnostic can affect several proofs. Only explicit affected declarations appear under `affected`.
 
