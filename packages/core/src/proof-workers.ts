@@ -1,3 +1,4 @@
+import { workerOptions, selectOptions } from './option-policy.js';
 import {
   solve,
   type ContractSummary,
@@ -72,16 +73,7 @@ class Worker {
 
   readonly solve: typeof solve = async (functions, options = {}, hooks = {}) => {
     if (!functions.length) return solve(functions, options, hooks);
-    const {
-      queryResourceLimit,
-      queryTimeoutMs,
-      requireCertificates,
-      smallAngleTrigImplementation,
-      inverseTrigImplementation,
-      inlineCalls,
-      methodNames = false,
-      simplifyGoals = false,
-    } = options;
+    const { methodNames = false, simplifyGoals = false } = options;
     const { review, policy, unsupported } = hooks;
     const visible = functions.filter((fn) => !fn.trusted && !fn.expanded && !fn.overrides);
     const progress: Progress[] = [];
@@ -92,12 +84,7 @@ class Worker {
       {
         functions,
         settings: {
-          queryResourceLimit,
-          queryTimeoutMs,
-          requireCertificates,
-          smallAngleTrigImplementation,
-          inverseTrigImplementation,
-          inlineCalls,
+          ...selectOptions(options, workerOptions),
           methodNames,
           simplifyGoals,
         },
