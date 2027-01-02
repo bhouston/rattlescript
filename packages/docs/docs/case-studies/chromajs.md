@@ -15,14 +15,14 @@ sidebar_label: chroma.js
 
 ## Run it yourself
 
+Check out the branch and run the verification:
+
 ```sh
 git clone --branch verifyscript-contracts https://github.com/bhouston/chroma.js.git
 cd chroma.js
 pnpm install --frozen-lockfile
 pnpm verify
 ```
-
-The batch review reproduced all 62 contract proofs.
 
 ## Example contract
 

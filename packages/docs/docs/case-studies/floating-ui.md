@@ -15,14 +15,14 @@ sidebar_label: Floating UI
 
 ## Run it yourself
 
+Check out the branch and run the verification:
+
 ```sh
 git clone --branch verifyscript-contracts https://github.com/bhouston/floating-ui.git
 cd floating-ui
 pnpm install --frozen-lockfile
 pnpm verify
 ```
-
-The batch review reproduced 53 of the 71 contract proofs and left 18 unmatched.
 
 ## Example contract
 

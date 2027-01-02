@@ -8,7 +8,7 @@ import { sourceProgram } from '../packages/core/src/class-types.js';
 
 const root = resolve(process.argv[2] ?? 'target');
 const keys = new Set(
-  readFileSync(resolve(root, 'verification/scripts/three-baseline.txt'), 'utf8')
+  readFileSync(new URL('../studies/expansion/three-baseline.txt', import.meta.url), 'utf8')
     .trim()
     .split(/\r?\n/)
     .slice(2)

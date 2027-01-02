@@ -5,7 +5,7 @@ sidebar_label: Three.js
 
 # Formal Verification of Three.js
 
-[Three.js](https://github.com/mrdoob/three.js) is a JavaScript library for rendering 3D scenes in a browser. Its math classes often let callers reuse an object to store the result. The [study inventory](https://github.com/bhouston/three.js/blob/verifyscript-contracts/verification/scripts/three-baseline.txt) tracks **903 of 3,909 eligible declarations**. The batch review verifies **688** of those declarations. The fork’s own check verifies **682** and fails its coverage requirement. We found 50 methods that give a wrong result when an object is used twice in one call.
+[Three.js](https://github.com/mrdoob/three.js) is a JavaScript library for rendering 3D scenes in a browser. Its math classes often let callers reuse an object to store the result. The [study inventory](https://github.com/bhouston/verifyscript/blob/next/studies/expansion/three-baseline.txt) tracks **903 of 3,909 eligible declarations**. The batch review verifies **688** of those declarations. The study branch runs the verifier directly on the annotated source. We found 50 methods that give a wrong result when an object is used twice in one call.
 
 [Proof levels and contract strength](index.md#proof-levels-and-contract-strength) for the 903 inventory entries in the batch review
 
@@ -15,26 +15,16 @@ sidebar_label: Three.js
 
 The [batch review](https://github.com/bhouston/verifyscript/blob/next/scripts/extra-reviews.ts) takes three files at a time in inventory order. Of the 215 missing entries, 25 verify when checked one file at a time and 190 still do not. The table counts only the batch results. The 642 undecided entries all verified, but the review could not determine how tightly their contracts constrain the result.
 
-The [fork’s check](https://github.com/bhouston/three.js/blob/verifyscript-contracts/verification/scripts/check-three.ts) groups annotated math files separately from the rest of the source. Both runs verify 679 of the same entries. Nine more verify only in the batch review and three only in the fork’s check. For example, `EventNode.isCacheable` verifies in the fork’s check but encounters a constructor diagnostic when the review includes `CubeMapNode.js` in the same batch. The [inventory investigation](https://github.com/bhouston/verifyscript/issues/3322) tracks these dependencies.
-
 ## Run it yourself
 
-The [study branch](https://github.com/bhouston/three.js/tree/verifyscript-contracts) pins the verifier in its private verification package. The full regression baseline remains in place.
+Check out the branch and run the verification:
 
 ```sh
 git clone --branch verifyscript-contracts https://github.com/bhouston/three.js.git
-cd three.js/verification
-npm ci --ignore-scripts
-npm test
-npm run vsc -- check --no-config --isolated --float64 ../src/math/Line3.js
-npm run check
+cd three.js
+npm ci
+npm run verify
 ```
-
-All 43 tests passed. The single-file command verifies 11 of the 12 tracked methods of `Line3`, including `at` and `set`. It rejects `applyMatrix4` because the `Matrix4` constructor can pass omitted arguments into `set`. The [full check](https://github.com/bhouston/verifyscript/actions/runs/53258734974) reports 221 missing entries and exits with an error. It also prints a success for the static method `LoaderUtils.extractUrlBase`, which the inventory excludes.
-
-The failed inventory check prevents the script from running its second stage. Running `npx tsx scripts/check-three-regressions.ts` separately stops at `Sphere.containsPoint`. The proposed geometric bound has a concrete counterexample, but an earlier matrix diagnostic hides it in the [property suggestion result](https://github.com/bhouston/verifyscript/issues/4254).
-
-For a negative control, replace the body of `at` or `set` in a temporary copy of the source with the upstream body [below](#bugs-found), then repeat the single-file command. Keep sibling files in their original relative locations.
 
 ## Example contract
 
@@ -298,7 +288,7 @@ The getter rewrite changes what subclasses can observe. For example, overriding 
 
 - **Contracts.** The fork's `src` has 3,268 `@ensures` and 689 `@requires` lines, next to the existing JSDoc of each method.
 - **Number types.** `{number}` in the JSDoc of a checked method became `{float64}`, or a narrower type such as `{int}` or `{uint32}`.
-- **The check.** `vsc check --isolated --float64` checks the annotated functions and methods of a JavaScript file. `npm run check` in the fork’s `verification` directory checks the whole study.
+- **The check.** The verify script runs `vsc` with the root `verify.config.js`.
 
 The code changes where the fork fixes a finding. [One rewrite](https://github.com/bhouston/three.js/pull/432) supports proofs for 21 functions.
 

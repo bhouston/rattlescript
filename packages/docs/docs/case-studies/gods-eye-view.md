@@ -23,14 +23,14 @@ We tried contracts on 216 functions, in order of importance. We did not study th
 
 ## Run it yourself
 
+Check out the branch and run the verification:
+
 ```sh
 git clone --branch verifyscript-contracts https://github.com/bhouston/gods-eye-view.git
 cd gods-eye-view
 npm ci
 npm run verify
 ```
-
-The batch review reproduced all 138 contract proofs.
 
 ## Example contract
 

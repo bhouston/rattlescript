@@ -15,14 +15,14 @@ sidebar_label: cron-parser
 
 ## Run it yourself
 
+Check out the branch and run the verification:
+
 ```sh
 git clone --branch verifyscript-contracts https://github.com/bhouston/cron-parser.git
 cd cron-parser
 npm ci
 npm run verify
 ```
-
-The batch review reproduced all 52 contract proofs.
 
 ## Example contract
 

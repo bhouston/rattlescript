@@ -15,14 +15,14 @@ sidebar_label: Pretext
 
 ## Run it yourself
 
+Check out the branch and run the verification:
+
 ```sh
 git clone --branch verifyscript-contracts https://github.com/bhouston/pretext.git
 cd pretext
 bun install --frozen-lockfile
 bun run verify
 ```
-
-The batch review reproduced all 68 contract proofs.
 
 ## Example contract
 

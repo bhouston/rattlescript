@@ -15,14 +15,14 @@ sidebar_label: node-semver
 
 ## Run it yourself
 
+Check out the branch and run the verification:
+
 ```sh
 git clone --branch verifyscript-contracts https://github.com/bhouston/node-semver.git
 cd node-semver
 npm install
 npm run verify
 ```
-
-The batch review reproduced all 19 contract proofs. A contract that describes cache membership after `LRUCache.get` stops at the `unknown` return type. See [#4248](https://github.com/bhouston/verifyscript/issues/4248).
 
 ## Example contract
 

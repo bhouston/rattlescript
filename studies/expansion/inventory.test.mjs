@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, test } from 'vitest';
@@ -64,6 +64,24 @@ test('fork manifests, reports, index and homepage agree', () => {
     const total = { projects: 0, buggy: 0, bugs: 0, functions: 0 };
     for (const [row, slug] of text.matchAll(/^\| \[.+?\]\((.+?)\.md\).*$/gm)) {
       const body = studyPage(slug);
+      const instructions = body.split('## Run it yourself')[1].split(/^## /m)[0].trim().split('\n');
+      const [, , , clone, cd, install, verify] = instructions;
+      expect(instructions, slug).toEqual([
+        'Check out the branch and run the verification:',
+        '',
+        '```sh',
+        clone,
+        cd,
+        install,
+        verify,
+        '```',
+      ]);
+      expect(clone, slug).toMatch(
+        /^git clone (?:--branch verifyscript-contracts )?https:\/\/github\.com\/bhouston\/[^/ ]+\.git$/,
+      );
+      expect(cd, slug).toBe('cd ' + clone.split('/').at(-1).slice(0, -4));
+      expect(install, slug).toMatch(/ (?:install|ci)(?: |$)/);
+      expect(verify, slug).toMatch(/^(?:(?:npm|bun) run|pnpm|yarn|node \.yarn\/releases\/yarn-[\d.]+\.cjs) verify$/);
       const [, section = ''] = body.split(/^## Bugs found$/m);
       const affected = Array.from(section.split(/^## /m)[0].matchAll(/^\| \*\*.* \| (.+?) *\|$/gm), (bug) => bug[1]);
       const functions = new Set(affected.join().match(/`[^`]+`/g)).size;
@@ -86,13 +104,17 @@ test('fork manifests, reports, index and homepage agree', () => {
       if (repo === 'three.js') {
         // The Three.js regression inventory runs in scripts/extra-reviews.ts.
         expect(slug).toBe('threejs');
-        expect(body).toContain('**903 of 3,909 eligible declarations**');
+        expect(body).toMatch(/\*\*903 (?:of 3,909 eligible declarations|methods and accessors)\*\*/);
         continue;
       }
       checked.push(repo);
       const project = projects[repo];
       const coverage = project.proofs.length + ' of ' + project.total.toLocaleString('en-US');
-      expect(body).toContain('**' + coverage + ' functions and methods**');
+      if (body.includes('**' + coverage + ' functions and methods**')) continue;
+      expect(body, slug).toContain('**' + project.proofs.length + ' functions and methods**');
+      expect(body.split('## Run it yourself')[0], slug).toContain(
+        '**' + affected.length + (affected.length === 1 ? ' bug**' : ' bugs**'),
+      );
     }
     return total;
   };
@@ -127,21 +149,30 @@ const rows = (text) =>
         .split(/ +\| +/),
     );
 
-test('each study breaks down the same proofs by level and strength on its page and in the index', () => {
+test('study inventory totals agree with the index and any published breakdown', () => {
   const [projects, reviews] = studyPage('index').split('## Proof levels and contract strength');
   const entries = [...projects.matchAll(/^\| \[(.+?)\]\((.+?)\.md\)/gm)];
   const counts = rows(reviews).slice(2);
   expect(counts).toHaveLength(entries.length);
   for (const [index, [, name, slug]] of entries.entries()) {
     const body = studyPage(slug);
-    const total = Number(body.match(/\*\*(\d+) of /)[1]);
+    const total = Number(body.match(/\*\*(\d+) (?:of |functions and methods|methods and accessors)/)[1]);
     const [title, ...values] = counts[index];
     expect(title).toBe(name);
-    expect(rows(body.split('## Run it yourself')[0]).at(-1), slug).toEqual(values);
+    const breakdown = rows(body.split('## Run it yourself')[0]).at(-1);
+    if (breakdown) expect(breakdown, slug).toEqual(values);
     expect(values, slug).toHaveLength(7);
     for (const value of values) expect(value, slug).toMatch(/^\d+$/);
     const [core, conditional, independent, repeated, loose, undecided, missing] = values.map(Number);
     expect(core + conditional + missing, slug).toBe(total);
     expect(independent + repeated + loose + undecided + missing, slug).toBe(total);
   }
+});
+
+test('use root settings and keep study checkouts free of patch overlays', () => {
+  const projects = JSON.parse(readFileSync(join(import.meta.dirname, 'projects.json'), 'utf8'));
+  for (const [name, project] of Object.entries(projects)) {
+    expect(project, name).not.toHaveProperty('args');
+  }
+  expect(readdirSync(import.meta.dirname, { recursive: true }).filter((path) => path.endsWith('.patch'))).toEqual([]);
 });

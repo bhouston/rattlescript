@@ -15,14 +15,14 @@ sidebar_label: OpenSpec
 
 ## Run it yourself
 
+Check out the branch and run the verification:
+
 ```sh
 git clone --branch verifyscript-contracts https://github.com/bhouston/OpenSpec.git
 cd OpenSpec
 pnpm install --frozen-lockfile
 pnpm verify
 ```
-
-The batch review reproduced 123 of the 141 contract proofs and left 18 unmatched.
 
 ## Example contract
 

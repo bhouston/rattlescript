@@ -15,15 +15,14 @@ sidebar_label: Understand-Anything
 
 ## Run it yourself
 
+Check out the branch and run the verification:
+
 ```sh
 git clone --branch verifyscript-contracts https://github.com/bhouston/Understand-Anything.git
 cd Understand-Anything
 pnpm install --ignore-scripts --frozen-lockfile
 pnpm verify
-node --test verifyscript.test.mjs
 ```
-
-The check verifies 114 functions. Last checked with VerifyScript 0.0.26. Six checks expect a counterexample and fail if the parser starts meeting the property.
 
 ## Example contract
 

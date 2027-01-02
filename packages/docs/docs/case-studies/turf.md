@@ -15,14 +15,14 @@ sidebar_label: Turf
 
 ## Run it yourself
 
+Check out the branch and run the verification:
+
 ```sh
 git clone --branch verifyscript-contracts https://github.com/bhouston/turf.git
 cd turf
 pnpm install --frozen-lockfile
 pnpm verify
 ```
-
-The batch review reproduced 56 of the 66 contract proofs and left 10 unmatched.
 
 ## Example contract
 

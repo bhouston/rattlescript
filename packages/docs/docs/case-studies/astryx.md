@@ -15,16 +15,14 @@ sidebar_label: Astryx
 
 ## Run it yourself
 
+Check out the branch and run the verification:
+
 ```sh
 git clone --branch verifyscript-contracts https://github.com/bhouston/astryx.git
 cd astryx
 pnpm install --frozen-lockfile
 pnpm verify
 ```
-
-If you install without scripts, run `pnpm generate:i18n-runtime` before the check. It writes the message files that the code imports.
-
-The batch review reproduced 119 of the 188 contract proofs and left 69 unmatched.
 
 ## Example contract
 

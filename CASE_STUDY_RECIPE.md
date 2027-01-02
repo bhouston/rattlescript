@@ -10,6 +10,27 @@
 
 One person or agent, the **coordinator**, prepares the forks and merges the results. One **worker** does each project. Workers share no files.
 
+## Publication requirements
+
+A reader should be able to see what the project does, reproduce the verification with the published tool, understand one useful contract and see which real bugs it exposed. Use the [page template](#8-write-the-entry-and-the-report) for new studies and updates.
+
+### What readers run
+
+- Use one published VerifyScript version, one root `verify.config.js` and one root package script, `"verify": "vsc"`. Use the project's own package manager. A TypeScript project file can supply compiler settings. Put verification options in the root config.
+- Install once at the repository root. One command must check the entire advertised scope on the actual annotated sources. Use source roots or globs so new contracts are picked up automatically. Check that a known contract is found and that a false control fails before publishing.
+- Commit the contracts and configuration on the study branch. Reproduce the instructions from a clean checkout. CI checks the same files and settings. Do not apply patches at checkout, edit temporary source copies, bypass failed proofs, or substitute a smaller passing check.
+- Show failures directly. Keep the failing contracts in the normal check so readers see the diagnostics and counterexamples. A nonzero exit can be the expected outcome of a published study. Preserve the actual exit status in CI.
+- Use the built-in verifier for discovery, scheduling and coverage. If it cannot handle the project, [file a tool issue](https://github.com/bhouston/verifyscript/issues/4272) with the smallest reproduction. Keep the limitation visible. Do not ask users to maintain file batches, a second installation, a custom runner, a baseline or a report generator. Existing studies that need migration must preserve their obligations and disclose gaps.
+- Keep exact revisions, previous proof inventories, comparisons, resource measurements and regression experiments in VerifyScript's study tooling. These checks can detect lost proofs. They must not be prerequisites for running a project's verification.
+
+### What readers see
+
+1. Start with exactly two sentences. Link the project and describe its purpose. Then give the number of distinct functions or methods checked with VerifyScript and the number of confirmed bugs. Say “verified” only for successful proofs. Give the current verified count under “Why coverage stops here” when it differs from the number checked. Keep proof-level tables, version history and tooling details out of the introduction and the study page.
+2. Under “Run it yourself”, use exactly “Check out the branch and run the verification:” and one shell block. Show plain `git clone` with the branch, `cd` to the root, dependency installation and the project's verify command. Use the actual repository and branch. Omit shallow-clone flags, local Git wrappers, extra commands and commentary.
+3. Show one short example contract and explain its value with a concrete input. Keep the full “Bugs found” table and worked examples when refreshing the setup. Distinguish the behavior reproduced in the original project from changes on a fork. Only describe a fix as upstream if it landed in the original project.
+4. Keep “Why coverage stops here” useful. Recheck each reason on the current study branch. Keep relevant examples, material assumptions, scope exclusions and verified counts. Remove resolved reasons and closed issue links. When a failure survives a closed issue, reproduce it and find or file an open follow-up. Never reuse counts affected by a changed classification without measuring again.
+5. Omit separate sections on shared inputs to try, where contracts and fixes live, integration history, repeated descriptions of guarantees and configuration experiments. Put necessary qualifications beside the relevant result.
+
 ## Rules that are never broken
 
 These studies are our own test cases. The original project must not notice them.
@@ -81,14 +102,14 @@ A worker's prompt needs only this file, the project, its page slug, the clone, t
 
    ```js
    export default {
-     files: ['src/math.js', 'src/parse.js'],
+     files: ['src/**/*.js'],
      isolated: true,
    };
    ```
 
-   For TypeScript, use `project: './verifyscript.tsconfig.json'` in place of `files` and `isolated`. Keep every option in this file, not on the command line. Add each file when it gets contracts.
+   For TypeScript, use `project: './verifyscript.tsconfig.json'` in place of `files` and `isolated`. Keep every option in this file, not on the command line.
 
-3. Add the script `"verify": "vsc"` to `package.json`. It runs the complete check of the study. If some files need a check of their own, give them a second config file, and use `vsc && vsc --config verify.<name>.config.js`.
+3. Add the script `"verify": "vsc"` to `package.json`. It runs the complete check of the study. If different groups require different settings, record the missing capability under [#4264](https://github.com/bhouston/verifyscript/issues/4264).
 
 Commit the lockfile with these changes.
 
@@ -137,7 +158,7 @@ Strengthen a contract that is `loose` without a reason, has `no guarantee` or on
 
 **A `@requires` that you want to add** only to make a proof pass is a finding too. Leave it out and treat the counterexample as above.
 
-**Inconclusive.** Split the arithmetic into steps with `@assert` and bound both sides of a divisor. Try a weaker clause that still promises something useful. What remains undecided is a limitation.
+**Inconclusive.** Split the arithmetic into steps with `@assert` and bound both sides of a divisor. Use a smaller case to diagnose it while keeping the original obligation. What remains undecided is a limitation.
 
 **Unsupported.** Record the limitation. Then try to get past it with a small rewrite that keeps the behavior: extract a calculation, name a callback or replace one form. The public function must use the new code. Do not add functions only to raise the count. Run the project's own tests after a rewrite.
 
@@ -186,12 +207,12 @@ One mistake is one bug, with a list of all the functions it affects. Check the s
 
 These are not bugs: type corrections without a runtime effect, inputs that the documentation excludes, and a difference in the last digit that breaks no documented range. Overflow of finite numbers near `1e154` or above is a suspected bug unless the documentation or a sibling function promises the value.
 
-Do not repair bugs on the branch. Narrow the contract with a `@requires` that names the limit.
+Keep the original failing behavior and the contract that exposed it on the study branch. Do not exclude a valid counterexample with a stronger precondition, suppress diagnostics or repair the code to make the check pass.
 
 ### 7. Finish the branch
 
 - Add `VERIFYSCRIPT.md` with the command, such as `npm run verify`, the expected number of verified functions and a short description of what the checks cover.
-- Run the `verify` script once more. It must end with no diagnostics. Run the project's tests and compare them with the first run.
+- Run the `verify` script once more. Record the actual exit status, verified declarations and diagnostics. A failed check must remain visible. Run the project's tests and compare them with the first run.
 - Commit the setup, the contracts and the rewrites separately, with messages such as `test: add VerifyScript contracts for <Project>`. Read the messages again for backlinks. Push the branch.
 
 ### 8. Write the entry and the report
@@ -214,15 +235,11 @@ sidebar_label: <Project>
 
 # Formal Verification of <Project>
 
-[<Project>](https://github.com/<owner>/<repo>) <what it does>. We verified contracts on **<N> of <total> functions and methods** and found that <the main bugs, in plain words>.
-
-[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of <N> study proofs
-
-|   Core | Under assumptions | Independent exact | Repeated exact |   Loose |   Undecided |   Missing |
-| -----: | ----------------: | ----------------: | -------------: | ------: | ----------: | --------: |
-| <core> |     <conditional> |     <independent> |     <repeated> | <loose> | <undecided> | <missing> |
+[<Project>](https://github.com/<owner>/<repo>) <what it does>. We used VerifyScript to formally check contracts on **<N> functions and methods** and found **<Y> bugs**.
 
 ## Run it yourself
+
+Check out the branch and run the verification:
 
 ```sh
 git clone --branch verifyscript-contracts https://github.com/bhouston/<repo>.git
@@ -230,8 +247,6 @@ cd <repo>
 pnpm install --frozen-lockfile
 pnpm verify
 ```
-
-The check verifies <N> functions. Last checked with VerifyScript <version>.
 
 ## Example contract
 
@@ -264,19 +279,16 @@ The check verifies <N> functions. Last checked with VerifyScript <version>.
 | Limitation              | Functions | Example | Issue  |
 | ----------------------- | --------- | ------- | ------ |
 | <What it cannot do yet> | <number>  | `name`  | <link> |
-
-## Scope
 ````
 
 - The table under “Bugs found” lists **every** confirmed bug, one row each, with every affected public function in backticks. Write methods as `Class.method` and leave out aliases. Nothing else in that column goes in backticks. Put bugs with ordinary inputs first.
 - Give the most interesting bugs, up to five, a section of their own.
 - Leave out the section on suspected bugs if there are none.
 - Without a confirmed bug, write `We found no bugs.` in place of the table, or `We found no confirmed bugs.` if there are suspected ones.
-- “Run it yourself” is the first section after the introduction, so that new users can try the check at once. Give the commands of the template with the project's package manager: `npm ci` and `npm run verify`, or `yarn install --frozen-lockfile` and `yarn verify`. Without a lockfile, use `npm install`. Try them on a fresh clone. Name the release that you used last. Update it when the study is checked again. Do not compare it with other versions.
-- Under “Scope”, say how many contracts allow only one result for each permitted input, how many of these repeat the body, and how many allow more than one. `vsc check --review` counts them.
-- `<N>` and `<total>` come from the entry. Write them as `54 of 1,606`.
+- Use the project's install and verification commands, such as `npm ci` and `npm run verify`. Follow the [publication requirements](#publication-requirements).
+- Count each eligible function once. Exclude trivial contracts, extra clauses and synthetic helpers. Report zero confirmed bugs explicitly.
 - Link to files on the study branch, by branch name.
-- The limitations table covers every function that is not verified, with the most common cause first. The coordinator adds the issue links.
+- Lead with the most common current limitation. Keep the complete per-function breakdown in the study evidence.
 - Say when a bug needs extreme numbers or unusual inputs.
 - Format the page with `$VS_DOCS/node_modules/.bin/oxfmt <page>`.
 - Write plainly, in the present tense, and describe only the current state.
@@ -331,11 +343,11 @@ End with a short message: the counts, the limitations that block the most functi
 1. **Check every bug yourself.** For a bug with a report in the original project, check in the transcript that the worker found it before reading the report. See the counterexample or the broken promise, and call each listed function of the base commit with the reported input. Look for the behavior in the project's tests and documentation. Move what is unclear to the suspected bugs, and remove only what is wrong.
 2. Check the commit messages on each branch for backlinks.
 3. Add the entry to [projects.json](studies/expansion/projects.json) and run `node studies/expansion/compare.mjs <repo> <fresh checkout of ref>`.
-4. Use the [review counts](studies/expansion/README.md#collect-proof-levels-and-contract-strength) for the table on the study page and copy its counts to “Proof levels and contract strength” in the index in project order. Each breakdown plus missing proofs must add up to the study count. Add the page to [sidebars.js](packages/docs/sidebars.js) and a row to “Open source case studies” in the index, in alphabetical order. Update the totals on the index and the homepage. `studies/expansion/inventory.test.mjs` fails until the entries, pages, index and homepage agree.
+4. Keep the [review counts](studies/expansion/README.md#collect-proof-levels-and-contract-strength) in the study evidence. Check the page against the [publication requirements](#publication-requirements). Each breakdown plus missing proofs must add up to the study count. Add the page to [sidebars.js](packages/docs/sidebars.js) and a row to “Open source case studies” in the index, in alphabetical order. Update the totals on the index and the homepage. `studies/expansion/inventory.test.mjs` fails until the entries, pages, index and homepage agree.
 5. **File every wrong proof and limitation as an issue in `bhouston/verifyscript`.** Wrong proofs come first.
    - Run the reproduction against the release and the current `main`. If `main` already fixes it, do not open an issue. The report still describes the release.
    - Search open and closed issues for the message, the syntax and the cause. If one matches, add the new case there only if it shows something new. Do not open a duplicate.
    - Otherwise open an issue with the reproduction, the output, the expected output and the number of functions it blocks. Never link to the original project's issues or pull requests.
-   - Link the issue in the report's table.
+   - Link an issue on the page only if it is still open and the example still fails.
 6. Build the docs, then open one pull request in `bhouston/verifyscript`. The rule about backlinks applies to its description too.
 7. After the merge, update the website and check the page there. Then complete the checklist in the study's issue and close it.

@@ -15,15 +15,14 @@ sidebar_label: Behave-Graph
 
 ## Run it yourself
 
+Check out the branch and run the verification:
+
 ```sh
 git clone https://github.com/bhouston/behave-graph.git
 cd behave-graph
 pnpm install --frozen-lockfile
 pnpm verify
-node --test verifyscript.test.mjs
 ```
-
-The [CI checks](https://github.com/bhouston/behave-graph/pull/243) verify 6 functions and run generated inputs separately.
 
 ## Example contract
 

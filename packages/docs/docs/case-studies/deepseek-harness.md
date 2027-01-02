@@ -15,14 +15,14 @@ sidebar_label: DeepSeek Harness
 
 ## Run it yourself
 
+Check out the branch and run the verification:
+
 ```sh
 git clone --branch verifyscript-contracts https://github.com/bhouston/deepseek-harness.git
 cd deepseek-harness
 pnpm install --frozen-lockfile
 pnpm verify
 ```
-
-The batch review reproduced 88 of the 97 contract proofs and left 9 unmatched.
 
 ## Example contract
 

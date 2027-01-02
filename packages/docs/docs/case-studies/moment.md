@@ -15,14 +15,14 @@ sidebar_label: Moment.js
 
 ## Run it yourself
 
+Check out the branch and run the verification:
+
 ```sh
 git clone --branch verifyscript-contracts https://github.com/bhouston/moment.git
 cd moment
 pnpm install --frozen-lockfile
 pnpm verify
 ```
-
-The batch review reproduced all 393 contract proofs.
 
 ## Example contract
 

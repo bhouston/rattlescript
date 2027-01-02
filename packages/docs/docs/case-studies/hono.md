@@ -15,16 +15,14 @@ sidebar_label: Hono
 
 ## Run it yourself
 
+Check out the branch and run the verification:
+
 ```sh
 git clone --branch verifyscript-contracts https://github.com/bhouston/hono.git
 cd hono
 pnpm install --frozen-lockfile --ignore-scripts
-NODE_OPTIONS=--max-old-space-size=8192 pnpm verify check --review
+pnpm verify
 ```
-
-The check reports no diagnostics. The [production inventory](https://github.com/bhouston/verifyscript/blob/main/studies/expansion/projects.json) counts functions and methods in `src`, including callbacks and private helpers. It excludes constructors, tests and declarations without a body.
-
-On Node 26, run `node verifyscript.test.mjs` to check selected properties with 5,000 generated inputs each. These tests are separate from the proof count.
 
 ## Example contract
 
