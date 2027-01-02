@@ -12,7 +12,7 @@ sidebar_label: Archify
 Check out the branch and run the verification:
 
 ```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/archify.git
+git clone --branch verifyscript-case-study https://github.com/bhouston/archify.git
 cd archify
 pnpm install --frozen-lockfile
 pnpm verify
@@ -20,7 +20,7 @@ pnpm verify
 
 ## Example contract
 
-[`portHasCornerClearance`](https://github.com/bhouston/archify/blob/verifyscript-contracts/archify/renderers/shared/geometry.mjs) decides whether a connector may touch a card at a point, which must not be too close to a corner. The contract says that an accepted point always lies between the ends of the side.
+[`portHasCornerClearance`](https://github.com/bhouston/archify/blob/verifyscript-case-study/archify/renderers/shared/geometry.mjs) decides whether a connector may touch a card at a point, which must not be too close to a corner. The contract says that an accepted point always lies between the ends of the side.
 
 ```js
 /**
@@ -43,7 +43,7 @@ pnpm verify
 
 **The contract.** The label of a straight connector lies 10 pixels above the middle of the line. A test of the project describes it as “the midpoint lifted 10px”.
 
-**The error.** VerifyScript refutes this with the points `[1, 1]` and `[2, 2]`. For two points, [`labelPoint`](https://github.com/bhouston/archify/blob/verifyscript-contracts/archify/renderers/shared/geometry.mjs) takes the average of the two x coordinates, but the y coordinate of the first point. The test uses a horizontal line, where both are the same.
+**The error.** VerifyScript refutes this with the points `[1, 1]` and `[2, 2]`. For two points, [`labelPoint`](https://github.com/bhouston/archify/blob/verifyscript-case-study/archify/renderers/shared/geometry.mjs) takes the average of the two x coordinates, but the y coordinate of the first point. The test uses a horizontal line, where both are the same.
 
 ```js
 labelPoint({}, [
@@ -70,7 +70,7 @@ Label "reads" overlaps component "top".
 
 **The contract.** `declaredWideReadabilityBudget` calculates the width that the page needs to show the smallest text at the requested size. At this width, the text has to have at least the requested size.
 
-**The error.** The inputs that VerifyScript generates refute this for a font of 11, a requested size of 7.5 and a canvas 1,556 units wide. [The function](https://github.com/bhouston/archify/blob/verifyscript-contracts/archify/renderers/shared/desktop-readability.mjs) multiplies the width by a quotient, divides it again, and compares the rounded result with the exact limit. The layout code for architecture diagrams adds a small margin at the same place.
+**The error.** The inputs that VerifyScript generates refute this for a font of 11, a requested size of 7.5 and a canvas 1,556 units wide. [The function](https://github.com/bhouston/archify/blob/verifyscript-case-study/archify/renderers/shared/desktop-readability.mjs) multiplies the width by a quotient, divides it again, and compares the rounded result with the exact limit. The layout code for architecture diagrams adds a small margin at the same place.
 
 ```js
 declaredWideReadabilityBudget({
@@ -90,7 +90,7 @@ The command `archify check --json` prints the same result for a waterfall diagra
 
 **The contract.** The documentation says that `meta.output` cannot contain a DOS device name. Windows ignores spaces in front of the extension, so `con .html` is such a name too.
 
-**The error.** The pattern in [`validatePortablePath`](https://github.com/bhouston/archify/blob/verifyscript-contracts/archify/renderers/shared/portable-path.mjs) requires a dot or the end directly after the name. The function `windowsDeviceName` of the same project removes the spaces first. VerifyScript verifies that it recognizes `con .html`. `vsc check` cannot check `validatePortablePath` itself yet, because the function normalizes the text.
+**The error.** The pattern in [`validatePortablePath`](https://github.com/bhouston/archify/blob/verifyscript-case-study/archify/renderers/shared/portable-path.mjs) requires a dot or the end directly after the name. The function `windowsDeviceName` of the same project removes the spaces first. VerifyScript verifies that it recognizes `con .html`. `vsc check` cannot check `validatePortablePath` itself yet, because the function normalizes the text.
 
 ```js
 validatePortablePath('con.html', { profile: 'output' });
@@ -109,5 +109,7 @@ validatePortablePath('con .html', { profile: 'output' });
 | **An empty setting shortens the time for fetching a brand mark.** With `ARCHIFY_BRAND_CAPTURE_TIMEOUT_MS=''`, a request to a server that does not answer stops after 0.1 seconds. Without the variable, it stops after 4.5 seconds. | `captureBrandReference`, `prepareDiagramBrandMarks` | The documentation names only the range of 100 to 30,000 milliseconds. Other settings of the project treat an empty text as not set. |
 
 ## Why coverage stops here
+
+The command reports 127 verified declarations and one diagnostic. The exported object `nodeTextFit` can change outside the module. Treating its properties as constants would require an assumption about callers.
 
 The study covers `archify/renderers/shared`. Label placement and SVG rendering use callbacks such as `isEnglishTag` ([#491](https://github.com/bhouston/verifyscript/issues/491)). In `relationshipSubject`, the verifier also has to resolve a computed key on an object with named fields ([#2195](https://github.com/bhouston/verifyscript/issues/2195)).

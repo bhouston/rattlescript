@@ -12,7 +12,7 @@ sidebar_label: PlayCanvas
 Check out the branch and run the verification:
 
 ```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/engine.git
+git clone --branch verifyscript-case-study https://github.com/bhouston/engine.git
 cd engine
 npm ci
 npm run verify
@@ -20,7 +20,7 @@ npm run verify
 
 ## Example contract
 
-A texture has a chain of smaller copies, the mip levels. [`TextureUtils`](https://github.com/bhouston/engine/blob/verifyscript-contracts/src/platform/graphics/texture-utils.js) calculates the size of each one. The contract says that every level has at least one pixel and is not larger than the texture. The last clause is an example with fixed numbers.
+A texture has a chain of smaller copies, the mip levels. [`TextureUtils`](https://github.com/bhouston/engine/blob/verifyscript-case-study/src/platform/graphics/texture-utils.js) calculates the size of each one. The contract says that every level has at least one pixel and is not larger than the texture. The last clause is an example with fixed numbers.
 
 ```js
 /**
@@ -70,7 +70,7 @@ static calcLevelDimension(dimension, mipLevel) {
 
 ### A transition near the end of a loop is skipped
 
-**The contract.** The documentation says that a transition with an exit time is active in the frame in which the progress passes this time, and that values below 1 are checked in every loop. The engine tests this with [`isExitTimeInFrame`](https://github.com/bhouston/engine/blob/verifyscript-contracts/src/framework/anim/controller/anim-controller.js):
+**The contract.** The documentation says that a transition with an exit time is active in the frame in which the progress passes this time, and that values below 1 are checked in every loop. The engine tests this with [`isExitTimeInFrame`](https://github.com/bhouston/engine/blob/verifyscript-case-study/src/framework/anim/controller/anim-controller.js):
 
 ```text
 @ensures implies(progressBefore < exitTime && exitTime <= progress, result)
@@ -107,7 +107,7 @@ At 60 frames per second, the same clip with an exit time of 0.99 changes its sta
 
 ### A 1D blend tree freezes outside its points
 
-**The contract.** The children of a blend tree share the weight, so their weights add up to 1. The two 2D trees divide the weights by their sum. For [`AnimBlendTree1D`](https://github.com/bhouston/engine/blob/verifyscript-contracts/src/framework/anim/controller/anim-blend-tree-1d.js), the sum is 1 only if the parameter is between the first and the last point. The documentation does not name this limit, so no honest contract holds for all parameters.
+**The contract.** The children of a blend tree share the weight, so their weights add up to 1. The two 2D trees divide the weights by their sum. For [`AnimBlendTree1D`](https://github.com/bhouston/engine/blob/verifyscript-case-study/src/framework/anim/controller/anim-blend-tree-1d.js), the sum is 1 only if the parameter is between the first and the last point. The documentation does not name this limit, so no honest contract holds for all parameters.
 
 **The error.** Outside the points, all weights are 0. No animation moves the entity, and it keeps the pose of the last frame.
 
@@ -126,7 +126,7 @@ entity.getLocalPosition().x; // 7.5
 
 ### An exported texture has no rows
 
-**The contract.** The option `maxTextureSize` limits the size of the exported textures. A smaller image still needs at least one pixel in each direction. For the size that [`calcTextureSize`](https://github.com/bhouston/engine/blob/verifyscript-contracts/src/extras/exporters/core-exporter.js) calculates, this contract fails:
+**The contract.** The option `maxTextureSize` limits the size of the exported textures. A smaller image still needs at least one pixel in each direction. For the size that [`calcTextureSize`](https://github.com/bhouston/engine/blob/verifyscript-case-study/src/extras/exporters/core-exporter.js) calculates, this contract fails:
 
 ```text
 @ensures result.height >= 1
@@ -154,7 +154,7 @@ Counterexample  x = 0.003906250000000014, $result = true
 Counterexample  val = 4194304.469208678, $result = 4194304
 ```
 
-**The error.** Both functions in [`math.js`](https://github.com/bhouston/engine/blob/verifyscript-contracts/src/core/math/math.js) use bit operations, which drop the fraction.
+**The error.** Both functions in [`math.js`](https://github.com/bhouston/engine/blob/verifyscript-case-study/src/core/math/math.js) use bit operations, which drop the fraction.
 
 ```js
 math.isPowerOfTwo(2.5); // true
@@ -174,7 +174,7 @@ math.nextPowerOfTwo(5); // 8
 Counterexample  src.x = -0, this.x = 1.2882297539194272e-231, src.y = -0, this.y = 2.225073858507202e-308
 ```
 
-**The error.** If the length is zero, the code in [`vec2.js`](https://github.com/bhouston/engine/blob/verifyscript-contracts/src/core/math/vec2.js), `vec3.js` and `vec4.js` writes nothing. That is right without a source, because the vector is then already zero.
+**The error.** If the length is zero, the code in [`vec2.js`](https://github.com/bhouston/engine/blob/verifyscript-case-study/src/core/math/vec2.js), `vec3.js` and `vec4.js` writes nothing. That is right without a source, because the vector is then already zero.
 
 ```js
 const direction = new Vec3(1, 2, 3);
@@ -193,5 +193,7 @@ direction.normalize(Vec3.ZERO); // [1, 2, 3]
 | **`project` on a zero vector gives `NaN`.** This happens with `new Vec3(1, 2, 3).project(new Vec3(0, 0, 0))`.                      | `Vec3.project`                     | This projection has no mathematical value.            |
 
 ## Why coverage stops here
+
+The command reports 240 verified declarations and 92 diagnostics. The base constructor calls `initializeContextCaches` before the subclass sets `maxCombinedTextures`. This one early read blocks checks across the class hierarchy ([#2349](https://github.com/bhouston/verifyscript/issues/2349)). The script factory passes the constructor returned by `Object.setPrototypeOf` to the registry. That is the same object as its first argument. Using the returned value avoids a [verifier crash](https://github.com/bhouston/verifyscript/issues/4337).
 
 The engine passes browser objects and callbacks through several layers. `flatShadedIndex` uses a local function ([#491](https://github.com/bhouston/verifyscript/issues/491)), while `DynamicSkyEffect` depends on imported constants ([#2216](https://github.com/bhouston/verifyscript/issues/2216)). Some numerical contracts restrict the input range, so the proofs apply only within the stated bounds.

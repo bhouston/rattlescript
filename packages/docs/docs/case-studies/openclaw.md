@@ -12,7 +12,7 @@ sidebar_label: OpenClaw
 Check out the branch and run the verification:
 
 ```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/openclaw.git
+git clone --branch verifyscript-case-study https://github.com/bhouston/openclaw.git
 cd openclaw
 pnpm install --frozen-lockfile
 pnpm verify
@@ -20,7 +20,7 @@ pnpm verify
 
 ## Example contract
 
-[`avoidTrailingHighSurrogateBreak`](https://github.com/bhouston/openclaw/blob/verifyscript-contracts/packages/normalization-core/src/utf16-slice.ts) moves the end of a piece of text if it would cut an emoji in half. The contract says that the end moves by at most one, that a piece with some text does not become empty, and that the new end does not split a pair of code units. Code that splits a long text in a loop needs the second claim to end.
+[`avoidTrailingHighSurrogateBreak`](https://github.com/bhouston/openclaw/blob/verifyscript-case-study/packages/normalization-core/src/utf16-slice.ts) moves the end of a piece of text if it would cut an emoji in half. The contract says that the end moves by at most one, that a piece with some text does not become empty, and that the new end does not split a pair of code units. Code that splits a long text in a loop needs the second claim to end.
 
 ```ts
 /**
@@ -57,7 +57,7 @@ pnpm verify
 formatPromptCacheHitRate(promptCacheHitRate({ input: 43, cacheRead: 57, cacheWrite: 0 })); // "56.99%"
 ```
 
-We could write no honest contract for this case. [`prompt-cache-hit-rate.ts`](https://github.com/bhouston/openclaw/blob/verifyscript-contracts/src/shared/prompt-cache-hit-rate.ts) holds the function.
+We could write no honest contract for this case. [`prompt-cache-hit-rate.ts`](https://github.com/bhouston/openclaw/blob/verifyscript-case-study/src/shared/prompt-cache-hit-rate.ts) holds the function.
 
 **The correct behavior.** `57.00%`. The function `floorUsd` of the project adds a small tolerance for this reason. Its comment says that the tolerance “keeps float noise from dropping an exact amount by one step”.
 
@@ -75,7 +75,7 @@ answer.append('` to send audio.');
 // delta: "` to send audio."
 ```
 
-Someone who follows the parts sees ``Write ` to send audio.`` The fast path in [`directive-tags-stream.ts`](https://github.com/bhouston/openclaw/blob/verifyscript-contracts/src/utils/directive-tags-stream.ts) returns its input if the new text needs no change. It does not check whether the previous text did.
+Someone who follows the parts sees ``Write ` to send audio.`` The fast path in [`directive-tags-stream.ts`](https://github.com/bhouston/openclaw/blob/verifyscript-case-study/src/utils/directive-tags-stream.ts) returns its input if the new text needs no change. It does not check whether the previous text did.
 
 **The correct behavior.** The second part is ``[[audio_as_voice]]` to send audio.``
 
@@ -91,7 +91,7 @@ answer.append('Idea one.</think>Idea `two`.\n\n</think>'); // text: "Idea `two`.
 answer.append('Done.'); // text: "Done.", delta: "Done."
 ```
 
-Adding the parts gives ``Idea `two`.`` and then `Done.` The filters that `assistantVisibleTextFilters` returns for delivery behave in the same way. The error is in the [streaming helpers](https://github.com/bhouston/openclaw/blob/verifyscript-contracts/src/shared/text/text-projection.ts), and it needs code in the text.
+Adding the parts gives ``Idea `two`.`` and then `Done.` The filters that `assistantVisibleTextFilters` returns for delivery behave in the same way. The error is in the [streaming helpers](https://github.com/bhouston/openclaw/blob/verifyscript-case-study/src/shared/text/text-projection.ts), and it needs code in the text.
 
 **The correct behavior.** The second update has the text `Done.` and the part `null`.
 
@@ -112,7 +112,7 @@ toOpenAiChatCompletionsUsage(usage);
 // { prompt_tokens: 80, completion_tokens: 10, total_tokens: 110, … }
 ```
 
-`toOpenAiResponsesUsage` in the same file, [`usage.ts`](https://github.com/bhouston/openclaw/blob/verifyscript-contracts/src/agents/usage.ts), adds the written tokens and gives 100.
+`toOpenAiResponsesUsage` in the same file, [`usage.ts`](https://github.com/bhouston/openclaw/blob/verifyscript-case-study/src/agents/usage.ts), adds the written tokens and gives 100.
 
 **The correct behavior.** `prompt_tokens` is 100, the number that the provider sent.
 
@@ -126,7 +126,7 @@ toOpenAiChatCompletionsUsage(usage);
 formatCompactTokenCount(999_960_000, { maxUnit: 'billion' }); // "1000.0m"
 ```
 
-**The correct behavior.** `1.0B`. The function is in [`format.ts`](https://github.com/bhouston/openclaw/blob/verifyscript-contracts/packages/normalization-core/src/format.ts).
+**The correct behavior.** `1.0B`. The function is in [`format.ts`](https://github.com/bhouston/openclaw/blob/verifyscript-case-study/packages/normalization-core/src/format.ts).
 
 ## Suspected bugs
 

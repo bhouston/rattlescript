@@ -12,7 +12,7 @@ sidebar_label: Astryx
 Check out the branch and run the verification:
 
 ```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/astryx.git
+git clone --branch verifyscript-case-study https://github.com/bhouston/astryx.git
 cd astryx
 pnpm install --frozen-lockfile
 pnpm verify
@@ -20,7 +20,7 @@ pnpm verify
 
 ## Example contract
 
-[`plainDateAddMonths`](https://github.com/bhouston/astryx/blob/verifyscript-contracts/packages/core/src/utils/plainDate.ts) moves a date by months for all of the calendars and date fields. The contract says that it moves by exactly `n` months, that the day never grows, and that days up to 28 stay the same.
+[`plainDateAddMonths`](https://github.com/bhouston/astryx/blob/verifyscript-case-study/packages/core/src/utils/plainDate.ts) moves a date by months for all of the calendars and date fields. The contract says that it moves by exactly `n` months, that the day never grows, and that days up to 28 stay the same.
 
 ```ts
 /**

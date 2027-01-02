@@ -12,7 +12,7 @@ sidebar_label: OpenLayers
 Check out the branch and run the verification:
 
 ```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/openlayers.git
+git clone --branch verifyscript-case-study https://github.com/bhouston/openlayers.git
 cd openlayers
 npm ci
 npm run verify
@@ -20,7 +20,7 @@ npm run verify
 
 ## Example contract
 
-[`wrap`](https://github.com/bhouston/openlayers/blob/verifyscript-contracts/src/ol/math.js) brings a number into a range, for example a longitude into the range from -180 to 180. The contract says that the result is in the range, and that a number that is already there stays the same.
+[`wrap`](https://github.com/bhouston/openlayers/blob/verifyscript-case-study/src/ol/math.js) brings a number into a range, for example a longitude into the range from -180 to 180. The contract says that the result is in the range, and that a number that is already there stays the same.
 
 ```js
 /**
@@ -61,14 +61,14 @@ export function wrap(n, min, max) {
 
 ### The interior point of a polygon lies outside
 
-**The contract.** [`Polygon.getInteriorPoint`](https://github.com/bhouston/openlayers/blob/verifyscript-contracts/src/ol/geom/Polygon.js) returns “an interior point of the polygon”, with the length of the horizontal line through it. The code calculates where that line crosses each edge. A contract for one crossing fails:
+**The contract.** [`Polygon.getInteriorPoint`](https://github.com/bhouston/openlayers/blob/verifyscript-case-study/src/ol/geom/Polygon.js) returns “an interior point of the polygon”, with the length of the horizontal line through it. The code calculates where that line crosses each edge. A contract for one crossing fails:
 
 ```text
 @ensures !Number.isNaN(result)
 Counterexample  y = 1, x1 = 1, y1 = 1, x2 = 1, y2 = 1, $result = NaN
 ```
 
-**The error.** For a horizontal edge at the height of the line, [`getInteriorPointOfArray`](https://github.com/bhouston/openlayers/blob/verifyscript-contracts/src/ol/geom/flat/interiorpoint.js) divides 0 by 0. The `NaN` stays in the sorted list of crossings, so no part of the line is accepted. The code then takes the center of the extent, which does not have to be inside.
+**The error.** For a horizontal edge at the height of the line, [`getInteriorPointOfArray`](https://github.com/bhouston/openlayers/blob/verifyscript-case-study/src/ol/geom/flat/interiorpoint.js) divides 0 by 0. The `NaN` stays in the sorted list of crossings, so no part of the line is accepted. The code then takes the center of the extent, which does not have to be inside.
 
 ```js
 const polygon = new Polygon([
@@ -98,7 +98,7 @@ polygon.intersectsCoordinate([2, 2]); // false
 Counterexample  x = 1, radius = 1, $result = 1
 ```
 
-**The error.** [`Circle.closestPointXY`](https://github.com/bhouston/openlayers/blob/verifyscript-contracts/src/ol/geom/Circle.js) finds the right point on the circle, but it returns the squared distance to the center. Every other geometry returns the distance to the point that it found.
+**The error.** [`Circle.closestPointXY`](https://github.com/bhouston/openlayers/blob/verifyscript-case-study/src/ol/geom/Circle.js) finds the right point on the circle, but it returns the squared distance to the center. Every other geometry returns the distance to the point that it found.
 
 ```js
 const circle = new Circle([0, 0], 10);
@@ -119,7 +119,7 @@ new GeometryCollection([point, circle]).getClosestPoint([12, 0]); // [16, 0]
 Counterexample  value = 5e-324, tolerance = 0, $result = NaN
 ```
 
-**The error.** [`snap`](https://github.com/bhouston/openlayers/blob/verifyscript-contracts/src/ol/geom/flat/simplify.js) calculates `tolerance * Math.round(value / tolerance)`, which is 0 times infinity for a tolerance of 0.
+**The error.** [`snap`](https://github.com/bhouston/openlayers/blob/verifyscript-case-study/src/ol/geom/flat/simplify.js) calculates `tolerance * Math.round(value / tolerance)`, which is 0 times infinity for a tolerance of 0.
 
 ```js
 const ring = [
@@ -138,7 +138,7 @@ new LineString(ring).simplify(0).getCoordinates();
 
 ### Setting the padding moves the content of a rotated map
 
-**The contract.** The setter of [`View.padding`](https://github.com/bhouston/openlayers/blob/verifyscript-contracts/src/ol/View.js) moves the center of the view by the same distance as the padding, so that the content stays in place. The two movements must cancel for every rotation:
+**The contract.** The setter of [`View.padding`](https://github.com/bhouston/openlayers/blob/verifyscript-case-study/src/ol/View.js) moves the center of the view by the same distance as the padding, so that the content stays in place. The two movements must cancel for every rotation:
 
 ```text
 @requires -1 <= cosAngle && cosAngle <= 1
@@ -146,7 +146,7 @@ new LineString(ring).simplify(0).getCoordinates();
 Counterexample  left = 2.0722615e-317, cosAngle = 0, $result = 1.036131e-317
 ```
 
-**The error.** The setter moves the center along the axes of the map, and [the state of the view](https://github.com/bhouston/openlayers/blob/verifyscript-contracts/src/ol/View.js) moves it back along the rotated axes.
+**The error.** The setter moves the center along the axes of the map, and [the state of the view](https://github.com/bhouston/openlayers/blob/verifyscript-case-study/src/ol/View.js) moves it back along the rotated axes.
 
 ```js
 const view = new View({ center: [0, 0], resolution: 1, rotation: Math.PI / 2 });
@@ -159,7 +159,7 @@ view.getState().center; // [50, -50]
 
 ### A small number in a WebGL style stops the layer
 
-**The contract.** [`numberToGlsl`](https://github.com/bhouston/openlayers/blob/verifyscript-contracts/src/ol/expr/gpu.js) writes a number as text for a shader, always with a decimal point. VerifyScript asks for a whole number, because other numbers can have an exponent:
+**The contract.** [`numberToGlsl`](https://github.com/bhouston/openlayers/blob/verifyscript-case-study/src/ol/expr/gpu.js) writes a number as text for a shader, always with a decimal point. VerifyScript asks for a whole number, because other numbers can have an exponent:
 
 ```text
 Number to string conversion requires a safe integer
@@ -196,5 +196,7 @@ new WebGLVectorLayer({
 | **Parameters are added after the fragment.** `http://x.com/a#frag` becomes `http://x.com/a#frag?k=1`.                                                          | `appendParams`                                                                    | The function is internal, and an address of a map service has no fragment.                                                                                        |
 
 ## Why coverage stops here
+
+The command reports 194 verified declarations and 91 diagnostics. Several checks stop at the same read of `paletteTextures_` in `TileLayer.removeHelper`. The verifier cannot establish that the constructor has initialized the field by then. This accounts for many diagnostics outside that file.
 
 The contracts marked `@numeric int` or `{int}` cover whole numbers. OpenLayers also calls `wrap` with fractional degrees. Array operations on stored objects ([#598](https://github.com/bhouston/verifyscript/issues/598)) and the callbacks in `Collection.forEach` ([#491](https://github.com/bhouston/verifyscript/issues/491)) complicate checks on the surrounding collections.

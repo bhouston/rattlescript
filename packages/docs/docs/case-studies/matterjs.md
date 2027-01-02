@@ -12,7 +12,7 @@ sidebar_label: Matter.js
 Check out the branch and run the verification:
 
 ```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/matter-js.git
+git clone --branch verifyscript-case-study https://github.com/bhouston/matter-js.git
 cd matter-js
 pnpm install --frozen-lockfile
 pnpm verify
@@ -20,7 +20,7 @@ pnpm verify
 
 ## Example contract
 
-Many functions take an output object that can also be an input. [`Vector.rotateAbout`](https://github.com/bhouston/matter-js/blob/verifyscript-contracts/src/geometry/Vector.js) keeps its promise for every combination, because the contract describes the inputs before the call.
+Many functions take an output object that can also be an input. [`Vector.rotateAbout`](https://github.com/bhouston/matter-js/blob/verifyscript-case-study/src/geometry/Vector.js) keeps its promise for every combination, because the contract describes the inputs before the call.
 
 ```js
 /**
@@ -59,7 +59,7 @@ The same kind of contract for `Bounds.translate` gives a counterexample when the
 
 ### Moving a composite leaves its children behind
 
-**The contract.** [`Composite.translate`](https://github.com/bhouston/matter-js/blob/verifyscript-contracts/src/body/Composite.js) promises to translate all children. Its documentation gives the last parameter as `{bool} [recursive=true]`, so leaving it out must mean `true`. A contract with this promise fails:
+**The contract.** [`Composite.translate`](https://github.com/bhouston/matter-js/blob/verifyscript-case-study/src/body/Composite.js) promises to translate all children. Its documentation gives the last parameter as `{bool} [recursive=true]`, so leaving it out must mean `true`. A contract with this promise fails:
 
 ```text
 @ensures implies(recursive === undefined, result)
@@ -89,7 +89,7 @@ body.position; // { x: 0, y: 0 }
 Counterexample  deltaTime = 0, lastDeltaTime = 0, $result = NaN
 ```
 
-**The error.** [`Body.update`](https://github.com/bhouston/matter-js/blob/verifyscript-contracts/src/body/Body.js) stores a time step of 0. The velocity functions divide by it, and the next update calculates `0 / (0 || 0)`.
+**The error.** [`Body.update`](https://github.com/bhouston/matter-js/blob/verifyscript-case-study/src/body/Body.js) stores a time step of 0. The velocity functions divide by it, and the next update calculates `0 / (0 || 0)`.
 
 ```js
 const engine = Engine.create();
@@ -105,7 +105,7 @@ body.position; // { x: NaN, y: NaN }
 
 ### A caret range ignores the major version
 
-**The contract.** [`Plugin.versionParse`](https://github.com/bhouston/matter-js/blob/verifyscript-contracts/src/core/Plugin.js) documents ranges as a strict subset of the ranges in npm. There, a version outside major version 0 never satisfies `^0.20.0`.
+**The contract.** [`Plugin.versionParse`](https://github.com/bhouston/matter-js/blob/verifyscript-case-study/src/core/Plugin.js) documents ranges as a strict subset of the ranges in npm. There, a version outside major version 0 never satisfies `^0.20.0`.
 
 ```text
 @ensures implies(r.operator === '^' && result, v.major === r.major)
@@ -125,7 +125,7 @@ A plugin for `matter-js@^0.20.0` therefore counts as made for version 1.20.0.
 
 ### One slow frame distorts the frame time
 
-**The contract.** [`Runner.tick`](https://github.com/bhouston/matter-js/blob/verifyscript-contracts/src/core/Runner.js) keeps the last frame times. Its comments say that it sorts them and samples “a central window to limit outliers”. One slow frame must then not change the result. We could not write this as an honest contract for the code.
+**The contract.** [`Runner.tick`](https://github.com/bhouston/matter-js/blob/verifyscript-case-study/src/core/Runner.js) keeps the last frame times. Its comments say that it sorts them and samples “a central window to limit outliers”. One slow frame must then not change the result. We could not write this as an honest contract for the code.
 
 **The error.** The code sorts a copy but takes the window from the unsorted history. It drops the oldest and newest frames, not the slowest and fastest ones.
 
@@ -145,7 +145,7 @@ runner.frameDelta; // 22.22
 
 ### Looking at a point gives no view
 
-**The contract.** [`Render.lookAt`](https://github.com/bhouston/matter-js/blob/verifyscript-contracts/src/render/Render.js) accepts objects that have only `x` and `y`, or only a `position`. The factors that fit the region into the view must be finite:
+**The contract.** [`Render.lookAt`](https://github.com/bhouston/matter-js/blob/verifyscript-case-study/src/render/Render.js) accepts objects that have only `x` and `y`, or only a `position`. The factors that fit the region into the view must be finite:
 
 ```text
 @ensures Number.isFinite(result.x) && Number.isFinite(result.y)

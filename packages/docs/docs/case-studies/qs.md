@@ -12,7 +12,7 @@ sidebar_label: qs
 Check out the branch and run the verification:
 
 ```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/qs.git
+git clone --branch verifyscript-case-study https://github.com/bhouston/qs.git
 cd qs
 npm install
 npm run verify
@@ -20,7 +20,7 @@ npm run verify
 
 ## Example contract
 
-qs supports brackets inside a key, as in `a[b[c]]`. [`findClosingBracket`](https://github.com/bhouston/qs/blob/verifyscript-contracts/lib/parse.js) finds the bracket that closes a group:
+qs supports brackets inside a key, as in `a[b[c]]`. [`findClosingBracket`](https://github.com/bhouston/qs/blob/verifyscript-case-study/lib/parse.js) finds the bracket that closes a group:
 
 ```js
 /**

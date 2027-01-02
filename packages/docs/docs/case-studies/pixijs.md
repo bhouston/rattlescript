@@ -12,7 +12,7 @@ sidebar_label: PixiJS
 Check out the branch and run the verification:
 
 ```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/pixijs.git
+git clone --branch verifyscript-case-study https://github.com/bhouston/pixijs.git
 cd pixijs
 npm ci --ignore-scripts
 npm run verify
@@ -20,7 +20,7 @@ npm run verify
 
 ## Example contract
 
-[`isNewlineCharacter`](https://github.com/bhouston/pixijs/blob/verifyscript-contracts/src/scene/text/utils/isNewlineCharacter.ts) recognizes a carriage return, a line feed and the pair CRLF. The proof rules out every other two-character string. It leaves the classification of other single characters open.
+[`isNewlineCharacter`](https://github.com/bhouston/pixijs/blob/verifyscript-case-study/src/scene/text/utils/isNewlineCharacter.ts) recognizes a carriage return, a line feed and the pair CRLF. The proof rules out every other two-character string. It leaves the classification of other single characters open.
 
 ```ts
 /**
@@ -42,7 +42,7 @@ npm run verify
 
 ### Multiplying a matrix by itself gives a wrong matrix
 
-**The contract.** The contracts on [`append` and `prepend`](https://github.com/bhouston/pixijs/blob/verifyscript-contracts/src/maths/matrix/Matrix.ts) hold only with the precondition `matrix !== this`. The documentation makes no such exception.
+**The contract.** The contracts on [`append` and `prepend`](https://github.com/bhouston/pixijs/blob/verifyscript-case-study/src/maths/matrix/Matrix.ts) hold only with the precondition `matrix !== this`. The documentation makes no such exception.
 
 **The error.** `append` stores each new value in the matrix while it still needs the old one.
 
@@ -80,7 +80,7 @@ The [replacement method](https://github.com/pixijs/pixijs/blob/dev/src/math-extr
 
 ### A dot in a query string changes the asset format
 
-**The contract.** The [resolver tests](https://github.com/bhouston/pixijs/blob/verifyscript-contracts/src/assets/resolver/__tests__/Resolver.test.ts) expect the file extension to survive a query string or fragment. We checked an excerpt of `getUrlExtension` under this temporary contract, with non-null assertions on the results of `pop` and `shift`. VerifyScript gave the result `"2"`.
+**The contract.** The [resolver tests](https://github.com/bhouston/pixijs/blob/verifyscript-case-study/src/assets/resolver/__tests__/Resolver.test.ts) expect the file extension to survive a query string or fragment. We checked an excerpt of `getUrlExtension` under this temporary contract, with non-null assertions on the results of `pop` and `shift`. VerifyScript gave the result `"2"`.
 
 ```ts
 /**
@@ -89,7 +89,7 @@ The [replacement method](https://github.com/pixijs/pixijs/blob/dev/src/math-extr
  */
 ```
 
-**The error.** The [format lookup](https://github.com/bhouston/pixijs/blob/verifyscript-contracts/src/assets/resolver/Resolver.ts) first splits the entire URL at dots. It discards the query and fragment only from the last piece. The unchanged resolver gives the same result in Node.
+**The error.** The [format lookup](https://github.com/bhouston/pixijs/blob/verifyscript-case-study/src/assets/resolver/Resolver.ts) first splits the entire URL at dots. It discards the query and fragment only from the last piece. The unchanged resolver gives the same result in Node.
 
 ```ts
 import { Resolver } from './src/assets/resolver/Resolver';
@@ -106,5 +106,7 @@ A fragment of `#frame.3` gives `"3"`. A query of `?abc=123` gives `"webp"`.
 **The correct behavior.** The format is `"webp"`. Removing the query and fragment before looking for the final dot would keep both suffixes out of the format.
 
 ## Why coverage stops here
+
+The command reports 29 verified declarations and 76 diagnostics. The type check at `Pool.clear` flags a call to a possibly missing `destroy` method. Testing the first object does not establish that the others implement it. The error also blocks checks of three pool getters.
 
 Field-write diagnostics can attribute a change on one object to an unrelated object ([#3108](https://github.com/bhouston/verifyscript/issues/3108)). A plugin can also replace `Rectangle.containsRect`. A contract on the original method cannot describe an arbitrary replacement.

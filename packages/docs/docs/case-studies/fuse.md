@@ -12,7 +12,7 @@ sidebar_label: Fuse.js
 Check out the branch and run the verification:
 
 ```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/Fuse.git
+git clone --branch verifyscript-case-study https://github.com/bhouston/Fuse.git
 cd Fuse
 npm ci
 npm run verify
@@ -20,7 +20,7 @@ npm run verify
 
 ## Example contract
 
-The index for token search packs a term number and a count into 32 bits. [`packEntry`](https://github.com/bhouston/Fuse/blob/verifyscript-contracts/src/search/token/InvertedIndex.ts) does this in the three places that write an entry:
+The index for token search packs a term number and a count into 32 bits. [`packEntry`](https://github.com/bhouston/Fuse/blob/verifyscript-case-study/src/search/token/InvertedIndex.ts) does this in the three places that write an entry:
 
 ```ts
 /**

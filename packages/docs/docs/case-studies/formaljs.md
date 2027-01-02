@@ -12,7 +12,7 @@ sidebar_label: Formal JavaScript
 Check out the branch and run the verification:
 
 ```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/formaljs.git
+git clone --branch verifyscript-case-study https://github.com/bhouston/formaljs.git
 cd formaljs
 pnpm install --frozen-lockfile
 pnpm verify
@@ -20,7 +20,7 @@ pnpm verify
 
 ## Example contract
 
-[`getNextRow`](https://github.com/bhouston/formaljs/blob/verifyscript-contracts/packages/website/src/bug-map/calculations.ts) moves through the results of the search with the arrow keys. It goes around both ends, and −1 means that no row is active.
+[`getNextRow`](https://github.com/bhouston/formaljs/blob/verifyscript-case-study/packages/website/src/bug-map/calculations.ts) moves through the results of the search with the arrow keys. It goes around both ends, and −1 means that no row is active.
 
 ```ts
 /**

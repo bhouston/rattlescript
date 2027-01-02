@@ -12,7 +12,7 @@ sidebar_label: Fabric.js
 Check out the branch and run the verification:
 
 ```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/fabric.js.git
+git clone --branch verifyscript-case-study https://github.com/bhouston/fabric.js.git
 cd fabric.js
 pnpm install --frozen-lockfile
 pnpm verify
@@ -20,7 +20,7 @@ pnpm verify
 
 ## Example contract
 
-[`snapToAngle`](https://github.com/bhouston/fabric.js/blob/verifyscript-contracts/packages/core/src/controls/calc.ts) turns an object to a multiple of its `snapAngle` while a person rotates it. The contract says that the result is the angle itself, or that it is nearer than the threshold.
+[`snapToAngle`](https://github.com/bhouston/fabric.js/blob/verifyscript-case-study/packages/core/src/controls/calc.ts) turns an object to a multiple of its `snapAngle` while a person rotates it. The contract says that the result is the angle itself, or that it is nearer than the threshold.
 
 ```ts
 /**
@@ -89,7 +89,7 @@ export function snapToAngle(angle: number, snapAngle: number, snapThreshold: num
 
 ### An animation without a duration ends at NaN
 
-**The contract.** [`AnimationBase`](https://github.com/bhouston/fabric.js/blob/verifyscript-contracts/packages/core/src/util/animation/AnimationBase.ts) and the easing functions divide the time that has passed by the duration. The quotient must be a number:
+**The contract.** [`AnimationBase`](https://github.com/bhouston/fabric.js/blob/verifyscript-case-study/packages/core/src/util/animation/AnimationBase.ts) and the easing functions divide the time that has passed by the duration. The quotient must be a number:
 
 ```text
 @requires 0 <= timeElapsed && timeElapsed <= duration && duration <= 1000000
@@ -108,15 +108,16 @@ rect.animate({ left: 100 }, { duration: 0, onComplete: () => console.log(rect.le
 
 ### Exponential easing jumps below the start
 
-**The contract.** An easing starts at the start value. For a change from 0 to 1, [`easeOutExpo`](https://github.com/bhouston/fabric.js/blob/verifyscript-contracts/packages/core/src/util/animation/easing.ts) has to begin at 0:
+**The contract.** [`easeOutExpo`](https://github.com/bhouston/fabric.js/blob/verifyscript-case-study/packages/core/src/util/animation/easing.ts) should start at `b` and finish at `b + c` after `d` milliseconds. Checking only the end misses the jump at the start.
 
 ```text
-@requires 0 <= t && t <= 1
-@ensures start: t !== 0 || result === 0
-Solver model  t = 0, $result = -2
+@ensures start: t !== 0 || result === b
+@ensures end: t !== d || result === b + c
 ```
 
-**The error.** The minus sign is in front of the whole sum, `-(Math.pow(2, -10 * t) + 1)`, and not only in front of the power. The value therefore starts two changes below the start value. `easeInOutExpo` has the same mistake in its second half.
+The solver was inconclusive on the general start condition in a focused check. With explicit number types on the four parameters in an isolated example, `vsc test` found `easeOutExpo(0, 0, 1, 1) === -2`. The expected result is 0. We also ran the original calculation and the version with the extracted `timeProgress` helper. Both return −200 for a change of 100 starting at 0.
+
+**The error.** The minus sign negates the whole sum in `-(Math.pow(2, -timeProgress(10 * t, d)) + 1)`. At the start the power is 1, so the multiplier is −2. The value therefore starts two changes below the start value. `easeInOutExpo` has the same mistake in its second half.
 
 ```js
 util.ease.easeOutExpo(0, 0, 100, 1000); // -200
@@ -129,7 +130,7 @@ util.ease.easeInOutExpo(500, 0, 100, 1000); // -150
 
 ### A rotated canvas leaves out visible objects
 
-**The contract.** [`StaticCanvas.calcViewportBoundaries`](https://github.com/bhouston/fabric.js/blob/verifyscript-contracts/packages/core/src/canvas/StaticCanvas.ts) gives the corners of the visible area. Objects outside of it are not drawn. The lower edge must include every corner of the canvas:
+**The contract.** [`StaticCanvas.calcViewportBoundaries`](https://github.com/bhouston/fabric.js/blob/verifyscript-case-study/packages/core/src/canvas/StaticCanvas.ts) gives the corners of the visible area. Objects outside of it are not drawn. The lower edge must include every corner of the canvas:
 
 ```text
 @ensures corner: result >= d * height
@@ -158,7 +159,7 @@ rect.isOnScreen(); // false
 
 ### A filter for resizing shows a part of the image
 
-**The contract.** [`Resize.sliceByTwo`](https://github.com/bhouston/fabric.js/blob/verifyscript-contracts/packages/core/src/filters/Resize.ts) halves an image in steps. The first step has to read the whole image:
+**The contract.** [`Resize.sliceByTwo`](https://github.com/bhouston/fabric.js/blob/verifyscript-case-study/packages/core/src/filters/Resize.ts) halves an image in steps. The first step has to read the whole image:
 
 ```text
 @requires oW >= 1 && oW <= 1000
@@ -186,7 +187,7 @@ image.applyFilters([new filters.Resize({ resizeType: 'sliceHack', scaleX: 0.5, s
 Counterexample  startAngle = 0, endAngle = 1, counterClockwise = true, $result = 0
 ```
 
-**The error.** [`Circle._toSVG`](https://github.com/bhouston/fabric.js/blob/verifyscript-contracts/packages/core/src/shapes/Circle.ts) sets the flag from the difference of the angles and ignores `counterClockwise`.
+**The error.** [`Circle._toSVG`](https://github.com/bhouston/fabric.js/blob/verifyscript-case-study/packages/core/src/shapes/Circle.ts) sets the flag from the difference of the angles and ignores `counterClockwise`.
 
 ```js
 new Circle({
@@ -211,5 +212,7 @@ new Circle({
 | **Moving an object that is not on the canvas adds it.** `bringObjectForward(other)` puts the object into the list without the event `object:added`.                                    | `Collection.bringObjectForward`, `Collection.sendObjectBackwards`, `Collection.moveObjectTo` | The caller breaks an expectation of the function.                                            |
 
 ## Why coverage stops here
+
+The command reports 183 verified declarations and one inconclusive result for the [start condition for exponential easing](#exponential-easing-jumps-below-the-start). The runtime example demonstrates the error.
 
 Canvas methods change collections of objects and invoke event handlers. In `Collection.add` and `wrapWithFireEvent`, the proof would have to account for the callbacks’ effects ([#491](https://github.com/bhouston/verifyscript/issues/491)). Some geometry contracts bound a result or cover a special value without determining the full output.

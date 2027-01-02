@@ -12,7 +12,7 @@ sidebar_label: Floating UI
 Check out the branch and run the verification:
 
 ```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/floating-ui.git
+git clone --branch verifyscript-case-study https://github.com/bhouston/floating-ui.git
 cd floating-ui
 pnpm install --frozen-lockfile
 pnpm verify
@@ -20,7 +20,7 @@ pnpm verify
 
 ## Example contract
 
-[`getAvailableLength`](https://github.com/bhouston/floating-ui/blob/verifyscript-contracts/packages/core/src/middleware/size.ts) tells how long an element can be along one axis. The last clause covers a centered element, which grows to both sides. It holds only without `shift`. The [bug report](#bugs-found) shows when `availableWidth` can be too large.
+[`getAvailableLength`](https://github.com/bhouston/floating-ui/blob/verifyscript-case-study/packages/core/src/middleware/size.ts) tells how long an element can be along one axis. The last clause covers a centered element, which grows to both sides. It holds only without `shift`. The [bug report](#bugs-found) shows when `availableWidth` can be too large.
 
 ```ts
 /**
@@ -53,7 +53,7 @@ The maintainers no longer develop `@floating-ui/react`, and closed the linked re
 
 **The contract.** The search goes through the items after the last match and finds one of them. The index it reports has to be the index of this item.
 
-**The error.** The search finds the text of the item, and then looks for the first item with this text. VerifyScript refutes that both are the same item. In [`useTypeahead`](https://github.com/bhouston/floating-ui/blob/verifyscript-contracts/packages/react/src/hooks/useTypeahead.ts), the search from item 1 finds the last item and reports item 0.
+**The error.** The search finds the text of the item, and then looks for the first item with this text. VerifyScript refutes that both are the same item. In [`useTypeahead`](https://github.com/bhouston/floating-ui/blob/verifyscript-case-study/packages/react/src/hooks/useTypeahead.ts), the search from item 1 finds the last item and reports item 0.
 
 ```tsx
 const listRef = useRef(['Apple', 'Avocado', 'Apple']);
@@ -67,7 +67,7 @@ useTypeahead(context, { listRef, activeIndex, onMatch: setActiveIndex });
 
 **The contract.** If the item that has the focus and the last item are enabled, the up arrow ends on an enabled item.
 
-**The error.** From the first row, [`getGridNavigatedIndex`](https://github.com/bhouston/floating-ui/blob/verifyscript-contracts/packages/react/src/utils/composite.ts) calculates the last item of the same column and does not look whether it is disabled. VerifyScript refutes the contract for a grid with 9 items.
+**The error.** From the first row, [`getGridNavigatedIndex`](https://github.com/bhouston/floating-ui/blob/verifyscript-case-study/packages/react/src/utils/composite.ts) calculates the last item of the same column and does not look whether it is disabled. VerifyScript refutes the contract for a grid with 9 items.
 
 ```ts
 getGridNavigatedIndex(
@@ -92,7 +92,7 @@ getGridNavigatedIndex(
 
 **The contract.** The hook calculates the position again if the middleware changes. The function that compares the old and the new options may only call two values equal if they are.
 
-**The error.** [`deepEqual`](https://github.com/bhouston/floating-ui/blob/verifyscript-contracts/packages/react-dom/src/utils/deepEqual.ts) compares the enumerable keys of two objects. An element from `document.createElement`, a `Map` and a `Date` have none, so any two of them count as equal. VerifyScript finds the case of an empty object and an empty array. React adds keys to the elements that it renders, so these work.
+**The error.** [`deepEqual`](https://github.com/bhouston/floating-ui/blob/verifyscript-case-study/packages/react-dom/src/utils/deepEqual.ts) compares the enumerable keys of two objects. An element from `document.createElement`, a `Map` and a `Date` have none, so any two of them count as equal. VerifyScript finds the case of an empty object and an empty array. React adds keys to the elements that it renders, so these work.
 
 ```tsx
 const boundary = second ? elementB : elementA; // both from document.createElement
@@ -106,7 +106,7 @@ useFloating({ middleware: [shift({ boundary })] });
 
 **The contract.** The limiter “limits the shifting done in order to prevent detachment”. Its result has to lie between its lower and its upper limit.
 
-**The error.** An offset larger than the floating element puts the lower limit above the upper one, and VerifyScript shows a result outside of the range. The documentation uses `rects.reference.width` as an offset, and references are often wider than their tooltips. [`limitShift`](https://github.com/bhouston/floating-ui/blob/verifyscript-contracts/packages/core/src/middleware/shift.ts) then moves an element to the lower limit even if there is nothing to shift.
+**The error.** An offset larger than the floating element puts the lower limit above the upper one, and VerifyScript shows a result outside of the range. The documentation uses `rects.reference.width` as an offset, and references are often wider than their tooltips. [`limitShift`](https://github.com/bhouston/floating-ui/blob/verifyscript-case-study/packages/core/src/middleware/shift.ts) then moves an element to the lower limit even if there is nothing to shift.
 
 ```ts
 // reference: x 100, width 100; floating element: width 40; view: width 300
@@ -120,7 +120,7 @@ shift({ limiter: limitShift({ offset: ({ rects }) => rects.reference.width }) })
 
 **The contract.** `availableWidth` “represents how wide the floating element can be before it will overflow its clipping context”. A centered element grows to both sides, so the smaller free space counts twice.
 
-**The error.** VerifyScript refutes this if a `shift` middleware exists that does not move the element along this axis. [`size`](https://github.com/bhouston/floating-ui/blob/verifyscript-contracts/packages/core/src/middleware/size.ts) checks only that `shift` exists, and then takes the space on one side.
+**The error.** VerifyScript refutes this if a `shift` middleware exists that does not move the element along this axis. [`size`](https://github.com/bhouston/floating-ui/blob/verifyscript-case-study/packages/core/src/middleware/size.ts) checks only that `shift` exists, and then takes the space on one side.
 
 ```ts
 // reference: x 50, width 100; view: width 300; placement: bottom
@@ -132,6 +132,18 @@ shift({ limiter: limitShift({ offset: ({ rects }) => rects.reference.width }) })
 
 **The correct behavior.** The result is 200, as without `shift`.
 
+### A zero offset is ignored
+
+**The contract.** A numeric offset of zero should place the arrow at the edge, overriding its calculated coordinate. The study checks this in [`getArrowPosition`](https://github.com/bhouston/floating-ui/blob/verifyscript-case-study/packages/react/src/components/FloatingArrow.tsx), the calculation extracted from `FloatingArrow`.
+
+```text
+@ensures zero: staticOffset !== 0 || result === 0
+```
+
+**The error.** VerifyScript finds a calculated coordinate of 1 and a static offset of 0 for which the helper returns 1. The expression `staticOffset || coord` discards a numeric zero because it is falsy. With a calculated position of 43 pixels, `staticOffset={0}` leaves the arrow at 43 pixels. The string `'0'` works because it is truthy.
+
+**The correct behavior.** Both forms place the arrow at 0.
+
 ## Suspected bugs
 
 | Suspected bug                                                                                                                                                                                                  | Affected                | Why we are not sure                                                                      |
@@ -141,5 +153,7 @@ shift({ limiter: limitShift({ offset: ({ rects }) => rects.reference.width }) })
 | **The right arrow does nothing in a grid without an active item.** `ArrowRight` from -1 stays at -1, and `ArrowDown` goes to item 0.                                                                           | `getGridNavigatedIndex` | The documentation does not say where the navigation starts.                              |
 
 ## Why coverage stops here
+
+The command reports 52 verified declarations, 12 diagnostics and 63 unchecked declarations. One diagnostic gives the [zero-offset counterexample](#a-zero-offset-is-ignored) in `getArrowPosition`. Others concern missing proofs for functions called by the middleware.
 
 Hooks and middleware such as `useHover` and `offset` retain state in closures ([#491](https://github.com/bhouston/verifyscript/issues/491)). The geometry proofs leave browser reads and event handling unchecked. `getRectsByLine` additionally depends on operations on arrays of records ([#598](https://github.com/bhouston/verifyscript/issues/598)).

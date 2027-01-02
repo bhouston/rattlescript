@@ -12,7 +12,7 @@ sidebar_label: Fastify
 Check out the branch and run the verification:
 
 ```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/fastify.git
+git clone --branch verifyscript-case-study https://github.com/bhouston/fastify.git
 cd fastify
 npm ci
 npm run verify
@@ -22,7 +22,7 @@ npm run verify
 
 ### Joining route prefixes
 
-The [plugin loader](https://github.com/bhouston/fastify/blob/verifyscript-contracts/lib/plugin-override.js) joins two strings. An empty plugin prefix leaves the parent path alone. The result always starts with the parent prefix. If the child is nonempty and neither side supplies a slash at the join, the loader inserts one.
+The [plugin loader](https://github.com/bhouston/fastify/blob/verifyscript-case-study/lib/plugin-override.js) joins two strings. An empty plugin prefix leaves the parent path alone. The result always starts with the parent prefix. If the child is nonempty and neither side supplies a slash at the join, the loader inserts one.
 
 ```js
 // @ensures implies(pluginPrefix !== "" && !instancePrefix.endsWith("/") && !pluginPrefix.startsWith("/"), result === instancePrefix + "/" + pluginPrefix)
@@ -36,7 +36,7 @@ We found no bugs.
 
 ## Fractional status codes
 
-A natural contract for [the reply status check](https://github.com/bhouston/fastify/blob/verifyscript-contracts/lib/reply.js) is `@ensures implies(result, Number.isInteger(statusCode))`. Trying it produced a counterexample at 208.00000000000023. The implementation checks the range but accepts fractions. The fork records that 200.5 passes.
+A natural contract for [the reply status check](https://github.com/bhouston/fastify/blob/verifyscript-case-study/lib/reply.js) is `@ensures implies(result, Number.isInteger(statusCode))`. Trying it produced a counterexample at 208.00000000000023. The implementation checks the range but accepts fractions. The fork records that 200.5 passes.
 
 With Fastify's dependencies installed, the following Node example works on both the original source and the study branch.
 

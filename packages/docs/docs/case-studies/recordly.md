@@ -12,7 +12,7 @@ sidebar_label: Recordly
 Check out the branch and run the verification:
 
 ```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/Recordly.git
+git clone --branch verifyscript-case-study https://github.com/bhouston/Recordly.git
 cd Recordly
 npm ci --ignore-scripts
 npm run verify
@@ -20,7 +20,7 @@ npm run verify
 
 ## Example contract
 
-[`clampMediaTimeToDuration`](https://github.com/bhouston/Recordly/blob/verifyscript-contracts/src/lib/mediaTiming.ts) keeps a time inside a video or an audio track. The preview and the export use it for the webcam, the background video and the sound. The contract says that the result is never negative or after the end, that a time inside the track stays the same, and what happens if the duration is unknown.
+[`clampMediaTimeToDuration`](https://github.com/bhouston/Recordly/blob/verifyscript-case-study/src/lib/mediaTiming.ts) keeps a time inside a video or an audio track. The preview and the export use it for the webcam, the background video and the sound. The contract says that the result is never negative or after the end, that a time inside the track stays the same, and what happens if the duration is unknown.
 
 ```ts
 /**
@@ -55,7 +55,7 @@ export function clampMediaTimeToDuration(targetTime: number, duration?: number |
 
 **The contract.** The parser of the captions sets `leadingSpace` on a word if a space comes before it, and leaves the field out otherwise. A test of the project says that Chinese words stay “without introducing spaces”. So a missing field means that there is no space.
 
-**The error.** VerifyScript refutes this for the condition in [`segment.ts`](https://github.com/bhouston/Recordly/blob/verifyscript-contracts/electron/ipc/captions/segment.ts). It reads `word.leadingSpace !== false`, so a missing field counts as a space.
+**The error.** VerifyScript refutes this for the condition in [`segment.ts`](https://github.com/bhouston/Recordly/blob/verifyscript-case-study/electron/ipc/captions/segment.ts). It reads `word.leadingSpace !== false`, so a missing field counts as a space.
 
 ```ts
 const words = [
@@ -72,7 +72,7 @@ segmentCuesIntoPhrases([{ id: 'a', startMs: 0, endMs: 1500, text: '今天天气�
 
 ### The ruler of the timeline shows wrong times
 
-**The contract.** [`formatTimeLabel`](https://github.com/bhouston/Recordly/blob/verifyscript-contracts/src/components/video-editor/timeline/core/time.ts) writes the time of a mark, and it gets the distance between two marks to choose the number of digits. The label has to give the time of its mark.
+**The contract.** [`formatTimeLabel`](https://github.com/bhouston/Recordly/blob/verifyscript-case-study/src/components/video-editor/timeline/core/time.ts) writes the time of a mark, and it gets the distance between two marks to choose the number of digits. The label has to give the time of its mark.
 
 **The error.** VerifyScript refutes this for a distance of 250 ms. The function uses two digits only below 250 ms, so it rounds a quarter of a second to one digit.
 
@@ -86,7 +86,7 @@ calculateAxisScale(2000, 1600); // { intervalMs: 250, gridMs: 50 }
 
 ### A GIF without a loop plays twice
 
-**The contract.** [`getGifRepeat`](https://github.com/bhouston/Recordly/blob/verifyscript-contracts/src/lib/exporter/gifExporterConfig.ts) gives the value for the option `repeat` of gif.js. Its documentation says that -1 means no repeat and 0 means forever.
+**The contract.** [`getGifRepeat`](https://github.com/bhouston/Recordly/blob/verifyscript-case-study/src/lib/exporter/gifExporterConfig.ts) gives the value for the option `repeat` of gif.js. Its documentation says that -1 means no repeat and 0 means forever.
 
 **The error.** The function returns 1 for `loop: false`. The encoder of gif.js then writes a loop extension with the count 1. A player shows the animation, repeats it once and stops.
 
@@ -101,7 +101,7 @@ getGifRepeat(false); // 1, repeats once
 
 **The contract.** The renderer measures a caption to break its lines and to draw the box behind it. It has to measure with the font that it draws with.
 
-**The error.** [`renderCaptions`](https://github.com/bhouston/Recordly/blob/verifyscript-contracts/src/lib/exporter/captionRenderer.ts) leaves the word `italic` out of the font for the measurement. The preview and the newer renderer include it. For the caption style `imanLuxury`:
+**The error.** [`renderCaptions`](https://github.com/bhouston/Recordly/blob/verifyscript-case-study/src/lib/exporter/captionRenderer.ts) leaves the word `italic` out of the font for the measurement. The preview and the newer renderer include it. For the caption style `imanLuxury`:
 
 ```text
 measure "Hello" with 700 30px "Playfair Display"

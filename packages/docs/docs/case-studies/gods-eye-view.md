@@ -12,7 +12,7 @@ sidebar_label: God's Eye View
 Check out the branch and run the verification:
 
 ```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/gods-eye-view.git
+git clone --branch verifyscript-case-study https://github.com/bhouston/gods-eye-view.git
 cd gods-eye-view
 npm ci
 npm run verify
@@ -20,7 +20,7 @@ npm run verify
 
 ## Example contract
 
-A search in the [rail timetable](https://github.com/bhouston/gods-eye-view/blob/verifyscript-contracts/src/data/railSchedule.js) finds the runs that can be active at a time. The start times are sorted. The contract says that the run before the result starts at or before this time, and that the run at the result starts later.
+A search in the [rail timetable](https://github.com/bhouston/gods-eye-view/blob/verifyscript-case-study/src/data/railSchedule.js) finds the runs that can be active at a time. The start times are sorted. The contract says that the run before the result starts at or before this time, and that the run at the result starts later.
 
 ```js
 /**
@@ -59,14 +59,13 @@ function upperBound(starts, ms) {
 
 ### A decoded latitude can be outside the globe
 
-**The contract.** ADS-B sends a position in two halves, an even and an odd message. A decoded latitude must be between -90° and 90°. We moved the calculation of one latitude from `decodeGlobalCpr` in [`adsbDecoder.js`](https://github.com/bhouston/gods-eye-view/blob/verifyscript-contracts/src/sdr/adsbDecoder.js) into a small function and checked this range:
+**The contract.** ADS-B sends a position in two halves, an even and an odd message. Each decoded latitude must lie between −90° and 90°. The study checks this property on [`globalLatitude`](https://github.com/bhouston/gods-eye-view/blob/verifyscript-case-study/src/sdr/adsbDecoder.js), the calculation extracted from `decodeGlobalCpr`.
 
 ```text
-@ensures -90 <= result && result <= 90
-Solver model  latitudeIndex = 60, zones = 59, encoded = -0, $result = 195.25423728759216
+@ensures latitude: -90 <= result && result <= 90
 ```
 
-The generated inputs of VerifyScript also find messages for which the original function returns such a latitude.
+VerifyScript reports an abstract counterexample. The contract of `positiveModulo` bounds its result but leaves several values possible, so the solver's exact numbers may differ from an execution. For a concrete example, use an even frame with encoded latitude 36825 and an odd frame with 114855, received one millisecond earlier. Both longitudes can be zero. The original decoder computes a latitude index of −36. The helper call `globalLatitude(-36, 60, 36825)` gives 145.6857°, the same result as the original calculation.
 
 **The error.** The code subtracts 360 from a latitude of 270 or more, but accepts a latitude between 90 and 270. We called the original code with made-up messages that have correct checksums. The first two messages do not belong together. The next messages come from 10.5° north, 20.5° east.
 
@@ -82,7 +81,7 @@ Without the first pair, the second correct message already gives 10.5000. The ap
 
 ### A train stays active after its arrival
 
-**The contract.** The documentation of `activeTrips` in [`railSchedule.js`](https://github.com/bhouston/gods-eye-view/blob/verifyscript-contracts/src/data/railSchedule.js) says that a trip runs “from the departure at the first stop to the arrival at the last, shifted by realtime delays”. A property with generated timetables compares this with the stop times of `tripStops` and fails:
+**The contract.** The documentation of `activeTrips` in [`railSchedule.js`](https://github.com/bhouston/gods-eye-view/blob/verifyscript-case-study/src/data/railSchedule.js) says that a trip runs “from the departure at the first stop to the arrival at the last, shifted by realtime delays”. A property with generated timetables compares this with the stop times of `tripStops` and fails:
 
 ```js
 const stops = tripStops(schedule, 'T', now, delays);
@@ -109,5 +108,7 @@ activeTrips(schedule, now, { delays: { T1: { delaySec: 0 } } }).length; // 0
 | **A local time on a day when the clocks change can be an hour early.** 04:30 in New York on 1 November 2026 gives 03:30, and 02:30 in Berlin on 29 March 2026 gives 01:30 and not 03:30.                          | `zonedTimeToEpochMs` | The application calls this function only for noon, which was right for every time zone that we tested.                  |
 
 ## Why coverage stops here
+
+The command reports 136 verified declarations and two diagnostics. One concerns the return type in `geoDistance.js`. The other gives an [abstract model for the latitude failure](#a-decoded-latitude-can-be-outside-the-globe) in `globalLatitude`.
 
 The study checks calculations on small inputs and excludes map rendering, live requests and layer state. For two differences of inverse angles, a lower bound of −0.001 radians needs an [explicit runtime accuracy assumption](../numbers.md#inverse-angles-on-a-known-runtime) ([#2551](https://github.com/bhouston/verifyscript/issues/2551)). The default proofs do not make this assumption.

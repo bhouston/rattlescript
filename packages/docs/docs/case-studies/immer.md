@@ -12,7 +12,7 @@ sidebar_label: Immer
 Check out the branch and run the verification:
 
 ```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/immer.git
+git clone --branch verifyscript-case-study https://github.com/bhouston/immer.git
 cd immer
 yarn install --frozen-lockfile
 yarn verify
@@ -20,7 +20,7 @@ yarn verify
 
 ## Example contract
 
-The [`is` helper](https://github.com/bhouston/immer/blob/verifyscript-contracts/src/utils/common.ts) compares two binary64 numbers. The proof covers the two cases where strict equality differs from `Object.is`. It treats two `NaN` values as equal and distinguishes the two signs of zero.
+The [`is` helper](https://github.com/bhouston/immer/blob/verifyscript-case-study/src/utils/common.ts) compares two binary64 numbers. The proof covers the two cases where strict equality differs from `Object.is`. It treats two `NaN` values as equal and distinguishes the two signs of zero.
 
 ```js
 /**
@@ -33,7 +33,7 @@ The [`is` helper](https://github.com/bhouston/immer/blob/verifyscript-contracts/
 
 In the same module, `isArrayIndex` accepts a safe integer exactly when it falls between 0 and 4,294,967,295 inclusive. The proof excludes string keys. It specifies the helper’s classification, leaving the behavior of proxy traps and subsequent updates unchecked.
 
-The root [verification config](https://github.com/bhouston/immer/blob/verifyscript-contracts/verify.config.js) selects three TypeScript modules. VerifyScript checks their JSDoc contracts in isolation and erases the types in memory.
+The root [verification config](https://github.com/bhouston/immer/blob/verifyscript-case-study/verify.config.js) selects three TypeScript modules. VerifyScript checks their JSDoc contracts in isolation and erases the types in memory.
 
 ## Bugs found
 
@@ -56,11 +56,11 @@ produce([1, 2, 3], (draft) => {
 });
 ```
 
-Without the plugin, all three calls give the expected result. We noticed this in `normalizeSliceIndex` in the [plugin](https://github.com/bhouston/immer/blob/verifyscript-contracts/src/plugins/arrayMethods.ts) while reading it for a contract.
+Without the plugin, all three calls give the expected result. We noticed this in `normalizeSliceIndex` in the [plugin](https://github.com/bhouston/immer/blob/verifyscript-case-study/src/plugins/arrayMethods.ts) while reading it for a contract.
 
 ## An internal helper accepts one index too many
 
-The [index helper](https://github.com/bhouston/immer/blob/verifyscript-contracts/src/utils/common.ts) accepts 4,294,967,295. In JavaScript that key names an ordinary property. Assigning it leaves the array length unchanged.
+The [index helper](https://github.com/bhouston/immer/blob/verifyscript-case-study/src/utils/common.ts) accepts 4,294,967,295. In JavaScript that key names an ordinary property. Assigning it leaves the array length unchanged.
 
 ```js
 import { isArrayIndex } from './src/utils/common.ts';

@@ -12,7 +12,7 @@ sidebar_label: TLA-ts
 Check out the branch and run the verification:
 
 ```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/tla-ts.git
+git clone --branch verifyscript-case-study https://github.com/bhouston/tla-ts.git
 cd tla-ts
 pnpm install --frozen-lockfile
 pnpm verify
@@ -20,7 +20,7 @@ pnpm verify
 
 ## Example contract
 
-[`hasPositionInRange`](https://github.com/bhouston/tla-ts/blob/verifyscript-contracts/packages/tla-ts/src/typescript/spec/eval-code.ts) looks in a sorted list for a position between two ends. TLA-ts uses it to see whether a part of a program contains a call of `eval`. The contract says that the binary search only answers yes if such a position is in the list.
+[`hasPositionInRange`](https://github.com/bhouston/tla-ts/blob/verifyscript-case-study/packages/tla-ts/src/typescript/spec/eval-code.ts) looks in a sorted list for a position between two ends. TLA-ts uses it to see whether a part of a program contains a call of `eval`. The contract says that the binary search only answers yes if such a position is in the list.
 
 ```ts
 /**
@@ -72,5 +72,7 @@ npx tla clock.v2.tla.ts             # Error: Parsing or semantic analysis failed
 **The correct behavior.** The check passes, as it does for the same text in `Clock.tla.ts`.
 
 ## Why coverage stops here
+
+The command reports 299 verified declarations and 31 diagnostics. The checker cannot assume that other modules leave the exported `FUNCTION_KIND` and `VARIABLE_MODE` tables unchanged.
 
 The inventory covers `packages/tla-ts/src` and excludes the conformance suite, website and TLA+ files. Many functions are nested inside other functions, as in `compareKeys` ([#491](https://github.com/bhouston/verifyscript/issues/491)). The study sampled numerical, string, array and bit operations. It left some modules and file operations unexamined.

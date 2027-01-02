@@ -12,7 +12,7 @@ sidebar_label: React
 Check out the branch and run the verification:
 
 ```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/react.git
+git clone --branch verifyscript-case-study https://github.com/bhouston/react.git
 cd react
 yarn install --ignore-scripts --frozen-lockfile
 yarn verify
@@ -20,7 +20,7 @@ yarn verify
 
 ## Example contract
 
-React keeps pending work in the bits of a number, its lanes. [`getHighestPriorityLane`](https://github.com/bhouston/react/blob/verifyscript-contracts/packages/react-reconciler/src/ReactFiberLane.js) returns the lowest bit. The contract says that the result is a single bit, that it is one of the lanes, that no lower lane exists, and that the result is 0 only without lanes.
+React keeps pending work in the bits of a number, its lanes. [`getHighestPriorityLane`](https://github.com/bhouston/react/blob/verifyscript-case-study/packages/react-reconciler/src/ReactFiberLane.js) returns the lowest bit. The contract says that the result is a single bit, that it is one of the lanes, that no lower lane exists, and that the result is 0 only without lanes.
 
 ```js
 /**
@@ -47,11 +47,11 @@ export function getHighestPriorityLane(lanes /*: Lanes */) /*: Lane */ {
 | **Objects with short property names are not shortened in hydration warnings.** 60 properties `k0` to `k59` give a line of 357 characters, and longer names give 129.                                                                                                                                | `hydrateRoot`                                 |
 | **A custom composition event without detail throws before React calls the handler.** This affects all three phases.                                                                                                                                                                                 | `createRoot`                                  |
 
-Mount an input with `createRoot` and an `onCompositionEnd` handler. Dispatch `new CustomEvent('compositionend', {bubbles: true})` on the input. The [event plugin](https://github.com/bhouston/react/blob/verifyscript-contracts/packages/react-dom-bindings/src/events/plugins/BeforeInputEventPlugin.js) says to return `null` when there is no composition data. Instead it checks for a property on `null`, so the browser reports a TypeError and the handler never runs. We reproduced this with `onCompositionStart` and `onCompositionUpdate` too. It takes a custom event to trigger this example.
+Mount an input with `createRoot` and an `onCompositionEnd` handler. Dispatch `new CustomEvent('compositionend', {bubbles: true})` on the input. The [event plugin](https://github.com/bhouston/react/blob/verifyscript-case-study/packages/react-dom-bindings/src/events/plugins/BeforeInputEventPlugin.js) says to return `null` when there is no composition data. Instead it checks for a property on `null`, so the browser reports a TypeError and the handler never runs. We reproduced this with `onCompositionStart` and `onCompositionUpdate` too. It takes a custom event to trigger this example.
 
 ### No nesting warning for a caption outside a table
 
-**The contract.** The HTML parser ignores the tags of table parts such as `<td>` and `<caption>` inside a `<div>`. React warns about nested tags that the parser changes, because they [cause a hydration error](https://github.com/bhouston/react/blob/verifyscript-contracts/packages/react-dom/src/__tests__/validateDOMNesting-test.js). So [`isTagValidWithParent`](https://github.com/bhouston/react/blob/verifyscript-contracts/packages/react-dom-bindings/src/client/validateDOMNesting.js) must refuse these tags inside a `<div>`:
+**The contract.** The HTML parser ignores the tags of table parts such as `<td>` and `<caption>` inside a `<div>`. React warns about nested tags that the parser changes, because they [cause a hydration error](https://github.com/bhouston/react/blob/verifyscript-case-study/packages/react-dom/src/__tests__/validateDOMNesting-test.js). So [`isTagValidWithParent`](https://github.com/bhouston/react/blob/verifyscript-case-study/packages/react-dom-bindings/src/client/validateDOMNesting.js) must refuse these tags inside a `<div>`:
 
 ```text
 Counterexample  tag = "colgroup", parentTag = "div", $result = true
@@ -87,7 +87,7 @@ hydrateRoot(container, page);
 
 ### An error in a hidden Activity is not retried
 
-**The contract.** After an error in a concurrent render, React renders once more without interruption, because the error may come from a store that changed in between. [`getLanesToRetrySynchronouslyOnError`](https://github.com/bhouston/react/blob/verifyscript-contracts/packages/react-reconciler/src/ReactFiberLane.js) chooses the work for this second attempt. If work is pending and a retry is allowed, there must be something to retry:
+**The contract.** After an error in a concurrent render, React renders once more without interruption, because the error may come from a store that changed in between. [`getLanesToRetrySynchronouslyOnError`](https://github.com/bhouston/react/blob/verifyscript-case-study/packages/react-reconciler/src/ReactFiberLane.js) chooses the work for this second attempt. If work is pending and a retry is allowed, there must be something to retry:
 
 ```text
 @ensures implies((root.errorRecoveryDisabledLanes & originallyAttemptedLanes) === 0 && root.pendingLanes !== 0, result !== 0)
@@ -126,7 +126,7 @@ const App = ({ mode }) => (
 Counterexample  disableStart = 0, enableEnd = null, fnEnd = 0, $result = true
 ```
 
-**The error.** The function [`suppressionAffectsFunction`](https://github.com/bhouston/react/blob/verifyscript-contracts/compiler/packages/babel-plugin-react-compiler/src/Entrypoint/Suppression.ts) says that a comment is within the function if it starts after the start of the function and has no end. It does not compare the start of the comment with the end of the function.
+**The error.** The function [`suppressionAffectsFunction`](https://github.com/bhouston/react/blob/verifyscript-case-study/compiler/packages/babel-plugin-react-compiler/src/Entrypoint/Suppression.ts) says that a comment is within the function if it starts after the start of the function and has no end. It does not compare the start of the comment with the end of the function.
 
 ```jsx
 // environment: { validateExhaustiveMemoizationDependencies: false }
@@ -143,7 +143,7 @@ With the default options, the compiler ignores these comments.
 
 ### WebkitBoxFlexGroup gets a unit
 
-**The contract.** React adds `px` to a number in a style, except for properties without a unit. A prefix does not change whether a property has a unit, so [`isUnitlessNumber`](https://github.com/bhouston/react/blob/verifyscript-contracts/packages/react-dom-bindings/src/shared/isUnitlessNumber.js) must accept `WebkitBoxFlexGroup` like `boxFlexGroup`. VerifyScript finds that the result is false.
+**The contract.** React adds `px` to a number in a style, except for properties without a unit. A prefix does not change whether a property has a unit, so [`isUnitlessNumber`](https://github.com/bhouston/react/blob/verifyscript-case-study/packages/react-dom-bindings/src/shared/isUnitlessNumber.js) must accept `WebkitBoxFlexGroup` like `boxFlexGroup`. VerifyScript finds that the result is false.
 
 **The error.** The list has the name `WebKitBoxFlexGroup`, with a capital K. React's own spelling of the prefix is `Webkit`.
 
@@ -156,7 +156,7 @@ renderToString(<div style={{ MozBoxFlexGroup: 1 }} />); // <div style="-moz-box-
 
 ### Short property names do not count in hydration warnings
 
-**The contract.** A hydration warning shows both versions of an attribute and shortens long values. Each property that it prints uses up a part of the available length. So [`getLengthAfterPropName`](https://github.com/bhouston/react/blob/verifyscript-contracts/packages/react-reconciler/src/ReactFiberHydrationDiffs.js) must not make more room:
+**The contract.** A hydration warning shows both versions of an attribute and shortens long values. Each property that it prints uses up a part of the available length. So [`getLengthAfterPropName`](https://github.com/bhouston/react/blob/verifyscript-case-study/packages/react-reconciler/src/ReactFiberHydrationDiffs.js) must not make more room:
 
 ```text
 @ensures neverGrows: result <= maxLength

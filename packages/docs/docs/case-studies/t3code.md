@@ -12,7 +12,7 @@ sidebar_label: T3 Code
 Check out the branch and run the verification:
 
 ```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/t3code.git
+git clone --branch verifyscript-case-study https://github.com/bhouston/t3code.git
 cd t3code
 pnpm install --ignore-scripts --frozen-lockfile
 pnpm verify
@@ -20,7 +20,7 @@ pnpm verify
 
 ## Example contract
 
-[`countBelow`](https://github.com/bhouston/t3code/blob/verifyscript-contracts/packages/shared/src/markdownScriptPunctuationAutolinks.ts) finds a place in a sorted list with a binary search. The contract says that every number before the result is below the value, and that no number from there on is.
+[`countBelow`](https://github.com/bhouston/t3code/blob/verifyscript-case-study/packages/shared/src/markdownScriptPunctuationAutolinks.ts) finds a place in a sorted list with a binary search. The contract says that every number before the result is below the value, and that no number from there on is.
 
 ```ts
 /**
@@ -42,7 +42,7 @@ pnpm verify
 
 ### Folding Latin accents changes other scripts
 
-**The contract.** The comment on [`foldLatinDiacritics`](https://github.com/bhouston/t3code/blob/verifyscript-contracts/packages/shared/src/path.ts) says that “other scripts pass through.”
+**The contract.** The comment on [`foldLatinDiacritics`](https://github.com/bhouston/t3code/blob/verifyscript-case-study/packages/shared/src/path.ts) says that “other scripts pass through.”
 
 **The error.** VerifyScript generates the Greek word `άλφα`. The function decomposes every letter in the text and removes combining marks. That turns the accented Greek alpha into a plain alpha.
 
@@ -54,7 +54,7 @@ foldLatinDiacritics('άλφα'); // "αλφα"
 
 ### Two spellings of one letter give different names
 
-**The contract.** `foldLatinDiacritics` promises to turn accented Latin letters into ASCII. The table in [`path.ts`](https://github.com/bhouston/t3code/blob/verifyscript-contracts/packages/shared/src/path.ts) maps `Æ` to `AE`. Adding a macron should still give `AE`.
+**The contract.** `foldLatinDiacritics` promises to turn accented Latin letters into ASCII. The table in [`path.ts`](https://github.com/bhouston/t3code/blob/verifyscript-case-study/packages/shared/src/path.ts) maps `Æ` to `AE`. Adding a macron should still give `AE`.
 
 **The error.** VerifyScript generates `Ǣ`, the single character for `Æ` with a macron. The function looks up letters in the table before it separates accents. By the time it sees `Æ`, the lookup is over.
 
@@ -67,7 +67,7 @@ branchNameFromTitle('Ǣ'); // null
 branchNameFromTitle('Æ\u0304'); // "ae"
 ```
 
-The [branch name helpers](https://github.com/bhouston/t3code/blob/verifyscript-contracts/packages/shared/src/git.ts) drop the remaining non-ASCII letter or reject the title. The search helpers compose both spellings before folding, so both give `æ`.
+The [branch name helpers](https://github.com/bhouston/t3code/blob/verifyscript-case-study/packages/shared/src/git.ts) drop the remaining non-ASCII letter or reject the title. The search helpers compose both spellings before folding, so both give `æ`.
 
 **The correct behavior.** Both spellings should fold to `AE` and give `ae` in searches, folder names and branch titles.
 
@@ -82,7 +82,7 @@ formatDuration(999.6); // "1000ms"
 formatDuration(1000); // "1s"
 ```
 
-[`orchestrationTiming.ts`](https://github.com/bhouston/t3code/blob/verifyscript-contracts/packages/shared/src/orchestrationTiming.ts) compares the time with 1,000 before it rounds it. The generated inputs of VerifyScript find 999.7. [`orchestrationTimingCopy.ts`](https://github.com/bhouston/t3code/blob/verifyscript-contracts/packages/shared/src/orchestrationTimingCopy.ts) holds a translated copy of the function with the same comparison. Most callers pass whole milliseconds, so few users see it. The project [corrected the same mistake](https://github.com/pingdotgg/t3code/pull/29377) in another formatter of its diagnostics.
+[`orchestrationTiming.ts`](https://github.com/bhouston/t3code/blob/verifyscript-case-study/packages/shared/src/orchestrationTiming.ts) compares the time with 1,000 before it rounds it. The generated inputs of VerifyScript find 999.7. [`orchestrationTimingCopy.ts`](https://github.com/bhouston/t3code/blob/verifyscript-case-study/packages/shared/src/orchestrationTimingCopy.ts) holds a translated copy of the function with the same comparison. Most callers pass whole milliseconds, so few users see it. The project [corrected the same mistake](https://github.com/pingdotgg/t3code/pull/29377) in another formatter of its diagnostics.
 
 **The correct behavior.** `"1s"`.
 
@@ -94,6 +94,8 @@ formatDuration(1000); // "1s"
 | **Two spellings of ten kilobytes.** 10,235 bytes give `10.0 KB`, and 10,240 give `10 KB`. | `formatBytes`  | The tests and the comments do not say whether a size that rounds to ten keeps its decimal. |
 
 ## Why coverage stops here
+
+Of the 270 declarations the command verifies, 264 have a nontrivial postcondition. The remaining diagnostic concerns the exported `WRAPPED_VENDOR_NAMES` object, which other modules can change.
 
 The study covers `packages/shared/src`. T3 Code uses Effect 4 schemas for messages between the server and the apps. The verifier supports [readonly record parameters](../contracts.md#effect-4-input-records) with optional scalar fields, required nested records and selected `Pick` fields. Optional nested records, schema results and decoder calls remain outside that support ([#3208](https://github.com/bhouston/verifyscript/issues/3208)).
 

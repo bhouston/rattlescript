@@ -12,7 +12,7 @@ sidebar_label: React Three Fiber
 Check out the branch and run the verification:
 
 ```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/react-three-fiber.git
+git clone --branch verifyscript-case-study https://github.com/bhouston/react-three-fiber.git
 cd react-three-fiber
 yarn install --frozen-lockfile
 yarn verify
@@ -20,7 +20,7 @@ yarn verify
 
 ## Example contract
 
-[`compareHits`](https://github.com/bhouston/react-three-fiber/blob/verifyscript-contracts/packages/fiber/src/core/calculations.ts) orders the objects below the pointer. A higher priority comes first, and then the nearer object.
+[`compareHits`](https://github.com/bhouston/react-three-fiber/blob/verifyscript-case-study/packages/fiber/src/core/calculations.ts) orders the objects below the pointer. A higher priority comes first, and then the nearer object.
 
 ```ts
 /**
@@ -53,7 +53,7 @@ yarn verify
 
 **The contract.** A removed prop gets the default of the object again. For a `<mesh>` it does: `visible` returns to `true` and `scale` to 1.
 
-**The error.** [`diffProps`](https://github.com/bhouston/react-three-fiber/blob/verifyscript-contracts/packages/fiber/src/core/utils.tsx) reads the default from a new object, but only if the constructor declares no required parameters. Otherwise it takes 0. VerifyScript refutes that the result equals the default. `THREE.PointLight` declares two parameters without a default value, and `THREE.InstancedMesh` three.
+**The error.** [`diffProps`](https://github.com/bhouston/react-three-fiber/blob/verifyscript-case-study/packages/fiber/src/core/utils.tsx) reads the default from a new object, but only if the constructor declares no required parameters. Otherwise it takes 0. VerifyScript refutes that the result equals the default. `THREE.PointLight` declares two parameters without a default value, and `THREE.InstancedMesh` three.
 
 ```tsx
 root.render(<pointLight color="red" intensity={5} decay={1} />);
@@ -67,7 +67,7 @@ root.render(<pointLight />);
 
 **The contract.** `viewport` is the “canvas viewport size in three.js units”, which is the size of the visible area at the center. A zoom of 2 halves it.
 
-**The error.** [`createStore`](https://github.com/bhouston/react-three-fiber/blob/verifyscript-contracts/packages/fiber/src/core/store.ts) uses the field of view and the distance, and divides by the zoom only for an orthographic camera. VerifyScript shows that a zoom of 2 gives the height of a zoom of 1. A plane that should fill the view is then twice as large.
+**The error.** [`createStore`](https://github.com/bhouston/react-three-fiber/blob/verifyscript-case-study/packages/fiber/src/core/store.ts) uses the field of view and the distance, and divides by the zoom only for an orthographic camera. VerifyScript shows that a zoom of 2 gives the height of a zoom of 1. A plane that should fill the view is then twice as large.
 
 ```tsx
 <Canvas camera={{ zoom: 2, position: [0, 0, 5] }}>
@@ -93,7 +93,7 @@ root.render(<pointLight />);
 
 **The contract.** The prop takes “props that go into the default camera”. A camera with a given orientation keeps it.
 
-**The error.** [`applyRootConfiguration`](https://github.com/bhouston/react-three-fiber/blob/verifyscript-contracts/packages/fiber/src/core/configuration.ts) turns the camera to the center unless the prop contains `rotation`. VerifyScript finds the case with a `quaternion` and no `rotation`. The form `'rotation-y': 1` is lost in the same way.
+**The error.** [`applyRootConfiguration`](https://github.com/bhouston/react-three-fiber/blob/verifyscript-case-study/packages/fiber/src/core/configuration.ts) turns the camera to the center unless the prop contains `rotation`. VerifyScript finds the case with a `quaternion` and no `rotation`. The form `'rotation-y': 1` is lost in the same way.
 
 ```tsx
 const quaternion = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 1, 0));
@@ -107,7 +107,7 @@ const quaternion = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 1, 0))
 
 **The contract.** One pointer event calls a handler of an object once.
 
-**The error.** [`createEvents`](https://github.com/bhouston/react-three-fiber/blob/verifyscript-contracts/packages/fiber/src/core/events.ts) adds the captured object to the hits unless it is there already. It compares the captured object with the object that the ray hit, and not with the parents that the event bubbles to. VerifyScript finds a parent that is added a second time.
+**The error.** [`createEvents`](https://github.com/bhouston/react-three-fiber/blob/verifyscript-case-study/packages/fiber/src/core/events.ts) adds the captured object to the hits unless it is there already. It compares the captured object with the object that the ray hit, and not with the parents that the event bubbles to. VerifyScript finds a parent that is added a second time.
 
 ```tsx
 <group

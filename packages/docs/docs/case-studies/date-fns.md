@@ -12,7 +12,7 @@ sidebar_label: date-fns
 Check out the branch and run the verification:
 
 ```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/date-fns.git
+git clone --branch verifyscript-case-study https://github.com/bhouston/date-fns.git
 cd date-fns
 pnpm install --frozen-lockfile --ignore-scripts
 pnpm verify
@@ -41,7 +41,7 @@ What can `getDaysInMonth` return? This clause allows `NaN` or an integer from 1 
 
 ### getDaysInMonth returns 1 for a month of 30 days
 
-**The contract.** The contract on [`getDaysInMonth`](https://github.com/bhouston/date-fns/blob/verifyscript-contracts/pkgs/core/src/getDaysInMonth/index.ts) permits 1. That lower bound matters when a time zone skips the last day of a month.
+**The contract.** The contract on [`getDaysInMonth`](https://github.com/bhouston/date-fns/blob/verifyscript-case-study/pkgs/core/src/getDaysInMonth/index.ts) permits 1. That lower bound matters when a time zone skips the last day of a month.
 
 **The error.** In the time zone Asia/Manila, 30 December 1844 was followed by 1 January 1845.
 
@@ -91,9 +91,9 @@ intervalToDuration({ start: new Date(1994, 10, 10), end: new Date(1994, 11, 20) 
 
 ### parseISO accepts times after midnight and oversized offsets
 
-**The contract.** The [tests](https://github.com/bhouston/date-fns/blob/verifyscript-contracts/pkgs/core/src/parseISO/test.ts) expect an invalid date for anything after 24:00. We tried to prove that accepted hours are at most 24 and that time zone hours are at most 23. VerifyScript refuted both claims for the [validation helpers](https://github.com/bhouston/date-fns/blob/verifyscript-contracts/pkgs/core/src/parseISO/index.ts).
+**The contract.** The [tests](https://github.com/bhouston/date-fns/blob/verifyscript-case-study/pkgs/core/src/parseISO/test.ts) expect an invalid date for anything after 24:00. The [validation helpers](https://github.com/bhouston/date-fns/blob/verifyscript-case-study/pkgs/core/src/parseISO/index.ts) require accepted hours to be at most 24 and the hours in a time zone offset to be at most 23. The parser reads the hours and minutes of an offset as unsigned two-digit integers.
 
-**The error.** The public parser reaches both cases.
+**The error.** VerifyScript refutes both postconditions. For `validateTime`, the `range` check fails with 24.000000000000004 hours, 2 minutes and 0 seconds. For `validateTimezone`, the `offset` check fails with 24 hours and 0 minutes. Both helpers return `true`. The public parser also accepts these simpler examples.
 
 ```js
 import { parseISO } from './pkgs/core/src/parseISO/index.ts';
@@ -116,7 +116,7 @@ For comparison, 2020 has 53 weeks, and `parseISO('2020-W53-1')` correctly return
 
 ### formatISODuration drops weeks
 
-**The error.** The `Duration` type accepts weeks. VerifyScript found that a duration of one week can produce the string for zero duration. The [formatter](https://github.com/bhouston/date-fns/blob/verifyscript-contracts/pkgs/core/src/formatISODuration/index.ts) reads six fields and skips `weeks`.
+**The error.** The `Duration` type accepts weeks. VerifyScript found that a duration of one week can produce the string for zero duration. The [formatter](https://github.com/bhouston/date-fns/blob/verifyscript-case-study/pkgs/core/src/formatISODuration/index.ts) reads six fields and skips `weeks`.
 
 ```js
 import { formatISODuration } from './pkgs/core/src/formatISODuration/index.ts';
@@ -137,5 +137,7 @@ The verified contract checks the `P` prefix, the `DT` separator and the `S` suff
 We noticed this while looking for a contract for `add`.
 
 ## Why coverage stops here
+
+The command reports 160 verified declarations and two failed postconditions. Both failures are in the validation helpers used by `parseISO`. The other four bugs came to light while developing and exercising the contracts.
 
 The parser passes functions through locale and formatter tables and calls methods supplied by individual parsers ([#491](https://github.com/bhouston/verifyscript/issues/491)). The proofs cover the `parseISO` validation helpers, leaving the complete parser unchecked. Callers outside the verified code must meet the helpers’ preconditions.

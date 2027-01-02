@@ -12,7 +12,7 @@ sidebar_label: lodash
 Check out the branch and run the verification:
 
 ```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/lodash.git
+git clone --branch verifyscript-case-study https://github.com/bhouston/lodash.git
 cd lodash
 npm ci --ignore-scripts
 npm run verify
@@ -54,7 +54,7 @@ _.lastIndexOf([1, 2], undefined, 1); // -1, which is right
 
 **The contract.** The function searches with the helper `strictLastIndexOf`, whose contract on the fork requires a start position [inside the array](#example-contract).
 
-For `lastIndexOf` itself, this contract says only that the result is -1 or an index of the array, with the start position optional as lodash documents it:
+The [contract on `lastIndexOf`](https://github.com/bhouston/lodash/blob/verifyscript-case-study/lastIndexOf.js) makes the start position optional as lodash documents it. Its first postcondition requires the result to be −1 or an index of the array. With no start position, the search must cover the full array. Here is the bounds check and the code it applies to.
 
 ```js
 /**
@@ -79,24 +79,22 @@ function lastIndexOf(array, value, fromIndex) {
 }
 ```
 
-**The error.** The check fails at the call of the helper.
+**The error.** Running `npm run verify` reports a failed precondition at the call to `strictLastIndexOf`. VerifyScript gives `array = [undefined]`, `value = undefined` and `fromIndex = undefined`. You can reproduce the result directly.
 
-```console
-$ vsc check -p verifyscript.tsconfig.json
-lastIndexOf.js:52:7  Precondition failed calling strictLastIndexOf
-  52 |     ? strictLastIndexOf(array, value, index)
-     |       ^
-  Solver model (may be abstract)  array.length = 1, value = undefined, fromIndex = undefined, array = [undefined]
+```js
+_.lastIndexOf([undefined], undefined); // 1, but the only index is 0
 ```
 
 Without a start position, `index` is `length`, one place after the last element. The helper then reads `array[length]` first. That read gives `undefined`, so a search for `undefined` matches there.
 
-**The correct behavior.** The search starts at the last element, `length - 1`, which is the default that lodash documents. `_.lastIndexOf([1, 2], undefined)` is then -1, and `_.lastIndexOf([1, undefined, 2], undefined)` is 1. The change is one line, and with it the contract above verifies:
+**The correct behavior.** The search starts at the last element, `length - 1`, which is the default that lodash documents. `_.lastIndexOf([1, 2], undefined)` is then -1, and `_.lastIndexOf([1, undefined, 2], undefined)` is 1. The default can be set with this line.
 
 ```js
 var index = length - 1;
 ```
 
 ## Why coverage stops here
+
+The command reports 112 verified declarations and two diagnostics. The first concerns a negative array index in `sortedLastIndexOf`. The other flags the call to `strictLastIndexOf` when the caller omits the starting position.
 
 Functions such as `negate` capture another function, and `filter` chooses an iteratee at runtime ([#491](https://github.com/bhouston/verifyscript/issues/491)). Callback proofs assume that each call terminates, has no side effects and returns the same result for the same arguments. The study uses the build with one function per file. Many contracts accept fewer input forms than the public API.

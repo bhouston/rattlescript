@@ -12,7 +12,7 @@ sidebar_label: Understand-Anything
 Check out the branch and run the verification:
 
 ```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/Understand-Anything.git
+git clone --branch verifyscript-case-study https://github.com/bhouston/Understand-Anything.git
 cd Understand-Anything
 pnpm install --ignore-scripts --frozen-lockfile
 pnpm verify
@@ -20,7 +20,7 @@ pnpm verify
 
 ## Example contract
 
-[`overlap`](https://github.com/bhouston/Understand-Anything/blob/verifyscript-contracts/understand-anything-plugin/packages/core/src/containers.ts) says how much two groups of files have in common. The code uses it to find the group that a name from the language model belongs to. The contract says that the result is always a share from 0 to 1, although the function divides, and that groups without a common file have the share 0.
+[`overlap`](https://github.com/bhouston/Understand-Anything/blob/verifyscript-case-study/understand-anything-plugin/packages/core/src/containers.ts) says how much two groups of files have in common. The code uses it to find the group that a name from the language model belongs to. The contract says that the result is always a share from 0 to 1, although the function divides, and that groups without a common file have the share 0.
 
 ```ts
 /**
@@ -158,7 +158,7 @@ None of these names is in the graph of `pkg`.
 
 ### Entities and repositories are not in the data layer
 
-**The contract.** `detectLayers` finds the layer of a file from the names of its folders. The comment says that a plural matches too. The contract of [`isPatternSegment`](https://github.com/bhouston/Understand-Anything/blob/verifyscript-contracts/understand-anything-plugin/packages/core/src/analyzer/layer-detector.ts) needs a precondition for that:
+**The contract.** `detectLayers` finds the layer of a file from the names of its folders. The comment says that a plural matches too. The contract of [`isPatternSegment`](https://github.com/bhouston/Understand-Anything/blob/verifyscript-case-study/understand-anything-plugin/packages/core/src/analyzer/layer-detector.ts) needs a precondition for that:
 
 ```ts
 /**
@@ -173,7 +173,7 @@ None of these names is in the graph of `pkg`.
 
 ### The prompt for a lesson reverses an import
 
-**The contract.** `buildLanguageLessonPrompt` lists the relationships of a node, with `->` for one that starts there and `<-` for one that ends there. The contract of [`relationshipLine`](https://github.com/bhouston/Understand-Anything/blob/verifyscript-contracts/understand-anything-plugin/packages/core/src/analyzer/language-lesson.ts) holds only if the node is the source of the edge:
+**The contract.** `buildLanguageLessonPrompt` lists the relationships of a node, with `->` for one that starts there and `<-` for one that ends there. The contract of [`relationshipLine`](https://github.com/bhouston/Understand-Anything/blob/verifyscript-case-study/understand-anything-plugin/packages/core/src/analyzer/language-lesson.ts) holds only if the node is the source of the edge:
 
 ```ts
 /**

@@ -12,7 +12,7 @@ sidebar_label: World Monitor
 Check out the branch and run the verification:
 
 ```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/worldmonitor.git
+git clone --branch verifyscript-case-study https://github.com/bhouston/worldmonitor.git
 cd worldmonitor
 npm ci --ignore-scripts
 npm run verify
@@ -20,7 +20,7 @@ npm run verify
 
 ## Example contract
 
-`wrapLon` in [`map-point-offset.ts`](https://github.com/bhouston/worldmonitor/blob/verifyscript-contracts/src/utils/map-point-offset.ts) brings a longitude into the range of a map after it was moved. The contract says that the result is always in this range and that good values stay as they are.
+`wrapLon` in [`map-point-offset.ts`](https://github.com/bhouston/worldmonitor/blob/verifyscript-case-study/src/utils/map-point-offset.ts) brings a longitude into the range of a map after it was moved. The contract says that the result is always in this range and that good values stay as they are.
 
 ```ts
 /**
@@ -57,7 +57,7 @@ formatIntelBrief('**Alpha** beats **Beta**');
 // <div class="brief-para">Alpha<strong> beats </strong>Beta</div>
 ```
 
-`unwrapBriefEmphasisLine` in [`format-intel-brief.ts`](https://github.com/bhouston/worldmonitor/blob/verifyscript-contracts/src/utils/format-intel-brief.ts) removes the first and the last `**` of the line, although they belong to two different words. The two marks that remain enclose the text between them.
+`unwrapBriefEmphasisLine` in [`format-intel-brief.ts`](https://github.com/bhouston/worldmonitor/blob/verifyscript-case-study/src/utils/format-intel-brief.ts) removes the first and the last `**` of the line, although they belong to two different words. The two marks that remain enclose the text between them.
 
 **The correct behavior.** `<strong>Alpha</strong> beats <strong>Beta</strong>`.
 
@@ -74,7 +74,7 @@ poissonTailAtLeast(1, 700); // 1
 poissonTailAtLeast(1, 1000); // 0
 ```
 
-The first term in [`company-monitoring-evaluation.ts`](https://github.com/bhouston/worldmonitor/blob/verifyscript-contracts/shared/company-monitoring-evaluation.ts) is rounded to 0, and every later term is a multiple of it. The confidence bounds of the same file call both functions only where the start is large enough, so their results are correct.
+The first term in [`company-monitoring-evaluation.ts`](https://github.com/bhouston/worldmonitor/blob/verifyscript-case-study/shared/company-monitoring-evaluation.ts) is rounded to 0, and every later term is a multiple of it. The confidence bounds of the same file call both functions only where the start is large enough, so their results are correct.
 
 **The correct behavior.** Almost 1 for both, for example by calculating with logarithms.
 
@@ -89,7 +89,7 @@ entityAppearsInTitle('BA', 'Bank holds rates', index); // true, Boeing
 entityAppearsInTitle('AAPL', 'Pineapple prices fall', index); // true, Apple
 ```
 
-The search for mentions in the same project requires whole words. Here, [`analysis-focal-points.ts`](https://github.com/bhouston/worldmonitor/blob/verifyscript-contracts/shared/analysis-focal-points.ts) uses `includes`.
+The search for mentions in the same project requires whole words. Here, [`analysis-focal-points.ts`](https://github.com/bhouston/worldmonitor/blob/verifyscript-case-study/shared/analysis-focal-points.ts) uses `includes`.
 
 **The correct behavior.** `false` for both.
 
@@ -117,7 +117,7 @@ withoutOwnSourceSuffix('Bridge opens - İstanbul Haber', 'İstanbul Haber');
 // "Bridge opens - İstanbul Haber"
 ```
 
-Another file of the project, [`country-headline-match.ts`](https://github.com/bhouston/worldmonitor/blob/verifyscript-contracts/shared/country-headline-match.ts), handles this letter on purpose.
+Another file of the project, [`country-headline-match.ts`](https://github.com/bhouston/worldmonitor/blob/verifyscript-case-study/shared/country-headline-match.ts), handles this letter on purpose.
 
 **The correct behavior.** `"Bridge opens"`.
 
@@ -134,5 +134,9 @@ Another file of the project, [`country-headline-match.ts`](https://github.com/bh
 | **“White paper” counts as news about a strike.** The word “hit” is found inside “White”.                                                        | `calculateCorrelationBonus` | The words are a rough estimate, and the bonus is small.                 |
 
 ## Why coverage stops here
+
+The command reports 255 verified declarations and 58 diagnostics. Other modules can change exported data such as `TIME_RANGE_MS`. The checker cannot assume its values stay constant, which also blocks callers of `timeRangeCutoff`.
+
+The reported failure for `normalizeMcpClientName` relies on identical ASCII strings giving different lowercase results. JavaScript cannot reproduce that model ([#4344](https://github.com/bhouston/verifyscript/issues/4344)).
 
 The study covers `src/utils`, `src/shared` and `shared`. Browser behavior such as the scheduling of `afterPaint` ([#491](https://github.com/bhouston/verifyscript/issues/491)) and storage access in `externalLink` ([#3154](https://github.com/bhouston/verifyscript/issues/3154)) falls outside the calculation proofs. `sourceChipLabel` also uses tables assembled during module initialization ([#2785](https://github.com/bhouston/verifyscript/issues/2785), [#2843](https://github.com/bhouston/verifyscript/issues/2843)).

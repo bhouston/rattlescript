@@ -10,6 +10,8 @@ We count a mistake once, even if it affects several functions. We reproduce each
 
 ## Open source case studies
 
+The study forks keep the original bugs. The verification command checks the annotated code, so it can exit with errors and show counterexamples alongside successful proofs. Some bugs came to light while we were writing the contracts and have no corresponding failing clause. Several failures can also point to one mistake. Use the public examples on each page to reproduce the findings.
+
 We checked forks of 67 open-source projects. We found **569 bugs affecting 855 functions and methods** in 60 of them. Some bugs require unusual inputs or extreme values.
 
 | Project                                       | Bugs | Functions affected | What we found                                                                                                                                           |

@@ -12,7 +12,7 @@ sidebar_label: uuid
 Check out the branch and run the verification:
 
 ```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/uuid.git
+git clone --branch verifyscript-case-study https://github.com/bhouston/uuid.git
 cd uuid
 npm ci
 npm run verify
@@ -20,7 +20,7 @@ npm run verify
 
 ## Example contract
 
-[`bumpV7State`](https://github.com/bhouston/uuid/blob/verifyscript-contracts/src/v7.ts) gives the next time and sequence number for a UUID in the same millisecond. The contract says that the pair always increases, which keeps v7 UUIDs in order. The sequence number starts again at 0 after 32 bits, and only then the time moves on by one millisecond.
+[`bumpV7State`](https://github.com/bhouston/uuid/blob/verifyscript-case-study/src/v7.ts) gives the next time and sequence number for a UUID in the same millisecond. The contract says that the pair always increases, which keeps v7 UUIDs in order. The sequence number starts again at 0 after 32 bits, and only then the time moves on by one millisecond.
 
 ```ts
 /**
@@ -40,7 +40,7 @@ npm run verify
 
 ### The browser version hashes very large names incorrectly
 
-**The contract.** MD5 adds one bit after the message, then zeros and the length. [`getPaddingIndex`](https://github.com/bhouston/uuid/blob/verifyscript-contracts/src/md5-browser.ts) returns the index of the 32-bit word for that bit, so the bit after `len` bits has to lie in this word. RFC 1321 allows messages of any length.
+**The contract.** MD5 adds one bit after the message, then zeros and the length. [`getPaddingIndex`](https://github.com/bhouston/uuid/blob/verifyscript-case-study/src/md5-browser.ts) returns the index of the 32-bit word for that bit, so the bit after `len` bits has to lie in this word. RFC 1321 allows messages of any length.
 
 **The error.** VerifyScript refutes this for a message of 4,294,967,296 bits, where the index is 0. The code calculates `len >> 5`, and the shift keeps only 32 bits of `len`. At 2,147,483,648 bits, which is 256 MiB, the index becomes negative, and the bit is lost.
 

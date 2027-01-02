@@ -44,7 +44,7 @@ pnpm studies test --required
 
 Local tests skip absent checkouts by default (`--available`). The cache lives under `~/.cache/verifyscript/integration` and raw reports go to `build/integration`. The [sound job](.github/workflows/ci.yml) fetches every integration pin and requires every selected project. The runner checks only selected files with the workspace CLI and explicit options. It ignores the project's root verification configuration. Keep inputs small enough to run without installing the project's dependencies.
 
-A pin may point to independently instrumented code. Keep test-only instrumentation off the branch readers clone. Use `pnpm studies update <project> <full-sha>` to test a candidate before recording its revision. Review changes together by feature. The maintenance workflow proposes candidates and leaves the decision to maintainers. Updating a documentation branch or its [publication manifest](studies/expansion/projects.json) never moves a test pin.
+Readers clone `verifyscript-case-study`. The integration suite keeps separate pins on `verifyscript-contracts`. A pin may point to independently instrumented code. Keep test-only instrumentation off the branch readers clone. Use `pnpm studies update <project> <full-sha>` to test a candidate before recording its revision. Review changes together by feature. The maintenance workflow proposes candidates and leaves the decision to maintainers. Updating a documentation branch or its [publication manifest](studies/expansion/projects.json) never moves a test pin.
 
 For a confirmed bug, keep a reduced failing calculation, the public input and a corrected calculation in the regression suite. Check the behavior in Node, require a concrete witness for the intended clause and prove the correction. These examples remain useful after a project fixes the bug. Reproduce the original public API separately when [publishing](CASE_STUDY_RECIPE.md).
 
@@ -64,6 +64,14 @@ Compare only identical project revisions and settings. Changed inputs start a fr
 Inspect the affected declarations and raw project artifacts. A lost proof may expose an unsound assumption. A disappearing counterexample may expose a false proof. Reproduce the behavior before deciding whether to change the verifier. Never weaken a contract, remove instrumentation or restore unsound behavior to match a count. Change protected expectations only after reviewing the intended semantics.
 
 Selected runs save a separate `study-comparison` artifact. Modular runs stay outside default history. Strict-store and effects experiments compare modes separately. The additional Three.js and self reviews retain their own reports. See the [tooling guide](studies/expansion/README.md) for details.
+
+## Report unexpected results
+
+Track every verifier crash, incomplete run, unexpected result and incorrect diagnostic in [VerifyScript issues](https://github.com/bhouston/verifyscript/issues). Search open and closed reports first. Reuse an open issue for the same failure. If a closed problem recurs, link the earlier investigation from the new report. Keep unrelated failures separate. A single cause that blocks many declarations needs one report listing its scope.
+
+Record the verifier revision or release, project pin, command, expected behavior, actual result, exit status and a link to the job or log. Include a reduced example when possible. File the report even if the only reproduction is the full project. For a suspected false proof, include a public input that contradicts the contract and prioritize the soundness investigation. Do not rerun an unchanged nightly to collect evidence.
+
+A counterexample that correctly exposes a project bug belongs in the study findings. A changed count or wording alone does not establish a verifier bug.
 
 ## Publish a study
 

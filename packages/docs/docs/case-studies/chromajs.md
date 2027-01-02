@@ -12,7 +12,7 @@ sidebar_label: chroma.js
 Check out the branch and run the verification:
 
 ```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/chroma.js.git
+git clone --branch verifyscript-case-study https://github.com/bhouston/chroma.js.git
 cd chroma.js
 pnpm install --frozen-lockfile
 pnpm verify
@@ -20,7 +20,7 @@ pnpm verify
 
 ## Example contract
 
-[`hsvToRgb`](https://github.com/bhouston/chroma.js/blob/verifyscript-contracts/src/io/hsv/hsv2rgb.js) names the brightest and the darkest channel in each of the six sectors of the color wheel. The brightest one is the value of the color. These are two of its six clauses:
+[`hsvToRgb`](https://github.com/bhouston/chroma.js/blob/verifyscript-case-study/src/io/hsv/hsv2rgb.js) names the brightest and the darkest channel in each of the six sectors of the color wheel. The brightest one is the value of the color. These are two of its six clauses:
 
 ```js
 /**
@@ -39,7 +39,7 @@ pnpm verify
 
 ### Mixing two colors through red throws an error
 
-**The contract.** The documentation gives hues from 0 to 360 degrees. The converters from `hsv` and `hcg` first move the hue into that range, so [`wrapHue`](https://github.com/bhouston/chroma.js/blob/verifyscript-contracts/src/utils/index.js) promises a result of at least 0 and less than 360.
+**The contract.** The documentation gives hues from 0 to 360 degrees. The converters from `hsv` and `hcg` first move the hue into that range, so [`wrapHue`](https://github.com/bhouston/chroma.js/blob/verifyscript-case-study/src/utils/index.js) promises a result of at least 0 and less than 360.
 
 **The error.** VerifyScript shows a tiny negative hue, for which the result is 360. The hue plus 360 rounds to 360. Both converters choose one of six sectors by the hue, and 360 belongs to none of them. The channels stay `undefined`.
 

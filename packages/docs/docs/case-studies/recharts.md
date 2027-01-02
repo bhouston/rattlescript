@@ -12,7 +12,7 @@ sidebar_label: Recharts
 Check out the branch and run the verification:
 
 ```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/recharts.git
+git clone --branch verifyscript-case-study https://github.com/bhouston/recharts.git
 cd recharts
 npm ci --ignore-scripts
 npm run verify
@@ -20,7 +20,7 @@ npm run verify
 
 ## Example contract
 
-[`makeDomainFinite`](https://github.com/bhouston/recharts/blob/verifyscript-contracts/src/util/ChartUtils.ts) handles the two sentinel values used when computing a stacked domain.
+[`makeDomainFinite`](https://github.com/bhouston/recharts/blob/verifyscript-case-study/src/util/ChartUtils.ts) handles the two sentinel values used when computing a stacked domain.
 
 ```ts
 /**
@@ -37,7 +37,7 @@ npm run verify
 
 ### Interpolation can miss the final value
 
-**The contract.** The [interpolation helper](https://github.com/bhouston/recharts/blob/verifyscript-contracts/src/util/DataUtils.ts) documents `end` as the value at time 1. VerifyScript found a counterexample in a numeric excerpt with the default [four-place rounding](https://github.com/bhouston/recharts/blob/verifyscript-contracts/src/util/round.ts).
+**The contract.** The [interpolation helper](https://github.com/bhouston/recharts/blob/verifyscript-case-study/src/util/DataUtils.ts) documents `end` as the value at time 1. VerifyScript found a counterexample in a numeric excerpt with the default [four-place rounding](https://github.com/bhouston/recharts/blob/verifyscript-case-study/src/util/round.ts).
 
 **The error.** The helper itself gives the same result in Node.
 
@@ -54,7 +54,7 @@ The calculation uses `start + t * (end - start)`. With these inputs, `1 - 1e16` 
 
 ## An internal rounding difference
 
-**The contract.** The [viewport helper](https://github.com/bhouston/recharts/blob/verifyscript-contracts/src/util/zoom/viewport.ts) promises a minimum width of `0.0001`. With the input fixed at the right edge, VerifyScript rejected the temporary postcondition `result.endRatio - result.startRatio >= 0.0001`.
+**The contract.** The [viewport helper](https://github.com/bhouston/recharts/blob/verifyscript-case-study/src/util/zoom/viewport.ts) promises a minimum width of `0.0001`. With the input fixed at the right edge, VerifyScript rejected the temporary postcondition `result.endRatio - result.startRatio >= 0.0001`.
 
 **The error.** The helper gives the same result in Node.
 
@@ -66,7 +66,7 @@ getViewportWidth(windowAtEnd); // 0.00009999999999998899
 getViewportWidth(windowAtEnd) >= MIN_VIEWPORT_WIDTH; // false
 ```
 
-The endpoints are `0.9999` and `1`. The difference falls just below the minimum in binary64 arithmetic. The [existing tests](https://github.com/bhouston/recharts/blob/verifyscript-contracts/test/util/zoom/viewport.spec.ts) compare widths approximately, so this small difference passes them. The package does not export the zoom helpers, so we do not count this as a bug.
+The endpoints are `0.9999` and `1`. The difference falls just below the minimum in binary64 arithmetic. The [existing tests](https://github.com/bhouston/recharts/blob/verifyscript-case-study/test/util/zoom/viewport.spec.ts) compare widths approximately, so this small difference passes them. The package does not export the zoom helpers, so we do not count this as a bug.
 
 ## Why coverage stops here
 

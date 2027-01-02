@@ -12,7 +12,7 @@ sidebar_label: D3 Array
 Check out the branch and run the verification:
 
 ```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/d3-array.git
+git clone --branch verifyscript-case-study https://github.com/bhouston/d3-array.git
 cd d3-array
 pnpm install --frozen-lockfile
 pnpm verify
@@ -20,7 +20,7 @@ pnpm verify
 
 ## Example contract
 
-For numeric inputs, [ascending](https://github.com/bhouston/d3-array/blob/verifyscript-contracts/src/ascending.js) and [descending](https://github.com/bhouston/d3-array/blob/verifyscript-contracts/src/descending.js) return the corresponding order and give `NaN` exactly when an operand is `NaN`. The contract for ascending order includes the following clauses.
+For numeric inputs, [ascending](https://github.com/bhouston/d3-array/blob/verifyscript-case-study/src/ascending.js) and [descending](https://github.com/bhouston/d3-array/blob/verifyscript-case-study/src/descending.js) return the corresponding order and give `NaN` exactly when an operand is `NaN`. The contract for ascending order includes the following clauses.
 
 ```js
 /**
@@ -39,7 +39,7 @@ For numeric inputs, [ascending](https://github.com/bhouston/d3-array/blob/verify
 
 ### Missing values change the median index
 
-We compared two [quantile functions](https://github.com/bhouston/d3-array/blob/verifyscript-contracts/src/quantile.js) in Node. With three distinct observations, the median must be the middle observation.
+We compared two [quantile functions](https://github.com/bhouston/d3-array/blob/verifyscript-case-study/src/quantile.js) in Node. With three distinct observations, the median must be the middle observation.
 
 ```js
 import quantile, { quantileIndex } from './src/quantile.js';

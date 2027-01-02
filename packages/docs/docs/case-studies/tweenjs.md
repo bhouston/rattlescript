@@ -12,7 +12,7 @@ sidebar_label: tween.js
 Check out the branch and run the verification:
 
 ```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/tween.js.git
+git clone --branch verifyscript-case-study https://github.com/bhouston/tween.js.git
 cd tween.js
 npm ci
 npm run verify
@@ -20,7 +20,7 @@ npm run verify
 
 ## Example contract
 
-The [quadratic and cubic helpers](https://github.com/bhouston/tween.js/blob/verifyscript-contracts/src/Curve.ts) expand their polynomials directly. Both return the first control value at zero and the last at one for finite coordinates. The quadratic contract is shown here.
+The [quadratic and cubic helpers](https://github.com/bhouston/tween.js/blob/verifyscript-case-study/src/Curve.ts) expand their polynomials directly. Both return the first control value at zero and the last at one for finite coordinates. The quadratic contract is shown here.
 
 ```ts
 /**
@@ -44,7 +44,7 @@ The proof uses numeric equality, which treats the two signs of zero alike. The c
 
 ### A constant Bézier curve returns NaN at its first point
 
-The [general interpolator](https://github.com/bhouston/tween.js/blob/verifyscript-contracts/src/Interpolation.ts) takes an array of control values. We ran it in Node with every value set to one. The curve should start at one regardless of the number of values.
+The [general interpolator](https://github.com/bhouston/tween.js/blob/verifyscript-case-study/src/Interpolation.ts) takes an array of control values. We ran it in Node with every value set to one. The curve should start at one regardless of the number of values.
 
 ```js
 import Interpolation from './src/Interpolation.ts';

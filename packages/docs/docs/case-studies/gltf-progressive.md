@@ -12,7 +12,7 @@ sidebar_label: gltf-progressive
 Check out the branch and run the verification:
 
 ```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/gltf-progressive.git
+git clone --branch verifyscript-case-study https://github.com/bhouston/gltf-progressive.git
 cd gltf-progressive
 npm ci
 npm run verify
@@ -20,7 +20,7 @@ npm run verify
 
 ## Example contract
 
-[`selectTextureLevel`](https://github.com/bhouston/gltf-progressive/blob/verifyscript-contracts/src/lods.manager.ts) chooses the texture for the size of an object on the screen. The result has more pixels than the object needs, and the next smaller texture does not. With the data saver, a texture of 2,048 pixels or more is never chosen.
+[`selectTextureLevel`](https://github.com/bhouston/gltf-progressive/blob/verifyscript-case-study/src/lods.manager.ts) chooses the texture for the size of an object on the screen. The result has more pixels than the object needs, and the next smaller texture does not. With the data saver, a texture of 2,048 pixels or more is never chosen.
 
 ```ts
 /**
@@ -62,7 +62,7 @@ The result -1 stands for the case in which the original sets no level.
 
 **The contract.** A LOD is the same texture in another resolution, so it keeps the settings of the texture that it replaces.
 
-**The error.** [`copySettings`](https://github.com/bhouston/gltf-progressive/blob/verifyscript-contracts/src/extension.ts) copies the offset, the repetition, the filters and the wrapping, and leaves out `channel`, `rotation` and `center`. VerifyScript refutes that the settings are equal afterwards. An ambient occlusion map or light map on the second UV set then uses the first one.
+**The error.** [`copySettings`](https://github.com/bhouston/gltf-progressive/blob/verifyscript-case-study/src/extension.ts) copies the offset, the repetition, the filters and the wrapping, and leaves out `channel`, `rotation` and `center`. VerifyScript refutes that the settings are equal afterwards. An ambient occlusion map or light map on the second UV set then uses the first one.
 
 ```ts
 const material = new THREE.MeshStandardMaterial({ aoMap: texture });
@@ -78,7 +78,7 @@ await NEEDLE_progressive.assignTextureLOD(material, 0);
 
 **The contract.** `targetTriangleDensity` is the “desired max amount of triangles on screen”. A mesh that is so small on the screen that every level exceeds it gets the level with the fewest triangles.
 
-**The error.** [`calculateLodLevel`](https://github.com/bhouston/gltf-progressive/blob/verifyscript-contracts/src/lods.manager.ts) looks for the first level below the target. If there is none, it keeps the last level. VerifyScript finds a small coverage for which the result is level 0. This happens when an object or the camera jumps, or when the last LOD still has many triangles.
+**The error.** [`calculateLodLevel`](https://github.com/bhouston/gltf-progressive/blob/verifyscript-case-study/src/lods.manager.ts) looks for the first level below the target. If there is none, it keeps the last level. VerifyScript finds a small coverage for which the result is level 0. This happens when an object or the camera jumps, or when the last LOD still has many triangles.
 
 ```ts
 // mesh is at a distance of 2 and has the LOD densities 100000, 20000, 4000 and 800
@@ -94,7 +94,7 @@ lodsManager.update(scene, camera);
 
 **The contract.** The documentation of the extension calls the path of a LOD a “relative path”, and its example is `./textures/image_diffuse_1024.glb`. In glTF, a relative path starts at the folder of the file.
 
-**The error.** [`resolveUrl`](https://github.com/bhouston/gltf-progressive/blob/verifyscript-contracts/src/utils.internal.ts) returns a path unchanged if it starts with `./` or `http`. The browser then resolves it with the address of the page. VerifyScript refutes that the result starts with the folder of the model.
+**The error.** [`resolveUrl`](https://github.com/bhouston/gltf-progressive/blob/verifyscript-case-study/src/utils.internal.ts) returns a path unchanged if it starts with `./` or `http`. The browser then resolves it with the address of the page. VerifyScript refutes that the result starts with the folder of the model.
 
 ```ts
 // The page is https://app.example.com/viewer/index.html
@@ -111,7 +111,7 @@ NEEDLE_progressive.assignTextureLOD(texture, 0);
 
 **The contract.** With `navigator.saveData`, a texture of 2,048 pixels or more is never chosen.
 
-**The error.** [`calculateLodLevel`](https://github.com/bhouston/gltf-progressive/blob/verifyscript-contracts/src/lods.manager.ts) skips these textures. If the remaining ones are too small for the object, it sets no level. The object that holds the result is shared, so it still contains the level of the object before. VerifyScript refutes the contract with a previous level of 0.
+**The error.** [`calculateLodLevel`](https://github.com/bhouston/gltf-progressive/blob/verifyscript-case-study/src/lods.manager.ts) skips these textures. If the remaining ones are too small for the object, it sets no level. The object that holds the result is shared, so it still contains the level of the object before. VerifyScript refutes the contract with a previous level of 0.
 
 ```ts
 // navigator.saveData is true. The object plain has no LODs, and the texture of mesh has the heights 4096, 2048, 1024 and 512.
@@ -125,7 +125,7 @@ scene.add(plain, mesh);
 
 **The contract.** `overrideLodLevel` forces “the LOD level for all objects (meshes + textures)”.
 
-**The error.** [`loadProgressiveTextures`](https://github.com/bhouston/gltf-progressive/blob/verifyscript-contracts/src/lods.manager.ts) calls itself for each material of a list and does not pass the override on. For one material, a level that is worse than the current one is only accepted with the override. VerifyScript finds a level 3 that a list ignores.
+**The error.** [`loadProgressiveTextures`](https://github.com/bhouston/gltf-progressive/blob/verifyscript-case-study/src/lods.manager.ts) calls itself for each material of a list and does not pass the override on. For one material, a level that is worse than the current one is only accepted with the override. VerifyScript finds a level 3 that a list ignores.
 
 ```ts
 const mesh = new THREE.Mesh(geometry, [first, second]);

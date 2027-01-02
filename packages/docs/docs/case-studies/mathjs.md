@@ -12,7 +12,7 @@ sidebar_label: Math.js
 Check out the branch and run the verification:
 
 ```sh
-git clone --branch verifyscript-contracts https://github.com/bhouston/mathjs.git
+git clone --branch verifyscript-case-study https://github.com/bhouston/mathjs.git
 cd mathjs
 npm ci
 npm run verify
@@ -20,7 +20,7 @@ npm run verify
 
 ## Example contract
 
-[`floor`](https://github.com/bhouston/mathjs/blob/verifyscript-contracts/src/function/arithmetic/floor.js) returns the next whole number if the value is within a tolerance of it. The contract says that the result is one of the two candidates, and that a whole number stays the same.
+[`floor`](https://github.com/bhouston/mathjs/blob/verifyscript-case-study/src/function/arithmetic/floor.js) returns the next whole number if the value is within a tolerance of it. The contract says that the result is one of the two candidates, and that a whole number stays the same.
 
 ```js
 /**
@@ -78,7 +78,7 @@ function selectFloor(x, f, r, relTol, absTol) {
 
 ### toString drops necessary parentheses
 
-**The contract.** The documentation says that the option `auto` only displays parentheses that are necessary. The printer asks [`isAssociativeWith`](https://github.com/bhouston/mathjs/blob/verifyscript-contracts/src/expression/operators.js) whether two operators can be regrouped. So its second identifier must come from the second node:
+**The contract.** The documentation says that the option `auto` only displays parentheses that are necessary. The printer asks [`isAssociativeWith`](https://github.com/bhouston/mathjs/blob/verifyscript-case-study/src/expression/operators.js) whether two operators can be regrouped. So its second identifier must come from the second node:
 
 ```text
 @ensures result === nodeB.identifier
@@ -105,7 +105,7 @@ math.evaluate('2 * 5 % 3'); // 1
 Counterexample  x = 3.125, $result = true
 ```
 
-**The error.** [`isPrimeNumber`](https://github.com/bhouston/mathjs/blob/verifyscript-contracts/src/function/utils/isPrime.js) only looks for divisors. A fraction never has one, so the result is true. For `Infinity`, the loop has no end.
+**The error.** [`isPrimeNumber`](https://github.com/bhouston/mathjs/blob/verifyscript-case-study/src/function/utils/isPrime.js) only looks for divisors. A fraction never has one, so the result is true. For `Infinity`, the loop has no end.
 
 ```js
 math.isPrime(0.5); // false
@@ -131,7 +131,7 @@ math.setSymDifference([1, 2], []); // [1, 2]
 
 ### The norm with -Infinity skips zeros
 
-**The contract.** The norm with `-Infinity` is the smallest absolute value. While the code goes through the vector, [`hasNoMinimum`](https://github.com/bhouston/mathjs/blob/verifyscript-contracts/src/function/arithmetic/norm.js) tells whether it already has a minimum:
+**The contract.** The norm with `-Infinity` is the smallest absolute value. While the code goes through the vector, [`hasNoMinimum`](https://github.com/bhouston/mathjs/blob/verifyscript-case-study/src/function/arithmetic/norm.js) tells whether it already has a minimum:
 
 ```text
 @ensures result === (minimum === undefined)
@@ -150,7 +150,7 @@ math.norm([1, 0, 5], '-inf'); // 5
 
 ### Negative numbers are wrong for large word sizes
 
-**The contract.** To write a negative number, the code adds 2 to the power of the word size. The result of [`toUnsigned`](https://github.com/bhouston/mathjs/blob/verifyscript-contracts/src/utils/number.js) must fit in the word:
+**The contract.** To write a negative number, the code adds 2 to the power of the word size. The result of [`toUnsigned`](https://github.com/bhouston/mathjs/blob/verifyscript-case-study/src/utils/number.js) must fit in the word:
 
 ```text
 @ensures 0 <= result && result < full
