@@ -2504,7 +2504,7 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
   if (error) return error;
   if (ts.isFunctionDeclaration(node) && innerDeclaration(lowering, node, scope)) return [];
   if (ts.isTryStatement(node)) return [attempt(lowering, node, scope)];
-  if (ts.isSwitchStatement(node) && !methods) return switchStatement(lowering, node, scope);
+  if (ts.isSwitchStatement(node)) return switchStatement(lowering, node, scope);
   // A plain block runs once. Its own scope keeps shadowing locals apart.
   if (ts.isBlock(node))
     return [
