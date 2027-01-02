@@ -166,9 +166,9 @@ export default {
 
 The numerator counts implementations with a proved postcondition beyond literal `true`. A function with three such clauses counts once. The denominator includes functions, methods, accessors, arrows and callbacks across the selected sources, including files without annotations. Constructors, declaration files and unannotated test files excluded by the project loader do not count. Choose roots that exclude test and generated code. A coverage report describes only those roots. This differs from [clause coverage](diagnostics.md#find-clauses-that-did-not-get-a-proof), which counts obligations within contracts.
 
-### Bound memory for independent isolated files
+### Bound worker memory for isolated checks
 
-If a long isolated check runs out of solver memory, set `batchSize` on that check. This example starts a fresh worker for every three files with contracts and releases its memory before starting the next batch.
+If a long isolated check runs out of solver memory, set `batchSize` on that check. This example reuses a worker for up to three target files before starting a fresh worker.
 
 ```js
 export default {
@@ -180,9 +180,15 @@ export default {
 };
 ```
 
-Batching requires `isolated: true`. Each batch keeps the project's compiler options, declaration files and unchecked dependencies. A proof assumes that runtime values satisfy the declared types. A file outside the batch cannot supply a verified helper body. Keep interacting declarations together and compare proof locations and assumptions before changing batch boundaries. To give two independent trees separate boundaries, put each in its own named check and set `batchSize` on each.
+Batching requires `isolated: true`. The CLI first determines which files need to be checked together. Each such unit gets its own verification call with the project’s compiler options and declarations. Files outside the unit remain available for source audits. A proof still assumes that runtime values satisfy the declared types.
 
-The default `batchOrder: 'path'` sorts resolved paths with forward slashes in code unit order. Set `batchOrder: 'input'` to preserve the order of an explicit file list. Use `--progress` to log each batch to stderr. In JSON, `groups[].batches` lists the files, elapsed milliseconds, counts and status of each batch. A single batched check has the name `default`. Diagnostics carry a one-based batch number. Coverage includes the full selection once, including files without contracts. A worker crash or skipped batch sets `complete: false`, fails the command and suppresses the incomplete coverage report.
+`batchSize` controls when the worker is recycled. If the next unit would exceed the limit, it starts in a new worker. A unit larger than the limit runs intact in a worker of its own. Changing the limit leaves the verification inputs for each unit unchanged.
+
+The default `batchOrder: 'path'` schedules units by resolved path with forward slashes in code unit order. Set `batchOrder: 'input'` to schedule each unit at the first occurrence of one of its files in the input list. Use `--progress` to log each batch to stderr.
+
+In JSON, `groups[].batches` lists each worker’s files, elapsed milliseconds, counts and status. Each batch lists its `units` with their files and status. A diagnostic’s one-based `unit` number follows path order within its check, even when workers run in input order. A single batched check has the name `default`.
+
+Coverage counts the full selection once, including files without contracts. A worker crash preserves completed units and marks the interrupted unit incomplete. Later units can still run unless the check was cancelled or `--fail-fast` stopped it. Skipped or incomplete units set `complete: false`, fail the command and suppress partial coverage.
 
 ## Select files with globs
 

@@ -4,7 +4,8 @@ import { once } from 'node:events';
 import { resolve, sep } from 'node:path';
 import type { command } from './commands/check.js';
 import type { Settings } from './load-config.js';
-import { recovery, type Update } from './recovery.js';
+import { recovery, type Update, type BatchPlan, type UnitResult } from './recovery.js';
+import { isolatedUnits } from './isolated-units.js';
 import { heapMiB } from './quantities.js';
 import { checkProject, leftOut, printReport, verificationOptions } from './cli-shared.js';
 import type { ContractSummary } from '@verifyscript/core';
@@ -65,8 +66,13 @@ function plan(group: Group, args: CheckArgs) {
   return { ...group, args, options, limitMiB };
 }
 
-async function runGroup(group: ReturnType<typeof plan>, signal: AbortSignal) {
-  const { name, settings, limitMiB, args } = group;
+async function runWorker(
+  group: ReturnType<typeof plan>,
+  signal: AbortSignal,
+  batchPlan?: BatchPlan,
+  results?: UnitResult[],
+) {
+  const { settings, limitMiB } = group;
   const child = fork(worker, settings.argv, {
     stdio: ['ignore', 'pipe', 'inherit', 'ipc'],
     execArgv:
@@ -83,37 +89,47 @@ async function runGroup(group: ReturnType<typeof plan>, signal: AbortSignal) {
       stdout += data;
     });
     child.on('message', (update: Update) => {
+      if ('unit' in update) results?.push(update.unit);
       if ('error' in update) workerState.error = update.error;
       if ('done' in update) workerState.done = true;
     });
     const closed = once(child, 'close');
-    child.send({ fixedHeap: true, group: true, settings });
+    child.send({ fixedHeap: true, group: true, settings, batchPlan });
     const [code, reason] = await closed;
     if (!workerState.done || (code !== 0 && code !== 1))
       throw new Error(workerState.error || `Worker stopped (${reason ?? 'exit ' + code})`);
-    const report: GroupReport = JSON.parse(stdout);
-    if (
-      ('complete' in report && !report.complete) ||
-      !Array.isArray(report.verified) ||
-      !Array.isArray(report.diagnostics) ||
-      report.summaries.length !== report.verified.length ||
-      (report.proofLevels?.length ?? 0) !== report.verified.length ||
-      ((args.review || args.reviewChanges || args.requireStrength) &&
-        report.strength?.length !== report.verified.length) ||
-      (args.studyMetrics && !report.metrics)
-    )
-      throw new Error('Incomplete check report');
-    const summaries = new Map(report.summaries.map((s) => [identity(s), s]));
-    if (report.proofLevels?.some((p) => !summaries.has(identity(p)))) throw new Error('Missing declaration summary');
-    for (const d of report.diagnostics) Object.assign(d, { group: name });
-    if (!report.diagnostics.length && (!report.verified.length || code !== 0))
-      report.diagnostics.push(
-        problem(group, report.verified.length ? 'Check policy failed' : 'No declarations verified'),
-      );
-    return report;
+    return { code, stdout };
   } finally {
     signal.removeEventListener('abort', stop);
   }
+}
+
+async function runGroup(group: ReturnType<typeof plan>, signal: AbortSignal) {
+  const { code, stdout } = await runWorker(group, signal);
+  return validateReport(group, JSON.parse(stdout), code);
+}
+
+function validateReport(group: ReturnType<typeof plan>, report: GroupReport, code: number) {
+  const { name, args } = group;
+  if (
+    ('complete' in report && !report.complete) ||
+    !Array.isArray(report.verified) ||
+    !Array.isArray(report.diagnostics) ||
+    report.summaries.length !== report.verified.length ||
+    (report.proofLevels?.length ?? 0) !== report.verified.length ||
+    ((args.review || args.reviewChanges || args.requireStrength) &&
+      report.strength?.length !== report.verified.length) ||
+    (args.studyMetrics && !report.metrics)
+  )
+    throw new Error('Incomplete check report');
+  const summaries = new Map(report.summaries.map((s) => [identity(s), s]));
+  if (report.proofLevels?.some((p) => !summaries.has(identity(p)))) throw new Error('Missing declaration summary');
+  for (const d of report.diagnostics) Object.assign(d, { group: name });
+  if (!report.diagnostics.length && (!report.verified.length || code !== 0))
+    report.diagnostics.push(
+      problem(group, report.verified.length ? 'Check policy failed' : 'No declarations verified'),
+    );
+  return report;
 }
 
 function problem({ name: group, file }: Group, message: string) {
@@ -194,16 +210,29 @@ export function mergeReports(reports: GroupReport[]): GroupReport {
   return result;
 }
 
-type Batch = {
+type Unit = {
+  unit: number;
   files: string[];
   status: 'passed' | 'failed' | 'skipped' | 'incomplete';
+};
+type Batch = {
+  files: string[];
+  units: Unit[];
+  status: Unit['status'];
   elapsedMs: number;
   verified: number;
   diagnostics: number;
 };
 
-async function runBatches(group: ReturnType<typeof plan>, signal: AbortSignal, batches: Batch[]) {
-  const { args, settings, name } = group;
+function newBatch(units: Unit[] = []): Batch {
+  return { files: units.flatMap((u) => u.files), units, status: 'skipped', elapsedMs: 0, verified: 0, diagnostics: 0 };
+}
+
+function finished(batch: Batch) {
+  return batch.units.every((u) => u.status === 'passed' || u.status === 'failed');
+}
+
+function planBatches({ args, settings }: ReturnType<typeof plan>, batches: Batch[]) {
   const size = settings.batchSize!;
   // Resolve the whole project once. Each solver still sees the original compiler settings,
   // declarations and unchecked dependencies. Splitting is never implicit in a module proof.
@@ -215,42 +244,109 @@ async function runBatches(group: ReturnType<typeof plan>, signal: AbortSignal, b
     else targets.set(resolve(file).replaceAll(sep, '/'), file);
   }
   if (!targets.size) throw new Error('No batch inputs');
-  const paths = [...targets.keys()];
-  if (settings.batchOrder !== 'input') paths.sort();
-  const files = paths.map((path) => targets.get(path)!);
-  for (let i = 0; i < files.length; i += size)
-    batches.push({ files: files.slice(i, i + size), status: 'skipped', elapsedMs: 0, verified: 0, diagnostics: 0 });
+  // Canonical input to the dependency planner and the unchecked-file audits.
+  // Worker lifetime and scheduling must never change the unit a proof sees.
+  const files = [...targets.keys()].toSorted().map((path) => targets.get(path)!);
+  declarations.sort();
+  project.files = [...files, ...declarations];
+  project.skipped.sort();
+  project.tests.sort();
+  const units: Unit[] = isolatedUnits(files).map((members, i) => ({
+    unit: i + 1,
+    files: members,
+    status: 'skipped',
+  }));
+  const remaining = new Set(files);
+  if (units.some((u) => !u.files.length || u.files.some((f) => !remaining.delete(f))) || remaining.size)
+    throw new Error('Isolated units must partition the selected targets');
+  if (settings.batchOrder === 'input') {
+    const order = new Map([...targets.values()].map((file, index) => [file, index]));
+    const first = (unit: Unit) => unit.files.reduce((pos, file) => Math.min(pos, order.get(file)!), Infinity);
+    units.sort((a, b) => first(a) - first(b));
+  }
+  for (const unit of units) {
+    let batch = batches.at(-1);
+    if (!batch || batch.files.length + unit.files.length > size) {
+      batch = newBatch();
+      batches.push(batch);
+    }
+    batch.units.push(unit);
+    batch.files.push(...unit.files);
+  }
+
+  return { project, files, declarations };
+}
+
+async function runBatches(group: ReturnType<typeof plan>, signal: AbortSignal, batches: Batch[]) {
+  const { args, name } = group;
+  const { project, files, declarations } = planBatches(group, batches);
   const reports: GroupReport[] = [];
+  let failed = false;
   for (const [index, b] of batches.entries()) {
-    if (signal.aborted || (args.failFast && reports.at(-1)?.diagnostics.length)) break;
+    if (signal.aborted || (args.failFast && failed)) break;
     if (args.progress) console.error(`[${name}] batch ${index + 1}/${batches.length}: ${b.files.join(', ')}`);
     const start = performance.now();
-    const batch = {
-      ...project,
-      files: [...b.files, ...declarations],
-      skipped: [...project.skipped, ...files.filter((f) => !b.files.includes(f))],
-    };
-    let report: GroupReport;
+    const results: UnitResult[] = [];
+    let failure: string | undefined;
     try {
-      report = await runGroup({ ...group, settings: { ...settings, batch } }, signal);
-      b.status = report.diagnostics.length ? 'failed' : 'passed';
+      await runWorker(
+        group,
+        signal,
+        {
+          project: { ...project, files },
+          declarations,
+          units: b.units.map((u) => u.files),
+          failFast: !!args.failFast,
+        },
+        results,
+      );
+      if (results.length > b.units.length) failure = 'Unexpected unit report';
     } catch (error) {
-      b.status = 'incomplete';
-      report = {
-        verified: [],
-        summaries: [],
-        diagnostics: [problem(group, error instanceof Error ? error.message : String(error))],
-      };
+      failure = error instanceof Error ? error.message : String(error);
+    }
+    // On a crash, keep completed units and mark the interrupted one incomplete.
+    // Later units have not started. Give them their own worker unless stopping.
+    if (failure && results.length + 1 < b.units.length) {
+      const pending = b.units.splice(results.length + 1);
+      b.files = b.units.flatMap((u) => u.files);
+      batches.splice(index + 1, 0, newBatch(pending));
     }
     b.elapsedMs = performance.now() - start;
-    b.verified = report.verified.length;
-    b.diagnostics = report.diagnostics.length;
-    for (const d of report.diagnostics) Object.assign(d, { batch: index + 1 });
-    reports.push(report);
+    b.status = 'passed';
+    for (const [i, unit] of b.units.entries()) {
+      const result = results.at(i);
+      if (!result && !failure && args.failFast && failed) break;
+      let report: GroupReport;
+      try {
+        if (!result) throw new Error(failure ?? 'Missing unit report');
+        report = validateReport(group, result.report as GroupReport, result.code);
+        unit.status = report.diagnostics.length ? 'failed' : 'passed';
+      } catch (error) {
+        report = {
+          verified: [],
+          summaries: [],
+          diagnostics: [problem(group, error instanceof Error ? error.message : String(error))],
+        };
+        unit.status = 'incomplete';
+      }
+      if (failure && result && i === b.units.length - 1) {
+        report.diagnostics.push(problem(group, failure));
+        unit.status = 'incomplete';
+      }
+      if (unit.status === 'incomplete') b.status = 'incomplete';
+      if (report.diagnostics.length) {
+        failed = true;
+        if (b.status === 'passed') b.status = 'failed';
+      }
+      b.verified += report.verified.length;
+      b.diagnostics += report.diagnostics.length;
+      for (const d of report.diagnostics) Object.assign(d, { unit: unit.unit });
+      reports[unit.unit - 1] = report;
+    }
   }
-  const report = mergeReports(reports);
+  const report = mergeReports(reports.filter(Boolean));
   Object.assign(report, leftOut(project));
-  if (args.coverage && batches.every((b) => b.status === 'passed' || b.status === 'failed'))
+  if (args.coverage && batches.every(finished))
     report.coverage = declarationCoverage(project, report.summaries, report);
   return report;
 }
@@ -289,7 +385,7 @@ export async function runGroups(checks: Group[], parse: (group: Settings) => Pro
         report = p.settings.batchSize
           ? await runBatches(p, controller.signal, batches)
           : await runGroup(p, controller.signal);
-        if (batches.some((b) => b.status === 'skipped' || b.status === 'incomplete')) complete = false;
+        if (!batches.every(finished)) complete = false;
       } catch (error) {
         complete = false;
         report = {

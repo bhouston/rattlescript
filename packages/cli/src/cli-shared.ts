@@ -306,7 +306,8 @@ export function printReport(
   }
   if (json) {
     const { requireCore: _, ...data } = report;
-    console.log(JSON.stringify(data, null, 2));
+    if (recovery.report) recovery.report(data);
+    else console.log(JSON.stringify(data, null, 2));
   } else {
     // Names can repeat in different files, so take each entry once.
     const strength = [...(report.strength ?? [])];

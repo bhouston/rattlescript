@@ -14,7 +14,7 @@ function fixture() {
   const run = (...args: string[]) =>
     spawnSync(process.execPath, [resolve('packages/cli/dist/cli.js'), ...args], { cwd, encoding: 'utf8' });
   const read = (name: string) => readFileSync(join(cwd, 'coverage/verifyscript', name), 'utf8');
-  return { write, run, read };
+  return { cwd, write, run, read };
 }
 const good = '/** @ensures result === 1 */\nexport function one() { return 1; }\n';
 
@@ -148,7 +148,7 @@ test('named checks preserve input order, report failed batches and suppress part
   expect(JSON.parse(p.stdout)).toMatchObject({
     complete: true,
     coverage: { total: 2, verified: 1 },
-    diagnostics: [{ group: 'parts', batch: 1 }],
+    diagnostics: [{ group: 'parts', unit: 2 }],
     groups: [{ batches: [{ status: 'failed' }, { status: 'passed' }] }],
   });
   const stopped = run('--json', '--fail-fast');
@@ -166,4 +166,117 @@ test('batching needs explicit isolated settings even with command line overrides
   expect(run().stderr).toContain('batchSize requires isolated');
   write('verify.config.js', "module.exports={files:['src'],isolated:true,discover:true,batchSize:3}");
   expect(run('--no-isolated').stderr).toContain('batchSize requires isolated');
+}, 30000);
+
+test('worker recycling and input order preserve isolated proof identities, failures and coverage', () => {
+  const { write, run } = fixture();
+  const files = ['src/a.js', 'src/b.js', 'src/c.js', 'src/d.js', 'src/plain.js'];
+  // Repeated names must not be qualified according to which files happened to share a worker.
+  for (const file of files) write(file, good);
+  write('src/b.js', good.replace('return 1', 'return 2'));
+  write('src/plain.js', 'export const cb = () => 2;');
+  const check = (batchSize: number, inputs: string[], workers: number) => {
+    const config = { files: inputs, batchSize, batchOrder: 'input', coverage: true, isolated: true, discover: true };
+    write('verify.config.js', 'module.exports = ' + JSON.stringify(config));
+    const result = run('--json', '--review');
+    expect(result.status, result.stdout + result.stderr).toBe(1);
+    const { groups, ...report } = JSON.parse(result.stdout);
+    expect(groups[0].batches).toHaveLength(workers);
+    expect(report).toMatchObject({
+      complete: true,
+      verified: ['one', 'one', 'one'],
+      coverage: { verified: 3, total: 5 },
+      diagnostics: [{ unit: 2, message: 'Postcondition failed' }],
+    });
+    expect(report.summaries).toHaveLength(3);
+    expect(report.strength).toHaveLength(3);
+    expect(report.proofLevels.map((p: { file: string }) => p.file.split(/[\\/]/).pop())).toEqual([
+      'a.js',
+      'c.js',
+      'd.js',
+    ]);
+    return report;
+  };
+  const baseline = check(1, files, 4);
+  expect(check(3, files, 2)).toEqual(baseline);
+  expect(check(16, files.toReversed(), 1)).toEqual(baseline);
+}, 60000);
+
+test('fail-fast in a reused worker retains prior proofs and marks unstarted units skipped', () => {
+  const { write, run } = fixture();
+  write('verify.config.js', "module.exports={files:['src/*.js'],isolated:true,batchSize:16,coverage:true}");
+  write('src/a.js', good);
+  write('src/b.js', good.replace('return 1', 'return 2'));
+  write('src/c.js', good);
+  const stopped = run('--json', '--fail-fast');
+  expect(stopped.status, stopped.stdout + stopped.stderr).toBe(2);
+  const report = JSON.parse(stopped.stdout);
+  expect(report).toMatchObject({
+    complete: false,
+    verified: ['one'],
+    diagnostics: [{ unit: 2, message: 'Postcondition failed' }],
+    groups: [
+      { batches: [{ status: 'failed', units: [{ status: 'passed' }, { status: 'failed' }, { status: 'skipped' }] }] },
+    ],
+  });
+  expect(report).not.toHaveProperty('coverage');
+}, 30000);
+
+test('a worker crash preserves completed units and later work without claiming complete coverage', () => {
+  const { cwd, write } = fixture();
+  write('verify.config.js', "module.exports={files:['src/*.js'],isolated:true,batchSize:3,coverage:true}");
+  for (const name of ['first', 'middle', 'third']) write('src/' + name + '.js', good.replace('one', name));
+  // Terminate the worker just before it would deliver its second result.
+  write(
+    'interrupt.cjs',
+    `if (process.send) {
+    const send = process.send.bind(process);
+    let count = 0;
+    process.send = (message, ...args) => {
+      if (message.unit && ++count === 2) process.exit(2);
+      return send(message, ...args);
+    };
+  }`,
+  );
+  const result = spawnSync(process.execPath, [resolve('packages/cli/dist/cli.js'), '--json'], {
+    cwd,
+    encoding: 'utf8',
+    env: { ...process.env, NODE_OPTIONS: '--require=./interrupt.cjs' },
+  });
+  expect(result.status, result.stderr + result.stdout).toBe(2);
+  const report = JSON.parse(result.stdout);
+  expect(report).toMatchObject({
+    complete: false,
+    verified: ['first', 'third'],
+    diagnostics: [{ unit: 2 }],
+    groups: [
+      {
+        batches: [
+          { status: 'incomplete', units: [{ status: 'passed' }, { status: 'incomplete' }] },
+          { status: 'passed' },
+        ],
+      },
+    ],
+  });
+  expect(report).not.toHaveProperty('coverage');
+}, 30000);
+
+test('a small worker limit keeps an isolated TypeScript caller and helper together', () => {
+  const { write, run } = fixture();
+  write('verify.config.js', "module.exports={files:['src/*.ts'],isolated:true,batchSize:1,coverage:true}");
+  write(
+    'src/a.ts',
+    "import {one} from './b.js';\n/** @ensures result === 1 */\nexport function caller(){return one()}",
+  );
+  write('src/b.ts', good);
+  write('src/z.ts', good.replace('one', 'other'));
+  const result = run('--json');
+  expect(result.status, result.stdout + result.stderr).toBe(0);
+  const report = JSON.parse(result.stdout);
+  expect(report).toMatchObject({
+    complete: true,
+    coverage: { verified: 3, total: 3 },
+    groups: [{ batches: [{ verified: 2, units: [{ unit: 1, status: 'passed' }] }, { verified: 1 }] }],
+  });
+  expect(report.verified.toSorted()).toEqual(['caller', 'one', 'other']);
 }, 30000);
