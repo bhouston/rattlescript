@@ -1071,7 +1071,7 @@ The solver does not connect a suffix with the slice of the same length. For a st
 | `sat`                 | The model is a counterexample. `display` prints its values          |
 | `unknown`             | The check fails with `Inconclusive solver result`, never as a proof |
 
-**Abstract counterexamples.** `Execution` numbers fresh symbols and records approximations separately. A call that introduces either can add an assumption about its return paths. Either can also make a counterexample abstract, even when the approximation uses only existing terms.
+**Abstract counterexamples.** `Execution` counts fresh symbols and approximations separately. To keep solver search stable, `nextSymbol` leaves a gap in the numbering at each approximation. A call that introduces either can add an assumption about its return paths. Either can also make a counterexample abstract, even when the approximation uses only existing terms.
 
 **Unknown values.** `Execution.arbitrary` creates a symbolic value and returns the condition its type imposes. The caller scopes that condition to a path, a proved call or an input. `scalarDomain` also applies to an existing term, for example when a postcondition supplies an exact integer representation for a result. A callback must accept any argument in its domain, including the rounding condition for float32. An unread top-level float32 input needs no rounding constraint. String fields returned by a call have the same length condition as scalar string results, guarded by the preconditions of the call.
 

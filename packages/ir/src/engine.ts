@@ -1049,6 +1049,11 @@ class Execution {
   private fresh = 0;
   private approximations = 0;
 
+  /** Preserve the gaps in symbol names at approximation sites. Renaming terms can change Z3's search. */
+  private nextSymbol() {
+    return this.fresh++ + this.approximations;
+  }
+
   /** Record a possible unreachable state even when the approximation introduces no symbol. */
   private approximate() {
     this.approximations++;
@@ -1215,7 +1220,7 @@ class Execution {
         bound: () => this.quantifierDepth > 0,
         elements: (field) => {
           const sort = arrayOf(field.sort as Scalar);
-          const cells = freshCells(this.ctx, sort, 'heap' + this.fresh++, this.ctx.Int.val(0));
+          const cells = freshCells(this.ctx, sort, 'heap' + this.nextSymbol(), this.ctx.Int.val(0));
           const { read } = view(this.ctx, cells);
           return (address) => {
             const raw = read(address) as Term;
@@ -1379,7 +1384,7 @@ class Execution {
       // It has to give a value of its type for every argument, because the callee was proved for such a function.
       let domain = path;
       const args = value.params.map(({ sort }) => {
-        const { term, domain: admitted } = this.arbitrary(sort, 'argument' + this.fresh++, {
+        const { term, domain: admitted } = this.arbitrary(sort, 'argument' + this.nextSymbol(), {
           callback: true,
         });
         if (admitted) domain = domain.and(admitted);
@@ -1425,7 +1430,7 @@ class Execution {
     component = '',
   ): Term | UnknownTerm {
     // Nothing links two reads of a promise: an object with a `then` of its own can give another value each time.
-    const read = fresh ? ` await ${this.fresh++}` : '';
+    const read = fresh ? ` await ${this.nextSymbol()}` : '';
     const inputs = args.flatMap((arg, i) => {
       if (arg.sort === 'unknown') {
         // Keep every possible payload, including object and symbol identity.
@@ -1780,7 +1785,7 @@ class Execution {
     if (known || !x.time || this.quantifierDepth) return known;
     const valid = fp.classify('isNaN', x).not();
     const z = this.define(this.defined.time, x, () => {
-      const n = this.ctx.Int.const('#time' + this.fresh++);
+      const n = this.ctx.Int.const('#time' + this.nextSymbol());
       const exact = x.z.eq(fp.promote(n));
       // A Date comparison can follow from a shared clipped value alone.
       // Free the conversion only for the unsat retry. Keep the defining
@@ -1831,7 +1836,7 @@ class Execution {
     }
     const { civil: dates } = this.defined;
     return this.define(dates, { z: time }, () => {
-      const id = this.fresh++;
+      const id = this.nextSymbol();
       const { Int } = this.ctx;
       const date = {
         year: Int.const('#year' + id),
@@ -1956,7 +1961,7 @@ class Execution {
       };
     const small = x.z.abs().le(most);
     const z = this.define(this.defined.cut, x, () => {
-      const n = ctx.Int.const('#cut' + this.fresh++);
+      const n = ctx.Int.const('#cut' + this.nextSymbol());
       const cut = fp.math(ctx, 'trunc', [x.z])!;
       const largest = maxArgument.other;
       const equal = fp.compare('===', cut, fp.promote(n))!.and(n.ge(-largest)).and(n.le(largest));
@@ -1979,7 +1984,7 @@ class Execution {
 
   /** The offset of some time zone at some time. Zones change, and a change can skip or repeat a time. */
   private offset(): Arith {
-    const seconds = this.ctx.Int.const('#offset' + this.fresh++);
+    const seconds = this.ctx.Int.const('#offset' + this.nextSymbol());
     const most = maxOffset / 1000;
     this.queries.push({ assume: seconds.ge(-most).and(seconds.le(most)) });
     return seconds.mul(1000);
@@ -1996,7 +2001,7 @@ class Execution {
 
   /** Any time value. */
   private someTime(): fp.FloatTerm {
-    const id = this.fresh++;
+    const id = this.nextSymbol();
     return this.timeFrom((name, sort) => this.ctx.Const(name + id, sort));
   }
 
@@ -2160,7 +2165,7 @@ class Execution {
       sort: 'unknown',
       tag: Int.val(tags.indexOf('object')),
       views: {},
-      identity: Int.const('#made' + this.fresh++),
+      identity: Int.const('#made' + this.nextSymbol()),
       wholeTimes: this.wholeTimes,
     };
     const own = timeOf(made);
@@ -2320,7 +2325,7 @@ class Execution {
     const key = `${x.id()} ${length.id()}`;
     const known = this.slicePositions.get(key);
     if (known) return known.z;
-    const z = ctx.Int.const('#position' + this.fresh++);
+    const z = ctx.Int.const('#position' + this.nextSymbol());
     this.slicePositions.set(key, { x, length, z });
     const size = fp.promote(length);
     const whole = fp.math(ctx, 'trunc', [x])!;
@@ -2401,7 +2406,7 @@ class Execution {
       // For t < 1 and n >= 1, the result is below n: t is at most 1 - 2^-53, so t*n is at most n - n/2^53. For
       // n = 2^k, that is the next binary64 value below n. For 2^k < n < 2^(k+1), n/2^53 is more than half of the
       // step 2^(k-52) below n, so t*n rounds to at most n - 2^(k-52).
-      const abstract = this.ctx.Int.const('#floorProduct' + this.fresh++);
+      const abstract = this.ctx.Int.const('#floorProduct' + this.nextSymbol());
       this.queries.push({
         assume: path.and(guard).implies(
           abstract
@@ -2539,12 +2544,12 @@ class Execution {
         () => {},
       ) as StringTerm;
     }
-    const z = ctx.String.const('#codes' + this.fresh++);
+    const z = ctx.String.const('#codes' + this.nextSymbol());
     this.queries.push({ assume: z.length().eq(ctx.If(array.length.gt(0), array.length, ctx.Int.val(0))) as Bool });
     // Few proofs need the characters.
     this.digits.used ||= array.sort === 'number';
     if (array.sort === 'number' && this.digits.allowed) {
-      const k = ctx.Int.const('#code' + this.fresh++);
+      const k = ctx.Int.const('#code' + this.nextSymbol());
       const same = z
         .at(k)
         .toCode()
@@ -3090,7 +3095,7 @@ class Execution {
       const zero = this.ctx.Float.zero(this.ctx.Float.sort64());
       return { ...fp.floating(this.ctx.If(own.x.isZero(), zero, own.x) as FP), parsed: true };
     }
-    const result = this.symbol(e.to, 'converted' + this.fresh++);
+    const result = this.symbol(e.to, 'converted' + this.nextSymbol());
     if (result.sort === 'string') this.queries.push({ assume: lengthBound(result) });
     if (result.sort !== 'float64' || operand.sort !== 'string' || !e.text) return result;
     const { ctx } = this;
@@ -3200,7 +3205,7 @@ class Execution {
     if (known) return known;
     const { ctx } = this;
     const choice = this.choices.get(array);
-    const own = ctx.Int.const('#array' + this.fresh++);
+    const own = ctx.Int.const('#array' + this.nextSymbol());
     const id = choice
       ? ctx.If(choice.test, this.identityOf(choice.yes), this.identityOf(choice.no))
       : this.inputs.has(array)
@@ -3226,7 +3231,7 @@ class Execution {
       throw new Unsupported(e.loc, 'Quantifier budget exceeded');
     this.quantifierDepth++;
     const first = this.queries.length;
-    const index = this.ctx.Int.const('bound' + this.fresh++);
+    const index = this.ctx.Int.const('bound' + this.nextSymbol());
     const range = index.ge(0).and(index.lt(array.length));
     const element = array.read(index);
     const scope = new Map(env).set(e.element, element);
@@ -3283,7 +3288,7 @@ class Execution {
     }
     if (e.chunkLength) {
       const lengths = this.arrayValue({ ...e, method: 'map', sort: 'number[]' }, env, path);
-      const id = this.fresh++;
+      const id = this.nextSymbol();
       const length = ctx.Int.const('flatLength' + id);
       const raw = (lengths.read(ctx.Int.val(0)) as Term).z as Arith;
       const first = ctx.If(raw.ge(0).and(raw.le(maxLength)), raw, ctx.Int.val(0));
@@ -3302,10 +3307,10 @@ class Execution {
     // Each output is a substring of one source, without a complete separator. A
     // nonempty separator yields at least one part per input, even for the empty string.
     const source = map(e.body.operand);
-    const id = this.fresh++;
+    const id = this.nextSymbol();
     const length = ctx.Int.const('flatLength' + id);
     const parts = freshArray(ctx, 'string[]', 'flatParts' + id, length);
-    const at = ctx.Int.const('bound' + this.fresh++);
+    const at = ctx.Int.const('bound' + this.nextSymbol());
     // oxlint-disable-next-line unicorn/no-array-sort
     const owner = ctx.Function.declare('flatOwner' + id, ctx.Int.sort(), ctx.Int.sort()).call(at) as Arith;
     const input = (source.read(owner) as StringTerm).z;
@@ -3347,10 +3352,10 @@ class Execution {
     const infinite = fp.floating(ctx.Float.val(min ? Infinity : -Infinity, ctx.Float.sort64()));
     // The extreme of no integers is infinite, so it stays apart from them.
     const others = float && !fixed.length ? [infinite] : (fixed as Numeric[]);
-    const id = this.fresh++;
+    const id = this.nextSymbol();
     const result = this.symbol(float ? 'float64' : 'number', 'extreme' + id) as Numeric;
     const at = ctx.Int.const('extremeAt' + id);
-    const index = ctx.Int.const('bound' + this.fresh++);
+    const index = ctx.Int.const('bound' + this.nextSymbol());
     const within = (i: Arith) => i.ge(0).and(i.lt(array.length));
     const holds = (i: Arith) => within(i).implies(precedes(min, result, item(i)));
     const facts = ctx.And(
@@ -3375,8 +3380,8 @@ class Execution {
     const key = this.ctx.substitute(test, [index, this.ctx.Int.const('position')]) as Bool;
     let same = this.kept.find((other) => other.n.eqIdentity(array.length) && other.key.eqIdentity(key));
     if (!same) {
-      const id = this.fresh++;
-      same = { n: array.length, key, ...filtered(this.ctx, visit, test, id, 'bound' + this.fresh++) };
+      const id = this.nextSymbol();
+      same = { n: array.length, key, ...filtered(this.ctx, visit, test, id, 'bound' + this.nextSymbol()) };
       // A predicate and its negation partition the same index range. Compare
       // the symbolic tests so that captures and array reads must also agree.
       const inner = this.ctx.isNot(key) && key.arg(0);
@@ -3422,7 +3427,7 @@ class Execution {
     if (wanted.sort !== array.read(ctx.Int.val(0)).sort) return;
     const k = keyOf(ctx, wanted) as Arith;
     // A Set parameter gives its own name, and none starts with `#`.
-    const known = this.inputs.get(array) ?? this.positions.get(array) ?? '#at' + this.fresh++;
+    const known = this.inputs.get(array) ?? this.positions.get(array) ?? '#at' + this.nextSymbol();
     this.positions.set(array, known);
     const found = positionOf(ctx, known, k);
     const inside = found.ge(0).and(found.lt(array.length)).and(keyAt(found).eq(k));
@@ -3469,9 +3474,9 @@ class Execution {
     const assumed = (scope: Env) =>
       this.ctx.And(...e.invariants.map((inv) => predicate(this.expr(inv, scope, this.ctx.Bool.val(false)), inv.loc)));
     establish(state(initial, this.ctx.Int.val(0)), path, 'Reduce invariant failed on entry');
-    const name = 'acc' + this.fresh++;
+    const name = 'acc' + this.nextSymbol();
     const acc = this.symbol(initial.sort, name);
-    const index = this.ctx.Int.const('bound' + this.fresh++);
+    const index = this.ctx.Int.const('bound' + this.nextSymbol());
     let step = path.and(index.ge(0)).and(index.lt(array.length));
     if (acc.sort === 'number') step = step.and(safe(acc.z));
     step = step.and(assumed(state(acc, index)));
@@ -3483,7 +3488,7 @@ class Execution {
     for (let i = first; i < this.queries.length; i++) {
       if (impure(this.queries[i]!)) throw new Unsupported(e.loc, 'Impure reduce callback');
     }
-    const final = 'reduced' + this.fresh++;
+    const final = 'reduced' + this.nextSymbol();
     const result = this.symbol(initial.sort, final);
     if (!e.invariants.length) this.folds.set(name, { name: e.acc, known: step }).set(final, { name: e.acc });
     const same =
@@ -3509,7 +3514,12 @@ class Execution {
     );
     const values =
       known.get(fold) ??
-      freshArray(this.ctx, initial.sort === 'bigint' ? 'bigint[]' : 'float64[]', 'fold' + this.fresh++, array.length);
+      freshArray(
+        this.ctx,
+        initial.sort === 'bigint' ? 'bigint[]' : 'float64[]',
+        'fold' + this.nextSymbol(),
+        array.length,
+      );
     known.set(fold, values);
     const at = (i: Arith) => values.read(i) as Numeric;
     const last = count.z.sub(1);
@@ -3589,7 +3599,7 @@ class Execution {
    */
   private chunks(n: Arith, stride: AnyTerm, path: Bool): ArrayValue {
     const { ctx } = this;
-    const id = this.fresh++;
+    const id = this.nextSymbol();
     const count = ctx.Int.const('#rows' + id);
     const some = path.and(n.gt(0));
     let cut: Arith;
@@ -3661,7 +3671,7 @@ class Execution {
       }
       case 'external': {
         const { z: length } = this.expr(e.args[0]!, env, path) as IntegerTerm;
-        const name = 'external' + this.fresh++;
+        const name = 'external' + this.nextSymbol();
         this.free.push([name, e.spec.sort as ArraySort]);
         return freshArray(this.ctx, e.spec.sort as ArraySort, name, length);
       }
@@ -3673,24 +3683,24 @@ class Execution {
       }
       case 'sorted': {
         const array = this.array(e.name, env)!;
-        const { at, facts } = sorted(this.ctx, array, this.fresh++, e.descending, e.unordered);
+        const { at, facts } = sorted(this.ctx, array, this.nextSymbol(), e.descending, e.unordered);
         this.queries.push({ assume: facts });
         if (e.values) return { length: array.length, sort: array.sort, read: (index) => array.read(at(index)) };
         return { length: array.length, sort: 'number', read: (index) => ({ sort: 'number', z: at(index) }) };
       }
       case 'segments': {
         this.expr(e.operand, env, path);
-        const name = 'segments' + this.fresh++;
+        const name = 'segments' + this.nextSymbol();
         const length = this.ctx.Int.const('length ' + name);
         this.queries.push({ assume: length.ge(0).and(length.le(maxLength)) });
         return freshArray(this.ctx, 'unknown[]', name, length);
       }
       case 'keys': {
         if (e.valuesOf)
-          return freshArray(this.ctx, 'unknown[]', 'values' + this.fresh++, this.array(e.valuesOf, env)!.length);
+          return freshArray(this.ctx, 'unknown[]', 'values' + this.nextSymbol(), this.array(e.valuesOf, env)!.length);
         for (const check of e.checks) this.expr(check, env, path);
         // An object can have other keys than those in its type, and a field in its type can be missing or not enumerable.
-        const name = 'keys' + this.fresh++;
+        const name = 'keys' + this.nextSymbol();
         const length = this.ctx.Int.const('length ' + name);
         this.queries.push({ assume: length.ge(0).and(length.le(maxLength)) });
         return freshArray(this.ctx, 'string[]', name, length);
@@ -3733,7 +3743,7 @@ class Execution {
           z: (ids.read(index) as Term).z as Arith,
         });
         // The array is a parameter, so each object in it has its fields on every path.
-        const index = this.ctx.Int.const('bound' + this.fresh++);
+        const index = this.ctx.Int.const('bound' + this.nextSymbol());
         const facts = this.recordFacts(
           e,
           read(index),
@@ -3783,7 +3793,7 @@ class Execution {
       case 'elements': {
         const sort = elementSort(e.sort);
         const values = e.values.map((x) => this.content(x, sort, env, path));
-        const name = 'element' + this.fresh++;
+        const name = 'element' + this.nextSymbol();
         // Every read has to prove that its index is inside.
         const fallback = isMixed(sort) ? this.arbitrary(sort, name).term : this.symbol(this.termSort(sort), name);
         return {
@@ -4043,7 +4053,7 @@ class Execution {
   /** The keys of a Map or Set in some order, which stays the same until it changes, and the values in this order. */
   private contentOf(coll: Coll, path: Bool): Record<string, ArrayValue> {
     const known = this.sequences.get(coll);
-    const name = known?.name ?? 'order' + this.fresh++;
+    const name = known?.name ?? 'order' + this.nextSymbol();
     const { key, value } = collectionParts(coll.type);
     const keys = known?.arrays['.key'] ?? freshArray(this.ctx, arrayOf(key as Scalar), name, coll.z);
     const read = (i: Arith) => valueAt(this.ctx, coll, keyOf(this.ctx, keys.read(i)));
@@ -4159,7 +4169,7 @@ class Execution {
       (stmt.kind !== 'lemma' && expressions(stmt).some((e) => this.risky(e, env)));
     if (!this.handler || !fails) return path;
     this.step.risky = true;
-    const completes = this.ctx.Bool.const('completes' + this.fresh++);
+    const completes = this.ctx.Bool.const('completes' + this.nextSymbol());
     const interrupted = path.and(completes.not());
     if (typeof stmt.calls === 'object') this.guardedCalls.push({ ...stmt.calls, loc: stmt.loc, interrupted });
     this.raise(env, interrupted, stmt.loc);
@@ -4242,7 +4252,7 @@ class Execution {
     const { loc } = e;
     if (e.kind === 'fresh') {
       const sort = elementSort(e.sort);
-      let cells = freshCells(this.ctx, e.sort, 'fresh' + this.fresh++, this.ctx.Int.val(e.values.length));
+      let cells = freshCells(this.ctx, e.sort, 'fresh' + this.nextSymbol(), this.ctx.Int.val(e.values.length));
       e.values.forEach((x, i) => (cells = write(cells, this.ctx.Int.val(i), this.content(x, sort, env, path))));
       return cells;
     }
@@ -4294,7 +4304,7 @@ class Execution {
   /** The numbers of `array`, which is the array of `cells` in another order, as cells that statements can write. */
   private reordered(cells: Cells, array: ArrayValue): Cells {
     const { ctx } = this;
-    const id = this.fresh++;
+    const id = this.nextSymbol();
     const made = freshCells(ctx, cells.elem, 'reordered' + id, array.length);
     const i = ctx.Int.const('bound r' + id);
     const value = array.read(i) as Term;
@@ -4314,7 +4324,10 @@ class Execution {
 
   private update(e: Expr, env: Env, path: Bool): Coll {
     if (e.kind === 'collection')
-      return emptied(this.ctx, freshCollection(this.ctx, e.sort, 'new' + this.fresh++, 'key' + this.fresh++).coll);
+      return emptied(
+        this.ctx,
+        freshCollection(this.ctx, e.sort, 'new' + this.nextSymbol(), 'key' + this.nextSymbol()).coll,
+      );
     const update = e as Extract<Expr, { kind: 'update' }>;
     const coll = env.get(update.name) as Coll;
     if (update.method === 'clear') return emptied(this.ctx, coll);
@@ -4519,7 +4532,7 @@ class Execution {
             sort: 'unknown',
             tag: this.ctx.Int.val(tags.indexOf('object')),
             views: {},
-            identity: this.ctx.Int.const('#array identity ' + this.fresh++),
+            identity: this.ctx.Int.const('#array identity ' + this.nextSymbol()),
           };
           this.queries.push({ assume: path.implies(classTest(value, 'isArray', 'Array')) });
           return value;
@@ -4642,7 +4655,7 @@ class Execution {
         const upper = evaluate(e.upper);
         if (lower.sort !== 'number' || upper.sort !== 'number')
           throw new Unsupported(loc, 'Expected safe integer bounds');
-        const index = this.ctx.Int.const('bound' + this.fresh++);
+        const index = this.ctx.Int.const('bound' + this.nextSymbol());
         const range = index.ge(lower.z).and(index.lt(upper.z));
         // The runtime starts at lower, preserving -0. Incrementing -1
         // instead reaches +0, so only the initial index can carry the sign.
@@ -5886,7 +5899,7 @@ class Execution {
           if (value.sort === 'nullable') throw new Unsupported(x.loc, 'Expected a value, not null or undefined');
           // RegExp and Error properties depend only on object identity. Callback arguments retain all primitive views.
           if (value.sort !== 'unknown' || !/^#(?:RegExp|Error)\./.test(e.name)) return value;
-          return { sort: 'bigint', z: value.identity ?? this.ctx.Int.const('#identity' + this.fresh++) };
+          return { sort: 'bigint', z: value.identity ?? this.ctx.Int.const('#identity' + this.nextSymbol()) };
         });
         // Each optional field has two stable functions of the same receiver. Evaluate the receiver only once.
         if (e.name.startsWith('.') && isNullable(e.sort)) {
@@ -5917,7 +5930,11 @@ class Execution {
         return this.apply(call, args);
       }
       case 'record': {
-        const term: GenericTerm = { sort: 'generic', type: e.sort, z: this.ctx.Int.const('#record' + this.fresh++) };
+        const term: GenericTerm = {
+          sort: 'generic',
+          type: e.sort,
+          z: this.ctx.Int.const('#record' + this.nextSymbol()),
+        };
         const fields = e.values.map((x) => evaluate(x));
         // The values are those of the fields of one object, so some value has them, whatever the path is.
         this.queries.push({ assume: this.recordFacts(e, term, fields, env, path) });
@@ -5946,7 +5963,7 @@ class Execution {
         if (e.spec.encoding) {
           return { sort: 'number', z: decode(this.ctx, e.spec, offset.z, endian, (i) => this.cell(e.name, i, 0, 255)) };
         }
-        const result = this.ctx.Int.const('read' + this.fresh++);
+        const result = this.ctx.Int.const('read' + this.nextSymbol());
         this.queries.push({
           source: { kind: 'read', name: e.name + '.' + e.method },
           assume: path.implies(result.ge(e.spec.min).and(result.le(e.spec.max))),
@@ -5958,7 +5975,7 @@ class Execution {
         if (input.sort !== 'bigint') throw new Unsupported(loc, 'Expected bigint callback input');
         // Each invocation can make a different jump. Even inlining the helper
         // must not specialize it to the concrete function supplied by a caller.
-        const z = this.ctx.Int.const('increase' + this.fresh++);
+        const z = this.ctx.Int.const('increase' + this.nextSymbol());
         if (e.contract) {
           const { name, input: formal, ensures } = e.contract;
           const scope: Env = new Map([[formal, input]]);
@@ -5991,7 +6008,7 @@ class Execution {
         const test = predicate(body, e.body.loc);
         if (e.method === 'every') return bool(this.forAll(index, range, array.length.le(0), test));
         if (e.method === 'some') return bool(this.ctx.Exists([index], range.and(test)));
-        const found = this.ctx.Int.const('found' + this.fresh++);
+        const found = this.ctx.Int.const('found' + this.nextSymbol());
         const last = e.method.startsWith('findLast');
         this.queries.push({ assume: firstMatch(this.ctx, { array, index, range }, test, found, last) });
         if (e.method.endsWith('Index')) return { sort: 'number', z: found };
@@ -6364,7 +6381,7 @@ class Execution {
     for (const name of [...statements(body)].flatMap((s) => (s.kind === 'wait' ? s.kept : []))) {
       const old = env.get(name);
       if (changed.has(name) || old?.sort !== 'unknown' || !old.identity) continue;
-      env.set(name, { ...old, identity: this.ctx.Int.const('object' + this.fresh++ + 'identity') });
+      env.set(name, { ...old, identity: this.ctx.Int.const('object' + this.nextSymbol() + 'identity') });
     }
     // The arrays of an array of records have one length.
     const lengths = new Map<string, Arith>();
@@ -6381,15 +6398,15 @@ class Execution {
       if (!old || old.sort === 'field') continue;
       if (old.sort === 'shared') {
         const all = arrayName(name);
-        const length = lengths.get(all) ?? this.ctx.Int.const('length' + this.fresh++);
+        const length = lengths.get(all) ?? this.ctx.Int.const('length' + this.nextSymbol());
         lengths.set(all, length);
         path = path.and(length.ge(0)).and(length.le(maxLength));
         const { sort } = old.array;
-        const array = freshArray(this.ctx, arrayOf(sort as Scalar), 'other' + this.fresh++, length);
+        const array = freshArray(this.ctx, arrayOf(sort as Scalar), 'other' + this.nextSymbol(), length);
         env.set(name, { sort: 'shared', array });
         continue;
       }
-      const symbol = 'loop' + this.fresh++;
+      const symbol = 'loop' + this.nextSymbol();
       if (old.sort === 'nullable' || old.sort === 'generic' || old.sort === 'unknown') {
         const { term, domain } = this.arbitrary(old.sort === 'unknown' ? old.sort : (old.type as Mixed), symbol);
         path = path.and(domain);
@@ -6397,7 +6414,7 @@ class Execution {
         continue;
       }
       if (old.sort === 'collection') {
-        const { coll, facts } = freshCollection(this.ctx, old.type, symbol, 'key' + this.fresh++);
+        const { coll, facts } = freshCollection(this.ctx, old.type, symbol, 'key' + this.nextSymbol());
         path = path.and(facts);
         env.set(name, coll);
         continue;
@@ -6557,7 +6574,7 @@ class Execution {
           // allowing any permutation without assuming sortedness or stability.
           const length = this.expr(stmt.reordered, env, path).z as Arith;
           const int = this.ctx.Int.sort();
-          const order = this.ctx.Array.const('#order' + this.fresh++, int, int);
+          const order = this.ctx.Array.const('#order' + this.nextSymbol(), int, int);
           const zero = this.ctx.Int.val(0);
           env.set(
             key,
@@ -6653,7 +6670,7 @@ class Execution {
       if (stmt.kind === 'lemma') continue;
       if (stmt.kind === 'yield') {
         // The function gives a value on a path of its own, here or later. So one path has one value, as for a return.
-        const given = this.ctx.Bool.const('yield' + this.fresh++);
+        const given = this.ctx.Bool.const('yield' + this.nextSymbol());
         const fields = stmt.fields && this.inOrder(stmt.fields, (x) => this.anyExpr(x, env, path));
         path = this.step.returned ?? path;
         this.yielded.push({ path: path.and(given), result: value, fields, env: new Map(env), loc: stmt.loc });
@@ -6779,7 +6796,7 @@ class Execution {
     }
     const pattern = `/^[${digitSet(radix, 0, true)}]{1,${limits.length}}$/`;
     const when = ctx.InRe(text, regexTerm(ctx, parseRegex(pattern)));
-    const z = ctx.Int.const('#parsed' + this.fresh++);
+    const z = ctx.Int.const('#parsed' + this.nextSymbol());
     const most = limits.map((limit, k) =>
       text
         .length()
@@ -6805,7 +6822,7 @@ class Execution {
     const { ctx } = this;
     // The time zone of the host stays the same, so there a getter is a function of the time. A subclass can have others.
     const some = (sort: AnySort) => {
-      if (!host) return ctx.Const('getter' + this.fresh++, sort);
+      if (!host) return ctx.Const('getter' + this.nextSymbol(), sort);
       const { z } = (this.wholeTimes && this.whole(time)) || time;
       return ctx.Function.declare('#' + name, z.sort, sort).call(z);
     };
@@ -6845,7 +6862,10 @@ class Execution {
           );
         env.set(name, this.anyExpr(arg, caller, path));
       } else
-        env.set(name, arg ? this.expr(arg, caller, path) : this.symbol(this.termSort(sort), 'omitted' + this.fresh++));
+        env.set(
+          name,
+          arg ? this.expr(arg, caller, path) : this.symbol(this.termSort(sort), 'omitted' + this.nextSymbol()),
+        );
       if (optional) env.set(name + ' !== undefined', { sort: 'boolean', z: this.ctx.Bool.val(!!arg) });
     });
     for (const field of spec.fields) {
@@ -6897,10 +6917,11 @@ class Execution {
     const type = spec.sort as Sort;
     const { term: result, domain } = special
       ? { term: special, domain: this.scalarDomain(type, special) }
-      : this.arbitrary(type, 'external' + this.fresh++, {
+      : this.arbitrary(type, 'external' + this.nextSymbol(), {
           given: isMixed(type) || !!(spec.declaration && !spec.calculated),
         });
-    this.approximate();
+    // An ordinary result or a subclass getter already took the result's symbol number.
+    if (special && (!invalid || call.host)) this.approximate();
     if (isMixed(type)) this.parsed.push(result);
     if (domain) this.queries.push({ source: { kind: 'external', name: spec.name }, assume: path.implies(domain) });
     if (
@@ -7061,7 +7082,7 @@ class Execution {
     // Such an object can lead to those that the method knows, which does not know it.
     if (made)
       for (const { since } of this.others.values())
-        since?.push({ holds: path.and(this.ctx.Bool.const('made' + this.fresh++)), fields });
+        since?.push({ holds: path.and(this.ctx.Bool.const('made' + this.nextSymbol())), fields });
     for (const live of this.live) this.trust(live, fields, this.exists(live, path));
   }
 
@@ -7110,7 +7131,7 @@ class Execution {
     const previous = this.measures.get(group);
     if (args.length !== fn.params.length) throw new Unsupported(loc, 'Incorrect argument count');
     const env: Env = new Map();
-    for (const name of fn.presenceChoices ?? []) env.set(name, this.symbol('boolean', '#has' + this.fresh++));
+    for (const name of fn.presenceChoices ?? []) env.set(name, this.symbol('boolean', '#has' + this.nextSymbol()));
     fn.params.forEach(({ name, sort }, i) => {
       const arg = args[i]!;
       if (isArray(sort)) return;
@@ -7225,7 +7246,7 @@ class Execution {
     if (starting) {
       const index = this.bounds.at(-1);
       if (!index) return { result: bool(this.ctx.Bool.val(true)), output, arrays, path };
-      const made = freshArray(this.ctx, arrayOf(fn.sort as Scalar), 'result' + this.fresh++, this.ctx.Int.val(0));
+      const made = freshArray(this.ctx, arrayOf(fn.sort as Scalar), 'result' + this.nextSymbol(), this.ctx.Int.val(0));
       Object.assign(starting, { name: fn.name, made });
       const result = made.read(index);
       if (previous || summary || refined)
@@ -7246,11 +7267,11 @@ class Execution {
       const source = { kind: 'callee', name: fn.relies?.[0] ?? fn.name } as const;
       const holds = this.proved(fn, args, path);
       for (const field of fn.fields ?? []) {
-        const { term, domain } = this.arbitrary(field.sort, 'field' + this.fresh++);
+        const { term, domain } = this.arbitrary(field.sort, 'field' + this.nextSymbol());
         if (domain) this.queries.push({ assume: holds.implies(domain) });
         output.push(term);
       }
-      const symbol = 'result' + this.fresh++;
+      const symbol = 'result' + this.nextSymbol();
       let result: AnyTerm;
       if (isMixed(fn.sort)) {
         const { term, domain } = this.arbitrary(fn.sort, symbol);
@@ -7762,7 +7783,7 @@ class Execution {
         // A call can also make such an object, around one that the method made.
         const { foreign, entry } = this.heap!;
         if (!foreign) return [this.heap!.object('another ' + other.class, other.class), other];
-        const since: Moment[] = [{ holds: this.ctx.Bool.const('there' + this.fresh++), fields: entry }];
+        const since: Moment[] = [{ holds: this.ctx.Bool.const('there' + this.nextSymbol()), fields: entry }];
         return [this.heap!.some(other, since), { ...other, since }];
       }),
     );
@@ -7803,7 +7824,7 @@ class Execution {
         return object;
       }
       if (isCollection(sort)) {
-        const { coll, facts } = freshCollection(this.ctx, sort, symbol, 'key' + this.fresh++);
+        const { coll, facts } = freshCollection(this.ctx, sort, symbol, 'key' + this.nextSymbol());
         path = path.and(facts);
         return coll;
       }
