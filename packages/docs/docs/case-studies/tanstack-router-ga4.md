@@ -15,14 +15,14 @@ sidebar_label: tanstack-router-ga4
 
 ## Run it yourself
 
+Check out the branch and run the verification:
+
 ```sh
 git clone https://github.com/bhouston/tanstack-router-ga4.git
 cd tanstack-router-ga4
 pnpm install --frozen-lockfile
 pnpm verify
 ```
-
-The repository’s [CI checks](https://github.com/bhouston/tanstack-router-ga4/pull/114) run this command on pull requests and verify 5 functions.
 
 ## Example contract
 

@@ -1,9 +1,0 @@
-diff --git a/src/core/helpers.js b/src/core/helpers.js
-index d7d9e76..dc7068c 100644
---- a/src/core/helpers.js
-+++ b/src/core/helpers.js
-@@ -54,3 +54,3 @@ export const isObj = a => a && a.constructor === Object;
-  * @param {any} a
-- * @return {a is number}
-+ * @return {boolean}
-  * @ensures result === (typeof a === 'number' && !Number.isNaN(a))

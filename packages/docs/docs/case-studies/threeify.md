@@ -15,15 +15,14 @@ sidebar_label: Threeify
 
 ## Run it yourself
 
+Check out the branch and run the verification:
+
 ```sh
 git clone https://github.com/bhouston/threeify.git
 cd threeify
 pnpm install --frozen-lockfile
 pnpm verify
-node --test verifyscript.test.mjs
 ```
-
-The [CI checks](https://github.com/bhouston/threeify/pull/329) verify 10 functions and run generated inputs separately.
 
 ## Example contract
 

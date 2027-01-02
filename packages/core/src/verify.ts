@@ -1,3 +1,4 @@
+import { proofOptions, runOptions, selectOptions } from './option-policy.js';
 import { ClauseInventory, type ClauseCoverage } from './clause-coverage.js';
 export type { ClauseCoverage, ClauseVerdict } from './clause-coverage.js';
 import { readFileSync } from 'node:fs';
@@ -324,7 +325,8 @@ export interface SessionReport extends Report {
 }
 
 /**
- * Create an in-memory verifier for repeated checks of one project.
+ * Create an in-memory verifier for repeated checks of one project. Sessions share a live proof cache
+ * and reject module batching and parallel solving. Use {@link verify} for those modes.
  *
  * @returns A session whose `verify` method tracks how many functions were checked
  * or reused from the previous completed call. Pass all root files on every call.
@@ -348,26 +350,13 @@ export function createVerificationSession() {
      * @returns A report with counts of freshly checked and reused proofs.
      */
     async verify(paths: string[], config: Options = {}): Promise<SessionReport> {
+      if (config.modular || config.onModuleBatch || (config.workers !== undefined && config.workers !== 1))
+        throw new Error(
+          'Verification sessions require a single program and solver. Use verify for modular checks or workers.',
+        );
       // Capture the settings before the first await, including the pack list.
       const options: Options = {
-        queryResourceLimit: config.queryResourceLimit,
-        queryTimeoutMs: config.queryTimeoutMs,
-        numericMode: config.numericMode,
-        smallAngleTrigImplementation: config.smallAngleTrigImplementation,
-        inverseTrigImplementation: config.inverseTrigImplementation,
-        isolated: config.isolated,
-        contractsOnly: config.contractsOnly,
-        warnNumberTypes: config.warnNumberTypes,
-        inlineCalls: config.inlineCalls,
-        closedRegexImports: config.closedRegexImports,
-        closedCollectionImports: config.closedCollectionImports,
-        closedHelperImports: config.closedHelperImports,
-        assumeStableGlobals: config.assumeStableGlobals,
-        assumeNoExternalAliasing: config.assumeNoExternalAliasing,
-        strictStores: config.strictStores,
-        requireCertificates: config.requireCertificates,
-        failFast: config.failFast,
-        requirePostconditions: config.requirePostconditions,
+        ...selectOptions(config, proofOptions),
         compilerOptions: { ...config.compilerOptions },
         approvedContracts: config.approvedContracts?.slice(),
         schemaPlugins: config.schemaPlugins?.slice(),
@@ -382,15 +371,8 @@ export function createVerificationSession() {
         paths,
         {
           ...options,
+          ...selectOptions(config, runOptions),
           otherFiles,
-          onQuery: config.onQuery,
-          proofLevels: config.proofLevels,
-          onStudy: config.onStudy,
-          onProgress: config.onProgress,
-          onAttemptProgress: config.onAttemptProgress,
-          onSummary: config.onSummary,
-          onCheckedFrame: config.onCheckedFrame,
-          onFrameRetry: config.onFrameRetry,
         },
         session,
       );

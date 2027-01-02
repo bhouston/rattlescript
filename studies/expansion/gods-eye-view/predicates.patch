@@ -1,9 +1,0 @@
-diff --git a/src/geoDistance.js b/src/geoDistance.js
-index 336317e26c2f..3e1a30c9f5be 100644
---- a/src/geoDistance.js
-+++ b/src/geoDistance.js
-@@ -21,3 +21,3 @@ const RADIANS_TO_DEGREES = 180 / Math.PI;
-  * @param {{ readonly lat: number, readonly lon: number }} point
-- * @returns {point is GeoPoint}
-+ * @returns {boolean}
-  * @ensures result === (-90 <= point.lat && point.lat <= 90 && -180 <= point.lon && point.lon <= 180)

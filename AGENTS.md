@@ -21,6 +21,8 @@ Follow [How a change reaches main](CONTRIBUTING.md#how-a-change-reaches-main). I
 
 ## Maintaining the case studies
 
+Before publishing or refreshing any study, follow the [publication requirements](CASE_STUDY_RECIPE.md#publication-requirements). Verify the branch itself from a clean checkout with the same root config and command shown to readers.
+
 - To add a project, follow the [case study recipe](CASE_STUDY_RECIPE.md). Never write to the original project: no issues, pull requests, comments or commit messages that link to it.
 - Check the repository owner, fork status and default branch on GitHub. For original projects maintained by `bhouston`, including clidoc and HDRify, submit the contracts to the original repository in a pull request against its default branch. Follow that project's contribution instructions. A patch stored in VerifyScript alone does not complete an update to an owned project.
 - Run the project's GitHub Actions checks, including verification. Resolve failures and merge each pull request once its checks pass, unless the user asks to leave it open. Confirm the merge and record the pull request link. Keep changes to third-party projects on the study forks unless the user requests upstream contributions.

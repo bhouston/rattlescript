@@ -15,14 +15,14 @@ sidebar_label: Math.js
 
 ## Run it yourself
 
+Check out the branch and run the verification:
+
 ```sh
 git clone --branch verifyscript-contracts https://github.com/bhouston/mathjs.git
 cd mathjs
 npm ci
 npm run verify
 ```
-
-The batch review reproduced all 160 contract proofs.
 
 ## Example contract
 

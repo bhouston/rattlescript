@@ -15,14 +15,14 @@ sidebar_label: TLA-ts
 
 ## Run it yourself
 
+Check out the branch and run the verification:
+
 ```sh
 git clone --branch verifyscript-contracts https://github.com/bhouston/tla-ts.git
 cd tla-ts
 pnpm install --frozen-lockfile
 pnpm verify
 ```
-
-The batch review reproduced all 330 contract proofs.
 
 ## Example contract
 

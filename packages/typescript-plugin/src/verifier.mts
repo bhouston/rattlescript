@@ -1,3 +1,4 @@
+import { pluginOptions } from '@verifyscript/core/option-policy';
 // The process that checks files for the plugin. It answers one request at a time.
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
@@ -44,17 +45,7 @@ sys.readFile = (path, encoding) => open.get(resolve(path)) ?? readFile(path, enc
 sys.fileExists = (path) => open.has(resolve(path)) || fileExists(path);
 
 // The options of `verifyscript check` that change its result.
-const settings = new Set([
-  'numericMode',
-  'isolated',
-  'approvedContracts',
-  'schemaPlugins',
-  'requirePostconditions',
-  'requireCertificates',
-  'inlineCalls',
-  'failFast',
-  'warnNumberTypes',
-]);
+const settings = new Set<string>(pluginOptions);
 
 function optionsOf(config: Record<string, unknown>): Options {
   const { name: _, global: __, ...options } = config;

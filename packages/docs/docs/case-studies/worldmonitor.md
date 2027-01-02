@@ -15,14 +15,14 @@ sidebar_label: World Monitor
 
 ## Run it yourself
 
+Check out the branch and run the verification:
+
 ```sh
 git clone --branch verifyscript-contracts https://github.com/bhouston/worldmonitor.git
 cd worldmonitor
 npm ci --ignore-scripts
 npm run verify
 ```
-
-The batch review reproduced 293 of the 314 contract proofs and left 21 unmatched.
 
 ## Example contract
 

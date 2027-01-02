@@ -15,14 +15,14 @@ sidebar_label: HDRify
 
 ## Run it yourself
 
+Check out the branch and run the verification:
+
 ```sh
 git clone https://github.com/bhouston/hdrify.git
 cd hdrify
 pnpm install --frozen-lockfile
 pnpm verify
 ```
-
-The repository’s [CI checks](https://github.com/bhouston/hdrify/pull/314) run this command on pull requests and verify 48 functions.
 
 ## Example contract
 
@@ -52,7 +52,7 @@ The first clause limits `wordsPerSample` to two possible answers. The second sel
 
 ## How it was integrated
 
-We wrote the contracts in JSDoc and installed `verifyscript` as a development dependency. The `verify` script runs `vsc --safe-integer` against `packages/hdrify`.
+We wrote the contracts in JSDoc and installed `verifyscript` as a development dependency. The root `verify.config.js` enables safe-integer arithmetic for `packages/hdrify`.
 
 The contracts ([#297](https://github.com/bhouston/hdrify/pull/297/files), [#301](https://github.com/bhouston/hdrify/pull/301)) cover PIZ sample widths, EXR block counts, Radiance run-length markers and three JPEG XL helpers. For example, reflecting a coordinate just outside an image maps `-1` to `0` and the width to the last column. The permutation context must reach 7 starting at 64, and lowering the cap to 6 fails for input 64.
 

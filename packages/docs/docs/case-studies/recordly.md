@@ -17,14 +17,14 @@ sidebar_label: Recordly
 
 ## Run it yourself
 
+Check out the branch and run the verification:
+
 ```sh
 git clone --branch verifyscript-contracts https://github.com/bhouston/Recordly.git
 cd Recordly
 npm ci --ignore-scripts
 npm run verify
 ```
-
-The full check stops during store analysis. All 42 generated checks passed separately. The table retains the most recent complete review.
 
 ## Example contract
 

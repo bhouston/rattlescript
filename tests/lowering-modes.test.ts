@@ -44,7 +44,7 @@ function lowered(text: string, bind?: (source: ts.SourceFile) => void, float64 =
   const read = host.getSourceFile.bind(host);
   host.getSourceFile = (file, ...args) => (file === source.fileName ? source : read(file, ...args));
   const program = ts.createProgram([source.fileName], options, host);
-  return lower(source, program.getTypeChecker(), pack, float64, true).diagnostics.map((d) => d.message);
+  return lower(source, program.getTypeChecker(), pack, { float64, forceMixed: true }).diagnostics.map((d) => d.message);
 }
 
 const external = 'External methods are only supported in executable code';

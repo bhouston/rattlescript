@@ -15,14 +15,14 @@ sidebar_label: decimal.js
 
 ## Run it yourself
 
+Check out the branch and run the verification:
+
 ```sh
 git clone --branch verifyscript-contracts https://github.com/bhouston/decimal.js.git
 cd decimal.js
 npm install
 npm run verify
 ```
-
-The batch review reproduced all 41 contract proofs.
 
 ## Example contract
 

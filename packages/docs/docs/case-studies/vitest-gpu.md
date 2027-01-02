@@ -15,14 +15,14 @@ sidebar_label: vitest-gpu
 
 ## Run it yourself
 
+Check out the branch and run the verification:
+
 ```sh
 git clone https://github.com/bhouston/vitest-gpu.git
 cd vitest-gpu
 pnpm install --frozen-lockfile
 pnpm verify
 ```
-
-The repository’s [CI checks](https://github.com/bhouston/vitest-gpu/pull/138) run this command on pull requests and verify 6 functions.
 
 ## Example contract
 
@@ -67,7 +67,7 @@ The table lists all 18 functions that are not verified. Some have more than one 
 
 ## How it was integrated
 
-We wrote the contracts in JSDoc and installed `verifyscript` as a development dependency. The `verify` script runs `vsc --safe-integer` against `packages/vitest-environment-webgpu-node`.
+We wrote the contracts in JSDoc and installed `verifyscript` as a development dependency. The root `verify.config.js` enables safe-integer arithmetic for `packages/vitest-environment-webgpu-node`.
 
 The [helper contracts](https://github.com/bhouston/vitest-gpu/pull/124/files) cover three functions. The [canvas getter contracts](https://github.com/bhouston/vitest-gpu/pull/128/files) require `clientWidth` to return `this.width` and `clientHeight` to return `this.height`. When we changed the width getter to return the height, VerifyScript found a canvas with width 1 and height 0.
 

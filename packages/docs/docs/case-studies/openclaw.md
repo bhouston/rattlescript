@@ -15,14 +15,14 @@ sidebar_label: OpenClaw
 
 ## Run it yourself
 
+Check out the branch and run the verification:
+
 ```sh
-git clone --depth 1 --filter=blob:none --branch verifyscript-contracts https://github.com/bhouston/openclaw.git
+git clone --branch verifyscript-contracts https://github.com/bhouston/openclaw.git
 cd openclaw
 pnpm install --frozen-lockfile
-pnpm verify:contracts
+pnpm verify
 ```
-
-The batch review reproduced 178 of the 250 contract proofs and left 72 unmatched.
 
 ## Example contract
 

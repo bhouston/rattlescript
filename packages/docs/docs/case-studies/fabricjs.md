@@ -15,14 +15,14 @@ sidebar_label: Fabric.js
 
 ## Run it yourself
 
+Check out the branch and run the verification:
+
 ```sh
 git clone --branch verifyscript-contracts https://github.com/bhouston/fabric.js.git
 cd fabric.js
 pnpm install --frozen-lockfile
 pnpm verify
 ```
-
-The batch review reproduced all 184 contract proofs.
 
 ## Example contract
 

@@ -15,14 +15,14 @@ sidebar_label: axios-eventsource
 
 ## Run it yourself
 
+Check out the branch and run the verification:
+
 ```sh
 git clone https://github.com/bhouston/axios-eventsource.git
 cd axios-eventsource
 pnpm install --frozen-lockfile
 pnpm verify
 ```
-
-The repository’s [CI checks](https://github.com/bhouston/axios-eventsource/pull/128) run this command on pull requests and verify 7 functions.
 
 ## Example contract
 

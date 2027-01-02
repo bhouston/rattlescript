@@ -15,14 +15,14 @@ sidebar_label: Axios
 
 ## Run it yourself
 
+Check out the branch and run the verification:
+
 ```sh
 git clone --branch verifyscript-contracts https://github.com/bhouston/axios.git
 cd axios
 npm ci
 npm run verify
 ```
-
-The batch review reproduced all 43 contract proofs.
 
 ## Example contract
 

@@ -15,14 +15,14 @@ sidebar_label: Day.js
 
 ## Run it yourself
 
+Check out the branch and run the verification:
+
 ```sh
 git clone --branch verifyscript-contracts https://github.com/bhouston/dayjs.git
 cd dayjs
 npm ci
 npm run verify
 ```
-
-The batch review reproduced all 97 contract proofs.
 
 ## Example contract
 

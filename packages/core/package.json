@@ -39,6 +39,10 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./option-policy": {
+      "types": "./dist/option-policy.d.ts",
+      "default": "./dist/option-policy.js"
+    },
     "./clause-syntax": {
       "types": "./dist/clause-syntax.d.ts",
       "default": "./dist/clause-syntax.js"

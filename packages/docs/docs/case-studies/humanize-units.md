@@ -15,14 +15,14 @@ sidebar_label: humanize-units
 
 ## Run it yourself
 
+Check out the branch and run the verification:
+
 ```sh
 git clone https://github.com/bhouston/humanize-units.git
 cd humanize-units
 pnpm install --frozen-lockfile
 pnpm verify
 ```
-
-The repository’s [CI checks](https://github.com/bhouston/humanize-units/pull/92) run this command on pull requests and verify 2 functions.
 
 ## Example contract
 

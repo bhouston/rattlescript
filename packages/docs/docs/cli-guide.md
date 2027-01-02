@@ -32,7 +32,7 @@ Run `vsc check --modular` or use `modular: true` to load independent modules in 
 
 Run `vsc check --workers 4` to use up to four solver processes, or set `workers: 4` in `verify.config.ts` for bare `vsc`. The default is one. Use `--workers 1` to override a project setting. Each process needs its own JavaScript heap and solver memory, so choose a count that fits your machine.
 
-Independent groups of modules can run in parallel during ordinary checks and reviews. Files connected by runtime imports or method proofs stay together. A single group, watch sessions, proof replay, clause coverage, evidence collection and test generation use the sequential solver.
+Independent groups of modules can run in parallel during ordinary checks and reviews. Files connected by runtime imports or method proofs stay together. Watch sessions share a live proof cache and reject both `--modular` and `--workers`. A single group, proof replay, clause coverage, evidence collection and test generation use the sequential solver.
 
 `vsc check` checks contracts and built-in rules. `vsc checkout.js` is shorthand for `vsc check checkout.js`.
 

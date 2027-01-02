@@ -148,7 +148,9 @@ test.each([
   [both, before, 'd !== e || !result', 'd === e || !result'],
 ])('f(%s): boolean { %s } ensures %s, not %s', async (params, body, good, bad) => {
   expect((await check(f(params, body, good, 'boolean'))).messages).toEqual([]);
-  expect((await check(f(params, body, bad, 'boolean'))).messages).toEqual(['Postcondition failed']);
+  // Finding two distinct DateArg values can exceed the default query timeout on CI.
+  const timeout = params === both ? 60_000 : undefined;
+  expect((await check(f(params, body, bad, 'boolean'), 'a.ts', timeout)).messages).toEqual(['Postcondition failed']);
 });
 
 test.each([

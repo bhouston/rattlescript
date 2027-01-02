@@ -15,14 +15,14 @@ sidebar_label: Formal JavaScript
 
 ## Run it yourself
 
+Check out the branch and run the verification:
+
 ```sh
 git clone --branch verifyscript-contracts https://github.com/bhouston/formaljs.git
 cd formaljs
 pnpm install --frozen-lockfile
 pnpm verify
 ```
-
-The batch review reproduced all 22 contract proofs.
 
 ## Example contract
 
