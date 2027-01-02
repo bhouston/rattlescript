@@ -1,4 +1,5 @@
 import { configureSchemas, schemaDeclarationException } from './schema-providers.js';
+import { isolatedTypeScript } from './isolated-typescript.js';
 import { entryOnly } from './entry-value.js';
 import { basename, dirname, resolve } from 'node:path';
 import { registerClasses, registerMissing, registerWrong } from './class-fields.js';
@@ -26,6 +27,8 @@ import {
   describedScript,
   implementationFile,
   javascriptFile,
+  javascriptSource,
+  erasableFile,
   sourceOfMethod,
   typescriptFile,
   urlScripts,
@@ -385,6 +388,7 @@ function rewriteProgram(
     proposed?: string;
     native: ReadonlyMap<string, Parsed>;
     loadProof: (path: string) => void;
+    stripped: Map<string, string>;
   },
   options: ts.CompilerOptions,
   packs: Packs,
@@ -429,7 +433,7 @@ function rewriteProgram(
       const [parsing] = format;
       const { languageVersion, impliedNodeFormat } =
         typeof parsing === 'object' ? parsing : { languageVersion: parsing, impliedNodeFormat: undefined };
-      const generated = classes?.generated.get(path)?.text;
+      const generated = inputs.stripped.get(path) ?? classes?.generated.get(path)?.text;
       const source = () =>
         generated === undefined
           ? parse(path, ...format)
@@ -548,6 +552,7 @@ function rewriteProgram(
     config.useFrames ? config : undefined,
     projected && !classes && inputs.others.length ? [...inputs.files, ...inputs.others] : undefined,
     () => (written ??= sourceProgram(inputs.files, options, sourceHost)),
+    inputs.stripped,
   );
   // Functions that contracts call by name. Native clauses read only `implies` that way.
   const calls = new Set(native.size ? ['implies'] : []);
@@ -581,6 +586,7 @@ function rewriteProgram(
     if (projected && path === globalsLib) return isolatedGlobals();
     let parsed = native.get(path);
     let proof: ReturnType<typeof checkedImport>;
+    const kind = inputs.stripped.has(path) ? ts.ScriptKind.JS : undefined;
     if (!parsed) {
       // Use the proposed text in both passes, including the original class
       // declarations used to map method diagnostics back to the source.
@@ -597,7 +603,7 @@ function rewriteProgram(
         typed && !typed.isDeclarationFile && implementationFile(path)
           ? exportClauses(typed, path, declaration)
           : undefined;
-      const loaded = moved ? ts.createSourceFile(path, moved.text, format, true) : typed;
+      const loaded = moved ? ts.createSourceFile(path, moved.text, format, true, kind) : typed;
       if (loaded && definitions.includes(path)) {
         if (projectPacks.has(path)) return annotateDeclarations(packForChecker(loaded), format);
         packSources.set(path, loaded);
@@ -611,7 +617,7 @@ function rewriteProgram(
         spelling.set(path, moved ? tagWarnings(loaded).map(moved.back) : tagWarnings(loaded));
       // Read the same clauses for shadowing checks and for proof generation.
       const normalized = loaded && !loaded.isDeclarationFile && implementationFile(path) && contractSpelling(loaded);
-      const original = normalized ? ts.createSourceFile(path, normalized, format, true) : loaded;
+      const original = normalized ? ts.createSourceFile(path, normalized, format, true, kind) : loaded;
       if (
         !projected &&
         original &&
@@ -623,7 +629,7 @@ function rewriteProgram(
         classFiles.set(path, original);
       if (original?.isDeclarationFile && !platformFile(original)) return annotateDeclarations(original, format);
       if (!original || original.isDeclarationFile || !implementationFile(path)) return original;
-      if (projected && !javascriptFile.test(path)) return original;
+      if (projected && !javascriptSource(original)) return original;
       if (keepOriginals && projected) originals.set(path, original.text);
       for (const { name } of contractCalls(original, projected)) calls.add(name);
       const fields: MethodFields | undefined = usage && new Map();
@@ -667,14 +673,14 @@ function rewriteProgram(
         suppressions.set(path, problems);
       }
       if (fields && (fields.size || fields.permissions || fields.dependencies)) usage?.set(path, fields);
-      if (!annotated) return javascriptFile.test(path) ? withNumericTypes(original, format) : original;
+      if (!annotated) return javascriptSource(original) ? withNumericTypes(original, format) : original;
       if ('message' in annotated) {
         annotationErrors.set(path, annotated);
         if (projected) {
           rejectedSources.set(path, original);
           return ts.createSourceFile(path, '', format, true);
         }
-        return javascriptFile.test(path) ? withNumericTypes(original, format) : original;
+        return javascriptSource(original) ? withNumericTypes(original, format) : original;
       }
       for (const name of annotated.dependencyCalls ?? []) calls.add(name);
       annotations.set(path, annotated);
@@ -682,8 +688,8 @@ function rewriteProgram(
     }
     // A comment copied into a projection must not hide an error there.
     const text = projected ? parsed.text.replace(/@ts-(?=ignore|nocheck|expect-error)/g, '@ts_') : parsed.text;
-    const ast = ts.createSourceFile(path, text, format, true, parsed.flow ? ts.ScriptKind.TS : undefined);
-    const source = !parsed.flow && javascriptFile.test(path) ? withNumericTypes(ast, format) : ast;
+    const ast = ts.createSourceFile(path, text, format, true, parsed.flow ? ts.ScriptKind.TS : kind);
+    const source = !parsed.flow && javascriptSource(ast) ? withNumericTypes(ast, format) : ast;
     parsed.bind(source);
     proof?.mark(source);
     return source;
@@ -931,10 +937,22 @@ export function loadProgram(paths: string[], config: Settings, request: LoadRequ
   // in for the imports and local types that it leaves out.
   const { exactOptionalPropertyTypes } = config.compilerOptions ?? {};
   const options = checkerOptions(config.projected ? { exactOptionalPropertyTypes } : config.compilerOptions);
+  const stripped = new Map<string, string>();
+  if (config.projected && !classes) {
+    for (const file of files) {
+      if (!erasableFile.test(file)) continue;
+      const text = ts.sys.readFile(file);
+      if (text === undefined) continue;
+      const result = isolatedTypeScript(file, text);
+      if (typeof result === 'string') stripped.set(file, result);
+      else diagnostics.push(result);
+    }
+    if (diagnostics.length) return { rejected: diagnostics, tagWarnings: [] };
+  }
   const packs = selectPacks(ambient, config, files);
   diagnostics.push(...packs.diagnostics);
   const { program, others, calls, packSources, annotations, ...rewritten } = rewriteProgram(
-    { files, others: otherFiles, ambient, proposed: roots[0], native, loadProof },
+    { files, others: otherFiles, ambient, proposed: roots[0], native, loadProof, stripped },
     options,
     packs,
     config,

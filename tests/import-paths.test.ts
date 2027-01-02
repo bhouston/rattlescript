@@ -269,7 +269,7 @@ test('an isolated check names the TypeScript file that an import leads to', asyn
   const { verified, diagnostics } = await verify([join(dir, 'a.js')], { isolated: true });
   expect(verified).toEqual([]);
   expect(diagnostics.map((d) => d.message)).toEqual([
-    `--isolated reads only JavaScript files, and this import leads to ${join(dir, 'b.ts')}. Check the file without --isolated`,
+    `This import leads to ${join(dir, 'b.ts')}. Select its erasable source explicitly or check without --isolated`,
   ]);
 });
 

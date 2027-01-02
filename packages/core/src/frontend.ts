@@ -405,7 +405,7 @@ import {
 } from './declared-sorts.js';
 import { constantType, parameterType, resultType, returnType } from './signature-types.js';
 import { isLemma, isNative, proofOnly, refinement, commentReturnType, commentType } from './syntax.js';
-import { builtIn, javascriptFile, relativePath } from './extensions.js';
+import { builtIn, javascriptSource, relativePath } from './extensions.js';
 import { libraryTypes, packOf, platformFile, platformGlobal, type Libraries } from './library.js';
 import { processBinding, processValue, emptyTick } from './lower-process.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
@@ -5877,7 +5877,7 @@ export function lower(
       owner = entry.fn.name;
       // In TypeScript code the type annotations decide, not the JSDoc types.
       const { declaration } = entry;
-      const script = javascriptFile.test(declaration.getSourceFile().fileName);
+      const script = javascriptSource(declaration.getSourceFile());
       const hidden = script && entry.fn.trusted && lostSignature(declaration);
       if (hidden) fail(declaration, hidden);
       const lost = script && !entry.fn.trusted && lostType(declaration);

@@ -21,8 +21,8 @@ test('rejects invalid options before attempting to read sources', async () => {
   await expect(verify([])).rejects.toThrow('Provide at least one source file');
   // @ts-expect-error JavaScript callers can pass unknown modes.
   await expect(verify(['input.js'], { numericMode: 'decimal' })).rejects.toThrow('Invalid numeric mode');
-  await expect(verify(['input.ts'], { isolated: true })).rejects.toThrow(
-    'Isolated verification requires JavaScript inputs',
+  await expect(verify(['input.tsx'], { isolated: true })).rejects.toThrow(
+    'Isolated verification requires JavaScript or erasable TypeScript inputs',
   );
   await expect(suggestProperties('input.ts')).rejects.toThrow('Property suggestions require JavaScript');
 });

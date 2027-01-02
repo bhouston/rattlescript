@@ -39,7 +39,7 @@ const shared = {
 export const sharedOptions = Object.keys(shared);
 
 const options = z.strictObject({
-  project: text.optional(),
+  project: z.union([text, z.literal(false)]).optional(),
   files: z.array(text).min(1).optional(),
   export: target.optional(),
   ...shared,
@@ -113,6 +113,7 @@ const check = options
   })
   .extend({ name: text.regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/) })
   .refine((c) => !!c.project !== !!c.files, 'Each check needs either files or project')
+  .refine((c) => c.project !== false || (c.files && c.isolated), 'project: false requires isolated: true and files')
   .refine((c) => [c.float64, c.safeInteger, c.mixed].filter(Boolean).length <= 1, 'Choose one numeric mode');
 
 const suiteOptions = new Set([
@@ -131,6 +132,7 @@ const suiteOptions = new Set([
 export const schema = options
   .extend({ checks: z.array(check).min(1).optional() })
   .refine((c) => !(c.files && c.project), 'Choose either files or project')
+  .refine((c) => c.project !== false || (c.files && c.isolated), 'project: false requires isolated: true and files')
   .refine(
     (c) => !c.checks || new Set(c.checks.map((x) => x.name)).size === c.checks.length,
     'Check names must be unique',

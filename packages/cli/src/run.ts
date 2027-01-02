@@ -40,7 +40,7 @@ export async function runCli(argv: string[], loadCommands: () => Promise<Command
               );
             if (Array.isArray(args.files) && !args.files.length && args.project === undefined) {
               if (inputs.files) args.files = inputs.files;
-              if (inputs.project) args.project = inputs.project;
+              if (inputs.project || (inputs.project === false && args.isolated)) args.project = inputs.project;
             }
           })
           .scriptName(name)

@@ -35,4 +35,9 @@ function unavailable() {
   throw new Error('Unavailable in the playground');
 }
 // Used only for generated tests, incremental sessions, directory arguments and projects.
-export { unavailable as join, unavailable as relative, unavailable as isDeepStrictEqual };
+export {
+  unavailable as stripTypeScriptTypes,
+  unavailable as join,
+  unavailable as relative,
+  unavailable as isDeepStrictEqual,
+};

@@ -30,8 +30,8 @@ export const snapshotCall = '__verifyscript_js_snapshot';
 export const nativeCall = '__verifyscript_js_native';
 
 /** The declaration of `old`, as the last statement of a file, or of {@link snapshotCall} or {@link nativeCall}. */
-export const entryDeclaration = (file: string, name = 'old') =>
-  javascriptFile.test(file)
+export const entryDeclaration = (file: string, name = 'old', erased = false) =>
+  erased || javascriptFile.test(file)
     ? `/** @type {<T>(value: T) => T} */ var ${name};\n`
     : `declare function ${name}<T>(value: T): T;\n`;
 

@@ -48,7 +48,7 @@ export interface Settings {
   argv: string[];
   defaults?: Record<string, unknown>;
   files?: string[];
-  project?: string;
+  project?: string | false;
 }
 
 export async function configArguments(args: string[]): Promise<Settings> {
@@ -133,6 +133,6 @@ function resolveSettings(
     argv,
     defaults,
     files: files?.map(path),
-    project: project && command !== 'test' ? path(project) : undefined,
+    project: command === 'test' || project === undefined ? undefined : project === false ? false : path(project),
   };
 }

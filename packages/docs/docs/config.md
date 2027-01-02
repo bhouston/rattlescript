@@ -183,6 +183,21 @@ export default defineConfig({
 
 Use either `files` or `project`. Each [glob](cli-guide.md#name-files-with-globs) must match a source file. With neither setting, `vsc check` uses the nearest `tsconfig.json`.
 
+## Check erasable TypeScript
+
+An isolated check can name `.ts`, `.mts` and `.cts` files alongside JavaScript. It requires a Node.js runtime with `module.stripTypeScriptTypes`. The check strips TypeScript syntax in memory and uses each source file's original path and positions. Source modules do not run. Config files still run as Node.js code.
+
+```js
+module.exports = {
+  isolated: true,
+  files: ['src/format.ts', 'src/units.ts', 'src/round.js'],
+};
+```
+
+Write the input and result types in JSDoc. Isolated proofs assume those declarations hold at runtime. A TypeScript annotation such as `n: 1` supplies no such fact. List the TypeScript helpers a proof needs in the same check. Type-only imports disappear. Enums, parameter properties, decorators and TSX require a different check. To use TypeScript's checked signatures, omit `isolated` and check the project.
+
+By default, the CLI still discovers the applicable `tsconfig.json`. If isolated files span independent projects, you can add `project: false` to the config alongside `files` and `isolated: true`. This skips project discovery, including compiler options and declaration files supplied by the projects. Use it only if the default runtime model and explicitly selected packs describe those inputs. Keep interacting files together so the verifier can see writes across files.
+
 ## Override a setting
 
 ```sh

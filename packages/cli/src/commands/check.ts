@@ -119,7 +119,7 @@ export const command = defineCommand({
         conflicts: 'isolated',
         describe: 'Assume all consumers of exported default helper objects use static imports in this project',
       },
-      isolated: { type: 'boolean', describe: 'Check only annotated JavaScript functions and instance methods' },
+      isolated: { type: 'boolean', describe: 'Check JSDoc contracts in JavaScript and erasable TypeScript' },
       'contracts-only': {
         type: 'boolean',
         conflicts: ['all', 'isolated', 'require-postconditions'],

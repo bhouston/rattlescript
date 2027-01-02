@@ -550,7 +550,7 @@ function insertClauses(
         )
           resultType = 'Awaited<' + resultType + '>';
         text +=
-          projected === 'flow' || typescriptFile.test(file)
+          projected === 'flow' || (!projected && typescriptFile.test(file))
             ? '(result: ' + resultType + ') => '
             : '/** @param {' + resultType + '} result */ (result) => ';
       }
@@ -1197,8 +1197,9 @@ export function annotate(
   ...options: OptionsOfAnnotate
 ): Parsed | Rejection | undefined {
   // The contract tag is only in a comment, so most files need no copy.
+  const kind = (options[0] || options[4] === true) && typescriptFile.test(file) ? ts.ScriptKind.JS : undefined;
   const source = directiveWord.test(givenInput)
-    ? ts.createSourceFile(file, givenInput, ts.ScriptTarget.ES2022, true)
+    ? ts.createSourceFile(file, givenInput, ts.ScriptTarget.ES2022, true, kind)
     : undefined;
   const copies = source && copyObjectMethods(source);
   if (!copies) {
@@ -1298,7 +1299,7 @@ export function annotate(
   if (problem) return { ...problem, ...(others.length && { others }) };
   const result = annotateText(file, copies.text, ...options);
   if (!result) return;
-  const copied = ts.createSourceFile(file, copies.text, ts.ScriptTarget.ES2022, false);
+  const copied = ts.createSourceFile(file, copies.text, ts.ScriptTarget.ES2022, false, kind);
   const back = <T extends Diagnostic>(d: T): T => ({
     ...d,
     ...at(copies.origin(copied.getPositionOfLineAndCharacter(d.line - 1, d.column - 1))),
@@ -1346,12 +1347,13 @@ function annotateText(
   // The names of the inserted calls are reserved in every file.
   const tagged = [...input.matchAll(/@(\w+)/g)].some((m) => intended(m[1]!, knownTags));
   if (!project && !tagged && !input.includes(prefix)) return;
-  let source = ts.createSourceFile(file, input, ts.ScriptTarget.ES2022, true);
+  const kind = (project || projected === true) && typescriptFile.test(file) ? ts.ScriptKind.JS : undefined;
+  const parse = (text: string) => ts.createSourceFile(file, text, ts.ScriptTarget.ES2022, true, kind);
+  let source = parse(input);
   const expressions = boundExpressions(source);
-  if (expressions !== undefined)
-    source = ts.createSourceFile(file, (input = expressions), ts.ScriptTarget.ES2022, true);
+  if (expressions !== undefined) source = parse((input = expressions));
   const plain = withoutExamples(source);
-  if (plain !== undefined) source = ts.createSourceFile(file, (input = plain), ts.ScriptTarget.ES2022, true);
+  if (plain !== undefined) source = parse((input = plain));
   function diagnostic(offset: number, message: string): Diagnostic {
     const pos = source.getLineAndCharacterOfPosition(offset);
     return { file, line: pos.line + 1, column: pos.character + 1, message };
@@ -1359,10 +1361,10 @@ function annotateText(
 
   const named = clauseNames(source);
   if (named?.problem) return diagnostic(named.problem.offset, named.problem.message);
-  if (named) source = ts.createSourceFile(file, (input = named.text), ts.ScriptTarget.ES2022, true);
+  if (named) source = parse((input = named.text));
   const labels = named?.labels ?? [];
   const namespaces = project && !classesOnly ? namedNamespaces(source) : undefined;
-  if (namespaces) source = ts.createSourceFile(file, (input = namespaces.text), ts.ScriptTarget.ES2022, true);
+  if (namespaces) source = parse((input = namespaces.text));
   /** Name the members of a namespace import as the file does. */
   const asWritten = <T extends Diagnostic>(d: T): T =>
     namespaces ? { ...d, message: d.message.replace(/\w+/g, (word) => namespaces.names.get(word) ?? word) } : d;
@@ -1541,12 +1543,12 @@ function annotateText(
     ) +
     " } from '@verifyscript/core';\n" +
     [snapshotCall, nativeCall]
-      .map((name) => (inserted.text.includes(name) ? entryDeclaration(file, name) : ''))
+      .map((name) => (inserted.text.includes(name) ? entryDeclaration(file, name, !!kind) : ''))
       .join('') +
     // Only the verifier knows the state at entry, so `old` is no export. A module's own `old` wins.
     (!/\bold\(/.test(source.text) || source.statements.some((s) => declaredNames(s).has('old'))
       ? ''
-      : entryDeclaration(file));
+      : entryDeclaration(file, undefined, !!kind));
   let generated: ts.SourceFile | undefined;
   return {
     text,
