@@ -293,6 +293,38 @@ export function copiedValues(
     const type = typeAt(p, checker);
     return p.dotDotDotToken ? (type.getNumberIndexType() ?? type) : type;
   };
+  // The same array element can be reached through many nested literals. The answer also
+  // depends on which parameter, member and default the argument reaches.
+  type Comparison = { message: string } | undefined;
+  const comparisons = new Map<ts.Expression, Map<ts.Type, Map<string, Comparison>>>();
+  let comparisonCount = 0;
+  let complete = false;
+  const compareOrigins = (value: ts.Expression, target: ts.Type, path: readonly string[], isDefined: boolean) => {
+    let targets = comparisons.get(value);
+    if (!targets) comparisons.set(value, (targets = new Map()));
+    let results = targets.get(target);
+    if (!results) targets.set(target, (results = new Map()));
+    // One expression can supply dozens of distinct fields in a large project.
+    // Keep the bound across the graph so later fields can still reuse answers.
+    const key = JSON.stringify([isDefined, ...path]);
+    if (results.has(key)) return results.get(key);
+    // A cycle alone cannot establish that the enclosing literal fits.
+    results.set(key, { message: 'Cannot establish the type of a recursive argument' });
+    let result;
+    for (const origin of findOrigins(value)) {
+      result = misfit(origin, target, path, isDefined);
+      if (result) break;
+    }
+    if (!complete || comparisonCount >= 50_000) {
+      results.delete(key);
+      if (!results.size) targets.delete(target);
+      if (!targets.size) comparisons.delete(value);
+    } else {
+      results.set(key, result);
+      comparisonCount++;
+    }
+    return result;
+  };
   /** The same as `mismatchAt` for the type of a value, member by member for an object or an array that is written there. */
   const misfit = (
     value: ts.Expression,
@@ -305,10 +337,7 @@ export function copiedValues(
       return misfit(value.whenTrue, target, path, isDefined) ?? misfit(value.whenFalse, target, path, isDefined);
     const given = typeAt(value, checker);
     // The code can show what a value of type `any` is.
-    if (given.flags & ts.TypeFlags.Any) {
-      const known = findOrigins(value).filter((origin) => origin !== value && !isAny(origin));
-      return known.map((origin) => misfit(origin, target, path, isDefined)).find((found) => found);
-    }
+    if (given.flags & ts.TypeFlags.Any) return compareOrigins(value, target, path, isDefined);
     // A default replaces only undefined. In particular, null still reaches the store.
     const found =
       isDefined && !path.length
@@ -1138,7 +1167,20 @@ export function copiedValues(
     return { found, whole, visited, hub: joined };
   };
   /** The expressions that give a value, on the way from its origin to a place. */
-  const findOrigins = (value: ts.Expression) => walkFrom(value, false).found;
+  // A shared walk can change which mismatch appears first. Keep exact walks in discovery
+  // order and bound the total number of references retained for large arguments.
+  const exactOrigins = new Map<ts.Expression, ts.Expression[]>();
+  let cachedOrigins = 0;
+  const findOrigins = (value: ts.Expression) => {
+    const cached = exactOrigins.get(value);
+    if (cached) return cached;
+    const found = walkFrom(value, false).found.filter((origin) => origin !== value && !isAny(origin));
+    if (complete && cachedOrigins + found.length < 100_000) {
+      exactOrigins.set(value, found);
+      cachedOrigins += 1 + found.length;
+    }
+    return found;
+  };
   /** The origins of a value, also through another name of an object. Searches can share a part. */
   const sharedWalk = (value: ts.Expression, aliased: boolean): Walk => {
     const state = aliased ? aliases : direct;
@@ -1214,6 +1256,8 @@ export function copiedValues(
     }
   } while (count > before);
   forgetRoots();
+  // Only now can complete argument checks and their origin lists outlive a query.
+  complete = true;
 
   const origins = new Map<ts.Expression, Walk>();
   /** Whether a test holds for an origin of a value, also through another name of an object. */
