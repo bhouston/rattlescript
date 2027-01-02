@@ -109,10 +109,17 @@ test('accepts @fixed reads, prototype flags and defaults that follow the obligat
   });
 });
 
+test('a descriptor reports a bad constructor argument at the field it initializes', async () => {
+  const report = await check(source.replace('constructor(x,y,z){', 'constructor({x},y,z){'));
+  expect(report.verified).toEqual([]);
+  expect(report.diagnostics[0]?.message).toMatch(
+    /^Field position is given a value of another type .*Argument of type 'number' is not assignable/,
+  );
+});
+
 test.each([
   ['class Position {', 'class Base {}\nclass Position extends Base {'],
   ['constructor(x,y,z){', 'constructor(...x){'],
-  ['constructor(x,y,z){', 'constructor({x},y,z){'],
   ['constructor(x,y,z){', 'constructor(x,y){'],
   ['this.z=z;}', '}'],
   ['this.z=z;}', 'this.z=z;}\n  constructor(){}'],

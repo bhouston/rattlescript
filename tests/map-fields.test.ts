@@ -309,9 +309,19 @@ describe('a map in a field', () => {
     ['a write of the size', '@ensures true', 'this.ids.size = 0;', 'Unsupported use of size of a Map'],
     ['the size of a weak map', '@ensures this.data.size === 0', '', 'Unsupported use of size of a WeakMap'],
     ['clear of a weak map', '@ensures true', 'this.data.clear();', 'Unsupported call of clear of a WeakMap'],
-    ['null in a weak map', '@ensures true', 'this.data.set(null, a);', 'Expected the declared class'],
+    [
+      'null in a weak map',
+      '@ensures true',
+      'this.data.set(null, a);',
+      "Argument of type 'null' is not assignable to parameter of type 'Node'",
+    ],
     ['a map that can be null', '@ensures true', 'this.maybe.set(k, n);', 'The object can be null'],
-    ['a wrong key', '@ensures true', 'this.ids.set(n, n);', 'Expected string'],
+    [
+      'a wrong key',
+      '@ensures true',
+      'this.ids.set(n, n);',
+      "Argument of type 'number' is not assignable to parameter of type 'string'",
+    ],
   ])('rejects %s', async (_, contract, body, message) => {
     const { verified, messages } = await check(cache(contract, body, { members: put }));
     expect(verified).not.toContain('Cache.m');
@@ -387,11 +397,15 @@ export class Cache {
     `The values of this Map have the type ${type}. Only number, bigint, string and a class`;
   // `has(true) || has(false) || size === 0` lists every key only if all code is checked, and so for a value.
   test.each<[string, string, string]>([
-    ['a Boolean value', one('Map<string, boolean>'), values('boolean')],
+    ['a Boolean value', one('Map<string, boolean>', { add: 'this.m.set(k, true);' }), values('boolean')],
     ['a value of a numeric type', one('Map<string, uint8>'), values('uint8')],
-    ['a value of a literal union', one("Map<string, 'a' | 'b'>"), values("'a' | 'b'")],
-    ['a value that can be null', one('Map<string, ?Node>'), values('?Node')],
-    ['a map of maps', one('Map<string, Map<string, number>>'), values('Map<string, number>')],
+    ['a value of a literal union', one("Map<string, 'a' | 'b'>", { add: "this.m.set(k, 'a');" }), values("'a' | 'b'")],
+    ['a value that can be null', one('Map<string, ?Node>', { add: 'this.m.set(k, this.node);' }), values('?Node')],
+    [
+      'a map of maps',
+      one('Map<string, Map<string, number>>', { add: 'this.m.set(k, new Map());' }),
+      values('Map<string, number>'),
+    ],
     ['a Boolean key', one('Set<boolean>', { value: 'new Set()' }), 'The keys of this Set have the type boolean'],
     ['a readonly map', one(`Readonly${map}`), 'Unsupported call of set of a ReadonlyMap'],
     [
@@ -405,7 +419,7 @@ export class Cache {
         'has(k)',
         'has(this.node)',
       ),
-      'Assertion failed',
+      "Argument of type 'Node | null' is not assignable to parameter of type 'Node'",
     ],
     [
       'a class that extends Map',
@@ -527,7 +541,7 @@ export class Cache {
     this.raw = new Set();
   }
   /** @param {string} k */
-  put(k) { this.m.set(k, true); }
+  put(k) { ${type === 'Map<boolean, number>' ? 'this.m.set(true, 1);' : 'this.m.set(k, true);'} }
   /**
    * @param {string} k
    * ${contract.replace('\n', '\n   * ')}

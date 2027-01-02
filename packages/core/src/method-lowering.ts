@@ -4,11 +4,15 @@ import {
   arrayLength,
   popArray,
   pushArray,
-  absentField,
+  strictComparison,
+  compareTags,
+  tagIs,
+  fieldUpdate,
+  storeIfAbsent,
   isNil,
   bindFields,
   readField,
-  writeSaved,
+  prepareField,
   combined,
   parallelStores,
   unroll,
@@ -4483,7 +4487,7 @@ function lowerWith(
         if (tag === 0n ? !from.domain!.null : !from.domain!.undefined) continue;
         expr = {
           kind: 'conditional',
-          test: { kind: 'binary', op: '===', left: kind, right: { kind: 'literal', value: tag, loc }, loc },
+          test: tagIs(kind, tag, loc),
           yes: narrowTo(nothing(tag === 0n ? null : undefined, loc), sort).expr,
           else: expr,
           loc,
@@ -4495,10 +4499,10 @@ function lowerWith(
     /** `===`, `!==` or Object.is with a nullable field. Null and undefined equal only themselves. */
     function compareNullish(lowering: Lowering, node: ts.Expression, scope: Scope, mode: Mode): Typed | undefined {
       const same = ts.isCallExpression(node) && node.expression.getText() === 'Object.is' && !scope.has('Object');
-      const operator = ts.isBinaryExpression(node) ? node.operatorToken.kind : undefined;
-      const differs = operator === ts.SyntaxKind.ExclamationEqualsEqualsToken;
-      if (!same && !differs && operator !== ts.SyntaxKind.EqualsEqualsEqualsToken) return;
-      const [x, y] = ts.isBinaryExpression(node) ? [node.left, node.right] : (node as ts.CallExpression).arguments;
+      const comparison = strictComparison(node);
+      if (!same && !comparison) return;
+      const differs = comparison?.op === '!==';
+      const [x, y] = comparison ? [comparison.left, comparison.right] : (node as ts.CallExpression).arguments;
       if (!x || !y) return;
       const [a, b] = [x, y].map((side) => nullish(lowering, side, scope, mode));
       const loc = location(node);
@@ -4522,14 +4526,6 @@ function lowerWith(
         const [is, not] = ['===', '!=='].map((op) => test(op, value, { kind: 'null', loc }));
         if (object?.known) return { sort: 'boolean', expr: test(differs ? '||' : '&&', is!, not!) };
       }
-      if (!a?.domain && !b?.domain && !(a && b)) return;
-      const is = (side: Nullish, value: bigint) => test('===', side.kind, { kind: 'literal', value, loc });
-      const not = (operand: Expr): Expr => ({ kind: 'unary', op: '!', operand, loc });
-      // Of null and undefined, the field holds only what its type lists. `scalarValue` relies on that too.
-      const holds = ({ domain, ...side }: Nullish) =>
-        domain?.null === domain?.undefined
-          ? test('&&', not(is(side, 0n)), not(is(side, 1n)))
-          : not(is(side, domain!.null ? 0n : 1n));
       const comparedSort =
         a?.domain?.bigint || b?.domain?.bigint
           ? 'bigint'
@@ -4552,14 +4548,7 @@ function lowerWith(
           payload(b ? b.value : lowering.expression(y, scope, mode), y),
         );
       };
-      let expr: Expr;
-      if (!a || !b) expr = test('&&', holds((a ?? b)!), equal());
-      else if (!a.domain || !b.domain) expr = test('===', a.kind, b.kind);
-      else {
-        const both = (value: bigint) => test('&&', is(a, value), is(b, value));
-        expr = test('||', test('||', both(0n), both(1n)), test('&&', test('&&', holds(a), holds(b)), equal()));
-      }
-      return { sort: 'boolean', expr: differs ? not(expr) : expr };
+      return compareTags(a, b, equal, differs, loc);
     }
 
     /** The kind of a value, which has to be one that the domain of the field or the result has. */
@@ -5957,9 +5946,10 @@ function lowerWith(
       scope: Scope,
     ): Stmt[] | undefined {
       const assignment = ts.isBinaryExpression(node);
-      const left: ts.Expression = assignment ? node.left : node.operand;
-      let right = assignment ? node.right : left;
-      const operator = assignment ? node.operatorToken.kind : node.operator;
+      const update = fieldUpdate(node);
+      if (!update) return;
+      const { target: left, operator } = update;
+      let right = update.value;
       const op = compoundOperator(operator);
       if (
         operator === ts.SyntaxKind.QuestionQuestionEqualsToken &&
@@ -5971,8 +5961,8 @@ function lowerWith(
         if (!target?.domain || !target.declared) return;
         const loc = location(node);
         access(self, left.name.text, 'read', left, {});
-        const test = absentField(target.kind, loc, target.domain);
-        return [{ kind: 'if', test, yes: storeNullish(lowering, target, left.getText(), right, scope), else: [], loc }];
+        const writes = storeNullish(lowering, target, left.getText(), right, scope);
+        return [storeIfAbsent(target.kind, writes, loc, target.domain)];
       }
       if (!op && operator !== ts.SyntaxKind.EqualsToken) return;
       if (!op && ts.isArrayLiteralExpression(left)) {
@@ -6384,23 +6374,18 @@ function lowerWith(
         rhs.push({ kind: 'const', name: shared, expr: stored.expr, loc });
         stored = { ...stored, expr: { kind: 'var', name: shared, loc } };
       }
-      const targets = places.map(({ object, key, declared, id, resizes }): FieldAssignment => ({
-        before: [{ kind: 'const', name: '#owner' + id, expr: object, loc }],
-        writes: [
-          { kind: 'const', name: '#stored' + id, expr: assigned(stored, declared, right), loc },
-          ...writeSaved(
-            {
-              key,
-              object: name(id, '#owner'),
-              sort: declared.sort,
-              refinement: declared.refinement,
-              resize: resizes ? (next, old) => shorter('#shorter' + id, next, old) : undefined,
-            },
-            '#stored' + id,
-            loc,
-          ),
-        ],
-      }));
+      const targets = places.map(({ object, key, declared, id, resizes }): FieldAssignment => {
+        const target = prepareField(object, id, loc);
+        const writes = target.store(assigned(stored, declared, right), [
+          {
+            key,
+            sort: declared.sort,
+            refinement: declared.refinement,
+            resize: resizes ? (next, old) => shorter('#shorter' + id, next, old) : undefined,
+          },
+        ]);
+        return { before: target.before, writes };
+      });
       return assignFields(targets, rhs);
     }
 

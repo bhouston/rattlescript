@@ -269,3 +269,9 @@ export const sourceOfMethod = (path: string) =>
   path.endsWith(methodMark) ? path.slice(0, -methodMark.length) : undefined;
 
 export const extensionOf = (path: string) => /\.\w+$/.exec(path)?.[0];
+
+/** Runtime project files whose writes can affect proofs. */
+export const isImplementation = (program: ts.Program) => (source: ts.SourceFile) =>
+  !source.isDeclarationFile &&
+  !program.isSourceFileFromExternalLibrary(source) &&
+  !/[\\/]annotations\.ts$/.test(source.fileName);

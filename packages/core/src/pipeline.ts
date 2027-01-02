@@ -45,6 +45,7 @@ import {
   typescriptFile,
   urlPaths,
   urlScripts,
+  isImplementation,
 } from './extensions.js';
 import { contracted, createsFunction, lower, uncheckedUses } from './frontend.js';
 import { numberWarnings } from './number-warnings.js';
@@ -77,6 +78,7 @@ import {
   instanceCaller,
   scalarClassCaller,
   classesAsJavaScript,
+  sourceClasses,
   keptClasses,
   type ImportClass,
 } from './ts-classes.js';
@@ -93,9 +95,8 @@ import {
 } from './untrusted.js';
 import { strictStores } from './strict-stores.js';
 import { checkSettings, type Settings } from './settings.js';
-import { indirectStores, outsideStores } from './outside-stores.js';
-import { namedWrites } from './module-writes.js';
-import { mayDerive, memberPlace, unrelatedObjects, type Overrider } from './patches.js';
+import { outsideStores } from './outside-stores.js';
+import { unrelatedObjects, type Overrider } from './patches.js';
 import { browserArguments, browserObjects, otherMaps, seenAs, wrongStores, type BuiltinWrite } from './wrong-stores.js';
 import { namesOf } from './scopes.js';
 import { boundArrow, functionNames, loadsNothing, moduleSpecifier } from './module-scope.js';
@@ -139,6 +140,10 @@ function countFunctions(source: ts.SourceFile, includeMethods: boolean): number 
   return count;
 }
 
+// TypeScript lists every module specifier that it resolves, including import types and JSDoc.
+const moduleNames = (source: ts.SourceFile | undefined) =>
+  (source as { imports?: ts.StringLiteralLike[] } | undefined)?.imports ?? [];
+
 // Group roots sharing a relative dependency. Every implementation in the
 // group is checked exactly once, including imports omitted from the CLI.
 // A type import loads nothing, so the files behind it are only read for their types.
@@ -149,16 +154,17 @@ function connectedFiles(
   { verbatimModuleSyntax: verbatim = false, allowImportingTsExtensions: direct = false }: ts.CompilerOptions,
   /** The files with proofs that the methods of a file need. A projection has no imports. */
   proofs: (file: string) => readonly string[] = () => [],
+  sourceOf: (file: string) => ts.SourceFile | undefined = (file) => program.getSourceFile(file),
 ): { groups: string[][]; types: string[]; loaded: (group: string[], later?: boolean) => string[] } {
   const checker = program.getTypeChecker();
   const edges = new Map<string, Set<string>>();
   const types = new Set<string>();
   function* imports(file: string) {
-    const source = program.getSourceFile(file);
+    const source = sourceOf(file);
     const written = [
       ...(source?.statements ?? []),
       // `@import` tags, and types such as `import('./b.js').T`. TypeScript lists every specifier that it resolves.
-      ...((source as { imports?: ts.StringLiteralLike[] } | undefined)?.imports ?? [])
+      ...moduleNames(source)
         .map(({ parent }) => parent)
         .filter((node) => ts.isJSDocImportTag(node) || ts.isLiteralTypeNode(node)),
     ];
@@ -178,7 +184,7 @@ function connectedFiles(
   }
   /** The scripts that imports such as `./c.js?x` load. TypeScript does not find them, so they are no part of a group. */
   const urlImports = (file: string) =>
-    (program.getSourceFile(file)?.statements ?? []).flatMap((node) => {
+    (sourceOf(file)?.statements ?? []).flatMap((node) => {
       const name = moduleSpecifier(node)?.text;
       if (!name || loadsNothing(node, direct || verbatim || urlPaths(name).some((path) => typescriptFile.test(path))))
         return [];
@@ -240,13 +246,11 @@ function connectedFiles(
   }
   /** The files that `import('./b.js')` can load. */
   const dynamicImports = (file: string) =>
-    ((program.getSourceFile(file) as { imports?: ts.StringLiteralLike[] } | undefined)?.imports ?? []).flatMap(
-      (name) => {
-        const target =
-          ts.isCallExpression(name.parent) && checker.getSymbolAtLocation(name)?.declarations?.find(ts.isSourceFile);
-        return target && (relativePath(name.text) || aliased(target)) ? [resolve(target.fileName)] : [];
-      },
-    );
+    moduleNames(sourceOf(file)).flatMap((name) => {
+      const target =
+        ts.isCallExpression(name.parent) && checker.getSymbolAtLocation(name)?.declarations?.find(ts.isSourceFile);
+      return target && (relativePath(name.text) || aliased(target)) ? [resolve(target.fileName)] : [];
+    });
   // The files that run with a group and are not part of it. Set `later` to add those that a dynamic import can load.
   const loaded = (group: string[], later = false) => {
     const own = new Set(group);
@@ -283,11 +287,6 @@ function contractSummary(signature: CheckedSignature, parsed: Parsed | undefined
     requiresPostcondition: !fn.spec && !fn.lemma && !returnsVoid,
   };
 }
-
-const isImplementation = (program: ts.Program) => (source: ts.SourceFile) =>
-  !source.isDeclarationFile &&
-  !program.isSourceFileFromExternalLibrary(source) &&
-  !/[\\/]annotations\.ts$/.test(source.fileName);
 
 // Both codes mean that a name is not defined.
 const undefinedName = ({ code }: ts.Diagnostic) => code === 2304 || code === 2552;
@@ -477,6 +476,7 @@ function checkTypes(
     parsedSource,
     unmodeled: rejected,
     files: named,
+    methodFiles,
   }: LoadedProgram,
   verbatim: boolean,
   projected: boolean,
@@ -487,6 +487,13 @@ function checkTypes(
   const unmodeled = new Set<string>(rejected);
   const untrusted = new Map<ts.Node, Distrust>();
   for (const file of group) {
+    // Empty projections only supply method names and proof dependencies. The
+    // ordinary source of the same name must not be checked or lowered again.
+    const projectedFile = methodFiles?.get(file);
+    if (projectedFile) {
+      sources.push(projectedFile);
+      continue;
+    }
     const source = program.getSourceFile(file);
     const reject = (message: string) => diagnostics.push({ file, line: 1, column: 1, message });
     if (!source || (!virtual(file) && !ts.sys.fileExists(file))) {
@@ -719,7 +726,7 @@ async function checkGroup(
         : diagnostics,
     failures: [],
     unchecked: files.reduce((sum, file) => {
-      const source = rejectedSources.get(file) ?? program.getSourceFile(file);
+      const source = rejectedSources.get(file) ?? loaded.methodFiles?.get(file) ?? program.getSourceFile(file);
       return sum + (source ? countFunctions(source, false) : 0);
     }, 0),
     withoutContract: 0,
@@ -1273,8 +1280,12 @@ async function checkProgram(
     if (!classes) for (const path of paths) clauses.read(path);
   }
   const describe = !!(collectors.assumptions ?? collectors.evidence);
-  const connect = (program: ts.Program, files: string[], proofs?: (file: string) => readonly string[]) =>
-    connectedFiles(program, files, isImplementation(program), config.compilerOptions ?? {}, proofs);
+  const connect = (
+    program: ts.Program,
+    files: string[],
+    proofs?: (file: string) => readonly string[],
+    sourceOf?: (file: string) => ts.SourceFile | undefined,
+  ) => connectedFiles(program, files, isImplementation(program), config.compilerOptions ?? {}, proofs, sourceOf);
   let connection: ReturnType<typeof connect> | undefined;
   const loaded = loadProgram(paths, config, {
     classes,
@@ -1326,22 +1337,29 @@ async function checkProgram(
   if (pass && !classes) pass.declarations = loaded.declarationFiles;
   const trusted = (describe || config.proofLevels) && declarationIndex(loaded.contracts);
   const verbatim = !!config.compilerOptions?.verbatimModuleSyntax;
+  const sourceOf = (file: string) =>
+    loaded.methodFiles ? loaded.methodFiles.get(resolve(file)) : program.getSourceFile(file);
   const {
     groups: connected,
     types,
     loaded: runs,
   } = connection ??
-  connect(program, loaded.files, (file) => parsedSource(file)?.methods?.flatMap((method) => method.proofs) ?? []);
+  connect(
+    program,
+    loaded.files,
+    (file) => parsedSource(file)?.methods?.flatMap((method) => method.proofs) ?? [],
+    sourceOf,
+  );
   if (clauses && !classes)
     for (const file of connected.flat()) clauses.read(loaded.virtual(file) ? file.slice(0, -3) : file);
   const names = functionNames(
-    connected.flat().flatMap((file) => program.getSourceFile(file) ?? []),
+    connected.flat().flatMap((file) => sourceOf(file) ?? []),
     // The path of the file that the user wrote.
     (file) => (loaded.virtual(file) ? file.replace(/\.[jt]s$/, '') : file),
     (source) => parsedSource(source.fileName)?.methods ?? [],
     collectors.moduleNames,
   );
-  const typeSources = types.flatMap((file) => program.getSourceFile(file) ?? []);
+  const typeSources = types.flatMap((file) => sourceOf(file) ?? []);
   const library = libraryImports(
     program,
     loaded.options,
@@ -1356,7 +1374,7 @@ async function checkProgram(
   const running = connected.flatMap((files) => runs(files));
   const near = new Set([...checked, ...running]);
   const apart = [...loaded.others, ...runs([...near, ...loaded.others], true)].filter((file) => !near.has(file));
-  const sourcesOf = (files: Iterable<string>) => [...files].flatMap((file) => program.getSourceFile(file) ?? []);
+  const sourcesOf = (files: Iterable<string>) => [...files].flatMap((file) => sourceOf(file) ?? []);
   const trustedCode = sourcesOf(checked).map((file) => [file, trustedBodies(file)] as const);
   const all = sourcesOf([...near, ...apart]);
   // A store in any of the files can give a static field another object.
@@ -1638,6 +1656,23 @@ function isScalar(sort: Param['sort']) {
   );
 }
 
+// A projection that refers to another class needs its JavaScript adapter as well.
+// Include type-only and dynamic imports, which can cross ordinary proof groups.
+function independentRoots(program: ts.Program, files: ReadonlySet<string>) {
+  const roots = new Set(files);
+  const checker = program.getTypeChecker();
+  const implementation = isImplementation(program);
+  for (const source of program.getSourceFiles().filter(implementation)) {
+    for (const name of moduleNames(source)) {
+      const target = checker.getSymbolAtLocation(name)?.declarations?.find(ts.isSourceFile);
+      if (!target || !implementation(target)) continue;
+      roots.delete(resolve(source.fileName));
+      roots.delete(resolve(target.fileName));
+    }
+  }
+  return roots;
+}
+
 // Choose the classes with contracts, which an ordinary check skips, and rewrite those in TypeScript.
 function classInputs(
   {
@@ -1697,9 +1732,12 @@ function classInputs(
       imported.add(file);
       return { from: from(file + '.js'), name: cls.name.text };
     };
+  let independent: Set<string> | undefined;
   const rewrite = (file: string, source: ts.SourceFile) => {
     try {
-      const rewritten = classesAsJavaScript(source, program.getSourceFile(file)!, checker, importClass(file));
+      independent ??= independentRoots(program, files);
+      const direct = independent.has(file) ? sourceClasses(source, program.getSourceFile(file)!, checker) : undefined;
+      const rewritten = direct ?? classesAsJavaScript(source, program.getSourceFile(file)!, checker, importClass(file));
       for (const { unsupported, message } of rewritten.problems)
         diagnostics.push({ ...location(unsupported), file, message });
       const { statements } = program.getSourceFile(file)!;
@@ -1750,7 +1788,7 @@ function classInputs(
           }
         }
       }
-      generated.set(file + '.js', {
+      generated.set(direct ? file : file + '.js', {
         ...rewritten,
         optionalObjects,
         source,
@@ -1880,13 +1918,18 @@ function classInputs(
       continue;
     }
     if (classFiles.has(file + '.js')) throw new Error('Reserved compiler path already exists: ' + file + '.js');
-    if (rewrite(file, source)) roots.push(file + '.js');
+    if (rewrite(file, source)) {
+      if (generated.has(file)) {
+        distrusted.set(file, names);
+        roots.push(file);
+      } else roots.push(file + '.js');
+    }
   }
   // Rewriting a file can add the files that it imports.
   for (const file of imported) if (!generated.has(file + '.js')) rewrite(file, classFiles.get(file)!);
   // A method can break an invariant in a file that this run does not check. The errors of that file are not of this run.
   for (const [file, source] of classFiles) {
-    if (!typescriptFile.test(file) || generated.has(file + '.js')) continue;
+    if (!typescriptFile.test(file) || generated.has(file) || generated.has(file + '.js')) continue;
     if (!source.statements.some((s) => ts.isClassDeclaration(s) && classInvariants(s).length)) continue;
     const reported = diagnostics.length;
     rewrite(file, source);
@@ -1895,14 +1938,6 @@ function classInputs(
   }
   const written = (path: string) => generated.get(path)?.source.fileName ?? path;
   const sources = [...running].flatMap((file) => program.getSourceFile(file) ?? []);
-  const inProgram = ({ name, parent }: ts.ClassLikeDeclaration) =>
-    ts.isSourceFile(parent)
-      ? program
-          .getSourceFile(written(resolve(parent.fileName)))
-          ?.statements.find(
-            (s): s is ts.ClassDeclaration => ts.isClassDeclaration(s) && !!name && s.name?.text === name.text,
-          )
-      : undefined;
   const original = (loc: Location) => sourcePosition(parsedSource, loc);
   const others = apart.flatMap((file) => program.getSourceFile(file) ?? []);
   const wrongStore = wrongStores(
@@ -1916,7 +1951,6 @@ function classInputs(
     withoutNullChecks,
     assumeNoExternalAliasing,
   );
-  let staticStores: ReturnType<typeof outsideStores> | undefined;
   return {
     diagnostics,
     classes: {
@@ -1926,36 +1960,11 @@ function classInputs(
       globals,
       distrusted,
       wrongStore,
-      indirectStores: indirectStores(program),
-      replaced: (cls, key) =>
-        replacedMembers.get(memberPlace(written(resolve(cls.getSourceFile().fileName)), cls, key)),
-      replacedNames: (file) => replacedNames.get(resolve(written(resolve(file)))),
-      mayWrite: (file, cls, key, kind) => {
-        const [source, named] = [program.getSourceFile(written(resolve(file.fileName))), inProgram(cls)];
-        const objects = source && namedWrites(source)[kind].get(key);
-        return !named || !objects || objects.some((object) => mayBe(object, named));
-      },
-      statics: (cls) => {
-        const named = inProgram(cls)!;
-        const files = program.getSourceFiles().filter(isImplementation(program));
-        const derives = (other: ts.ClassLikeDeclaration) => mayDerive(other, named, checker);
-        return {
-          cls: named,
-          files,
-          derives,
-          stored: (key) =>
-            (staticStores ??= outsideStores(files, program, generated, undefined, undefined, true)).staticStore(
-              named,
-              key,
-            ),
-        };
-      },
-      overridden: (cls, key) =>
-        overriders.get(memberPlace(written(resolve(cls.getSourceFile().fileName)), cls, key)) ?? [],
-      mayDerive: (...classes) => {
-        const [cls, from] = classes.map(inProgram);
-        return !cls || !from || mayDerive(cls, from, checker);
-      },
+      ordinary: program,
+      mayBe,
+      replaced: replacedMembers,
+      replacedNames,
+      overridden: overriders,
       seenAs: seenAs(sources, checker),
       browserObject: browserObjects([...sources, ...others], checker, (file) =>
         program.getSourceFile(written(resolve(file.fileName))),
@@ -1963,7 +1972,7 @@ function classInputs(
       otherMap: otherMaps(program, [...sources, ...others], original, builtinWrites),
       unsetField: (file, ...field) => unsetField?.(written(resolve(file)), ...field),
       linked: (file, name) => linked(written(resolve(file)), name),
-      running: [...running, ...generated.keys()],
+      running: [...new Set([...running, ...generated.keys()])],
     } satisfies ClassInputs,
   };
 }
@@ -2003,7 +2012,7 @@ async function checkClasses(
   const lines = new Map<string, ts.SourceFile>();
   const locate = <T extends Location>(loc: T): T => {
     const entry = classes.generated.get(resolve(loc.file));
-    if (!entry) return loc;
+    if (!entry || entry.typed) return loc;
     let text = lines.get(loc.file);
     if (!text) lines.set(loc.file, (text = ts.createSourceFile(loc.file, entry.text, ts.ScriptTarget.ES2022)));
     const offset = text.getPositionOfLineAndCharacter(loc.line - 1, loc.column - 1);

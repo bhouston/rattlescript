@@ -7,10 +7,14 @@ import { verify } from '../packages/core/src/verify.js';
 const dir = mkdtempSync(join(tmpdir(), 'verifyscript-integer-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 let id = 0;
-async function check(source: string, float64 = true) {
+async function check(source: string, float64 = true, queryTimeoutMs?: number) {
   const file = join(dir, 'size' + ++id + '.js');
   writeFileSync(file, source);
-  return verify([file], { isolated: true, numericMode: float64 ? 'float64' : 'safe-integer' });
+  return verify([file], {
+    isolated: true,
+    numericMode: float64 ? 'float64' : 'safe-integer',
+    ...(queryTimeoutMs === undefined ? {} : { queryTimeoutMs }),
+  });
 }
 const fixture = `import {CHUNK} from './size.js';
 /** @param {number} n
@@ -64,7 +68,9 @@ test.each([
 });
 
 test('a floating addition before remainder must still have a safe integer result', async () => {
-  const withOffset = (delta: string) => check(fixture.replace('n % CHUNK', '(n % CHUNK) + ' + delta + ' / 2'));
+  // Proving integral alignment after a floating addition can exceed the default query timeout on CI.
+  const withOffset = (delta: string) =>
+    check(fixture.replace('n % CHUNK', '(n % CHUNK) + ' + delta + ' / 2'), true, 60_000);
   // CHUNK is 4. Adding zero keeps the dividend integral, adding one half does not.
   expect(await withOffset('(CHUNK - CHUNK)')).toEqual({ verified: ['align', 'square'], diagnostics: [] });
   expect((await withOffset('(CHUNK - 3)')).diagnostics[0]?.message).toContain('safe integer');

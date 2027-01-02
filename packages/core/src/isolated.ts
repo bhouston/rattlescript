@@ -1034,7 +1034,8 @@ function project(
     }
   }
   const functions: { statement: ts.Statement; pieces: Piece[] }[] = [];
-  const projectedCallers = classesOnly && methodSources.generated?.has(resolve(source.fileName));
+  const projectionInfo = methodSources.generated?.get(resolve(source.fileName));
+  const projectedCallers = classesOnly && projectionInfo && !projectionInfo.typed;
   const objects = classesOnly && !projectedCallers ? undefined : objectFunctions(source, direct);
   // The functions that the projections of other files call.
   const wanted = classesOnly ? undefined : methodSources.wanted.get(resolve(source.fileName));

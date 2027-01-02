@@ -1,3 +1,4 @@
+import { resolve } from 'node:path';
 import { applyEdits, TextBuilder, compose, type TextEdit } from './text-edits.js';
 import { bindingsFrom, scopeOf } from './scopes.js';
 import { contains, stableModuleVar } from './var-scope.js';
@@ -30,7 +31,7 @@ import {
   hasContractTag,
 } from './contract-expression.js';
 import ts from 'typescript';
-import { flowSyntax, lemmaTag, commentReturnType } from './syntax.js';
+import { flowSyntax, lemmaTag, commentReturnType, typedClassTree } from './syntax.js';
 import { typescriptFile, methodFile } from './extensions.js';
 import { declaredNames, entryDeclaration, nativeCall, snapshotCall } from './entry-value.js';
 // oxlint-disable-next-line import/no-cycle -- the verifier stages call each other; breaking the cycle needs a redesign
@@ -1170,9 +1171,11 @@ function annotateWithRecovery(
   // The contract tag is only in a comment, so most files need no copy.
   const kind =
     (options.project || options.projected === true) && typescriptFile.test(file) ? ts.ScriptKind.JS : undefined;
-  const source = directiveWord.test(givenInput)
-    ? ts.createSourceFile(file, givenInput, ts.ScriptTarget.ES2022, true, kind)
-    : undefined;
+  const source =
+    options.source ??
+    (directiveWord.test(givenInput)
+      ? ts.createSourceFile(file, givenInput, ts.ScriptTarget.ES2022, true, kind)
+      : undefined);
   const copies = source && copyObjectMethods(source);
   if (!copies) {
     const result = annotateText(file, givenInput, options);
@@ -1295,6 +1298,7 @@ export function remapAnnotation(
 }
 
 interface OptionsOfAnnotate {
+  source?: ts.SourceFile;
   // Rewrite the declarations with contracts as a projection, which leaves out the rest of the file.
   project?: boolean;
   float64?: boolean;
@@ -1315,6 +1319,7 @@ function annotateText(
   file: string,
   givenInput: string,
   {
+    source: original,
     project = false,
     float64 = false,
     usage,
@@ -1331,7 +1336,7 @@ function annotateText(
   if (!project && !tagged && !input.includes(prefix)) return;
   const kind = (project || projected === true) && typescriptFile.test(file) ? ts.ScriptKind.JS : undefined;
   const parse = (text: string) => ts.createSourceFile(file, text, ts.ScriptTarget.ES2022, true, kind);
-  let source = parse(input);
+  let source = original?.text === input ? original : parse(input);
   const expressions = boundExpressions(source);
   if (expressions !== undefined) source = parse((input = expressions));
   const plain = withoutExamples(source);
@@ -1454,6 +1459,8 @@ function annotateText(
   if (project) {
     const problem = rejected();
     if (problem) return problem;
+    const annotations = original && methodSources?.generated?.get(resolve(file))?.typed;
+    if (annotations) typedClassTree(source, annotations);
     const parsed = isolate(
       source,
       unbound,

@@ -4,8 +4,8 @@ import { typescriptFile } from './extensions.js';
 import type { Diagnostic } from '@verifyscript/ir';
 import { platformFile } from './library.js';
 import { hasContractTag, isClause, trustedBody, unreadCode } from './contract-expression.js';
-import { modifies } from './field-types.js';
-import { isNewObject, literalKey, memberKey, namedWrites, reflected, unwrap } from './module-writes.js';
+import { containerWrite, modifies } from './field-types.js';
+import { writeAt, isNewObject, literalKey, memberKey, namedWrites, reflected, unwrap } from './module-writes.js';
 import { location, Unsupported } from './unsupported.js';
 
 // A comment such as `@ts-ignore` hides a type error, so a declared type can be
@@ -361,27 +361,8 @@ export function untrustedNames(source: ts.SourceFile): Map<string, { node: ts.No
 
 /** Whether code gives a name a new value, directly or through a pattern. */
 export function assigned(node: ts.Node): boolean {
-  const { parent } = node;
-  if (ts.isBinaryExpression(parent)) {
-    const op = parent.operatorToken.kind;
-    return parent.left === node && op >= ts.SyntaxKind.FirstAssignment && op <= ts.SyntaxKind.LastAssignment;
-  }
-  if (ts.isForInStatement(parent) || ts.isForOfStatement(parent)) return parent.initializer === node;
-  // The key in `({ key: target } = object)`.
-  if (ts.isPropertyAssignment(parent) && parent.name === node) return false;
-  if (ts.isPrefixUnaryExpression(parent) || ts.isPostfixUnaryExpression(parent))
-    return parent.operator === ts.SyntaxKind.PlusPlusToken || parent.operator === ts.SyntaxKind.MinusMinusToken;
-  return (
-    (ts.isParenthesizedExpression(parent) ||
-      ts.isAssertionExpression(parent) ||
-      ts.isNonNullExpression(parent) ||
-      ts.isSatisfiesExpression(parent) ||
-      ts.isArrayLiteralExpression(parent) ||
-      ts.isObjectLiteralExpression(parent) ||
-      ts.isObjectLiteralElement(parent) ||
-      ts.isSpreadElement(parent)) &&
-    assigned(parent)
-  );
+  const write = writeAt(node);
+  return !!write && write.kind !== 'delete';
 }
 
 /** Whether loading a declaration cannot throw, even if the types of other declarations are wrong. */
@@ -1476,7 +1457,6 @@ function heldTypes(given: ts.Type, checker: ts.TypeChecker): Omit<Gifts, 'member
   add(given);
   return { elements, entries };
 }
-const adding = new Set(['push', 'unshift', 'splice', 'fill', 'set', 'add']);
 
 /** Whether an expression makes a new object, with nothing in it that other code has. */
 function isFresh(given: ts.Expression, checker: ts.TypeChecker): boolean {
@@ -1790,9 +1770,11 @@ function giftsOf(
           gifts.members.push({ key: node.name.getText(), type: checker.getTypeAtLocation(node) });
       } else if (ts.isCallExpression(node)) {
         const callee = node.expression;
-        if (ts.isPropertyAccessExpression(callee) && !node.arguments.every(isOwn)) {
-          if (adding.has(callee.name.text)) hold(callee.expression);
-          else if (
+        const write = containerWrite(node);
+        if (write) {
+          if (!write.values.every(isOwn) || (write.key && !isOwn(write.key))) hold(write.receiver);
+        } else if (ts.isPropertyAccessExpression(callee) && !node.arguments.every(isOwn)) {
+          if (
             exported &&
             ts.isIdentifier(callee.expression) &&
             ts.isParameter(symbolAt(callee.expression, checker)?.valueDeclaration ?? node)
