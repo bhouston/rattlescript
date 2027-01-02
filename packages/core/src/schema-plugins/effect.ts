@@ -5,6 +5,7 @@ import { schemaConst } from '../schema-calls.js';
 import { resolveSymbol } from '../module-scope.js';
 import { fail } from '../unsupported.js';
 import {
+  installed,
   short,
   compare,
   conditionForm,
@@ -284,12 +285,69 @@ function decodesWith(id: ts.Identifier, checker: ts.TypeChecker) {
   return { method: name, callee: at === made.expression };
 }
 
+// Only the TypeScript input shape of a closed Effect 4 Struct. A field
+// declared with Int, a filter or a transformation gets no rule from it.
+function inputRecord(node: ts.Expression, type: ts.Type, checker: ts.TypeChecker): Schema | undefined {
+  if (!ts.isCallExpression(node) || node.arguments.length !== 1 || node.typeArguments || node.questionDotToken) return;
+  const source = node.arguments[0]!;
+  if (
+    !ts.isObjectLiteralExpression(source) ||
+    !source.properties.length ||
+    exported(node.expression, checker) !== 'Struct'
+  )
+    return;
+  const { name, version } = installed(effectSymbol(node.expression, checker)!);
+  if (name !== 'effect' || typeof version !== 'string' || !/^4\.\d+\.\d+$/.test(version)) return;
+  if (!type.getSymbol()?.declarations?.some(ts.isMappedTypeNode)) return;
+  const printed = checker.typeToTypeNode(
+    type,
+    node,
+    ts.NodeBuilderFlags.InTypeAlias | ts.NodeBuilderFlags.NoTruncation,
+  );
+  if (
+    !printed ||
+    !ts.isTypeLiteralNode(printed) ||
+    printed.members.length !== source.properties.length ||
+    !printed.members.every(
+      (m) =>
+        ts.isPropertySignature(m) &&
+        !m.questionToken &&
+        m.modifiers?.some((x) => x.kind === ts.SyntaxKind.ReadonlyKeyword),
+    )
+  )
+    return;
+  const fields = new Map<string, Schema>();
+  for (const prop of source.properties) {
+    if (!ts.isPropertyAssignment(prop) || !ts.isIdentifier(prop.name) || prop.name.text === '__proto__') return;
+    const key = prop.name.text;
+    const field = checker.getPropertyOfType(type, key);
+    if (!field || fields.has(key) || field.declarations?.length !== 1 || field.declarations[0] !== prop) return;
+    const value = checker.getTypeOfSymbolAtLocation(field, node);
+    const kind =
+      value === checker.getNumberType()
+        ? 'float64'
+        : value === checker.getStringType()
+          ? 'string'
+          : value === checker.getBooleanType()
+            ? 'boolean'
+            : undefined;
+    if (!kind) return;
+    fields.set(key, {
+      node: prop,
+      nil: none,
+      scalars: [{ kind, type: kind === 'float64' ? 'number' : kind, tests: [] }],
+    });
+  }
+  return { node, fields, nil: none };
+}
+
 export const effect: SchemaProvider = {
   name: 'effect',
   title: 'Effect',
   versions: { 3: { from: 10, to: [22, 6] } },
   typeNames: ['Type'],
   queryMember: 'Type',
+  inputRecord,
   supported: effectParts,
   read: readEffect,
   use: decodesWith,

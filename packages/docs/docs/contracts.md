@@ -555,7 +555,25 @@ The rules stand in `.pipe(...)`, and all of them hold together.
 - The module can also come from `effect/Schema`, as in `import * as Schema from 'effect/Schema'`.
 - `Schema.filter` after a `Struct` gives a [condition between its fields](#conditions-between-fields). After a scalar it is accepted and gives no fact.
 - A rule whose limit is not a literal gives no fact.
-- The facts are tested with Effect 3.10 to 3.22. A schema of another version, such as Effect 4, or of the package `@effect/schema`, is an error.
+- Decoder and validation rules are tested with Effect 3.10 to 3.22. They are unavailable for other versions and for the package `@effect/schema`.
+
+### Effect 4 input records
+
+A project check can use the TypeScript fields of an Effect 4 parameter declared as `typeof S.Type` or a simple alias. Use a top-level `const` and a direct `Schema.Struct` call. Each entry must be a named property with a required readonly output of type `string`, `number` or `boolean`.
+
+```ts
+import * as Schema from 'effect/Schema';
+
+const Job = Schema.Struct({ id: Schema.String, attempts: Schema.Int });
+type Job = typeof Job.Type;
+
+/** @ensures result === (job.attempts > 0) */
+export function started(job: Job): boolean {
+  return job.attempts > 0;
+}
+```
+
+The proof uses only the declared record type. For example, `job.attempts` has type `number`, so a claim that it is always an integer can fail with `0.5`. The check still rejects incompatible writes and accessors. Optional fields, nested records, schema results and decoder calls remain outside this support.
 
 ### What is rejected in Effect
 

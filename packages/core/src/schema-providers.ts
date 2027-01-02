@@ -17,6 +17,8 @@ export interface SchemaProvider extends SchemaPackage {
   supported: string;
   typeNames: string[];
   queryMember?: string;
+  /** A parameter's structural type only. Never read by parse or decoder calls. */
+  inputRecord?(node: ts.Expression, type: ts.Type, checker: ts.TypeChecker): Schema | undefined;
   output: { member: string; call: boolean };
   read(node: ts.Expression, checker: ts.TypeChecker, inner: Read): Schema | undefined;
   parse(node: ts.Node, checker: ts.TypeChecker, awaited: boolean): ParseOperation | undefined;

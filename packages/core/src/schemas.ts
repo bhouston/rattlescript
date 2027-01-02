@@ -1,5 +1,6 @@
 import { basename } from 'node:path';
 import ts from 'typescript';
+import { hasStoreChecks, shapeStore, uninitializedKey } from './class-fields.js';
 import type { TrustedDeclaration, Expr, Location, Nullable, Param, Scalar, Shape, Sort } from '@verifyscript/ir';
 import {
   isNullable,
@@ -335,7 +336,12 @@ export function schemaTypeName(symbol: ts.Symbol | undefined, checker: ts.TypeCh
     ? target!.declarations!.find(ts.isTypeAliasDeclaration)
     : undefined;
 }
-function schemaOfType(given: ts.TypeNode | undefined, checker: ts.TypeChecker, depth = 0): Schema | undefined {
+function schemaOfType(
+  given: ts.TypeNode | undefined,
+  checker: ts.TypeChecker,
+  depth = 0,
+  parameter = !!given?.parent && ts.isParameter(given.parent),
+): Schema | undefined {
   let type = given;
   while (type && ts.isParenthesizedTypeNode(type)) type = type.type;
   if (!type || depth > 20) return;
@@ -348,15 +354,35 @@ function schemaOfType(given: ts.TypeNode | undefined, checker: ts.TypeChecker, d
   if (ts.isTypeQueryNode(type) && ts.isQualifiedName(type.exprName) && !type.typeArguments) {
     const { left, right } = type.exprName;
     const provider = providerOf(checker.getSymbolAtLocation(right));
-    if (provider?.queryMember === right.text)
-      return found(left, checker.getTypeFromTypeNode(type), type, checker, provider).schema;
+    if (provider?.queryMember === right.text) {
+      const value = checker.getTypeFromTypeNode(type);
+      if (parameter && provider.inputRecord && hasStoreChecks(checker)) {
+        const declaration = schemaConst(left, checker);
+        const record = declaration && provider.inputRecord(declaration.initializer!, value, checker);
+        if (record && agrees(record, value, checker)) {
+          requireProvider(provider, checker, type);
+          for (const key of record.fields!.keys()) {
+            // A mapped property can lack a valueDeclaration. The ordinary
+            // missingMember lookup needs one, so conservatively check by key.
+            const missing = uninitializedKey(key, checker);
+            if (missing) fail(type, `A class can expose ${key} before initialization. ${missing}`);
+            const problem = shapeStore(value, key, checker);
+            if (problem) fail(type, problem);
+          }
+          return record;
+        }
+      }
+      return found(left, value, type, checker, provider).schema;
+    }
   }
   if (!ts.isTypeReferenceNode(type)) return;
   const symbol = resolveSymbol(type.typeName, checker);
   // A schema and its type often share one name.
   const declaration = symbol?.declarations?.find(ts.isTypeAliasDeclaration);
   if (!type.typeArguments)
-    return declaration && !declaration.typeParameters ? schemaOfType(declaration.type, checker, depth + 1) : undefined;
+    return declaration && !declaration.typeParameters
+      ? schemaOfType(declaration.type, checker, depth + 1, parameter)
+      : undefined;
   const provider = providerOf(symbol);
   if (!provider || !schemaTypeName(symbol, checker)) return;
   const [argument] = type.typeArguments;
