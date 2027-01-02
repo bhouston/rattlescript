@@ -114,4 +114,6 @@ chart.getElementsAtEventForMode(event, 'index', { intersect: true }, false); // 
 
 ## Why coverage stops here
 
+The whole-project check can reach the [one-hour survey limit](https://github.com/bhouston/verifyscript/issues/4219). While tracing writes through aliases, the verifier revisits [the same possible origins](https://github.com/bhouston/verifyscript/issues/4349) and [repeats searches that found no shared work](https://github.com/bhouston/verifyscript/issues/4351).
+
 The study checks calculations extracted from rendering and layout code in `src`. It leaves the scheduling of updates outside those proofs. For example, `debounced` retains state between calls through a closure ([#491](https://github.com/bhouston/verifyscript/issues/491)).
