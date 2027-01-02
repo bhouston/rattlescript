@@ -33,7 +33,7 @@ for (const file of ['annotations.patch', 'predicates.patch']) {
   if (existsSync(join(here, name, file))) applyPatch(file);
 }
 
-// JSR repackaged archives used by date-fns. Keep pnpm's frozen install and registry checks for both comparisons.
+// The date-fns core project does not use the Deno documentation generator.
 if (name === 'date-fns') applyPatch('lockfile.patch');
 
 if (manager === 'npm') run('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund']);
