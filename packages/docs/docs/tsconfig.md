@@ -6,6 +6,7 @@ Run `vsc check` to check the project defined by the nearest `tsconfig.json`. Use
 vsc check                      # check the project of the nearest tsconfig.json
 vsc check --project packages/a # check another project, by file or folder
 vsc check --all                # also check the functions without a contract
+vsc check --contracts-only src/price.ts  # check contracts and their dependencies
 vsc check src/price.ts         # check one file with the options of its project
 vsc check 'src/**/*.ts'        # check the files that a glob matches
 vsc build                      # compile the .vts files of the project
@@ -27,6 +28,8 @@ Without files, `vsc check` checks the functions that have a contract and everyth
 | Another project, or one that a `references` list names     | `vsc check --project packages/a`                                  |
 | Only the functions with a contract in the JavaScript files | `vsc check --isolated`                                            |
 | `.js` files in a project                                   | Turn on `allowJs` or `checkJs`, as for `tsc`                      |
+
+When you name files or globs, the default check also visits unrelated functions in those files. Use `--contracts-only` to apply the project selection rule to the named files. The verifier still checks the helpers their proofs need. Review unchecked calls separately. A successful check does not establish that every caller meets a precondition. The same setting is available as `contractsOnly: true` in the configuration file. Choose one of `--contracts-only`, `--all`, `--isolated` or `--require-postconditions` for this purpose.
 
 ### What a project check covers
 
