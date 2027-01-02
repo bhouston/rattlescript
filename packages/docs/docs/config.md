@@ -166,6 +166,24 @@ export default {
 
 The numerator counts implementations with a proved postcondition beyond literal `true`. A function with three such clauses counts once. The denominator includes functions, methods, accessors, arrows and callbacks across the selected sources, including files without annotations. Constructors, declaration files and unannotated test files excluded by the project loader do not count. Choose roots that exclude test and generated code. A coverage report describes only those roots. This differs from [clause coverage](diagnostics.md#find-clauses-that-did-not-get-a-proof), which counts obligations within contracts.
 
+### Bound memory for independent isolated files
+
+If a long isolated check runs out of solver memory, set `batchSize` on that check. This example starts a fresh worker for every three files with contracts and releases its memory before starting the next batch.
+
+```js
+export default {
+  files: ['src'],
+  discover: true,
+  isolated: true,
+  batchSize: 3,
+  coverage: true,
+};
+```
+
+Batching requires `isolated: true`. Each batch keeps the project's compiler options, declaration files and unchecked dependencies. A proof assumes that runtime values satisfy the declared types. A file outside the batch cannot supply a verified helper body. Keep interacting declarations together and compare proof locations and assumptions before changing batch boundaries. To give two independent trees separate boundaries, put each in its own named check and set `batchSize` on each.
+
+The default `batchOrder: 'path'` sorts resolved paths with forward slashes in code unit order. Set `batchOrder: 'input'` to preserve the order of an explicit file list. Use `--progress` to log each batch to stderr. In JSON, `groups[].batches` lists the files, elapsed milliseconds, counts and status of each batch. A single batched check has the name `default`. Diagnostics carry a one-based batch number. Coverage includes the full selection once, including files without contracts. A worker crash or skipped batch sets `complete: false`, fails the command and suppresses the incomplete coverage report.
+
 ## Select files with globs
 
 For a JavaScript project, use `verify.config.js`. The file can compute its settings.

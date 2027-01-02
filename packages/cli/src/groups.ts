@@ -1,12 +1,12 @@
-import { mergeCoverage } from './coverage.js';
+import { declarationCoverage, mergeCoverage } from './coverage.js';
 import { fork } from 'node:child_process';
 import { once } from 'node:events';
-import { resolve } from 'node:path';
+import { resolve, sep } from 'node:path';
 import type { command } from './commands/check.js';
 import type { Settings } from './load-config.js';
 import { recovery, type Update } from './recovery.js';
 import { heapMiB } from './quantities.js';
-import { printReport, verificationOptions } from './cli-shared.js';
+import { checkProject, leftOut, printReport, verificationOptions } from './cli-shared.js';
 import type { ContractSummary } from '@verifyscript/core';
 
 type CheckArgs = Parameters<typeof command.handler>[0];
@@ -51,6 +51,7 @@ function plan(group: Group, args: CheckArgs) {
     (!Number.isSafeInteger(args.workers) || args.workers < 1 || args.workers > 2147483647)
   )
     throw new Error('Invalid workers count');
+  if (group.settings.batchSize && !args.isolated) throw new Error('batchSize requires isolated mode');
   verificationOptions(args);
   if (recovery.startup?.fixedHeap && args.heapSize !== undefined)
     throw new Error('Remove the Node heap limit to use per-check heap sizes');
@@ -59,6 +60,8 @@ function plan(group: Group, args: CheckArgs) {
   const options = Object.fromEntries(
     Object.entries(args).filter(([key]) => !key.includes('-') && !['_', '$0', 'p', 'group'].includes(key)),
   );
+  const { batchSize, batchOrder = 'path' } = group.settings;
+  if (batchSize) Object.assign(options, { batchSize, batchOrder });
   return { ...group, args, options, limitMiB };
 }
 
@@ -191,6 +194,67 @@ export function mergeReports(reports: GroupReport[]): GroupReport {
   return result;
 }
 
+type Batch = {
+  files: string[];
+  status: 'passed' | 'failed' | 'skipped' | 'incomplete';
+  elapsedMs: number;
+  verified: number;
+  diagnostics: number;
+};
+
+async function runBatches(group: ReturnType<typeof plan>, signal: AbortSignal, batches: Batch[]) {
+  const { args, settings, name } = group;
+  const size = settings.batchSize!;
+  // Resolve the whole project once. Each solver still sees the original compiler settings,
+  // declarations and unchecked dependencies. Splitting is never implicit in a module proof.
+  const project = checkProject(args);
+  const declarations: string[] = [];
+  const targets = new Map<string, string>();
+  for (const file of project.files) {
+    if (/\.d\.[cm]?ts$/i.test(file)) declarations.push(file);
+    else targets.set(resolve(file).replaceAll(sep, '/'), file);
+  }
+  if (!targets.size) throw new Error('No batch inputs');
+  const paths = [...targets.keys()];
+  if (settings.batchOrder !== 'input') paths.sort();
+  const files = paths.map((path) => targets.get(path)!);
+  for (let i = 0; i < files.length; i += size)
+    batches.push({ files: files.slice(i, i + size), status: 'skipped', elapsedMs: 0, verified: 0, diagnostics: 0 });
+  const reports: GroupReport[] = [];
+  for (const [index, b] of batches.entries()) {
+    if (signal.aborted || (args.failFast && reports.at(-1)?.diagnostics.length)) break;
+    if (args.progress) console.error(`[${name}] batch ${index + 1}/${batches.length}: ${b.files.join(', ')}`);
+    const start = performance.now();
+    const batch = {
+      ...project,
+      files: [...b.files, ...declarations],
+      skipped: [...project.skipped, ...files.filter((f) => !b.files.includes(f))],
+    };
+    let report: GroupReport;
+    try {
+      report = await runGroup({ ...group, settings: { ...settings, batch } }, signal);
+      b.status = report.diagnostics.length ? 'failed' : 'passed';
+    } catch (error) {
+      b.status = 'incomplete';
+      report = {
+        verified: [],
+        summaries: [],
+        diagnostics: [problem(group, error instanceof Error ? error.message : String(error))],
+      };
+    }
+    b.elapsedMs = performance.now() - start;
+    b.verified = report.verified.length;
+    b.diagnostics = report.diagnostics.length;
+    for (const d of report.diagnostics) Object.assign(d, { batch: index + 1 });
+    reports.push(report);
+  }
+  const report = mergeReports(reports);
+  Object.assign(report, leftOut(project));
+  if (args.coverage && batches.every((b) => b.status === 'passed' || b.status === 'failed'))
+    report.coverage = declarationCoverage(project, report.summaries, report);
+  return report;
+}
+
 export async function runGroups(checks: Group[], parse: (group: Settings) => Promise<unknown>) {
   const plans = [];
   for (const group of checks) {
@@ -220,8 +284,12 @@ export async function runGroups(checks: Group[], parse: (group: Settings) => Pro
         continue;
       }
       let report: GroupReport;
+      const batches: Batch[] = [];
       try {
-        report = await runGroup(p, controller.signal);
+        report = p.settings.batchSize
+          ? await runBatches(p, controller.signal, batches)
+          : await runGroup(p, controller.signal);
+        if (batches.some((b) => b.status === 'skipped' || b.status === 'incomplete')) complete = false;
       } catch (error) {
         complete = false;
         report = {
@@ -236,6 +304,7 @@ export async function runGroups(checks: Group[], parse: (group: Settings) => Pro
         name: p.name,
         options: p.options,
         limitMiB: p.limitMiB,
+        ...(batches.length && { batches }),
         status,
         proofLevels: report.proofLevels,
         verified: report.verified.length,

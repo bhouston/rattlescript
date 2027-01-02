@@ -45,6 +45,8 @@ const options = z.strictObject({
   ...shared,
   timeout: z.union([text, z.number().positive()]).optional(),
   isolated: flag,
+  batchSize: z.int().positive().optional(),
+  batchOrder: z.enum(['path', 'input']).optional(),
   discover: flag,
   coverage: flag,
   json: flag,
@@ -87,6 +89,8 @@ const check = options
     lib: true,
     types: true,
     isolated: true,
+    batchSize: true,
+    batchOrder: true,
     discover: true,
     contractsOnly: true,
     all: true,
@@ -113,6 +117,11 @@ const check = options
   })
   .extend({ name: text.regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/) })
   .refine((c) => !!c.project !== !!c.files, 'Each check needs either files or project')
+  .refine((c) => !c.batchOrder || c.batchSize, 'batchOrder requires batchSize')
+  .refine(
+    (c) => !c.batchSize || (c.isolated && (c.files ?? c.project)),
+    'batchSize requires isolated: true and files or project',
+  )
   .refine((c) => c.project !== false || (c.files && c.isolated), 'project: false requires isolated: true and files')
   .refine((c) => [c.float64, c.safeInteger, c.mixed].filter(Boolean).length <= 1, 'Choose one numeric mode');
 
@@ -131,7 +140,13 @@ const suiteOptions = new Set([
 ]);
 export const schema = options
   .extend({ checks: z.array(check).min(1).optional() })
+  .refine((c) => !c.batchSize || !c.export, 'batchSize requires a check')
   .refine((c) => !(c.files && c.project), 'Choose either files or project')
+  .refine((c) => !c.batchOrder || c.batchSize, 'batchOrder requires batchSize')
+  .refine(
+    (c) => !c.batchSize || (c.isolated && (c.files ?? c.project)),
+    'batchSize requires isolated: true and files or project',
+  )
   .refine((c) => c.project !== false || (c.files && c.isolated), 'project: false requires isolated: true and files')
   .refine(
     (c) => !c.checks || new Set(c.checks.map((x) => x.name)).size === c.checks.length,

@@ -1,12 +1,12 @@
-import { declarationCoverage, discover } from '../coverage.js';
+import { declarationCoverage } from '../coverage.js';
 import { heapMiB } from '../quantities.js';
-import { appendFileSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, writeFileSync } from 'node:fs';
 import { relative, resolve } from 'node:path';
 import { defineCommand } from 'yargs-file-commands';
 import {
   leftOut,
   nullChecks,
-  projectOf,
+  checkProject,
   sourceOptions,
   strengthCounts,
   verificationOptions,
@@ -281,14 +281,8 @@ export const command = defineCommand({
       options.onQuery = (timing) => console.error(JSON.stringify({ argv: process.argv.slice(2), ...timing }));
     const { genTests } = args;
     const json = recovery.startup?.group || args.json;
-    const load = () => {
-      const only = args.isolated ? '.js' : undefined;
-      if (!args.discover || !args.files.length) return projectOf(args, only);
-      const files = args.files.map((file) =>
-        statSync(file, { throwIfNoEntry: false })?.isDirectory() ? file + '/**/*' : file,
-      );
-      return discover(projectOf({ ...args, files }, only));
-    };
+    const batch = recovery.startup?.settings?.batch;
+    const load = () => batch ?? checkProject(args);
     const github = args.format === 'github';
     let checked = 0;
     const minimum = github ? process.env.RTS_MINIMUM_COVERAGE : undefined;
@@ -332,7 +326,7 @@ export const command = defineCommand({
       ...(args.modular && { moduleBatches }),
       requireCore: args.requireCore,
       summaries,
-      ...leftOut(project),
+      ...(!batch && leftOut(project)),
       ...nullChecks(compilerOptions),
     };
     if (args.initProof !== undefined || args.proof !== undefined) {
@@ -420,7 +414,7 @@ export const command = defineCommand({
         ...report,
         ...rest,
         metrics,
-        ...(args.coverage && { coverage: declarationCoverage(project, summaries, report) }),
+        ...(!batch && args.coverage && { coverage: declarationCoverage(project, summaries, report) }),
       };
       printReport(measured, true);
       return;
@@ -444,7 +438,11 @@ export const command = defineCommand({
       }
     }
     printReport(
-      { ...report, ...rest, ...(args.coverage && { coverage: declarationCoverage(project, summaries, report) }) },
+      {
+        ...report,
+        ...rest,
+        ...(!batch && args.coverage && { coverage: declarationCoverage(project, summaries, report) }),
+      },
       args.evidence || args.assumptions || json,
       github,
       options.warnNumberTypes,

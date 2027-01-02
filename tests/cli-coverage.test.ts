@@ -99,3 +99,71 @@ test('named checks write one report for overlapping inputs', () => {
   expect(report.coverage).toMatchObject({ verified: 1, total: 2, core: 0 });
   expect(JSON.parse(read('coverage.json'))).toEqual(report.coverage);
 });
+
+test('isolated file batches retain the full root inventory, stable order and review identities', () => {
+  const { write, run, read } = fixture();
+  write(
+    'verify.config.js',
+    "module.exports={files:['src','src/*.js'], isolated:true, discover:true, batchSize:2, coverage:true}",
+  );
+  for (const name of ['z', 'a', 'b']) write('src/' + name + '.js', good.replace('one', name));
+  write('src/types.d.ts', 'export declare function unused():void;');
+  write('src/plain.js', 'export const cb = () => 2;');
+  const p = run('--json', '--review', '--progress');
+  expect(p.status, p.stderr + p.stdout).toBe(0);
+  const report = JSON.parse(p.stdout);
+  expect(p.stderr).toContain('batch 2/2');
+  expect(report).toMatchObject({
+    complete: true,
+    coverage: { total: 4, verified: 3, core: 0 },
+    groups: [
+      {
+        name: 'default',
+        batches: [
+          { status: 'passed', verified: 2 },
+          { status: 'passed', verified: 1 },
+        ],
+      },
+    ],
+  });
+  expect(
+    report.groups[0].batches.map((b: { files: string[] }) => b.files.map((file) => file.replaceAll('\\', '/'))),
+  ).toEqual([['src/a.js', 'src/b.js'], ['src/z.js']]);
+  expect(report.groups[0].batches[0].elapsedMs).toBeGreaterThan(0);
+  expect(report.strength).toHaveLength(3);
+  expect(report.skippedFiles).toHaveLength(1);
+  expect(JSON.parse(read('coverage.json'))).toEqual(report.coverage);
+}, 60000);
+
+test('named checks preserve input order, report failed batches and suppress partial coverage', () => {
+  const { write, run } = fixture();
+  write(
+    'verify.config.js',
+    "module.exports={coverage:true,checks:[{name:'parts',isolated:true,files:['src/z.js','src/a.js'],batchOrder:'input',batchSize:1}]}",
+  );
+  write('src/z.js', good.replace('return 1', 'return 2'));
+  write('src/a.js', good);
+  const p = run('--json');
+  expect(p.status, p.stderr + p.stdout).toBe(1);
+  expect(JSON.parse(p.stdout)).toMatchObject({
+    complete: true,
+    coverage: { total: 2, verified: 1 },
+    diagnostics: [{ group: 'parts', batch: 1 }],
+    groups: [{ batches: [{ status: 'failed' }, { status: 'passed' }] }],
+  });
+  const stopped = run('--json', '--fail-fast');
+  expect(stopped.status).toBe(2);
+  expect(JSON.parse(stopped.stdout)).toMatchObject({
+    complete: false,
+    groups: [{ batches: [{ status: 'failed' }, { status: 'skipped' }] }],
+  });
+  expect(JSON.parse(stopped.stdout)).not.toHaveProperty('coverage');
+}, 60000);
+
+test('batching needs explicit isolated settings even with command line overrides', () => {
+  const { write, run } = fixture();
+  write('verify.config.js', "module.exports={files:['src'],discover:true,batchSize:3}");
+  expect(run().stderr).toContain('batchSize requires isolated');
+  write('verify.config.js', "module.exports={files:['src'],isolated:true,discover:true,batchSize:3}");
+  expect(run('--no-isolated').stderr).toContain('batchSize requires isolated');
+}, 30000);
