@@ -1,5 +1,7 @@
 # Case study contracts
 
+Read [what case-study CI checks](../../CI_CASE_STUDY_STRATEGY.md) for the purpose of the workflow and its pass criteria.
+
 Run [Study coverage](https://github.com/bhouston/verifyscript/actions/workflows/studies.yml) with **Run workflow**. Enter project names to run only those studies. Each job checks out one source revision from [projects.json](projects.json) and runs the workspace verifier. Where dependencies are needed, the job installs them with lifecycle scripts disabled.
 
 If the verifier exits without a usable report, the job still fails. Look for `<label>.partial.json` in the job artifact. It records the exit status or signal and the provisional outcomes saved before the interruption. A failure during project analysis can leave the list empty. The pinned comparison verifier predates progress logging and cannot supply partial outcomes. Only complete reports enter inventory checks and comparisons.
@@ -19,9 +21,11 @@ node studies/expansion/compare.mjs "$name" "$target"
 
 ## Contracts on study branches
 
-For projects with a `proofs` list, the `verifyscript-contracts` branch contains the contracts. The manifest records the upstream repository, the original commit in `base` and the fork commit in `ref`. The job reads the root `verify.config.js` of the fork. The job saves `study-results/fork.json`. It checks each file and function name against the list, requires a nontrivial postcondition and rejects diagnostics. Each function counts once. The Immer check erases TypeScript types with Node before checking the same function bodies in isolation.
+For projects with a `proofs` list, the `verifyscript-contracts` branch contains the contracts. The manifest records the upstream repository, the original commit in `base` and the fork commit in `ref`. The job reads the root `verify.config.js` of the fork. The job saves `study-results/fork.json`. It checks each file and function name against the list, requires a nontrivial postcondition and rejects diagnostics. Each function counts once.
 
-React, d3-array, Understand-Anything and T3 Code still need supplemental groups pending [#4264](https://github.com/bhouston/verifyscript/issues/4264). Each entry in `moreArgs` runs an additional check after the root config. The runner saves the extra reports as `fork1.json`, `fork2.json` and so on. It combines the reports before checking the inventory. Keep the lists of verified functions disjoint, including any functions reached through imports. A separate TypeScript project can leave out writes from other callers, so document the assumptions on the study page.
+Projects that need multiple verification settings declare named `checks` in their root `verify.config.js`. Keep each group's inputs, project and assumptions there. The CLI reads original sources, including TypeScript files checked in isolation. The study runner does not create JavaScript copies or supply additional file selections. Each comparison setting invokes the CLI once. An older comparison CLI must support the published configuration.
+
+Read the combined top-level report. The CLI merges overlapping checks by declaration, keeps conditional proof reasons and accumulates work across workers. The `groups` array describes how those results were obtained. Summing its counts can count the same function twice. A skipped or interrupted group makes the full report incomplete.
 
 [The inventory](inventory.mjs) counts JavaScript and TypeScript function bodies in the production paths listed in `roots` on the fork. That includes methods, accessors, arrows, nested functions and callbacks. It excludes constructors, declarations without bodies and test files. The count includes any helpers extracted on the branch. The reports describe those changes and each proof's input assumptions. A proof of a helper leaves its callers and the rest of the library unchecked.
 
@@ -33,7 +37,7 @@ An `upstreamProofs` list names the verified functions on the pinned revision of 
 
 ## Reading the reviews
 
-Each study uses either a file and function inventory on a study branch or an inventory from the project's own CI. The runner saves the reviewed reports as `strength.json` and numbered siblings. Keep the full inventory when a review loses proofs. The missing column records the gap. Diagnostics and missing proofs still fail the check.
+Each study uses either a file and function inventory on a study branch or an inventory from the project's own CI. The runner saves the combined reviewed report as `strength.json`. Keep the full inventory when a review loses proofs. The missing column records the gap. Diagnostics and missing proofs still fail the check.
 
 The [Three.js study](https://github.com/bhouston/three.js/tree/verifyscript-contracts) runs `npm run verify` from the root. The [historical inventory](three-baseline.txt) is only for maintainer comparisons. Its counts can differ from the published check because the review batches files separately. VerifyScript checks its own helpers through `verify` in regular CI.
 
@@ -41,7 +45,7 @@ The [Three.js study](https://github.com/bhouston/three.js/tree/verifyscript-cont
 
 Select `strict_stores` in **Study coverage** or add `--strict-stores` after the target directory in the local command. For each project the runner checks the same contracted source twice, once with the default settings and once with `--strict-stores`. The comparison skips inventory assertions and contract review. Run ordinary coverage separately to check the inventory.
 
-Each project's artifact includes the two sets of raw reports and `strict-stores.json`. The comparison counts each file and qualified name once if its verified contract has a nontrivial postcondition. It lists losses and gains separately, records the baseline diagnostic count and includes new diagnostics with their reasons. A diagnostic can affect several proofs. Only explicit affected declarations appear under `affected`.
+Each project's artifact includes `default.json`, `strict.json` and `strict-stores.json`. The comparison counts each file and qualified name once if its verified contract has a nontrivial postcondition. It lists losses and gains separately, records the baseline diagnostic count and includes new diagnostics with their reasons. A diagnostic can affect several proofs. Only explicit affected declarations appear under `affected`.
 
 Download the artifacts to an empty directory and compare the number of reports with the projects requested. Failed jobs may be missing. The reason counts below count diagnostics, so they can differ from the number of lost proofs.
 
@@ -62,9 +66,9 @@ To inspect permission inference on a single check, run `vsc check --json --study
 
 ## Collect proof levels and contract strength
 
-The ordinary workflow runs `--review` once per argument list. It saves the same report under the inventory and strength filenames before checking the inventory. A failure in that inventory still fails the job. Compare the declarations in the report with the study before publishing counts. A review can include helpers without contracts, and a failed proof has no strength rating.
+Keep the [review evidence](PROOF_REVIEW.md) here, separate from the public study pages. The ordinary workflow runs `--review` once per root configuration. It saves the same report under the inventory and strength filenames before checking the inventory. A failure in that inventory still fails the job. Compare the declarations in the report with the study before publishing counts. A review can include helpers without contracts, and a failed proof has no strength rating.
 
-A full run also uploads a `reviews` artifact for VerifyScript and Three.js. The former uses the options from the self-check. The latter uses the declarations in the study fork's baseline, excluding the rejected entries. The Three.js `comparison.json` lists each baseline file and declaration name, its original batch report and, for a missing proof, a separate check of its source file with the same imports. A `verified` entry has a proof in the batch, regardless of the strength review. A `separate-only` entry warrants checking which dependency the batch adds. An `unverified` entry failed to reproduce either way. Only the batch reports count toward the original review. To collect those two locally, build the workspace packages, provide the pinned Three.js study checkout at `target` and run `pnpm exec tsx scripts/extra-reviews.ts`.
+A full run also uploads a `reviews` artifact for VerifyScript and Three.js. The former uses the options from the self-check. The latter uses the declarations in the [maintainer inventory](three-baseline.txt), excluding the rejected entries. The Three.js `comparison.json` lists each baseline file and declaration name, its original batch report and, for a missing proof, a separate check of its source file with the same imports. A `verified` entry has a proof in the batch, regardless of the strength review. A `separate-only` entry warrants checking which dependency the batch adds. An `unverified` entry failed to reproduce either way. Only the batch reports count toward the original review. To collect those two locally, build the workspace packages, provide the pinned Three.js study checkout at `target` and run `pnpm exec tsx scripts/extra-reviews.ts`.
 
 To compare the two proof levels and four review outcomes, download the artifacts of a Study coverage run that reports proof levels. Give each later run its own directory. The last report for a project takes precedence.
 
@@ -90,10 +94,10 @@ The most frequent remaining errors are missing properties (TS2339, 2,131) and un
 
 ## Measure different guarantees
 
-The study runner writes `study-results/assurance.json` for the reviewed check. To recompute it, supply all the disjoint reports from **one** project run with the same checkout path. For example, use the following command for React.
+The study runner writes `study-results/assurance.json` for the reviewed check. To recompute it for a fork, supply the combined report from the same checkout.
 
 ```sh
-node studies/expansion/assurance.mjs study-results/fork.json study-results/fork1.json
+node studies/expansion/assurance.mjs study-results/fork.json
 ```
 
 Each row counts successful summaries by source file and display name. The rows overlap. Never add their totals. The columns distinguish core proofs from proofs conditional on additional assumptions. A missing proof level goes in `unclassified`. A row is `null` when the input lacks the evidence needed for a complete count.

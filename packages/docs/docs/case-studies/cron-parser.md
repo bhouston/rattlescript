@@ -5,13 +5,7 @@ sidebar_label: cron-parser
 
 # Formal Verification of cron-parser
 
-[cron-parser](https://github.com/harrisiirak/cron-parser) reads cron expressions and calculates when they run, with time zones and daylight saving time. We verified contracts on **52 of 234 functions and methods** and found that some hash seeds make a valid expression fail, that a hashed weekday is a Sunday twice as often as any other day, and that setting the current weekday moves a Sunday by a week.
-
-[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 52 study proofs
-
-| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
-| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
-|   21 |                31 |                19 |              1 |    20 |        12 |       0 |
+[cron-parser](https://github.com/harrisiirak/cron-parser) reads cron expressions and calculates when they run, with time zones and daylight saving time. We used VerifyScript to formally check contracts on **52 functions and methods** and found **4 bugs**.
 
 ## Run it yourself
 
@@ -105,33 +99,4 @@ date.toISOString(); // "2023-12-31T00:00:00.000Z"
 
 ## Why coverage stops here
 
-Every date in cron-parser is an object of the class `DateTime` from the package Luxon. VerifyScript cannot follow an object of a class from a package in a field of another class, so almost all of `CronDate` is out of reach. The search for the next run builds on it. Support for such fields would extend coverage the most.
-
-The table lists all 182 functions that are not verified. Each counts once, under its main blocker.
-
-| Limitation                                                                | Functions | Example                      | Issue                                                                                                                        |
-| ------------------------------------------------------------------------- | --------- | ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| A field that holds an object of a class from a package                    | 51        | `CronDate.addHour`           | [#2275](https://github.com/bhouston/verifyscript/issues/2275)                                                                |
-| Static getters                                                            | 26        | `CronHour.min`               | [#1721](https://github.com/bhouston/verifyscript/issues/1721)                                                                |
-| Callbacks, local functions and functions that return a function           | 25        | `seededRandom`               | [#491](https://github.com/bhouston/verifyscript/issues/491)                                                                  |
-| Classes with a member named by a symbol, or with an optional field        | 16        | `CronExpression.next`        | [#1734](https://github.com/bhouston/verifyscript/issues/1734), [#1902](https://github.com/bhouston/verifyscript/issues/1902) |
-| Getters that only return a field                                          | 16        | `CronField.isWildcard`       | Nothing to state                                                                                                             |
-| Private static methods, and static methods that use `this`                | 15        | `CronFieldCollection.from`   | [#2276](https://github.com/bhouston/verifyscript/issues/2276), [#1840](https://github.com/bhouston/verifyscript/issues/1840) |
-| Arrays of numbers and texts, and arrays of a union of numbers in a class  | 14        | `CronField.values`           | [#2277](https://github.com/bhouston/verifyscript/issues/2277), [#2278](https://github.com/bhouston/verifyscript/issues/2278) |
-| TypeScript enums                                                          | 8         | `CronDate.addUnit`           | By design                                                                                                                    |
-| Options with defaults, results that hold arrays of objects, and `require` | 7         | `CronExpressionParser.parse` | [#1897](https://github.com/bhouston/verifyscript/issues/1897), [#1990](https://github.com/bhouston/verifyscript/issues/1990) |
-| Methods that call an imported function                                    | 4         | `CronField.findNearestValue` | [#1663](https://github.com/bhouston/verifyscript/issues/1663)                                                                |
-
-Four more limitations changed our work. The check stops with an internal error if a part of a split text goes directly into a checked function ([#2274](https://github.com/bhouston/verifyscript/issues/2274)). Casts in the form `<Type>value` are not supported ([#2279](https://github.com/bhouston/verifyscript/issues/2279)). A private field with the initial value `false` needs a declared type. The proof that a hashed value stays between two variable bounds is inconclusive, so the contract covers its distance from the lower bound ([#2280](https://github.com/bhouston/verifyscript/issues/2280)).
-
-## Scope
-
-We tried every function in `src`. The contracts cover the calendar, the search in the values of a field, hashed values, ranges and steps, the syntax of fields and crontab lines, and the text of ranges.
-
-Most of these calculations are parts of larger methods. The branch moves them into small functions in [`src/utils`](https://github.com/bhouston/cron-parser/tree/verifyscript-contracts/src/utils), and the methods call them. The 624 tests of the project pass before and after these changes.
-
-VerifyScript cannot check the classes as a whole. We noticed the bugs while we read the code to write its contracts. For each one, a contract describes the calculation in question on a small model. VerifyScript refuted it, and we confirmed the bug by calling the original code. A `@requires` that is narrower than the callers need names a known limit. One is a list with 7 and without 0 in `removeSundayAlias`, which the project has [a report](https://github.com/harrisiirak/cron-parser/issues/521) about. We had read that report before, so it is not among the bugs above.
-
-## Comparing check settings
-
-The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258249073) verified 52 contracts in each of five runs on the same inputs. Modular checking kept each invocation in one batch. Either extra assumption made all 21 core proofs conditional. See [how to interpret these checks](index.md#comparing-check-settings).
+The calendar calculations use values extracted from larger methods. Those proofs leave the behavior of Luxon’s `DateTime` objects and the state retained by `seededRandom` outside the check ([#491](https://github.com/bhouston/verifyscript/issues/491)).

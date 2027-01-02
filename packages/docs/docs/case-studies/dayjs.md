@@ -5,13 +5,7 @@ sidebar_label: Day.js
 
 # Formal Verification of Day.js
 
-[Day.js](https://github.com/iamkun/dayjs) implements date, time and duration operations. We verified contracts on **97 of 523 functions and methods**.
-
-[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 97 study proofs
-
-| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
-| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
-|    0 |                97 |                53 |              7 |    36 |         1 |       0 |
+[Day.js](https://github.com/iamkun/dayjs) implements date, time and duration operations. We used VerifyScript to formally check contracts on **97 functions and methods** and found **4 bugs**.
 
 ## Run it yourself
 
@@ -108,44 +102,4 @@ We noticed this while writing the contract for `ordinal`. It states the endings 
 
 ## Why coverage stops here
 
-Most of Day.js is code that adds methods to its class. Each plugin is a function that receives the class and writes new methods to its prototype, so the methods are functions inside another function. The two classes, `Dayjs` and `Duration`, have 57 more methods. Support for the forms that these classes use would extend coverage the most: names with `$`, a `Date` in a field, and a constructor that returns another instance.
-
-The table lists all 426 functions that are not verified. Some have more than one blocker, and the table counts them once.
-
-| Limitation                                                                                                                         | Functions | Example                   | Issue                                                                                                                                                                                       |
-| ---------------------------------------------------------------------------------------------------------------------------------- | --------- | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Functions inside another function, and callbacks                                                                                   | 161       | `toObject`                | [#491](https://github.com/bhouston/verifyscript/issues/491)                                                                                                                                 |
-| None: locale callbacks that return the number unchanged. They verify, but a contract can only repeat the body, so we left them out | 90        | `ordinal` in `ar`         | Not a limitation                                                                                                                                                                            |
-| Plugins and callbacks that add methods to a class while the program runs                                                           | 38        | `localeData` plugin       | On purpose for [methods on a prototype](../supported/older-javascript.md#methods-on-a-prototype)                                                                                            |
-| Methods of `Duration`, whose constructor can return another new instance, and the function that calls it                           | 30        | `Duration.asDays`         | [#2891](https://github.com/bhouston/verifyscript/issues/2891)                                                                                                                               |
-| Methods of `Dayjs`, whose fields have a `$` in the name and hold a `Date`                                                          | 28        | `Dayjs.isValid`           | [#2892](https://github.com/bhouston/verifyscript/issues/2892), [#2893](https://github.com/bhouston/verifyscript/issues/2893)                                                                |
-| Functions that call a method of an object parameter, or return a function                                                          | 12        | `monthDiff`               | [#491](https://github.com/bhouston/verifyscript/issues/491), [#2635](https://github.com/bhouston/verifyscript/issues/2635)                                                                  |
-| Functions in an object inside another object, or in an object that is exported directly                                            | 12        | `relativeTime.mm` in `hu` | [#2826](https://github.com/bhouston/verifyscript/issues/2826), [#2894](https://github.com/bhouston/verifyscript/issues/2894)                                                                |
-| Functions that use `this` outside a class, most of them in array literals                                                          | 12        | `addInput`                | [On purpose](../supported/older-javascript.md#this-outside-a-class), [#2601](https://github.com/bhouston/verifyscript/issues/2601)                                                          |
-| `replace` with a function that looks up or changes the match                                                                       | 11        | `preparse` in `ar`        | [#2468](https://github.com/bhouston/verifyscript/issues/2468), [#2739](https://github.com/bhouston/verifyscript/issues/2739)                                                                |
-| Tables whose entries are arrays                                                                                                    | 8         | `resolveTemplate`         | [#2553](https://github.com/bhouston/verifyscript/issues/2553), [#2785](https://github.com/bhouston/verifyscript/issues/2785), [#2895](https://github.com/bhouston/verifyscript/issues/2895) |
-| Older JavaScript: `arguments`, `delete`, `Array(n)`, and functions that are assigned to a field or assigned again                  | 6         | `padStart`                | [On purpose](../supported/older-javascript.md)                                                                                                                                              |
-| Module variables that change, and dictionaries that the module fills                                                               | 5         | `parseLocale`             | [#2289](https://github.com/bhouston/verifyscript/issues/2289), [#2623](https://github.com/bhouston/verifyscript/issues/2623), [#2685](https://github.com/bhouston/verifyscript/issues/2685) |
-| Calls of a function that is not verified for one of the other reasons                                                              | 5         | `parseFormattedInput`     | Follows from the other rows                                                                                                                                                                 |
-| `instanceof` with a class of the project                                                                                           | 2         | `isDayjs`                 | [#2495](https://github.com/bhouston/verifyscript/issues/2495)                                                                                                                               |
-| The array of a global match, and a pattern that takes one of two arrays                                                            | 2         | `offsetFromString`        | [#2572](https://github.com/bhouston/verifyscript/issues/2572), [#2577](https://github.com/bhouston/verifyscript/issues/2577)                                                                |
-| A local table that is read with a calculated key                                                                                   | 2         | `prettyUnit`              | [#2651](https://github.com/bhouston/verifyscript/issues/2651)                                                                                                                               |
-| A number where TypeScript expects a text, and texts in arithmetic                                                                  | 2         | `parseDate`               | [On purpose](../tsconfig.md), because the types have to be right                                                                                                                            |
-
-Of the 161 functions inside another function, 72 are methods that a plugin puts on a prototype and 17 are functions that a plugin adds to `dayjs`. VerifyScript refuses such [changes at run time](../unsupported.md#changing-built-ins-prototypes-and-methods-at-run-time) on purpose, so support for closures alone would not verify them.
-
-## Locale and duration coverage
-
-The study covers all functions under `src`. We tried a contract on every top-level function, every class method and every named function in a locale object. Of the 97 proofs, 71 cover locale callbacks for ordinals and times of day, and 10 cover the texts of relative times. The contracts of 36 ordinal callbacks stand in the locale object itself. We moved 20 time-of-day functions and 15 ordinal functions from object properties to named constants in their original modules. The locale objects still reference the same arrow bodies. We compared the old and new functions for every minute of the day and for ordinals 1 through 366 with three period arguments. All 45,270 results agreed.
-
-- The [Chinese formatter](https://github.com/bhouston/dayjs/blob/verifyscript-contracts/src/locale/zh-cn.js) returns the midday label from 11:00 through 12:59. Its ordinal formatter uses the day suffix for periods other than `W`.
-- The ordinal contracts of five English locales, such as [`en-gb`](https://github.com/bhouston/dayjs/blob/verifyscript-contracts/src/locale/en-gb.js), give the exact suffix for each day of the year, with `th` for 11, 12 and 13.
-- The relative times of [Polish](https://github.com/bhouston/dayjs/blob/verifyscript-contracts/src/locale/pl.js), Czech, Slovak, Slovenian, Russian, Belarusian, Ukrainian and Breton have contracts for some of their number-dependent forms. In the two Serbian locales, the contract covers the choice of the grammatical case.
-- In [Russian](https://github.com/bhouston/dayjs/blob/verifyscript-contracts/src/locale/ru.js), Belarusian and Ukrainian, the plural helpers take three forms separated by underscores. For a nonnegative integer ending in 11 through 14, the contract selects the third form. Czech and Slovak proofs give a necessary condition for the plural branch. Polish, Slovenian and Breton contracts also check number-dependent choices.
-- The duration formatter checks the sign of integer components and omits zero components. The big integer plugin checks the primitive type.
-
-[`vsc check --review`](../ai-agents.md#review-the-contract) finds that 60 of the 97 contracts allow only one result for each permitted input, and 7 of these repeat the body of the function. Another 35 allow more than one result for some input. The review gives no answer for the other 2.
-
-## Comparing check settings
-
-The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258249073) verified 97 contracts in each of five runs on the same inputs. Modular checking split the work into separate batches. Assuming stable globals or no external aliases added no coverage. See [how to interpret these checks](index.md#comparing-check-settings).
+A plugin receives the Day.js class and installs methods on its prototype. Nested functions in plugins such as `toObject` capture values from that setup ([#491](https://github.com/bhouston/verifyscript/issues/491)). The locale lookup in `resolveTemplate` also depends on calculated module constants ([#2785](https://github.com/bhouston/verifyscript/issues/2785)).

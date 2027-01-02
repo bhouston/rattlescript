@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url';
 const read = (file) => JSON.parse(readFileSync(file, 'utf8'));
 
 // Use the source file as well as the name. Solver order can differ from source order.
-export function reviewCounts(reports, { proofs, eligible, strip = [], upstreamProofs, self = false } = {}) {
+export function reviewCounts(reports, { proofs, eligible, upstreamProofs, self = false } = {}) {
   const inventory = proofs || eligible ? new Set(proofs ?? eligible) : undefined;
   if (proofs) strictEqual(inventory.size, proofs.length, 'Duplicate proof in inventory');
   const included = new Set();
@@ -17,8 +17,7 @@ export function reviewCounts(reports, { proofs, eligible, strip = [], upstreamPr
         .replaceAll('\\', '/')
         .replace(self ? /^(?:.*\/)?packages\// : /^(?:.*\/)?target\//, '')
         .replace(/\.ts\.js$/, '.ts');
-      const source = strip.find((item) => item.output === path)?.source ?? path;
-      return source + '#' + name;
+      return path + '#' + name;
     };
     // The CLI omits proofLevels when nothing verified.
     const levels = new Map((report.proofLevels ?? []).map((item) => [id(item), item.level]));
@@ -83,10 +82,9 @@ function summarize(dir) {
   for (const name of Object.keys(projects)) {
     const path = join(dir, name);
     if (!existsSync(path)) continue;
-    const reports = readdirSync(path)
-      .filter((f) => /^strength\d*\.json$/.test(f))
-      .map((f) => read(join(path, f)));
-    if (!reports.length) continue;
+    const strength = join(path, 'strength.json');
+    if (!existsSync(strength)) continue;
+    const reports = [read(strength)];
     if (!projects[name].proofs && (name === 'date-fns' || name === 'es-toolkit')) {
       const saved = read(join(import.meta.dirname, '../projects', name + '.json'));
       const proofs = projectCandidates(name, saved);

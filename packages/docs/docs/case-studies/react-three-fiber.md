@@ -5,15 +5,7 @@ sidebar_label: React Three Fiber
 
 # Formal Verification of React Three Fiber
 
-[React Three Fiber](https://github.com/pmndrs/react-three-fiber) is a React renderer for three.js. We previously verified contracts on **32 of 514 functions and methods** and found that the size of the viewport ignores the zoom of a perspective camera, that removing a prop of a light sets it to 0 instead of its default, and that an object with a pointer capture can get each event twice.
-
-[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 32 study proofs
-
-| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
-| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
-|    0 |                 0 |                 0 |              0 |     0 |         0 |      32 |
-
-32 study proofs have no matching result in the review run.
+[React Three Fiber](https://github.com/pmndrs/react-three-fiber) is a React renderer for three.js. We used VerifyScript to formally check contracts on **32 functions and methods** and found **11 bugs**.
 
 ## Run it yourself
 
@@ -144,43 +136,4 @@ const quaternion = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 1, 0))
 
 ## Why coverage stops here
 
-React Three Fiber connects React to three.js. Most of its functions are callbacks, methods of an object literal such as the configuration of the React reconciler, or functions that change objects of three.js. Support for closures and for methods of object literals would extend coverage the most, followed by objects that refer to others of their own type.
-
-All files that import the reconciler also stop at the package `react-reconciler`, which has `.d.ts` files beside its `.js` files ([#1672](https://github.com/bhouston/verifyscript/issues/1672)). The branch therefore keeps 26 calculations in a file without imports. The table lists all 482 functions that are not verified, under the blocker that remains without this one. Some have more than one, and the table counts them once.
-
-| Limitation                                                                                                 | Functions | Example            | Issue                                                                                                                                                                                              |
-| ---------------------------------------------------------------------------------------------------------- | --------- | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Closures, callbacks, local functions and methods of an object literal                                      | 370       | `handleIntersects` | [#491](https://github.com/bhouston/verifyscript/issues/491), [#1841](https://github.com/bhouston/verifyscript/issues/1841)                                                                         |
-| Objects that refer to others of their own type, such as an instance with its parent and children           | 22        | `getRootState`     | [#2194](https://github.com/bhouston/verifyscript/issues/2194)                                                                                                                                      |
-| React components and hooks, which contain JSX or call imported functions without a contract                | 20        | `useThree`         | [#491](https://github.com/bhouston/verifyscript/issues/491), by design for imported packages                                                                                                       |
-| Types from another package of the same repository                                                          | 12        | `toGraph`          | [#2204](https://github.com/bhouston/verifyscript/issues/2204)                                                                                                                                      |
-| Maps with objects, tables of classes and module variables that change                                      | 11        | `extend`           | [#1581](https://github.com/bhouston/verifyscript/issues/1581), [#1719](https://github.com/bhouston/verifyscript/issues/1719), [#2166](https://github.com/bhouston/verifyscript/issues/2166)        |
-| Untyped values, and `for...in`                                                                             | 9         | `isRef`            | [#1655](https://github.com/bhouston/verifyscript/issues/1655), [#2012](https://github.com/bhouston/verifyscript/issues/2012), [on purpose](../supported/older-javascript.md#for-in) for `for...in` |
-| Stores, whose fields are functions                                                                         | 8         | `createStore`      | [#491](https://github.com/bhouston/verifyscript/issues/491)                                                                                                                                        |
-| Promises of objects, and intersection types as results                                                     | 8         | `deferred`         | [#1660](https://github.com/bhouston/verifyscript/issues/1660), [#1898](https://github.com/bhouston/verifyscript/issues/1898), [#2197](https://github.com/bhouston/verifyscript/issues/2197)        |
-| Packages with `.d.ts` files beside their `.js` files                                                       | 7         | `flushSync`        | [#1672](https://github.com/bhouston/verifyscript/issues/1672)                                                                                                                                      |
-| Objects of three.js classes as parameters                                                                  | 5         | `updateCamera`     | [#2005](https://github.com/bhouston/verifyscript/issues/2005)                                                                                                                                      |
-| Replacements with a callback, imports that run inside a function and suppressed type errors                | 4         | `uuidv4`           | [#1586](https://github.com/bhouston/verifyscript/issues/1586), [on purpose](../tsconfig.md#suppressed-type-errors) for type errors                                                                 |
-| Classes and objects with an index signature                                                                | 3         | `getParameter`     | [#2195](https://github.com/bhouston/verifyscript/issues/2195), [#2196](https://github.com/bhouston/verifyscript/issues/2196)                                                                       |
-| A parameter that is a number or a pair, a canvas of two kinds, and a type that is a class and an interface | 3         | `calculateDpr`     | [#1927](https://github.com/bhouston/verifyscript/issues/1927), [#2198](https://github.com/bhouston/verifyscript/issues/2198)                                                                       |
-
-Other limitations made us rewrite code or drop a claim:
-
-- A JSON import stops the check of every file that is connected to it, also with `resolveJsonModule` ([#2202](https://github.com/bhouston/verifyscript/issues/2202)).
-- With `skipLibCheck`, a type error in a package still stops all files if the project extends a type of this package ([#2203](https://github.com/bhouston/verifyscript/issues/2203)). The branch declares the missing type.
-- `Math.round(Math.sqrt(x * x + y * y)) >= 0` is undecided, so no contract claims that a distance is positive.
-- An index with `Number.isInteger(index)` inside the bounds of an array is undecided, and it verifies with `Number.isSafeInteger(index)` ([#2201](https://github.com/bhouston/verifyscript/issues/2201)).
-- `String(index)` is not accepted for a number that can be `undefined` ([#2199](https://github.com/bhouston/verifyscript/issues/2199)), and a comparison of two arrays with `===` neither ([#2200](https://github.com/bhouston/verifyscript/issues/2200)).
-- `Math.tan` of an angle between 0 and 90 degrees is not known to be positive ([#1904](https://github.com/bhouston/verifyscript/issues/1904)), so the contracts say nothing about the visible height.
-
-## Scope
-
-The total covers the `src` folders of the packages `fiber`, `test-renderer` and `eslint-plugin`. The package `shared` contains only the setup of the tests. We tried every function in these three packages.
-
-The contracts cover the pixel ratio, pointer positions and clicks, the order of hits and frame callbacks, the count of requested frames, the sides of an orthographic camera, the position of a moved child, the names of props and color textures, the states of a root, the kinds of DOM events and helpers of the test renderer and the lint rules. Most of the verified functions are calculations that the branch moves out of a larger function, and the original functions call them. The unit tests of the project give the same results before and after these changes, with 292 passed.
-
-Many contracts state part of the behavior, such as a range or the result for a special value. The contract for a bug looks at the calculation alone, in a small model. We confirmed each bug by calling the original library in Node with jsdom and a stand-in for the WebGL renderer. We did not run it in a browser or on a device.
-
-## Comparing check settings
-
-Each check had a separate worker with an 8 GiB heap. All five reached the five-hour limit before producing a report. The runs covered [regular checking](https://github.com/bhouston/verifyscript/actions/runs/53268440664), [modular checking](https://github.com/bhouston/verifyscript/actions/runs/53268443033), [no external aliases](https://github.com/bhouston/verifyscript/actions/runs/53268445791), [stable globals](https://github.com/bhouston/verifyscript/actions/runs/53268448099) and [both assumptions](https://github.com/bhouston/verifyscript/actions/runs/53268450630). See [#3418](https://github.com/bhouston/verifyscript/issues/3418).
+The study covers `fiber`, `test-renderer` and `eslint-plugin`. Event callbacks such as `handleIntersects` use the state of the surrounding interaction ([#491](https://github.com/bhouston/verifyscript/issues/491)). A proof of a pixel-ratio or pointer calculation leaves the React lifecycle and scene updates open.

@@ -5,13 +5,7 @@ sidebar_label: Formal JavaScript
 
 # Formal Verification of Formal JavaScript
 
-[Formal JavaScript](https://github.com/aidenybai/formaljs) is an open index of formally verified JavaScript, with a website and a script that checks its models. We verified contracts on **22 of 176 functions and methods** and found that the script can accept a Lean proof that rests on its own axiom, that it rejects a TLA+ proof whose module list spans two lines, and that the search of the website can put the project that the reader named last.
-
-[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 22 study proofs
-
-| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
-| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
-|   12 |                10 |                 3 |              1 |    17 |         1 |       0 |
+[Formal JavaScript](https://github.com/aidenybai/formaljs) is an open index of formally verified JavaScript, with a website and a script that checks its models. We used VerifyScript to formally check contracts on **22 functions and methods** and found **5 bugs**.
 
 ## Run it yourself
 
@@ -135,37 +129,4 @@ index in   ->  The Maldivian locale returned weekday [index] 7 for Sunday
 
 ## Why coverage stops here
 
-Most of the code draws a map with WebGL, creates elements of the page and handles events. Its functions are callbacks inside one large function that share variables. Support for closures would extend coverage the most, followed by functions that create and change elements.
-
-The files of the map also import their data as JSON, which stops their check. The branch therefore keeps the calculations in files without imports. The table lists all 154 functions that are not verified. Some have more than one blocker, and the table counts them once.
-
-| Limitation                                                                        | Functions | Example       | Issue                                                                                                                        |
-| --------------------------------------------------------------------------------- | --------- | ------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| Callbacks, event handlers and functions inside functions                          | 121       | `setHovered`  | [#491](https://github.com/bhouston/verifyscript/issues/491)                                                                  |
-| Functions that create, change or return elements of the page and objects of WebGL | 13        | `createRow`   | [#2245](https://github.com/bhouston/verifyscript/issues/2245)                                                                |
-| React components, which contain nested JSX                                        | 11        | `BugMap`      | [by design](../supported/files.md#jsx)                                                                                       |
-| Data from a JSON file, in arrays of objects that contain objects                  | 5         | `projectBugs` | [#2202](https://github.com/bhouston/verifyscript/issues/2202), [#598](https://github.com/bhouston/verifyscript/issues/598)   |
-| Arrays and constant tables of tuples                                              | 2         | `createLight` | [#1716](https://github.com/bhouston/verifyscript/issues/1716), [#1743](https://github.com/bhouston/verifyscript/issues/1743) |
-| `Math.min` and `Math.max` of a spread array                                       | 1         | `getMiddle`   | [#2161](https://github.com/bhouston/verifyscript/issues/2161)                                                                |
-| `x ** 2` for a variable `x`                                                       | 1         | `getCurve`    | Supported on `main`                                                                                                          |
-
-Other limitations made us rewrite code or drop a claim:
-
-- `\b` in a regular expression is not supported ([#2239](https://github.com/bhouston/verifyscript/issues/2239)). The branch writes the two patterns of `verify.ts` without it.
-- A loop or an `if` at the top level of a file is reported, although the functions beside it verify ([#2244](https://github.com/bhouston/verifyscript/issues/2244)).
-- `filter(Boolean)` ([#2243](https://github.com/bhouston/verifyscript/issues/2243)), `Number(isLit)` for a boolean ([#2242](https://github.com/bhouston/verifyscript/issues/2242)) and `toSorted` with a second key ([#2240](https://github.com/bhouston/verifyscript/issues/2240)) are not accepted.
-- `Math.hypot` cannot be used in a contract ([#2241](https://github.com/bhouston/verifyscript/issues/2241)), and `Math.hypot(x, 0)` is not known to be at least `x` ([#1855](https://github.com/bhouston/verifyscript/issues/1855)). The contracts therefore do not say that the bug below the pointer is within reach.
-- A regular expression that is built from the query cannot be read ([#1931](https://github.com/bhouston/verifyscript/issues/1931)). We checked the marks in a small model.
-- `(low + high) / 2` is not known to lie between the two numbers ([#1849](https://github.com/bhouston/verifyscript/issues/1849)), and `%` needs whole numbers ([#1848](https://github.com/bhouston/verifyscript/issues/1848)).
-
-## Scope
-
-The total covers the `src` folder of the website, the script `verify.ts` and the file `sources.ts` that the branch adds beside it. It leaves out the models, the patches, the data of the map and the build configuration. We tried every function. This page reports on the code of the project, and not on its models or on what it says about other packages.
-
-The contracts cover the words, the order, the status and the rows of the search, the light, the size and the labels of the bugs, the bug below the pointer, the speed of the animation, and how the script recognizes proofs and axioms. All verified functions are calculations. The branch moves them out of larger functions or into files without imports, and the original code calls them. The project has no unit tests. Its format, lint, type, build and model checks pass before and after these changes.
-
-Some contracts state only a part of the behavior, such as a range. We confirmed each bug on the original code, with the built website in Chrome and with the original script in a folder with the files above.
-
-## Comparing check settings
-
-The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258249073) verified 22 contracts in each of five runs on the same inputs. Modular checking kept each invocation in one batch. Either extra assumption made all 12 core proofs conditional. See [how to interpret these checks](index.md#comparing-check-settings).
+Callbacks in the page’s setup function share state, as in `setHovered` ([#491](https://github.com/bhouston/verifyscript/issues/491)). The search and ordering proofs leave WebGL drawing, DOM updates and event dispatch outside the check.

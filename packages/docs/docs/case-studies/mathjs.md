@@ -5,13 +5,7 @@ sidebar_label: Math.js
 
 # Formal Verification of Math.js
 
-[Math.js](https://github.com/josdejong/mathjs) is a math library with an expression parser, matrices, units, complex numbers and big numbers. We verified contracts on **160 of 3,293 functions and methods** and found that `toString` can drop parentheses that change the value of an expression, that `isPrime(2.5)` is true, and that `setDifference` fails for an empty second array.
-
-[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 160 study proofs
-
-| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
-| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
-|    0 |               160 |                21 |             11 |   109 |        19 |       0 |
+[Math.js](https://github.com/josdejong/mathjs) is a math library with an expression parser, matrices, units, complex numbers and big numbers. We used VerifyScript to formally check contracts on **160 functions and methods** and found **26 bugs**.
 
 ## Run it yourself
 
@@ -186,50 +180,4 @@ math.number('0xffffffffffffffffi64'); // 0
 
 ## Why coverage stops here
 
-Math.js creates most functions inside a call such as `factory('add', dependencies, ({ typed }) => typed('add', { … }))`. VerifyScript reads contracts on functions at the top level and on methods, so it cannot check the 2,692 functions inside these calls. This includes nearly all of the matrix, statistics, probability, unit and expression functions.
-
-We moved calculations on numbers, texts and arrays out of the factories into small functions in the same file, and the public functions use them. Support for contracts on functions inside a factory would extend coverage the most. Many of these functions also use BigNumbers, matrices of any depth or other functions of Math.js, so it would not be enough for all of them.
-
-| Limitation                                                                                   | Functions | Example           | Issue                                                                                                                                                                                                                                                      |
-| -------------------------------------------------------------------------------------------- | --------- | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A function inside a call of `factory`                                                        | 2,692     | `add`             | [#491](https://github.com/bhouston/verifyscript/issues/491), [#1575](https://github.com/bhouston/verifyscript/issues/1575)                                                                                                                                 |
-| A function parameter, a callback, or a function inside or returned by another function       | 205       | `memoize`         | [#491](https://github.com/bhouston/verifyscript/issues/491)                                                                                                                                                                                                |
-| A test of the properties or the constructor of any value                                     | 52        | `isMatrix`        | [#1655](https://github.com/bhouston/verifyscript/issues/1655), [#1926](https://github.com/bhouston/verifyscript/issues/1926)                                                                                                                               |
-| Arrays of any depth                                                                          | 39        | `arraySize`       | [#2003](https://github.com/bhouston/verifyscript/issues/2003), [#2004](https://github.com/bhouston/verifyscript/issues/2004), [#1716](https://github.com/bhouston/verifyscript/issues/1716), [#1844](https://github.com/bhouston/verifyscript/issues/1844) |
-| Objects with calculated keys, and copies of objects                                          | 34        | `getSafeProperty` | [#1582](https://github.com/bhouston/verifyscript/issues/1582), [#1945](https://github.com/bhouston/verifyscript/issues/1945)                                                                                                                               |
-| Methods of an imported class, such as `BigNumber`                                            | 30        | `addBigNumber`    | [#2005](https://github.com/bhouston/verifyscript/issues/2005)                                                                                                                                                                                              |
-| The digits of a number as text, options of several types, and matches of regular expressions | 16        | `toFixed`         | [#1577](https://github.com/bhouston/verifyscript/issues/1577), [#1578](https://github.com/bhouston/verifyscript/issues/1578), [#1936](https://github.com/bhouston/verifyscript/issues/1936)                                                                |
-| A fallback for a built-in function, as in `Math.sign \|\| function …`                        | 13        | `cbrt`            | [#2002](https://github.com/bhouston/verifyscript/issues/2002)                                                                                                                                                                                              |
-| A write to an array parameter                                                                | 10        | `csCumsum`        | [#1583](https://github.com/bhouston/verifyscript/issues/1583), [#1687](https://github.com/bhouston/verifyscript/issues/1687)                                                                                                                               |
-| A function that only throws an error                                                         | 9         | `noMatrix`        | By design                                                                                                                                                                                                                                                  |
-| A `Map` as a result, or a value read from a `Map`                                            | 8         | `createMap`       | [#2000](https://github.com/bhouston/verifyscript/issues/2000), [#2001](https://github.com/bhouston/verifyscript/issues/2001)                                                                                                                               |
-| An imported error class                                                                      | 8         | `validateIndex`   | [#1731](https://github.com/bhouston/verifyscript/issues/1731)                                                                                                                                                                                              |
-| An inconclusive proof, or recursion beside an imported function                              | 7         | `gammaNumber`     |                                                                                                                                                                                                                                                            |
-| A file that replaces `console.warn`                                                          | 6         | `validateBundle`  | [On purpose](../unsupported.md#changing-built-ins-prototypes-and-methods-at-run-time)                                                                                                                                                                      |
-| An old-style constructor                                                                     | 3         | `DimensionError`  | [On purpose](../supported/older-javascript.md#this-outside-a-class)                                                                                                                                                                                        |
-| An imported helper with a parameter of the type `unknown`                                    | 1         | `compareText`     | [#1726](https://github.com/bhouston/verifyscript/issues/1726)                                                                                                                                                                                              |
-
-Each function counts once, under the first cause.
-
-Other limitations made us rewrite code or drop a claim:
-
-- `%` on fractions with a variable divisor ([#1848](https://github.com/bhouston/verifyscript/issues/1848)), `includes` on an array literal ([#1905](https://github.com/bhouston/verifyscript/issues/1905)), a constant that is a choice between two functions ([#1576](https://github.com/bhouston/verifyscript/issues/1576)), an order of two booleans ([#1998](https://github.com/bhouston/verifyscript/issues/1998)), `BigInt` of a text ([#1996](https://github.com/bhouston/verifyscript/issues/1996)), an array in a template text ([#1995](https://github.com/bhouston/verifyscript/issues/1995)) and alternatives in the pattern of `replace` ([#1993](https://github.com/bhouston/verifyscript/issues/1993)) are unsupported.
-- A loop variable must be declared in the loop ([#1680](https://github.com/bhouston/verifyscript/issues/1680)), an array must grow by `push` and not by an index ([#1994](https://github.com/bhouston/verifyscript/issues/1994)), and an element of a copied array cannot change ([#1997](https://github.com/bhouston/verifyscript/issues/1997)).
-- With `--isolated`, a backslash in a comment ([#1492](https://github.com/bhouston/verifyscript/issues/1492)) and a function named `escape` ([#1947](https://github.com/bhouston/verifyscript/issues/1947)) are refused. So are some imported helpers that verify in their own file, such as helpers that are recursive or have a parameter with a union type.
-- A contract with a name, such as `@ensures zero: …`, is refused in a function that another checked file imports ([#1679](https://github.com/bhouston/verifyscript/issues/1679)).
-
-## Scope
-
-The contracts cover calculations that the public functions use: arithmetic, comparisons with a tolerance, bit operations, sizes and indices of arrays, word sizes, prime numbers, products of integer ranges and the characters that the parsers accept. The other public functions of the full build are not covered as a whole. In the build `mathjs/number`, most functions in `src/plain/number` are the public functions.
-
-Several contracts state a range, a sign or a special value and not the exact result, such as the ones for trigonometric functions. A parameter of the type `int` means that the contract covers whole numbers only, although Math.js also uses some of these functions with fractions.
-
-Some functions come from other projects: the sparse matrix helpers (`cs…`) from CSparse, `cbrt` from es6-shim, `lruQueue` from lru-queue, `erf` from an algorithm by W. J. Cody, `decCoefficientToBinaryString` from decimal.js and the escapes in `latex.js` from escape-latex. They count like all other functions. `src/entry` has one function, because the generated files are not in the repository.
-
-The number functions call `Math.cbrt`, `Math.log2` and similar functions directly, without the fallback for old browsers.
-
-The counterexamples above come from contracts on such calculations. Where a function on the branch has a contract, a `@requires` clause excludes the input. We confirmed every bug by calling the original code. All 6,723 unit tests of the project pass with and without our changes.
-
-## Comparing check settings
-
-The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258249073) verified 160 contracts in each of five runs on the same inputs. Modular checking split the work into separate batches. Assuming stable globals or no external aliases added no coverage. See [how to interpret these checks](index.md#comparing-check-settings).
+The library defines many functions, including `add`, inside calls to `factory`. They retain the dependencies supplied by that factory ([#491](https://github.com/bhouston/verifyscript/issues/491)). The arithmetic and indexing helpers check particular operations without proving every combination of operand types.

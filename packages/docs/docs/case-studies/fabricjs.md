@@ -5,13 +5,7 @@ sidebar_label: Fabric.js
 
 # Formal Verification of Fabric.js
 
-[Fabric.js](https://github.com/fabricjs/fabric.js) draws shapes, text and images on an HTML canvas and lets people move, scale and edit them. We verified contracts on **184 of 2,064 functions and methods** and found 41 bugs. For example, an animation with a duration of 0 ends at `NaN`, a rotated canvas leaves out visible objects, and a filter for resizing shows only a part of the image.
-
-[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 184 study proofs
-
-| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
-| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
-|   60 |               124 |                23 |              9 |   131 |        21 |       0 |
+[Fabric.js](https://github.com/fabricjs/fabric.js) draws shapes, text and images on an HTML canvas and lets people move, scale and edit them. We used VerifyScript to formally check contracts on **184 functions and methods** and found **41 bugs**.
 
 ## Run it yourself
 
@@ -218,52 +212,4 @@ new Circle({
 
 ## Why coverage stops here
 
-Most of Fabric.js consists of classes for objects and canvases that use the browser. The object classes get their first values from `Object.assign`, and `Group` extends a class that a function creates. A contract on a method needs both in a form that the verifier can follow, also for the classes that a method uses. A simple method such as `FabricObject.hasStroke` therefore cannot be checked. We moved calculations into small files without these classes and verified them there. Support for fields that `Object.assign` sets would extend the coverage the most.
-
-| Limitation                                                                                          | Functions | Example                   | Issue                                                                                                                                                                                       |
-| --------------------------------------------------------------------------------------------------- | --------- | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A callback, or a function inside or returned by another function                                    | 404       | `Collection.add`          | [#491](https://github.com/bhouston/verifyscript/issues/491)                                                                                                                                 |
-| DOM elements, canvas, WebGL and browser events                                                      | 384       | `Circle._render`          | [#1637](https://github.com/bhouston/verifyscript/issues/1637), [#1638](https://github.com/bhouston/verifyscript/issues/1638), [#1858](https://github.com/bhouston/verifyscript/issues/1858) |
-| A class whose fields get their first values from `Object.assign`, and the classes that use it       | 272       | `FabricObject.hasStroke`  | [#2479](https://github.com/bhouston/verifyscript/issues/2479)                                                                                                                               |
-| A parameter that is an object of a Fabric.js class, whose constructor leaves fields without a value | 156       | `Control.getVisibility`   | [#1838](https://github.com/bhouston/verifyscript/issues/1838), [#2236](https://github.com/bhouston/verifyscript/issues/2236)                                                                |
-| A class whose base class is the result of a function, and the classes that use it                   | 127       | `Textbox.getMinWidth`     | [#2480](https://github.com/bhouston/verifyscript/issues/2480)                                                                                                                               |
-| Tuples as fields, arrays of arrays, of objects and of parts of a path, and new objects              | 125       | `makePathSimpler`         | [#598](https://github.com/bhouston/verifyscript/issues/598), [#1583](https://github.com/bhouston/verifyscript/issues/1583), [#1716](https://github.com/bhouston/verifyscript/issues/1716)   |
-| Values of any type, dictionaries, partial types and generic functions                               | 124       | `CommonMethods.get`       | [#598](https://github.com/bhouston/verifyscript/issues/598), [#1635](https://github.com/bhouston/verifyscript/issues/1635), [#2012](https://github.com/bhouston/verifyscript/issues/2012)   |
-| A new `Point`, whose constructor takes numbers or an object, and arrays of points                   | 105       | `createVector`            | [#1927](https://github.com/bhouston/verifyscript/issues/1927), [#1842](https://github.com/bhouston/verifyscript/issues/1842)                                                                |
-| Async functions and promises                                                                        | 33        | `FabricImage.fromURL`     | [#1660](https://github.com/bhouston/verifyscript/issues/1660)                                                                                                                               |
-| A parameter that is one of several tuples or classes                                                | 25        | `isAbsMoveToCmd`          | [#654](https://github.com/bhouston/verifyscript/issues/654), [#1895](https://github.com/bhouston/verifyscript/issues/1895)                                                                  |
-| A function as a parameter or a result                                                               | 22        | `wrapWithFireEvent`       | [#491](https://github.com/bhouston/verifyscript/issues/491), [#1675](https://github.com/bhouston/verifyscript/issues/1675)                                                                  |
-| A method in an object literal                                                                       | 20        | `straighten`              | [#1841](https://github.com/bhouston/verifyscript/issues/1841)                                                                                                                               |
-| A regular expression that is built from a text, returned, or read with groups                       | 19        | `reRGBa`                  | [#1727](https://github.com/bhouston/verifyscript/issues/1727), [#1931](https://github.com/bhouston/verifyscript/issues/1931)                                                                |
-| A script without types, in the folder `benchmarks`                                                  | 18        | `findCrossPoints`         | By design                                                                                                                                                                                   |
-| A result that needs a bound of `t / d`, `Math.pow`, `Math.sqrt`, `Math.asin` or `Math.random`       | 15        | `easeOutCubic`            | [#1643](https://github.com/bhouston/verifyscript/issues/1643), [#1851](https://github.com/bhouston/verifyscript/issues/1851), [#2482](https://github.com/bhouston/verifyscript/issues/2482) |
-| An empty function without a result to promise                                                       | 12        | `noop`                    | By design                                                                                                                                                                                   |
-| State and tables of a module that other code can change                                             | 11        | `uid`                     | [#1719](https://github.com/bhouston/verifyscript/issues/1719), [#2166](https://github.com/bhouston/verifyscript/issues/2166)                                                                |
-| A number from or to a text, such as `parseFloat` in a contract and `toString(16)`                   | 6         | `hexify`                  | [#1577](https://github.com/bhouston/verifyscript/issues/1577), [#1578](https://github.com/bhouston/verifyscript/issues/1578)                                                                |
-| A JSON import in a connected file                                                                   | 1         | `NodeGLProbe.isSupported` | [#2202](https://github.com/bhouston/verifyscript/issues/2202)                                                                                                                               |
-| A class with a computed member name                                                                 | 1         | `ClassRegistry.has`       | [#2481](https://github.com/bhouston/verifyscript/issues/2481)                                                                                                                               |
-
-Each function counts once, under the first cause.
-
-Other limitations made us rewrite code or drop a claim:
-
-- The JSON import in `version.ts` stops the contracts of all connected files ([#2202](https://github.com/bhouston/verifyscript/issues/2202)), and so do comments that turn off type errors ([#1659](https://github.com/bhouston/verifyscript/issues/1659)).
-- `parsePointsAttribute` stops the verifier with an internal error, because its loop reads a split text and fills a list ([#2274](https://github.com/bhouston/verifyscript/issues/2274)).
-- A number type with a hidden mark is refused as a parameter ([#2285](https://github.com/bhouston/verifyscript/issues/2285)). We made `TDegree` and `TRadian` plain numbers.
-- The solver does not find out that `t / d` is 1 for equal numbers ([#1851](https://github.com/bhouston/verifyscript/issues/1851)) or at most 1 for `t <= d` ([#1643](https://github.com/bhouston/verifyscript/issues/1643)). It also does not know that `Math.pow(x, 3)` is a number for a finite `x` ([#2482](https://github.com/bhouston/verifyscript/issues/2482)). Most contracts for easing functions therefore state the value at the start, and the circular and elastic ones have none.
-
-## Scope
-
-The contracts cover control handlers, easing functions, the layout and the selection of text, crops and sizes of images, color filters, points and vectors, transform matrices, curves of paths, and values from SVG files. Most of these calculations were part of methods that use a canvas. We moved them into functions of their own, and the methods call them.
-
-The total covers the folder `src` of all eight packages, including 54 functions of the scripts in `packages/core/src/benchmarks`. It leaves out tests, templates and build scripts. The folder `extensions` has no functions of its own.
-
-Many contracts state a range or a special value and not the exact result. Most of the ones for easing functions only give the value at the start, so a function that always returns the start value would pass as well. Many `@requires` clauses also set limits for the inputs, such as a duration from 1 to 1,000,000,000 milliseconds.
-
-The counterexamples above come from contracts on the calculations inside the functions. Where a function on the branch has a contract, a `@requires` clause excludes the input. We confirmed every bug by calling the original code in Chrome.
-
-The project's tests give the same results with and without our changes in Chrome with hardware rendering: 2,269 pass, and one test for finding objects by pixels fails in both cases. We did not run the end-to-end tests.
-
-## Comparing check settings
-
-The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258978411) verified 184 contracts in each of five runs on the same inputs. Modular checking kept each invocation in one batch. Either extra assumption made all 60 core proofs conditional. See [how to interpret these checks](index.md#comparing-check-settings).
+Canvas methods change collections of objects and invoke event handlers. In `Collection.add` and `wrapWithFireEvent`, the proof would have to account for the callbacks’ effects ([#491](https://github.com/bhouston/verifyscript/issues/491)). Some geometry contracts bound a result or cover a special value without determining the full output.

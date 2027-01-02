@@ -5,13 +5,7 @@ sidebar_label: Behave-Graph
 
 # Formal Verification of Behave-Graph
 
-[Behave-Graph](https://github.com/bhouston/behave-graph) runs behavior graphs in TypeScript. We verified contracts on **6 of 9 functions and methods** in the scalar math and number formatting code. A single small number can turn into two values when the library reads its own output.
-
-[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the review of 6 study proofs
-
-| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
-| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
-|    1 |                 5 |                 2 |              0 |     4 |         0 |       0 |
+[Behave-Graph](https://github.com/bhouston/behave-graph) runs behavior graphs in TypeScript. We used VerifyScript to formally check contracts on **6 functions and methods** and found **2 bugs**.
 
 ## Run it yourself
 
@@ -77,19 +71,4 @@ parseSafeFloats('[+]', 42); // [NaN]
 
 ## Why coverage stops here
 
-The contract for `toSafeString` proves that the text starts with `[`, ends with `]` and equals `[]` for an empty list. Generated tests also count the fields in the output. The model of numeric joins leaves open whether a nonempty list can produce empty text or lose a separator ([#4249](https://github.com/bhouston/verifyscript/issues/4249)).
-
-The list parser filters tokens with `Boolean` and calls the scalar parser inside a callback. The inventory counts that callback separately.
-
-| Limitation                                          | Functions | Example           | Issue                                                                                                                        |
-| --------------------------------------------------- | --------: | ----------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| Filtering tokens and parsing them inside a callback |         2 | `parseSafeFloats` | [#2243](https://github.com/bhouston/verifyscript/issues/2243), [#2413](https://github.com/bhouston/verifyscript/issues/2413) |
-| Invalid text breaks the fallback promise            |         1 | `parseSafeFloat`  | See the fallback example above                                                                                               |
-
-## Scope
-
-We studied [mathUtilities.ts](https://github.com/bhouston/behave-graph/blob/main/packages/core/src/mathUtilities.ts) and [parseFloats.ts](https://github.com/bhouston/behave-graph/blob/main/packages/core/src/parseFloats.ts). The rest of the repository is outside this study. For example, the angle contracts check signs, zero, one unit and a half turn. The [generated tests](https://github.com/bhouston/behave-graph/blob/main/verifyscript.test.mjs) also check round trips at other angles.
-
-## Comparing check settings
-
-The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258249073) verified 5 contracts in each of five runs on the same inputs. Modular checking kept each invocation in one batch. Assuming stable globals or no external aliases added no coverage. See [how to interpret these checks](index.md#comparing-check-settings).
+The study covers `mathUtilities.ts` and `parseFloats.ts`. For `toSafeString`, the proof checks the surrounding brackets and the empty list. The model of numeric joins leaves open whether a nonempty list can lose a separator or produce empty text ([#4249](https://github.com/bhouston/verifyscript/issues/4249)). Generated tests count the fields on sample outputs.

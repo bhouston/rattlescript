@@ -5,13 +5,7 @@ sidebar_label: Leaflet
 
 # Formal Verification of Leaflet
 
-[Leaflet](https://github.com/Leaflet/Leaflet) is a library for interactive maps. We verified contracts on **67 of 946 functions and methods** and found that moving the map with a duration of 0 still animates it, and that three unusual inputs give wrong results.
-
-[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 67 study proofs
-
-| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
-| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
-|    0 |                67 |                17 |              1 |    46 |         3 |       0 |
+[Leaflet](https://github.com/Leaflet/Leaflet) is a library for interactive maps. We used VerifyScript to formally check contracts on **67 functions and methods** and found **4 bugs**.
 
 ## Run it yourself
 
@@ -163,47 +157,4 @@ transformation.transform(new Point(1, 2), 1e-9); // Point(7e-9, 8e-9)
 
 ## Why coverage stops here
 
-Most of Leaflet consists of classes with options. Their common base class reads the options that a subclass inherits before its constructor sets them. VerifyScript refuses every method of such a class, so this blocks 633 functions. The points and bounds have another blocker. `new Point(point)` returns the same object, and VerifyScript does not know the instances of a class whose constructor returns a value.
-
-We moved calculations out of these methods into small functions in the same file, and the methods use them. Support for these two kinds of constructors would extend coverage the most. Many of the methods also use the DOM, callbacks or other objects, so it would not be enough for all of them.
-
-| Limitation                                                                                       | Functions | Example                               | Issue                                                                                                                        |
-| ------------------------------------------------------------------------------------------------ | --------- | ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| A class whose base class reads inherited options before the constructor sets them                | 633       | `Map.setView`                         | [#2047](https://github.com/bhouston/verifyscript/issues/2047)                                                                |
-| A callback, or a function inside or returned by another function                                 | 81        | `throttle`                            | [#491](https://github.com/bhouston/verifyscript/issues/491)                                                                  |
-| A class whose constructor can return an existing object, such as `Point`, `Bounds` and `LatLng`  | 72        | `Point.add`                           | [#1839](https://github.com/bhouston/verifyscript/issues/1839)                                                                |
-| DOM elements, events and other browser objects                                                   | 35        | `DomUtil.setPosition`                 | [#1637](https://github.com/bhouston/verifyscript/issues/1637)                                                                |
-| A static method that uses `this` or `super`                                                      | 15        | `CRS.latLngToPoint`                   | [#1840](https://github.com/bhouston/verifyscript/issues/1840)                                                                |
-| An array of class instances or of arrays                                                         | 13        | `LineUtil.simplify`                   | [#1842](https://github.com/bhouston/verifyscript/issues/1842), [#1843](https://github.com/bhouston/verifyscript/issues/1843) |
-| Parameters and results with union types, type predicates, index types or types from another file | 12        | `asFeature`                           | [#1844](https://github.com/bhouston/verifyscript/issues/1844)                                                                |
-| A method in an object literal                                                                    | 6         | `SphericalMercatorProjection.project` | [#1841](https://github.com/bhouston/verifyscript/issues/1841)                                                                |
-| Module state that a function changes                                                             | 4         | `Util.stamp`                          | [#1719](https://github.com/bhouston/verifyscript/issues/1719)                                                                |
-| A regular expression in a private constant                                                       | 4         | `Util.template`                       | [#1493](https://github.com/bhouston/verifyscript/issues/1493)                                                                |
-| An inconclusive proof about a rounded product or a sum of products                               | 2         | `haversineDistance`                   |                                                                                                                              |
-| A power with a variable exponent                                                                 | 1         | `Util.formatNum`                      | [#1657](https://github.com/bhouston/verifyscript/issues/1657)                                                                |
-| An empty function without a result to promise                                                    | 1         | `removedFn`                           | By design                                                                                                                    |
-
-Each function counts once, under the first cause.
-
-Other limitations made us rewrite code or drop a claim:
-
-- `2 ** zoom` is unsupported, but `Math.pow(2, zoom)` verifies ([#1657](https://github.com/bhouston/verifyscript/issues/1657)).
-- `Math.LN2` ([#1845](https://github.com/bhouston/verifyscript/issues/1845)), a unary plus on text ([#1846](https://github.com/bhouston/verifyscript/issues/1846)) and `%` with a variable divisor of decimal numbers ([#1848](https://github.com/bhouston/verifyscript/issues/1848)) are unsupported.
-- The middle of a range is undecided as `(min + max) / 2` and verifies as `(min + max) * 0.5` ([#1849](https://github.com/bhouston/verifyscript/issues/1849)).
-- Proofs are undecided for the quotient of two equal numbers ([#1851](https://github.com/bhouston/verifyscript/issues/1851)), for a lower limit of a length ([#1855](https://github.com/bhouston/verifyscript/issues/1855)), for the end of a movement back to a limit ([#1865](https://github.com/bhouston/verifyscript/issues/1865)) and for `Math.round` of a quotient ([#1850](https://github.com/bhouston/verifyscript/issues/1850)).
-- A function cannot use a namespace import with `--isolated` ([#1875](https://github.com/bhouston/verifyscript/issues/1875)).
-- A contract with a name, such as `@ensures zero: …`, is refused in a function that another checked file imports ([#1679](https://github.com/bhouston/verifyscript/issues/1679)).
-
-## Scope
-
-The contracts cover calculations that the public methods use: points, bounds, line clipping, transformations, scales and zoom levels, tile ranges, animation times, and the positions of popups, overlays and icons. They do not cover the methods as a whole.
-
-`@numeric int` marks a function whose contract covers whole pixels or tiles only. Leaflet also uses these functions with fractions of a pixel. Several contracts state a range or a special value and not the exact result, such as the ones for distances and easing.
-
-The counterexamples above come from contracts on such calculations. Where a function on the branch has a contract, a `@requires` clause excludes the input. We confirmed every bug by calling the original code, in a browser where it needs one.
-
-All 1,611 tests of the project pass with and without our changes, in Chromium with hardware rendering.
-
-## Comparing check settings
-
-The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258249073) verified 67 contracts in each of five runs on the same inputs. Modular checking split the work into separate batches. Assuming stable globals or no external aliases added no coverage. The modular run split the files into two groups of 16. Peak resident memory fell from 2,474 MiB to 1,651 MiB. The [repeat check](https://github.com/bhouston/verifyscript/actions/runs/53263646312) confirmed the modular default. See [how to interpret these checks](index.md#comparing-check-settings).
+`Map`, `GeoJSON` and `LayersControl` read fields before the constructor initializes them ([#2047](https://github.com/bhouston/verifyscript/issues/2047)). The geometric helper proofs therefore leave the construction and subsequent state of these objects outside the check. Callbacks such as `throttle` also retain state between calls ([#491](https://github.com/bhouston/verifyscript/issues/491)).

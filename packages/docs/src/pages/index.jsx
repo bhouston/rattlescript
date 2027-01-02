@@ -204,11 +204,14 @@ const featureLinks = {
   ],
   'Library contracts': [['Inverse angles on a known runtime', '/docs/numbers#inverse-angles-on-a-known-runtime']],
   'Floating-point rounding': [
-    ['Rounding near powers of two', '/docs/case-studies/threeify#rounding-near-powers-of-two'],
+    ['Modulo near the safe integer limit', '/docs/case-studies/threeify#adding-a-period-changes-an-in-range-value'],
   ],
   'Reads Zod and Effect 3 schemas': [
     ['Effect 4 record inputs', '/docs/contracts#effect-4-input-records'],
-    ['T3 Code skill formatter', '/docs/case-studies/t3code#scope'],
+    [
+      'T3 Code skill formatter',
+      'https://github.com/bhouston/t3code/blob/verifyscript-contracts/packages/shared/src/skillDisplayName.ts',
+    ],
     issue(3208, 'Effect 4 schema limits'),
   ],
   'null and undefined': [issue(2698, 'Unguarded reads with arbitrary dictionary keys')],
