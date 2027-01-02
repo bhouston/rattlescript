@@ -48,7 +48,9 @@ import {
 } from './jsdoc.js';
 import type { CheckedSignature } from './lowering.js';
 import { MethodSources } from './method-source.js';
-import { confusedLimit, limitName, hasContractTag } from './contract-expression.js';
+import { clauseSyntax } from './clause-syntax.js';
+import { isStaticMember } from './methods.js';
+import { bodyClause, confusedLimit, limitName, hasContractTag } from './contract-expression.js';
 import { contractCalls, globalValues, ownCall } from './module-writes.js';
 import {
   innerTypes,
@@ -61,7 +63,7 @@ import {
 } from './untrusted.js';
 import { classStandIns, standInForClass, sourceProgram } from './class-types.js';
 import { earlyReads, type UnsetField } from './early-reads.js';
-import { derives, usedClasses, type Overrider, type StaticScope } from './patches.js';
+import { baseOf, derives, usedClasses, type Overrider, type StaticScope } from './patches.js';
 import { location } from './unsupported.js';
 import type { Policy } from './declared-sorts.js';
 import type { Diagnostic, Location, Shape } from '@verifyscript/ir';
@@ -269,6 +271,88 @@ function selectPacks(ambient: string[], config: Settings, files: string[]) {
 }
 type Packs = ReturnType<typeof selectPacks>;
 
+// A method-only root can be marked unsafe by a subclass that reads a field too early.
+// A different class may mention this root in unverified code. Only discard that edge
+// when every checked body and every clause is closed over primitive literals and result.
+function closedMethods(user: ts.ClassDeclaration, checker: ts.TypeChecker) {
+  const checked = user.members.filter(hasContractTag);
+  if (!checked.length) return false;
+  const seen = new Set<ts.ClassDeclaration>();
+  for (let cls = user; ;) {
+    if (seen.has(cls) || /@invariant\b/.test(cls.getFullText())) return false;
+    seen.add(cls);
+    const base = baseOf(cls);
+    if (!base) break;
+    const parent = checker.getTypeAtLocation(base.expression).getConstructSignatures()[0]?.getReturnType()
+      .symbol?.valueDeclaration;
+    if (!parent || !ts.isClassDeclaration(parent)) return false;
+    // Overriding a method may add checks against a base contract.
+    for (const member of parent.members) {
+      if (!hasContractTag(member)) continue;
+      if (!member.name || !ts.isIdentifier(member.name)) return false;
+      if (checked.some((c) => c.name?.getText() === member.name!.getText())) checked.push(member);
+    }
+    cls = parent;
+  }
+  const closed = (e: ts.Expression, result: boolean): boolean => {
+    if (ts.isParenthesizedExpression(e)) return closed(e.expression, result);
+    if (ts.isBinaryExpression(e)) return closed(e.left, result) && closed(e.right, result);
+    return (
+      (result && ts.isIdentifier(e) && e.text === 'result') ||
+      ts.isNumericLiteral(e) ||
+      ts.isStringLiteral(e) ||
+      e.kind === ts.SyntaxKind.TrueKeyword ||
+      e.kind === ts.SyntaxKind.FalseKeyword
+    );
+  };
+  return checked.every((m) => {
+    if (
+      !(ts.isMethodDeclaration(m) || ts.isGetAccessor(m)) ||
+      !ts.isIdentifier(m.name) ||
+      m.asteriskToken ||
+      m.parameters.length ||
+      m.modifiers?.length ||
+      m.body?.statements.length !== 1
+    )
+      return false;
+    const line = m.body.statements.at(0);
+    if (!line || !ts.isReturnStatement(line) || !line.expression || !closed(line.expression, false)) return false;
+    const tags = ts.getJSDocTags(m).filter((t) => t.tagName.text === 'ensures');
+    if (
+      !tags.length ||
+      tags.length !== m.getFullText().match(/@(?:requires|ensures|snapshot|reads|writes|preserves)\b/g)?.length
+    )
+      return false;
+    return tags.every((tag) => {
+      const { source, diagnostics } = clauseSyntax(bodyClause(tag), tag);
+      const statement = source.statements.at(0);
+      return (
+        !diagnostics.length &&
+        source.statements.length === 1 &&
+        !!statement &&
+        ts.isExpressionStatement(statement) &&
+        closed(statement.expression, true)
+      );
+    });
+  });
+}
+
+function blockedClass(node: ts.ClassDeclaration, problem: Diagnostic) {
+  const affected = node.members.filter(hasContractTag).map((member) => {
+    const kind = ts.isGetAccessor(member) ? 'get.' : ts.isSetAccessor(member) ? 'set.' : '';
+    const shared =
+      ts.isMethodDeclaration(member) &&
+      !isStaticMember(member) &&
+      node.members.some(
+        (m) => ts.isMethodDeclaration(m) && isStaticMember(m) && m.name.getText() === member.name.getText(),
+      );
+    const name = node.name!.text + (shared ? '.prototype.' : '.') + kind + (member.name?.getText() ?? 'constructor');
+    return { ...location(member), name };
+  });
+  // The same constructor diagnostic can block several unrelated declarations.
+  return [{ node, problem: { ...problem, affected } }];
+}
+
 function independentCall(user: ts.ClassDeclaration, base: ts.ClassDeclaration, at: ts.Node, checker: ts.TypeChecker) {
   if (
     !ts.isPropertyAccessExpression(at) ||
@@ -460,14 +544,21 @@ function rewriteProgram(
     const { early } = (walked ??= earlyReads(files, checker));
     return written.getSourceFile(path)!.statements.flatMap((node) => {
       if (!ts.isClassDeclaration(node) || !node.name || !hasContractTag(node) || !early.size) return [];
-      if (early.has(node)) return [{ node, problem: early.get(node)! }];
+      if (early.has(node)) return blockedClass(node, early.get(node)!);
+      let closed: boolean | undefined;
       const used = usedClasses(node, checker, files).members.find(({ cls, at }) => {
         if (!early.has(cls)) return false;
+        if (
+          !cls.heritageClauses &&
+          cls.members.every(ts.isMethodDeclaration) &&
+          (closed ??= closedMethods(node, checker))
+        )
+          return false;
         // A method-only root has no initialization of its own. An early read on a sibling
         // cannot supply this receiver to a discarded call outside the checked methods.
         return !independentCall(node, cls, at, checker);
       });
-      if (used) return [{ node, problem: early.get(used.cls)! }];
+      if (used) return blockedClass(node, early.get(used.cls)!);
       // A constructor can call a function such as `make = a => new B(a).y` in another file.
       // The isolated method checker has no body for it, so look before making the projection.
       const seen = new Set<ts.Node>();
@@ -490,7 +581,7 @@ function rewriteProgram(
       const problem = node.members
         .map((m) => (ts.isConstructorDeclaration(m) || ts.isPropertyDeclaration(m) ? behind(m) : undefined))
         .find(Boolean);
-      return problem ? [{ node, problem }] : [];
+      return problem ? blockedClass(node, problem) : [];
     });
   };
   // The class of a sibling file that only a comment names is not in the program of the inputs.

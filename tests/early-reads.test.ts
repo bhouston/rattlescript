@@ -3913,3 +3913,73 @@ test('repeated reads resolve a binding once per checker even when programs share
     lookups.mockRestore();
   }
 });
+
+test('isolated constant methods ignore an unrelated use of a sibling base, without assuming receiver fields', async () => {
+  const folder = join(directory, String(++count));
+  mkdirSync(folder);
+  const base = join(folder, 'base.js');
+  const sibling = join(folder, 'sibling.js');
+  const good = join(folder, 'good.js');
+  writeFileSync(base, 'export class Base { dispatch(){ return this.copy; } }');
+  writeFileSync(
+    sibling,
+    `import { Base } from './base.js';
+    class Early extends Base {
+      constructor(){ super(); this.copy = this.late; this.late = 1; }
+    }
+    /** @ensures result === true */
+    export function marker(){ return true; }`,
+  );
+  const source = `import { Base } from './base.js';
+    export class Good extends Base {
+      unused(){ return this.dispatch(); }
+      /** @ensures result === true */
+      ok(){ return true; }
+      /** @ensures result === 'ready' */
+      get status(){return 'ready';}
+    }`;
+  writeFileSync(good, source);
+  const run = (files: string[]) => verify(files, { isolated: true, proofLevels: true });
+  const alone = await run([good]);
+  expect(alone.verified.toSorted()).toEqual(['Good.get.status', 'Good.ok']);
+  for (const files of [
+    [good, sibling],
+    [sibling, good],
+  ]) {
+    const report = await run(files);
+    expect(report.diagnostics).toEqual([]);
+    expect(report.proofLevels?.filter((p) => p.file === good)).toEqual(alone.proofLevels);
+  }
+  writeFileSync(good, source.replace('result === true', 'result === false'));
+  expect((await run([sibling, good])).diagnostics.map((d) => d.message)).toContain('Postcondition failed');
+  for (const unsafe of [
+    source.replace('return true;', 'return this.dispatch();'),
+    source.replace('result === true', 'result === this.copy'),
+    source.replace('result === true', 'result === this.unused()'),
+    source.replace('unused()', 'constructor(){ super(); this.copy=this.late; this.late=1; } unused()'),
+    source.replace('export class', '/** @invariant this.copy === 1 */\nexport class'),
+  ]) {
+    writeFileSync(good, unsafe);
+    const report = await run([good, sibling]);
+    expect(report.verified).toEqual(['marker']);
+    const diagnostic = report.diagnostics.find((d) => early.test(d.message));
+    expect(diagnostic?.affected).toMatchObject([
+      { file: good, name: 'Good.ok' },
+      { file: good, name: 'Good.get.status' },
+    ]);
+  }
+  writeFileSync(good, source);
+  for (const clause of ['result === true', 'result === this.copy']) {
+    writeFileSync(
+      base,
+      `export class Base {
+      dispatch(){return this.copy;}
+      /** @ensures ${clause} */
+      ok(){ return true; }
+    }`,
+    );
+    const report = await run([sibling, good]);
+    if (clause === 'result === true') expect(report.verified).toContain('Good.ok');
+    else expect(report.diagnostics.some((d) => early.test(d.message))).toBe(true);
+  }
+});
