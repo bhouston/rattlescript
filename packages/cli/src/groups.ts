@@ -4,8 +4,9 @@ import { once } from 'node:events';
 import { resolve, sep } from 'node:path';
 import type { command } from './commands/check.js';
 import type { Settings } from './load-config.js';
-import { recovery, type Update, type BatchPlan, type UnitResult } from './recovery.js';
+import { recovery, type Outcome, type Update, type BatchPlan, type UnitResult } from './recovery.js';
 import { isolatedUnits } from './isolated-units.js';
+import { ceilingMiB, defaultBudgetMiB, forwardErrors } from './heap.js';
 import { heapMiB } from './quantities.js';
 import { checkProject, leftOut, printReport, verificationOptions } from './cli-shared.js';
 import type { ContractSummary } from '@verifyscript/core';
@@ -19,6 +20,7 @@ type Metrics = {
   elapsedMs: number;
   peakRSSKiB: number;
   heapLimitBytes: number;
+  heapBudgetBytes?: number;
   sites: unknown[];
   events: unknown[];
 };
@@ -56,14 +58,18 @@ function plan(group: Group, args: CheckArgs) {
   verificationOptions(args);
   if (recovery.startup?.fixedHeap && args.heapSize !== undefined)
     throw new Error('Remove the Node heap limit to use per-check heap sizes');
-  const limitMiB = recovery.startup?.fixedHeap ? null : args.heapSize === undefined ? 1024 : heapMiB(args.heapSize);
+  const limitMiB = recovery.startup?.fixedHeap
+    ? null
+    : args.heapSize === undefined
+      ? defaultBudgetMiB
+      : heapMiB(args.heapSize);
   // Keep the resolved settings in the result, without yargs aliases or internal parser fields.
   const options = Object.fromEntries(
     Object.entries(args).filter(([key]) => !key.includes('-') && !['_', '$0', 'p', 'group'].includes(key)),
   );
   const { batchSize, batchOrder = 'path' } = group.settings;
   if (batchSize) Object.assign(options, { batchSize, batchOrder });
-  return { ...group, args, options, limitMiB };
+  return { ...group, args, options, limitMiB, outcomes: [] as Outcome[] };
 }
 
 async function runWorker(
@@ -74,12 +80,17 @@ async function runWorker(
 ) {
   const { settings, limitMiB } = group;
   const child = fork(worker, settings.argv, {
-    stdio: ['ignore', 'pipe', 'inherit', 'ipc'],
+    stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
     execArgv:
       limitMiB === null
         ? process.execArgv
-        : [...process.execArgv.filter((arg) => !arg.startsWith('--max-heap-size=')), `--max-heap-size=${limitMiB}`],
+        : [
+            ...process.execArgv.filter((arg) => !arg.startsWith('--max-heap-size=')),
+            `--max-heap-size=${ceilingMiB(limitMiB)}`,
+          ],
   });
+  const budgetMiB = limitMiB ?? undefined;
+  const heapFailure = forwardErrors(child, budgetMiB);
   const stop = () => child.kill('SIGTERM');
   signal.addEventListener('abort', stop, { once: true });
   try {
@@ -89,15 +100,17 @@ async function runWorker(
       stdout += data;
     });
     child.on('message', (update: Update) => {
+      if ('json' in update || 'unit' in update || 'done' in update) group.outcomes.length = 0;
+      if ('name' in update) group.outcomes.push(update);
       if ('unit' in update) results?.push(update.unit);
       if ('error' in update) workerState.error = update.error;
       if ('done' in update) workerState.done = true;
     });
     const closed = once(child, 'close');
-    child.send({ fixedHeap: true, group: true, settings, batchPlan });
+    child.send({ budgetMiB, fixedHeap: true, group: true, settings, batchPlan });
     const [code, reason] = await closed;
     if (!workerState.done || (code !== 0 && code !== 1))
-      throw new Error(workerState.error || `Worker stopped (${reason ?? 'exit ' + code})`);
+      throw new Error(workerState.error || heapFailure() || `Worker stopped (${reason ?? 'exit ' + code})`);
     return { code, stdout };
   } finally {
     signal.removeEventListener('abort', stop);
@@ -147,6 +160,9 @@ function mergeMetrics(metrics: Metrics[]): Metrics {
     sites: metrics.flatMap((m) => m.sites),
     events: metrics.flatMap((m) => m.events),
     peakRSSKiB: Math.max(...metrics.map((m) => m.peakRSSKiB)),
+    ...(metrics.some((m) => m.heapBudgetBytes) && {
+      heapBudgetBytes: Math.max(...metrics.map((m) => m.heapBudgetBytes ?? 0)),
+    }),
     heapLimitBytes: Math.max(...metrics.map((m) => m.heapLimitBytes)),
   };
 }
@@ -211,6 +227,7 @@ export function mergeReports(reports: GroupReport[]): GroupReport {
 }
 
 type Unit = {
+  outcomes?: Outcome[];
   unit: number;
   files: string[];
   status: 'passed' | 'failed' | 'skipped' | 'incomplete';
@@ -328,6 +345,7 @@ async function runBatches(group: ReturnType<typeof plan>, signal: AbortSignal, b
           diagnostics: [problem(group, error instanceof Error ? error.message : String(error))],
         };
         unit.status = 'incomplete';
+        if (group.outcomes.length) unit.outcomes = group.outcomes.splice(0);
       }
       if (failure && result && i === b.units.length - 1) {
         report.diagnostics.push(problem(group, failure));
@@ -400,6 +418,7 @@ export async function runGroups(checks: Group[], parse: (group: Settings) => Pro
         name: p.name,
         options: p.options,
         limitMiB: p.limitMiB,
+        ...(p.outcomes.length && { outcomes: p.outcomes }),
         ...(batches.length && { batches }),
         status,
         proofLevels: report.proofLevels,

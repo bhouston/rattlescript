@@ -1,10 +1,15 @@
 import type { Options, ReviewOptions } from '@verifyscript/core';
+import { recovery } from './recovery.js';
 import { printSummary } from './cli-shared.js';
 
 /** Only the unfinished line is ever rewritten. Keep both redirected streams append-only. */
 export function progress(plain: boolean) {
   const live =
-    !plain && !!process.stdout.isTTY && !!process.stderr.isTTY && !process.env.CI && process.env.TERM !== 'dumb';
+    !plain &&
+    !!process.stdout.isTTY &&
+    (recovery.startup?.stderrTTY ?? !!process.stderr.isTTY) &&
+    !process.env.CI &&
+    process.env.TERM !== 'dumb';
   const color = live && !process.env.NO_COLOR && process.env.FORCE_COLOR !== '0' && process.stdout.hasColors();
   const paint = (code: string, text: string) => (color ? `\x1b[${code}m${text}\x1b[0m` : text);
   const error = (text: string) => paint('31', text);

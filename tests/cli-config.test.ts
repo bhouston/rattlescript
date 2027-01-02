@@ -225,7 +225,7 @@ test('near the heap limit, stop before checking stores and report only completed
   });
 }, 60000);
 
-test('limit the worker heap to 1 GiB by default and respect explicit Node limits', () => {
+test('reserve 1 GiB above the 2 GiB worker budget and respect explicit Node limits', () => {
   const { cwd, write } = fixture();
   write(
     'verify.config.js',
@@ -243,7 +243,7 @@ test('limit the worker heap to 1 GiB by default and respect explicit Node limits
     expect(result.status, result.stderr).toBe(0);
     return Number(result.stdout.split('\n')[0]);
   }
-  expect(heap([])).toBe(1024);
+  expect(heap([])).toBe(3072);
   expect(heap(['--max-heap-size=768'])).toBe(768);
   expect(heap(['--max-old-space-size=8192'])).toBeGreaterThanOrEqual(8192);
   expect(heap([], '--max-old-space-size=2048')).toBeGreaterThanOrEqual(2048);
@@ -277,7 +277,10 @@ test('resolve the worker heap before checking and evaluate config only once', ()
     const result = run('--json', '--study-metrics', ...args);
     expect(result.status, result.stderr).toBe(0);
     expect(result.stderr.match(/read once/g)).toHaveLength(1);
-    expect(JSON.parse(result.stdout).metrics.heapLimitBytes).toBe(mb * 2 ** 20);
+    expect(JSON.parse(result.stdout).metrics).toMatchObject({
+      heapBudgetBytes: mb * 2 ** 20,
+      heapLimitBytes: (mb + 1024) * 2 ** 20,
+    });
   }
   for (const n of ['0', '-1', '1.3tb', 'abc']) expect(run('--heap-size', n).status).toBe(2);
 }, 60000);
@@ -307,3 +310,98 @@ test('durations use seconds by default and round up to whole milliseconds', () =
   expect(milliseconds('.1ms')).toBe(1);
   for (const value of ['0', 'nan', '-1', '2h', '123456789s']) expect(() => milliseconds(value)).toThrow();
 });
+
+test('stop a check cleanly when the budget is already exhausted at startup', () => {
+  const result = fixture().run('check', '--heap-size', '1m', '--json', 'discount.js');
+  expect(result.status).toBe(2);
+  expect(result.stderr).toContain('heap budget of 1 MiB');
+  expect(JSON.parse(result.stdout)).toMatchObject({
+    complete: false,
+    error: expect.stringContaining('heap budget of 1 MiB'),
+    outcomes: [],
+  });
+}, 30000);
+
+test('the heap watcher can interrupt synchronous work on the verifier thread', () => {
+  const result = spawnSync(
+    process.execPath,
+    [
+      '--input-type=module',
+      '--eval',
+      `
+    import { watchHeap } from './packages/cli/dist/heap.js';
+    using heap = watchHeap(32);
+    globalThis.keep = new Array(6_000_000).fill(1);
+    const end = Date.now() + 5_000;
+    while (Date.now() < end) {}
+  `,
+    ],
+    { encoding: 'utf8', timeout: 10000 },
+  );
+  expect(result.stderr).toContain('heap budget of 32 MiB');
+  expect(result.status).not.toBe(0);
+}, 15000);
+
+test.skipIf(process.platform === 'win32')(
+  'diagnose a fatal V8 heap error without guessing from SIGABRT',
+  () => {
+    const { run, write } = fixture();
+    const fatal = 'FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory';
+    for (const message of [fatal, 'unrelated abort']) {
+      write(
+        'verify.config.js',
+        `
+      import { writeSync } from 'node:fs';
+      const send = process.send.bind(process);
+      process.send = event => {
+        send(event);
+        if (event.status === 'verified') {
+          writeSync(2, '${message}\\n');
+          process.kill(process.pid, 'SIGABRT');
+        }
+      };
+      export default {files: ['discount.js']};
+    `,
+      );
+      const result = run('--json');
+      expect(result.status).toBe(2);
+      expect(result.stderr).toContain(message);
+      const report = JSON.parse(result.stdout);
+      expect(report).toMatchObject({
+        complete: false,
+        signal: 'SIGABRT',
+        outcomes: [{ name: 'discount', status: 'verified' }],
+      });
+      if (message === fatal) {
+        expect(report.error).toContain('JavaScript heap out of memory (V8 limit 3072 MiB)');
+        expect(result.stderr).toContain(report.error);
+      } else expect(report).not.toHaveProperty('error');
+    }
+  },
+  60000,
+);
+
+test('keep the completed proof when a progress checkpoint detects the heap budget', () => {
+  const { run, write } = fixture();
+  write(
+    'verify.config.js',
+    `
+    const send = process.send.bind(process);
+    const v8 = process.getBuiltinModule('node:v8');
+    process.send = event => {
+      send(event);
+      if (event.status === 'verified') {
+        v8.getHeapStatistics = () => ({ heap_size_limit: 3 * 2 ** 30, used_heap_size: 2 * 2 ** 30 + 1 });
+      }
+    };
+    export default {files: ['discount.js']};
+  `,
+  );
+  const result = run('--json');
+  expect(result.status).toBe(2);
+  expect(JSON.parse(result.stdout)).toMatchObject({
+    complete: false,
+    error: expect.stringContaining('heap budget of 2048 MiB'),
+    outcomes: [{ name: 'discount', status: 'verified' }],
+  });
+}, 30000);
