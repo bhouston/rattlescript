@@ -58,7 +58,7 @@ test('unchecked arguments reuse direct origins in discovery order but compare ea
     `
 const bag: { item: any } = { item: "initial" };
 bag.item = "direct";
-function use(p: { x: number; y: number }) { return p; }
+function use(p: { x: number; y: number; ${Array.from({ length: 40 }, (_, i) => `key${i}: number;`).join(' ')} }) { return p; }
 use(bag.item);
 `,
   );
@@ -88,6 +88,10 @@ use(bag.item);
   expect(copied(parameter, ['y'])).toContain('"initial"');
   expect(copied(parameter, ['x'])).toContain('"direct"');
   expect(compared).toEqual(['x "direct"', 'y "direct"', 'y "initial"']);
+  for (let i = 0; i < 40; i++) copied(parameter, ['key' + i]);
+  const before = compared.length;
+  expect(copied(parameter, ['key39'])).toContain('"direct"');
+  expect(compared).toHaveLength(before);
   expect(lookups.mock.calls.filter(([node]) => node.getText() === 'item')).toHaveLength(1);
 });
 

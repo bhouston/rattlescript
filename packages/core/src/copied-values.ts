@@ -295,47 +295,35 @@ export function copiedValues(
   };
   // The same array element can be reached through many nested literals. The answer also
   // depends on which parameter, member and default the argument reaches.
-  type Comparison = {
-    target: ts.Type;
-    path: readonly string[];
-    isDefined: boolean;
-    result: { message: string } | undefined;
-  };
-  const comparisons = new Map<ts.Expression, Comparison[]>();
+  type Comparison = { message: string } | undefined;
+  const comparisons = new Map<ts.Expression, Map<ts.Type, Map<string, Comparison>>>();
   let comparisonCount = 0;
   let complete = false;
   const compareOrigins = (value: ts.Expression, target: ts.Type, path: readonly string[], isDefined: boolean) => {
-    const prior = comparisons.get(value) ?? [];
-    const same = prior.find(
-      (entry) =>
-        entry.target === target &&
-        entry.isDefined === isDefined &&
-        entry.path.length === path.length &&
-        entry.path.every((name, i) => name === path[i]),
-    );
-    if (same) return same.result;
-    // On a recursive read, keep the enclosing literal's type mismatch until its
-    // members prove that it fits. A cycle alone cannot establish that.
-    const entry: Comparison = {
-      target,
-      path,
-      isDefined,
-      result: { message: 'Cannot establish the type of a recursive argument' },
-    };
-    prior.push(entry);
-    comparisons.set(value, prior);
+    let targets = comparisons.get(value);
+    if (!targets) comparisons.set(value, (targets = new Map()));
+    let results = targets.get(target);
+    if (!results) targets.set(target, (results = new Map()));
+    // One expression can supply dozens of distinct fields in a large project.
+    // Keep the bound across the graph so later fields can still reuse answers.
+    const key = JSON.stringify([isDefined, ...path]);
+    if (results.has(key)) return results.get(key);
+    // A cycle alone cannot establish that the enclosing literal fits.
+    results.set(key, { message: 'Cannot establish the type of a recursive argument' });
     let result;
     for (const origin of findOrigins(value)) {
-      if (origin === value || isAny(origin)) continue;
       result = misfit(origin, target, path, isDefined);
       if (result) break;
     }
-    entry.result = result;
-    if (!complete || comparisonCount >= 50_000 || prior.length > 32) {
-      prior.splice(prior.indexOf(entry), 1);
-      if (!prior.length) comparisons.delete(value);
-    } else comparisonCount++;
-    return entry.result;
+    if (!complete || comparisonCount >= 50_000) {
+      results.delete(key);
+      if (!results.size) targets.delete(target);
+      if (!targets.size) comparisons.delete(value);
+    } else {
+      results.set(key, result);
+      comparisonCount++;
+    }
+    return result;
   };
   /** The same as `mismatchAt` for the type of a value, member by member for an object or an array that is written there. */
   const misfit = (
@@ -1186,7 +1174,7 @@ export function copiedValues(
   const findOrigins = (value: ts.Expression) => {
     const cached = exactOrigins.get(value);
     if (cached) return cached;
-    const found = walkFrom(value, false).found;
+    const found = walkFrom(value, false).found.filter((origin) => origin !== value && !isAny(origin));
     if (complete && cachedOrigins + found.length < 100_000) {
       exactOrigins.set(value, found);
       cachedOrigins += 1 + found.length;
