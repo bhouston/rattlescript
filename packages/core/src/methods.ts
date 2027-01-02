@@ -3242,8 +3242,11 @@ export class Methods {
   private checkStored(cls: ts.ClassDeclaration, key: string, node: ts.TypeNode | undefined) {
     const own = node ? [] : [...this.chain(cls)].flatMap((c) => storedValues(c, key));
     const held = this.program()
-      // TypeScript itself checks what the other files store.
-      .filter((file) => javascriptFile.test(file.fileName))
+      // A typed class root also needs the stability check. TypeScript can retain
+      // a narrowing across an intervening write, getter or call.
+      .filter(
+        (file) => javascriptFile.test(file.fileName) || this.checked?.generated?.get(resolve(file.fileName))?.typed,
+      )
       .flatMap((file) => placesOf(file).get(key) ?? [])
       .filter((place) => this.mayHold(place.object, cls) === true)
       .flatMap((place) => placeValue(place) ?? []);
