@@ -1,10 +1,18 @@
 import type { Options, Project, Report } from '@verifyscript/core';
+import { checkHeap } from './heap.js';
 import type { Settings } from './load-config.js';
 
 export type Outcome = Parameters<NonNullable<Options['onProgress']>>[0];
 export type BatchPlan = { project: Project; declarations: string[]; units: string[][]; failFast: boolean };
 export type UnitResult = { report: Report; code: number };
-export type Startup = { fixedHeap: boolean; group?: boolean; settings?: Settings; batchPlan?: BatchPlan };
+export type Startup = {
+  fixedHeap: boolean;
+  budgetMiB?: number;
+  stderrTTY?: boolean;
+  group?: boolean;
+  settings?: Settings;
+  batchPlan?: BatchPlan;
+};
 export type HeapRequest = { limitMiB: number; settings: Settings };
 export type Update =
   | { unit: UnitResult }
@@ -24,6 +32,7 @@ export function monitor(options: Options, json: boolean) {
   start();
   options.onAttemptProgress = (event) => {
     if (event.status !== 'checking') send(event);
+    checkHeap(recovery.startup?.budgetMiB);
   };
   options.onFrameRetry = start;
 }

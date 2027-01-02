@@ -82,7 +82,7 @@ test('bare vsc prints a summary, selection preserves configured heap and study m
   expect(solo.status, solo.stderr).toBe(0);
   expect(JSON.parse(solo.stdout)).toMatchObject({
     groups: [{ name: 'safe', limitMiB: 512 }],
-    metrics: { heapLimitBytes: 512 * 1024 * 1024 },
+    metrics: { heapBudgetBytes: 512 * 2 ** 20, heapLimitBytes: 1536 * 2 ** 20 },
   });
 }, 60000);
 
@@ -104,4 +104,18 @@ test('validate all check settings before running and reject ambiguous inputs', (
   expect(run('--group', 'nope').stderr).toContain('Unknown check group');
   expect(run('b.ts').stderr).toContain('select their own');
   expect(run('--no-config', '--group', 'safe').stderr).toContain('requires a configuration');
+}, 60000);
+
+test('one exhausted heap budget leaves later groups and their proofs intact', () => {
+  const result = fixture([{ ...safe, name: 'small', heapSize: '1m' }, safe])('--json');
+  expect(result.status).toBe(2);
+  expect(JSON.parse(result.stdout)).toMatchObject({
+    complete: false,
+    verified: ['echo'],
+    groups: [
+      { name: 'small', status: 'failed' },
+      { name: 'safe', status: 'passed' },
+    ],
+    diagnostics: [{ group: 'small', message: expect.stringContaining('heap budget of 1 MiB') }],
+  });
 }, 60000);

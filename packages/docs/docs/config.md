@@ -119,16 +119,16 @@ Use one root `verify.config.js` and set the `verify` script in `package.json` to
 export default {
   checks: [
     { name: 'theme', project: './theme.json' },
-    { name: 'release', project: './release.json', heapSize: '2g', queryResourceLimit: 2_000_000 },
+    { name: 'release', project: './release.json', heapSize: '4g', queryResourceLimit: 2_000_000 },
   ],
 };
 ```
 
 Run `npm run verify` to check both projects. To investigate one, run `npx vsc check --group release`. The CLI loads the config once, validates every group's options and runs the selected checks in order in separate processes. A failed check, an interruption or a group with no verified declarations fails the command. The remaining groups run after a failure unless you set `failFast: true` or pass `--fail-fast`.
 
-Each check needs a unique name and either `project` or `files`. Set numeric modes, assumptions, solver limits and heap sizes on individual checks. For example, a third group can check JavaScript methods with `{ name: 'classes', files: ['src/fsum.js'], isolated: true }`. An explicit Node heap limit conflicts with per-check heap settings. CLI proof flags apply to every selected group. Use `--no-config` for ad hoc files, other commands, watch mode or specialized output such as proof templates.
+Each check needs a unique name and either `project` or `files`. Set numeric modes, assumptions, solver limits and heap sizes on individual checks. For example, a third group can check JavaScript methods with `{ name: 'classes', files: ['src/fsum.js'], isolated: true }`. Each worker defaults to a 2 GiB JavaScript heap budget. The release check above requests 4 GiB, so V8 starts with a 5 GiB limit. The additional 1 GiB leaves room for allocations between samples. The [CLI guide](cli-guide.md) explains units and overrides. An explicit Node heap limit conflicts with per-check heap settings. CLI proof flags apply to every selected group. Use `--no-config` for ad hoc files, other commands, watch mode or specialized output such as proof templates.
 
-Set output and policy options such as `json`, `review`, `requireStrength` and `requireCore` at the root. Run `npx vsc check --json --review` for one report. Inspect `groups` for each group's settings, status and proof locations, and `diagnostics[].group` for failures. The combined list counts a declaration once by source location. If checks overlap, the first supplies its summary and review. The combined proof lists assumptions from all checks. Two functions with the same name in different files still count twice.
+Set output and policy options such as `json`, `review`, `requireStrength` and `requireCore` at the root. Run `npx vsc check --json --review` for one report. Inspect `groups` for each group's settings, status and proof locations, and `diagnostics[].group` for failures. An interrupted group or batch unit can include provisional function results in `outcomes`. These stay separate from complete proofs. The combined list counts a declaration once by source location. If checks overlap, the first supplies its summary and review. The combined proof lists assumptions from all checks. Two functions with the same name in different files still count twice.
 
 For a case study, use the same arguments in the project's entry in [projects.json](https://github.com/bhouston/verifyscript/blob/main/studies/expansion/projects.json). These are the verification and inventory fields only.
 

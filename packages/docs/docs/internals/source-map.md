@@ -20,7 +20,7 @@ Find the package or module responsible for a task below. [The pipeline in code](
 | [scripts](https://github.com/bhouston/verifyscript/tree/main/scripts), [studies](https://github.com/bhouston/verifyscript/tree/main/studies) | Self-verification, the search for false proofs, package checks, latency and library studies                     |
 | [skills](https://github.com/bhouston/verifyscript/tree/main/skills)                                                                          | Instructions for AI agents that write contracts                                                                 |
 
-The executable in `cli.ts` runs `cli-worker.ts` in a separate process. During verification `recovery.ts` sends completed function outcomes to the parent so it can report partial results if the worker fails.
+The executable in `cli.ts` runs `cli-worker.ts` in a separate process. `heap.ts` defines the budget and forwards worker errors. The `heap-watch.ts` thread samples the verifier isolate during synchronous work. During verification `recovery.ts` sends completed function outcomes to the parent so it can report partial results if the worker fails.
 
 The CLI's `load-config.ts` discovers a trusted configuration module, loads it with jiti and validates it against the schema in `config.ts`. The latter exposes `defineConfig` through `verifyscript/config`. The CLI applies defaults before invoking the command handler. For named checks, `groups.ts` validates the settings of every group before sending each selected group to its own worker. It combines the reports by source location, preserving the individual proof levels and diagnostics. Workers receive resolved settings over IPC, so the config executes once. Core APIs do not load executable configuration.
 

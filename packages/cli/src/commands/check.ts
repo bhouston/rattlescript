@@ -1,5 +1,6 @@
 import { declarationCoverage } from '../coverage.js';
 import { checkFlags, selectOptions } from '@verifyscript/core/option-policy';
+import { defaultBudgetMiB, watchHeap } from '../heap.js';
 import { heapMiB } from '../quantities.js';
 import { appendFileSync, writeFileSync } from 'node:fs';
 import { relative, resolve } from 'node:path';
@@ -53,7 +54,7 @@ export const command = defineCommand({
       'heap-size': {
         type: 'string',
         requiresArg: true,
-        describe: 'Heap per process, e.g. 1.5gb or 512m (default 1g, bare numbers are bytes)',
+        describe: 'Heap budget per process, e.g. 1.5gb or 512m (default 2g, bare numbers are bytes)',
       },
       modular: { type: 'boolean', describe: 'Load independent modules in smaller batches where possible' },
       workers: {
@@ -250,7 +251,7 @@ export const command = defineCommand({
       const limitMiB = heapMiB(heapSize);
       if (!recovery.startup) throw new Error('Setting heap-size requires the vsc executable');
       // V8 reads the limit at startup. Hand off the resolved config before loading any project files.
-      if (!recovery.startup.fixedHeap && limitMiB !== 1024) {
+      if (!recovery.startup.fixedHeap && limitMiB !== defaultBudgetMiB) {
         recovery.send!({ limitMiB, settings: recovery.startup.settings! });
         return;
       }
@@ -295,6 +296,7 @@ export const command = defineCommand({
       };
     }
     if (args.watch) {
+      using _heap = watchHeap(recovery.startup?.budgetMiB);
       // Ctrl-C reports the last run, so a watch that ends on a failure does not look like a pass.
       process.once('SIGINT', () => process.exit());
       await watch(load, options, summaries);
@@ -319,8 +321,9 @@ export const command = defineCommand({
     )
       ? progress(args.reporter === 'plain')
       : undefined;
-    const project = load();
     if (args.initProof === undefined) monitor(options, !!(json || args.assumptions || args.evidence));
+    using heap = watchHeap(recovery.startup?.budgetMiB);
+    const project = load();
     const { files, compilerOptions, skipped } = project;
     Object.assign(options, { compilerOptions, otherFiles: skipped });
     const rest = {
@@ -337,11 +340,13 @@ export const command = defineCommand({
       if (!proof.endsWith('.json') || proof.startsWith('-')) throw new Error('Expected a .json loop proof path');
       if (args.initProof !== undefined) {
         const template = await createLoopProof(files[0]!, proof);
+        heap?.finish();
         writeFileSync(proof, JSON.stringify(template, null, 2) + '\n', { flag: 'wx' });
         console.log(json ? JSON.stringify(template) : 'Wrote ' + proof);
         return;
       }
       const report = await verifyWithLoopProof(files[0]!, proof, options);
+      heap?.finish();
       printReport({ ...report, ...rest }, json, github, options.warnNumberTypes);
       if (minimum !== undefined) reportCoverage(report, checked, Number(minimum));
       return;
@@ -349,6 +354,7 @@ export const command = defineCommand({
     if (genTests !== undefined) {
       if (!genTests.endsWith('.mjs') || genTests.startsWith('-')) throw new Error('Expected a .mjs test path');
       const { tests, ...report } = await verifyWithTests(files, genTests, options);
+      heap?.finish();
       if (typeof tests === 'string') writeFileSync(genTests, tests, { flag: 'wx' });
       if (!json) console.error(tests ? 'Wrote ' + genTests : 'No replayable postcondition failures');
       printReport({ ...report, ...rest }, json, github, options.warnNumberTypes);
@@ -357,6 +363,7 @@ export const command = defineCommand({
     }
     if (args.clauseCoverage || args.requireClauseCoverage) {
       const report = await verifyWithClauseCoverage(files, options);
+      heap?.finish();
       const required = report.clauses.filter((clause) => !['assumed', 'trusted'].includes(clause.status));
       const missing = required.filter((clause) => clause.status !== 'proved');
       printReport({ ...report, ...rest }, json, github, options.warnNumberTypes);
@@ -401,6 +408,7 @@ export const command = defineCommand({
       options.onCheckedFrame = (site) => sites.set(JSON.stringify(site), site);
       const start = performance.now();
       const report = await run(files, options);
+      heap?.finish();
       const metrics = {
         retries,
         attempts,
@@ -408,6 +416,7 @@ export const command = defineCommand({
         sites: [...sites.values()],
         events,
         elapsedMs: performance.now() - start,
+        ...(recovery.startup?.budgetMiB && { heapBudgetBytes: recovery.startup.budgetMiB * 2 ** 20 }),
         heapLimitBytes: process.getBuiltinModule('node:v8').getHeapStatistics().heap_size_limit,
         peakRSSKiB: process.resourceUsage().maxRSS,
       };
@@ -428,6 +437,7 @@ export const command = defineCommand({
       delete options.onSummary;
     }
     const report: Report & Partial<ReviewReport> = await run(files, options);
+    heap?.finish();
     display?.clear();
     if (args.requireStrength && report.strength) {
       for (const { file, name, status, restated } of report.strength) {
