@@ -8,26 +8,30 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        heap: [4g, 8g]
+        strategy: [all-3, all-16, tags-3, tags-0]
     runs-on: ubuntu-latest
     timeout-minutes: 65
     steps:
       - uses: actions/checkout@v7
         with:
+          sparse-checkout: tooling
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
           repository: bhouston/three.js
           ref: d33dcb134d7d19442c614db5ec1eeaedb4d92765
+          path: study
           sparse-checkout: src
           persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: 26
       - run: npm ci --ignore-scripts
-      - run: |
-          /usr/bin/time -v npm run --silent verify -- --heap-size ${{ matrix.heap }} --json >result.json
-      - if: always()
-        run: jq '[.verified|length],(.diagnostics|length),(.diagnostics[]|select(.file|endswith("Line3.js")))' result.json
+        working-directory: study
+      - run: node ../tooling/heap-study.mjs ${{ matrix.strategy }}
+        working-directory: study
       - if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: results-${{ matrix.heap }}
-          path: result.json
+          name: ${{ matrix.strategy }}
+          path: study/stats
