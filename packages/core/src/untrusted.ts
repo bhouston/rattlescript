@@ -4,7 +4,7 @@ import { typescriptFile } from './extensions.js';
 import type { Diagnostic } from '@verifyscript/ir';
 import { platformFile } from './library.js';
 import { hasContractTag, isClause, trustedBody, unreadCode } from './contract-expression.js';
-import { modifies } from './field-types.js';
+import { containerWrite, modifies } from './field-types.js';
 import { isNewObject, literalKey, memberKey, namedWrites, reflected, unwrap } from './module-writes.js';
 import { location, Unsupported } from './unsupported.js';
 
@@ -1474,7 +1474,6 @@ function heldTypes(given: ts.Type, checker: ts.TypeChecker): Omit<Gifts, 'member
   add(given);
   return { elements, entries };
 }
-const adding = new Set(['push', 'unshift', 'splice', 'fill', 'set', 'add']);
 
 /** Whether an expression makes a new object, with nothing in it that other code has. */
 function isFresh(given: ts.Expression, checker: ts.TypeChecker): boolean {
@@ -1788,9 +1787,11 @@ function giftsOf(
           gifts.members.push({ key: node.name.getText(), type: checker.getTypeAtLocation(node) });
       } else if (ts.isCallExpression(node)) {
         const callee = node.expression;
-        if (ts.isPropertyAccessExpression(callee) && !node.arguments.every(isOwn)) {
-          if (adding.has(callee.name.text)) hold(callee.expression);
-          else if (
+        const write = containerWrite(node);
+        if (write) {
+          if (!write.values.every(isOwn) || (write.key && !isOwn(write.key))) hold(write.receiver);
+        } else if (ts.isPropertyAccessExpression(callee) && !node.arguments.every(isOwn)) {
+          if (
             exported &&
             ts.isIdentifier(callee.expression) &&
             ts.isParameter(symbolAt(callee.expression, checker)?.valueDeclaration ?? node)
