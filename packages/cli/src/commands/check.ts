@@ -72,6 +72,10 @@ export const command = defineCommand({
         type: 'boolean',
         describe: 'Assume other modules cannot replace built-ins through their parameters',
       },
+      'assume-no-external-aliasing': {
+        type: 'boolean',
+        describe: 'Assume parameters in unrelated modules do not alias checked instances',
+      },
       'strict-stores': {
         type: 'boolean',
         describe: 'Experimentally reject field proofs when the checker cannot account for writes to the field',
@@ -228,6 +232,7 @@ export const command = defineCommand({
     options.proofLevels = true;
     options.isolated = args.isolated;
     options.assumeStableGlobals = args.assumeStableGlobals;
+    options.assumeNoExternalAliasing = args.assumeNoExternalAliasing;
     options.strictStores = args.strictStores;
     options.closedRegexImports = args.closedRegexImports;
     options.closedCollectionImports = args.closedCollectionImports;

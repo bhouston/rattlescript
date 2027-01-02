@@ -49,6 +49,7 @@ export const schema = z
     all: flag,
     contractsOnly: flag,
     assumeStableGlobals: flag,
+    assumeNoExternalAliasing: flag,
     strictStores: flag,
     closedRegexImports: flag,
     closedCollectionImports: flag,

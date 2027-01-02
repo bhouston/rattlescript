@@ -217,6 +217,7 @@ export function outsideStores(
   /** The search in the files apart, which can break the range of a field too. */
   elsewhere?: { rangeStore(read: Read, cls: ts.ClassLikeDeclaration, type: string): ts.Node | undefined },
   everywhere = false,
+  assumeNoExternalAliasing = false,
 ) {
   const checker = program.getTypeChecker();
   const searched = apart ?? files;
@@ -781,6 +782,12 @@ export function outsideStores(
     given = typeOf(object),
     namedOnly = false,
   ): boolean {
+    // Only discount a potential alias through a parameter outside the import group.
+    // A parameter that explicitly names the class remains visible.
+    if (apart && assumeNoExternalAliasing && ts.isIdentifier(object) && !classOf(given)) {
+      const declared = resolveSymbol(object, checker)?.valueDeclaration;
+      if (declared && ts.isParameter(declared)) return false;
+    }
     // `Object.assign` can give the functions of an object literal to any class.
     const mixin =
       object.kind === ts.SyntaxKind.ThisKeyword &&

@@ -752,7 +752,15 @@ async function checkGroup(
       trustedElsewhere,
       (object, cls) =>
         elsewhere.has(object.getSourceFile())
-          ? (stores ??= outsideStores([...all, ...others], program, new Map(), [...elsewhere])).holds(object, cls)
+          ? (stores ??= outsideStores(
+              [...all, ...others],
+              program,
+              new Map(),
+              [...elsewhere],
+              undefined,
+              false,
+              config.assumeNoExternalAliasing,
+            )).holds(object, cls)
           : mayBe(object, cls),
       config.contractsOnly && !config.projected,
       program.getCompilerOptions(),
@@ -1085,6 +1093,8 @@ function proofLevel(item: Assumptions): NonNullable<CompileReport['proofLevels']
   if (item.closedHelperImports) reasons.push('all default helper imports are known');
   if (item.assumeStableGlobals)
     reasons.push('writes through parameters in unrelated modules leave globals and built-ins unchanged');
+  if (item.assumeNoExternalAliasing)
+    reasons.push('unrelated modules cannot mutate checked instances through external aliases');
   if (item.inverseTrig) reasons.push('inverse trigonometric accuracy of ' + item.inverseTrig.implementation);
   if (item.smallAngleTrig) reasons.push('trigonometric accuracy of ' + item.smallAngleTrig.implementation);
   if (item.instanceFields)
@@ -1114,6 +1124,7 @@ function describeProofs(
       ...(config.closedRegexImports && !config.projected && { closedRegexImports: true as const }),
       ...(config.closedHelperImports && !config.projected && { closedHelperImports: true as const }),
       ...(config.assumeStableGlobals && { assumeStableGlobals: true as const }),
+      ...(config.assumeNoExternalAliasing && { assumeNoExternalAliasing: true as const }),
       ...(config.inverseTrigImplementation &&
         item.trusted.some(({ name }) => name === 'Math.asin' || name === 'Math.acos') && {
           inverseTrig: { implementation: config.inverseTrigImplementation, maxAbsError: 2 ** -40 },
@@ -1629,6 +1640,7 @@ function classInputs(
   replacedNames: ReadonlyMap<string, GroupResult['replacedNames']>,
   mayBe: MayBe,
   linked: LinkedFunctions,
+  assumeNoExternalAliasing = false,
 ) {
   const diagnostics: Diagnostic[] = [];
   const generated = new Map<string, ClassProjection>();
@@ -1876,6 +1888,7 @@ function classInputs(
     others,
     (...field) => unsetField?.(...field),
     withoutNullChecks,
+    assumeNoExternalAliasing,
   );
   let staticStores: ReturnType<typeof outsideStores> | undefined;
   return {
@@ -2243,7 +2256,8 @@ export async function analyze(
     ...collectors
   }: Collectors & { source?: string; kinds?: boolean; useFrames?: boolean } = {},
 ): Promise<CompileReport> {
-  const config = options.assumeStableGlobals ? { ...options, proofLevels: true } : options;
+  const config =
+    options.assumeStableGlobals || options.assumeNoExternalAliasing ? { ...options, proofLevels: true } : options;
   validate(paths, build, config);
   const settings = { ...checkSettings(config), useFrames };
   const {
@@ -2289,6 +2303,7 @@ export async function analyze(
     new Map(checked.groups.flatMap((group) => group.files.map((file) => [resolve(file), group.replacedNames]))),
     checked.mayBe,
     linkedFunctions(checked),
+    config.assumeNoExternalAliasing,
   );
   diagnostics.push(...selected.diagnostics);
   const used = new Set<string>();
