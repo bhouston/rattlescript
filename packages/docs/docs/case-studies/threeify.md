@@ -5,13 +5,7 @@ sidebar_label: Threeify
 
 # Formal Verification of Threeify
 
-[Threeify](https://github.com/bhouston/threeify) provides TypeScript math and rendering tools for 3D graphics. We verified contracts on **10 of 16 functions and methods** in the scalar math and number formatting code. A single small number can turn into two values when the library reads its own output.
-
-[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the review of 10 study proofs
-
-| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
-| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
-|    2 |                 8 |                 3 |              0 |     7 |         0 |       0 |
+[Threeify](https://github.com/bhouston/threeify) provides TypeScript math and rendering tools for 3D graphics. We used VerifyScript to formally check contracts on **10 functions and methods** and found **4 bugs**.
 
 ## Run it yourself
 
@@ -107,34 +101,4 @@ positiveModulo(2, Number.MAX_SAFE_INTEGER); // 1
 
 ## Why coverage stops here
 
-The contract for `toSafeString` proves that the text starts with `[`, ends with `]` and equals `[]` for an empty list. Generated tests also count the fields in the output. The model of numeric joins leaves open whether a nonempty list can produce empty text or lose a separator ([#4249](https://github.com/bhouston/verifyscript/issues/4249)).
-
-The list parser filters tokens with `Boolean` and calls the scalar parser inside a callback. The inventory counts that callback separately.
-
-| Limitation                                          | Functions | Example                 | Issue                                                                                                                        |
-| --------------------------------------------------- | --------: | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| Filtering tokens and parsing them inside a callback |         2 | `parseSafeFloats`       | [#2243](https://github.com/bhouston/verifyscript/issues/2243), [#2413](https://github.com/bhouston/verifyscript/issues/2413) |
-| Rounding a logarithm can break the proposed bound   |         2 | `ceilPow2`, `floorPow2` | [#3406](https://github.com/bhouston/verifyscript/issues/3406)                                                                |
-| Invalid text breaks the fallback promise            |         1 | `parseSafeFloat`        | See the fallback example above                                                                                               |
-| Bounding a floating-point remainder                 |         1 | `positiveModulo`        | [#2552](https://github.com/bhouston/verifyscript/issues/2552)                                                                |
-
-For unsigned 32-bit integers, `isPow2` rejects zero, accepts one and rejects every odd value above one. This leaves open which positive even numbers it accepts. The [32-bit conversion](https://github.com/bhouston/verifyscript/issues/3407) also puts the failing example `2 ** 32 + 1` outside the proof.
-
-### Rounding near powers of two
-
-Even between 1 and 2³¹, the proposed bounds `ceilPow2(x) >= x` and `floorPow2(x) <= x` can fail. In Node, `Math.log2` rounds to 4 just above 16 and to 3 just below 8. Applying the ceiling or floor leaves those exponents unchanged.
-
-```js
-import { ceilPow2, floorPow2 } from './packages/math/dist/index.js';
-
-ceilPow2(16.000000000000004); // 16
-floorPow2(7.999999999999999); // 8
-```
-
-## Scope
-
-We studied [Functions.ts](https://github.com/bhouston/threeify/blob/main/packages/math/src/Functions.ts). The rest of the repository is outside this study. For example, the angle contracts check signs, zero, one unit and a half turn. The [generated tests](https://github.com/bhouston/threeify/blob/main/verifyscript.test.mjs) also check round trips at other angles.
-
-## Comparing check settings
-
-The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258249073) verified 8 contracts in each of five runs on the same inputs. Modular checking kept each invocation in one batch. Assuming stable globals or no external aliases added no coverage. See [how to interpret these checks](index.md#comparing-check-settings).
+The study covers `Functions.ts`. The `toSafeString` contract checks the surrounding brackets and the empty list. For a nonempty list, the numeric join model leaves open whether the output can be empty or lose a separator ([#4249](https://github.com/bhouston/verifyscript/issues/4249)). Generated tests check the number of fields on sample outputs.

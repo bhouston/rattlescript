@@ -5,13 +5,7 @@ sidebar_label: node-prewarm
 
 # Formal Verification of node-prewarm
 
-[node-prewarm](https://github.com/bhouston/node-prewarm) warms up Node’s compile cache by starting an application, waiting for it to accept connections and shutting it down. We verified contracts on **8 of 19 functions** and found that the probe could use the wrong port or hang past the listen timeout.
-
-[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the review of 8 study proofs
-
-| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
-| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
-|    2 |                 6 |                 5 |              0 |     3 |         0 |       0 |
+[node-prewarm](https://github.com/bhouston/node-prewarm) warms up Node’s compile cache by starting an application, waiting for it to accept connections and shutting it down. We used VerifyScript to formally check contracts on **8 functions and methods** and found **5 bugs**.
 
 ## Run it yourself
 
@@ -75,37 +69,4 @@ The event loop and the network remain outside this proof. The tests use a fake m
 
 ## Why coverage stops here
 
-Most of the other functions start a process, wait for a socket, read the cache directory or parse the command line. Contracts for these functions of Node.js would extend coverage the most. The [Node contract pack](https://github.com/bhouston/verifyscript/blob/main/packages/core/contracts/node/README.md#functions-that-you-import) lets `fs.existsSync` return either boolean on each call, because a later read can fail even if the path existed. The scan of the cache also needs a proof that the recursion ends.
-
-The proofs of the formatters check which `toFixed` call supplies the text. VerifyScript can prove [exact digits for constants](../strings.md#convert-numbers-to-strings), while the digits for other inputs, and even their number, remain unspecified ([#2949](https://github.com/bhouston/verifyscript/issues/2949)).
-
-The table lists all 11 functions that are not verified. Some have more than one blocker, and the table counts them once.
-
-| Limitation                                                                                 | Functions | Example            | Issue                                                                                                                                                                                       |
-| ------------------------------------------------------------------------------------------ | --------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Functions of Node.js that read directories, remove files or open sockets                   | 3         | `getDirectorySize` | [#1422](https://github.com/bhouston/verifyscript/issues/1422), [#2652](https://github.com/bhouston/verifyscript/issues/2652)                                                                |
-| Calls of yargs and clidoc, which have no contracts                                         | 3         | `parseArgv`        | [By design](../contracts.md#contracts-of-packages)                                                                                                                                          |
-| Fields of `process`, also imported from `node:process`, and `import.meta`                  | 2         | `checkNodeVersion` | [#2627](https://github.com/bhouston/verifyscript/issues/2627), [#2947](https://github.com/bhouston/verifyscript/issues/2947), [#2948](https://github.com/bhouston/verifyscript/issues/2948) |
-| Async functions with an object as the result, or an object of functions as a default value | 2         | `prewarm`          | [#2597](https://github.com/bhouston/verifyscript/issues/2597), [#2647](https://github.com/bhouston/verifyscript/issues/2647)                                                                |
-| A new promise as the result                                                                | 1         | `delay`            | [#2705](https://github.com/bhouston/verifyscript/issues/2705)                                                                                                                               |
-
-## How it was integrated
-
-We wrote the [contracts](https://github.com/bhouston/node-prewarm/pull/86/files) in JSDoc and installed `verifyscript` as a development dependency. The `verify` script runs `vsc` against the root TypeScript project.
-
-## What the contracts guarantee
-
-The [contracts](https://github.com/bhouston/node-prewarm/blob/main/src/prewarm.ts) show that an accepted timeout stays positive and within 2,147,483,647 ms after conversion. They also check how the formatters choose precision and assemble the result.
-
-- For byte counts with magnitude below 1,024, the formatter uses the sign, the absolute value formatted with `toFixed(0)` and the suffix ` B`. The loop invariant uses `Object.is` to distinguish positive and negative zero.
-- For durations of at least one second that round to less than a minute, the formatter uses one decimal place below ten seconds and zero decimal places otherwise, followed by `s`.
-
-## Scope
-
-The total counts the named top-level functions in `src`. It leaves out callbacks and functions inside other functions.
-
-The review flags nine uses outside verified code. For example, the log message calls [`formatDuration`](https://github.com/bhouston/node-prewarm/blob/main/src/prewarm.ts#L349), whose contract assumes a finite duration between 0 and 2,147,483.647 seconds.
-
-## Comparing check settings
-
-The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258249073) verified 8 contracts in each of five runs on the same inputs. Modular checking kept each invocation in one batch. Either extra assumption made all 2 core proofs conditional. See [how to interpret these checks](index.md#comparing-check-settings).
+The inventory counts named top-level functions in `src`. The formatter proofs leave process startup, socket waits and cache-directory access unchecked. The log message that calls `formatDuration` must supply a finite value between 0 and 2,147,483.647 seconds.

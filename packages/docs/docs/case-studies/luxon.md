@@ -5,13 +5,7 @@ sidebar_label: Luxon
 
 # Formal Verification of Luxon
 
-[Luxon](https://github.com/moment/luxon) is a library for dates, times, durations and time zones in JavaScript. We previously verified contracts on **74 of 586 functions and methods** and found that `DateTime.utc` changes the options of its caller, that relative times lose a hundredth, and that normalized durations can mix signs.
-
-[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 74 study proofs
-
-| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
-| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
-|    0 |                67 |                15 |              3 |    24 |        25 |       7 |
+[Luxon](https://github.com/moment/luxon) is a library for dates, times, durations and time zones in JavaScript. We used VerifyScript to formally check contracts on **74 functions and methods** and found **16 bugs**.
 
 ## Run it yourself
 
@@ -136,45 +130,4 @@ Duration.fromISO('-PT-5.5S').toObject(); // { seconds: 5, milliseconds: -500 }
 
 ## Why coverage stops here
 
-Most of Luxon works with `DateTime`, `Duration` and `Interval` objects that are built from option objects and pass through each other's methods. One function without a contract blocks each method that calls it. Support for plain objects with calculated keys, and for fields that can be `null`, would extend coverage the most.
-
-The table lists all 512 functions that are not verified. Some have more than one blocker, and the table counts them once.
-
-| Limitation                                                                                                          | Functions | Example                       | Issue                                                                                                                                                                                                                                                      |
-| ------------------------------------------------------------------------------------------------------------------- | --------- | ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Methods and functions that call one with another limitation                                                         | 113       | `DateTime.plus`               |                                                                                                                                                                                                                                                            |
-| Closures, nested functions and functions as values                                                                  | 91        | `unitForToken`                | [#491](https://github.com/bhouston/verifyscript/issues/491), [#1575](https://github.com/bhouston/verifyscript/issues/1575)                                                                                                                                 |
-| Objects with calculated keys, spreads, and arrays of objects                                                        | 51        | `Duration.shiftTo`            | [#1582](https://github.com/bhouston/verifyscript/issues/1582), [#1583](https://github.com/bhouston/verifyscript/issues/1583), [#1585](https://github.com/bhouston/verifyscript/issues/1585), [#1588](https://github.com/bhouston/verifyscript/issues/1588) |
-| Static methods in a file that also writes to a calculated key                                                       | 49        | `Interval.fromDateTimes`      | [#1722](https://github.com/bhouston/verifyscript/issues/1722)                                                                                                                                                                                              |
-| Fields that hold a plain object or `null`, and text fields of such an object                                        | 48        | `DateTime.year`               | [#1723](https://github.com/bhouston/verifyscript/issues/1723), [#1724](https://github.com/bhouston/verifyscript/issues/1724), [#1725](https://github.com/bhouston/verifyscript/issues/1725)                                                                |
-| Static getters and setters                                                                                          | 40        | `Settings.twoDigitCutoffYear` | [#1721](https://github.com/bhouston/verifyscript/issues/1721)                                                                                                                                                                                              |
-| `Intl` objects and the caches that hold them                                                                        | 35        | `IANAZone.offset`             | [#1735](https://github.com/bhouston/verifyscript/issues/1735), [#1719](https://github.com/bhouston/verifyscript/issues/1719)                                                                                                                               |
-| Imported functions with a date, a type guard or a parameter of type `unknown`, and records built from their results | 24        | `gregorianToWeek`             | [#1726](https://github.com/bhouston/verifyscript/issues/1726)                                                                                                                                                                                              |
-| The groups of a regular expression match                                                                            | 15        | `extractISOTime`              | [#1727](https://github.com/bhouston/verifyscript/issues/1727)                                                                                                                                                                                              |
-| Comparing objects by their `valueOf`                                                                                | 12        | `Interval.contains`           | [#1728](https://github.com/bhouston/verifyscript/issues/1728)                                                                                                                                                                                              |
-| Throwing an error class of the project                                                                              | 11        | `asNumber`                    | [#1731](https://github.com/bhouston/verifyscript/issues/1731)                                                                                                                                                                                              |
-| Getters that a subclass overrides, or that have more than one statement                                             | 7         | `IANAZone.equals`             | [#1729](https://github.com/bhouston/verifyscript/issues/1729), [#1730](https://github.com/bhouston/verifyscript/issues/1730)                                                                                                                               |
-| Copies of constant arrays, and exported constant arrays                                                             | 7         | `months`                      | [#1732](https://github.com/bhouston/verifyscript/issues/1732)                                                                                                                                                                                              |
-| Several replacements in a row, and replacements with a group                                                        | 3         | `stripInsensitivities`        | [#1590](https://github.com/bhouston/verifyscript/issues/1590), [#1586](https://github.com/bhouston/verifyscript/issues/1586)                                                                                                                               |
-| The text of any number                                                                                              | 3         | `toISONumber`                 | [#1577](https://github.com/bhouston/verifyscript/issues/1577)                                                                                                                                                                                              |
-| `Object.prototype` functions called with `call`                                                                     | 2         | `isDate`                      | [On purpose](../supported/older-javascript.md#call-apply-and-bind)                                                                                                                                                                                         |
-| `Date.UTC`                                                                                                          | 1         | `objToLocalTS`                | [#1733](https://github.com/bhouston/verifyscript/issues/1733)                                                                                                                                                                                              |
-
-Other limitations made us rewrite code or drop a claim:
-
-- Isolated functions cannot import a helper that has a named clause ([#1679](https://github.com/bhouston/verifyscript/issues/1679)) or a `switch` statement ([#1726](https://github.com/bhouston/verifyscript/issues/1726)).
-- A class with a calculated member name cannot have contracts ([#1734](https://github.com/bhouston/verifyscript/issues/1734)). The branch assigns the inspection methods for Node.js after the class.
-- Some claims about rounding stay undecided in a `switch` ([#1736](https://github.com/bhouston/verifyscript/issues/1736)).
-- A field without a declared type is taken as a number, also if it holds an object. We dropped contracts that relied on such fields ([#1720](https://github.com/bhouston/verifyscript/issues/1720)).
-
-## Scope
-
-We tried every function in `src`. The contracts cover leap years, month lengths, weekdays, ordinals, unit names, the calendar fields of a timestamp, offsets as text, padding, rounding, the parts of ISO strings, comparisons of intervals, and the properties of fixed, invalid, system and IANA zones.
-
-Many verified functions are calculations that the branch moves out of a larger function, such as [`quarterOf`](https://github.com/bhouston/luxon/blob/verifyscript-contracts/src/datetime.js). The public functions call them. The project has 1,222 tests. Before and after these changes, 1,213 pass and the same 9 fail, because they expect other `Intl` output than the installed Node.js version gives.
-
-Most contracts state part of the behavior, such as a range, a sign or a length. Dates cover the years that JavaScript supports, or a smaller range that the contract names. The data and rules of time zones come from `Intl` and are not verified. The contract for a bug often looks at the calculation alone. We called the original function with an input for each one.
-
-## Comparing check settings
-
-The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258249073) verified 67 contracts in each of five runs on the same inputs. Modular checking kept each invocation in one batch. Assuming stable globals or no external aliases added no coverage. See [how to interpret these checks](index.md#comparing-check-settings).
+Date and time calculations depend on how the surrounding parser selects and applies token handlers. The nested functions in `unitForToken` use context from outside the function ([#491](https://github.com/bhouston/verifyscript/issues/491)). Proofs of individual calendar calculations leave that selection unchecked.

@@ -5,13 +5,7 @@ sidebar_label: Simple Statistics
 
 # Formal Verification of Simple Statistics
 
-[Simple Statistics](https://github.com/simple-statistics/simple-statistics) provides descriptive statistics, regression, clustering and probability distributions in plain JavaScript. We verified contracts on **75 of 173 functions and methods** and found that repeated values break class breaks and density estimates, and that rounding changes the result of a permutation test.
-
-[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 75 study proofs
-
-| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
-| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
-|    0 |                75 |                 6 |              0 |    63 |         6 |       0 |
+[Simple Statistics](https://github.com/simple-statistics/simple-statistics) provides descriptive statistics, regression, clustering and probability distributions in plain JavaScript. We used VerifyScript to formally check contracts on **75 functions and methods** and found **8 bugs**.
 
 ## Run it yourself
 
@@ -125,39 +119,4 @@ weightedLinearRegression(
 
 ## Why coverage stops here
 
-Most of the remaining functions call another file with an array. The declaration files stand beside the source files, so VerifyScript cannot tell which one an import means, and `--isolated` cannot pass an array to an imported function. Support for this layout would extend coverage the most. Support for arrays of arrays comes next, because points, clusters and combinations use them.
-
-The table lists all 98 functions that are not verified. Some have more than one blocker, and the table counts them once.
-
-| Limitation                                                                          | Functions | Example                   | Issue                                                                                                                        |
-| ----------------------------------------------------------------------------------- | --------- | ------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| Arrays of arrays as parameters, results or locals                                   | 32        | `linearRegression`        | [#1716](https://github.com/bhouston/verifyscript/issues/1716)                                                                |
-| Array arguments to an imported function, with a `.d.ts` file beside each `.js` file | 29        | `variance`                | [#1671](https://github.com/bhouston/verifyscript/issues/1671), [#1672](https://github.com/bhouston/verifyscript/issues/1672) |
-| Constants that are imported or computed when the module loads                       | 8         | `gammaln`                 | [#1673](https://github.com/bhouston/verifyscript/issues/1673), [#1674](https://github.com/bhouston/verifyscript/issues/1674) |
-| Writing to an array parameter                                                       | 7         | `quickselect`             | [#1687](https://github.com/bhouston/verifyscript/issues/1687)                                                                |
-| Sorting, and adding fields to objects in an array                                   | 5         | `numericSort`             | [#1681](https://github.com/bhouston/verifyscript/issues/1681)                                                                |
-| Long formulas with `Math.exp`, `Math.log` or `Math.pow`                             | 5         | `errorFunction`           | [#1685](https://github.com/bhouston/verifyscript/issues/1685)                                                                |
-| Fields that hold an array, objects as dictionaries and sparse arrays                | 5         | `PerceptronModel.predict` | [#1670](https://github.com/bhouston/verifyscript/issues/1670)                                                                |
-| Functions that return a function or test the type of one                            | 5         | `linearRegressionLine`    | [#491](https://github.com/bhouston/verifyscript/issues/491)                                                                  |
-| Random sources and iterables as parameters                                          | 2         | `reservoirSample`         | [#1686](https://github.com/bhouston/verifyscript/issues/1686)                                                                |
-
-Floating-point division also limits what the contracts say. The solver often cannot decide that a quotient is at most 1 or that a product stays below its first factor ([#1643](https://github.com/bhouston/verifyscript/issues/1643)).
-
-Other limitations made us rewrite code or drop a claim:
-
-- Proofs that work for two numbers are undecided for array elements ([#1668](https://github.com/bhouston/verifyscript/issues/1668)) and in a loop ([#1669](https://github.com/bhouston/verifyscript/issues/1669)).
-- Isolated functions cannot import a helper that has a named clause ([#1679](https://github.com/bhouston/verifyscript/issues/1679)), or use one beside a callback parameter ([#1675](https://github.com/bhouston/verifyscript/issues/1675)).
-- A `for` loop needs its own variable ([#1680](https://github.com/bhouston/verifyscript/issues/1680)), and a loop that builds rows must come first in its function ([#1683](https://github.com/bhouston/verifyscript/issues/1683)).
-- Correct code is reported as wrong, with an impossible model, for the number of rows ([#1684](https://github.com/bhouston/verifyscript/issues/1684)) and for a power of 1 ([#1646](https://github.com/bhouston/verifyscript/issues/1646)).
-
-## Scope
-
-We tried every function in `src`. The contracts cover the extremes of a sample, both binary searches behind the quantile rank, quantiles of sorted data, distances and root mean squares, the validation of weights, modes, class breaks, scalar formulas and the comparators.
-
-Many verified functions are calculations that the branch moves out of a larger function, such as the [squared deviations](https://github.com/bhouston/simple-statistics/blob/verifyscript-contracts/src/sum_nth_power_deviations.js) behind the variance. The public functions call them. The 382 tests of the project pass before and after these changes.
-
-Most contracts state part of the behavior, such as a range, a sign or a fixed point, and not the full formula. They assume finite numbers where the formula needs them, and samples of at most 1,000,000 values. The contracts of `logAverage` cover samples whose values all lie on one side of 1. A contract for a bug often looks at the calculation with two or three values, because VerifyScript cannot decide it for samples of any length. We called the original function with an input for each one.
-
-## Comparing check settings
-
-The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258249073) verified 75 contracts in each of five runs on the same inputs. Modular checking split the work into separate batches. Assuming stable globals or no external aliases added no coverage. See [how to interpret these checks](index.md#comparing-check-settings).
+Sample and quantile calculations rely on the input conditions in each contract, including sorted data for the relevant quantile helpers. `linearRegressionLine` returns a function that retains the regression coefficients ([#491](https://github.com/bhouston/verifyscript/issues/491)). A proof about one calculation leaves subsequent calls to that function open. Some checks use samples of two or three values. A proof at a fixed size leaves larger samples open.

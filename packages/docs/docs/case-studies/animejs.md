@@ -5,13 +5,7 @@ sidebar_label: Anime.js
 
 # Formal Verification of Anime.js
 
-[Anime.js](https://github.com/juliangarnier/anime) is a JavaScript animation library. We previously verified contracts on **91 of 806 functions and methods** and found that random numbers can leave their range, that `reverse()` does not turn many endless animations around, that a documented loop value ends an animation at once, and nine other bugs.
-
-[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 91 study proofs
-
-| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
-| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
-|    0 |                82 |                10 |              7 |    56 |         9 |       9 |
+[Anime.js](https://github.com/juliangarnier/anime) is a JavaScript animation library. We used VerifyScript to formally check contracts on **91 functions and methods** and found **12 bugs**.
 
 ## Run it yourself
 
@@ -178,51 +172,4 @@ utils.parseColor('hsl(-400, 100%, 50%)'); // [255, -170, -680, 1]
 
 ## Why coverage stops here
 
-Anime.js builds most of its behavior from closures: callbacks, easing functions that other functions return, and tweens that hold functions. This blocks 316 functions. The next blockers are DOM elements and methods that return `this`, so that calls can be chained. Support for closures and for methods that return `this` would extend coverage the most.
-
-Files also share much code. With `--isolated`, a function declaration can use numbers and other function declarations from another file, but not arrow functions, objects or types, and an arrow function can use nothing. Anime.js writes almost all its functions as arrow functions. Without `--isolated`, the strict type checks stop the shared files that almost every other file imports, because the project turns these checks off.
-
-| Limitation                                                                                                 | Functions | Example                   | Issue                                                                                                                                                                                                                                                      |
-| ---------------------------------------------------------------------------------------------------------- | --------- | ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Callbacks, and functions that take, store or return a function                                             | 316       | `stagger`                 | [#491](https://github.com/bhouston/verifyscript/issues/491)                                                                                                                                                                                                |
-| DOM and SVG elements, styles and events                                                                    | 101       | `Draggable.handleMove`    | [#1637](https://github.com/bhouston/verifyscript/issues/1637), [#1638](https://github.com/bhouston/verifyscript/issues/1638)                                                                                                                               |
-| Methods that return `this`, and code that calls them                                                       | 72        | `Timer.seek`              | [#2209](https://github.com/bhouston/verifyscript/issues/2209)                                                                                                                                                                                              |
-| Objects of Three.js without a declared type, and arrays that a function changes                            | 67        | `readScalar`              | [#1655](https://github.com/bhouston/verifyscript/issues/1655)                                                                                                                                                                                              |
-| Parameters whose type is declared in another file, such as the linked lists of tweens                      | 32        | `getFirstKeyframe`        | [#2210](https://github.com/bhouston/verifyscript/issues/2210)                                                                                                                                                                                              |
-| Values and options with several types                                                                      | 29        | `setValue`                | [#1844](https://github.com/bhouston/verifyscript/issues/1844), [#1898](https://github.com/bhouston/verifyscript/issues/1898), [#1927](https://github.com/bhouston/verifyscript/issues/1927)                                                                |
-| Settings in a module that other code changes, such as the time unit                                        | 29        | `Timer.currentTime`       | [#1719](https://github.com/bhouston/verifyscript/issues/1719)                                                                                                                                                                                              |
-| Methods in object literals                                                                                 | 13        | `eases.outIn`             | [#1841](https://github.com/bhouston/verifyscript/issues/1841)                                                                                                                                                                                              |
-| Class fields that hold `null` although their declared type does not allow it                               | 10        | `ScrollObserver.progress` | [On purpose](../tsconfig.md#suppressed-type-errors)                                                                                                                                                                                                        |
-| A getter or setter that has the same name as a field of the object it reads                                | 9         | `DOMProxy.x`              | [#2211](https://github.com/bhouston/verifyscript/issues/2211)                                                                                                                                                                                              |
-| Mathematical functions under another name, such as `const pow = Math.pow`                                  | 9         | `Spring.compute`          | [#1576](https://github.com/bhouston/verifyscript/issues/1576)                                                                                                                                                                                              |
-| Results that are an array or a tuple                                                                       | 8         | `hexToRgba`               | [#1703](https://github.com/bhouston/verifyscript/issues/1703)                                                                                                                                                                                              |
-| Text functions: groups in `replace`, `fromCharCode`, fractions in a text, and padding with a variable text | 6         | `padStart`                | [#1579](https://github.com/bhouston/verifyscript/issues/1579), [#1577](https://github.com/bhouston/verifyscript/issues/1577), [#1943](https://github.com/bhouston/verifyscript/issues/1943), [#2212](https://github.com/bhouston/verifyscript/issues/2212) |
-| Claims about products, quotients and square roots that stay undecided                                      | 5         | `mapRange`                | [#1715](https://github.com/bhouston/verifyscript/issues/1715)                                                                                                                                                                                              |
-| `for...in` loops and copies of objects with unknown keys                                                   | 3         | `Animatable.revert`       | [On purpose](../supported/older-javascript.md#for-in)                                                                                                                                                                                                      |
-| Remainders of fractions with a variable divisor                                                            | 2         | `wrap`                    | [#1848](https://github.com/bhouston/verifyscript/issues/1848)                                                                                                                                                                                              |
-| `super` in a getter or setter                                                                              | 2         | `Timer.speed`             | [#2214](https://github.com/bhouston/verifyscript/issues/2214)                                                                                                                                                                                              |
-| Empty functions without a result to promise                                                                | 2         | `noop`                    | By design                                                                                                                                                                                                                                                  |
-
-Each function counts once, under the first cause.
-
-Other limitations made us rewrite code or drop a claim:
-
-- With `--isolated`, an arrow function cannot use imports, and an imported arrow function cannot be called ([#2215](https://github.com/bhouston/verifyscript/issues/2215)). Imported objects, booleans and regular expressions are refused too ([#2216](https://github.com/bhouston/verifyscript/issues/2216)). The branch repeats a few constants, and turns arrow functions into function declarations where a method calls them.
-- A contract with a name, such as `@ensures zero: …`, is refused in a function that another checked file imports ([#1679](https://github.com/bhouston/verifyscript/issues/1679)).
-- The JSDoc types `Number`, `String` and `Boolean` are refused, so the branch writes them in lower case ([#2217](https://github.com/bhouston/verifyscript/issues/2217)).
-- `10 ** n` with a variable exponent became `Math.pow(10, n)` ([#1657](https://github.com/bhouston/verifyscript/issues/1657)).
-- A unary plus on a text became `Number(text)` ([#1846](https://github.com/bhouston/verifyscript/issues/1846)).
-- Regular expressions in constants moved into the function ([#1493](https://github.com/bhouston/verifyscript/issues/1493)).
-- Proofs are undecided for the range of `Math.floor` of a product, so the contract of `spreadDraw` states only the results for two examples, not that every result stays in the range ([#1710](https://github.com/bhouston/verifyscript/issues/1710)).
-
-## Scope
-
-We tried every function in `src`. The contracts cover clamping, rounding and snapping, durations and progress, easing functions, color channels, stagger distances, the bounds of draggable objects, scroll progress and SVG calculations. They do not cover the methods as a whole.
-
-Many verified functions are calculations that the branch moves out of a larger function, which then calls them. Several contracts state a range or the result for a special value and not the exact result, such as the ones for easing functions and random numbers.
-
-The counterexamples above come from contracts on such calculations. We called the original code for every bug, in Chrome where it needs a browser. The project's type checks, 323 tests in Node and 1,390 tests in Chrome pass with and without our changes. Four Node tests about compiler optimization fail in both cases.
-
-## Comparing check settings
-
-The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258249073) verified 82 contracts in each of five runs on the same inputs. Modular checking kept each invocation in one batch. Assuming stable globals or no external aliases added no coverage. See [how to interpret these checks](index.md#comparing-check-settings).
+A tween can hold a callback, and an easing function can close over settings. The helper proofs leave the captured state of functions such as `stagger` unchecked ([#491](https://github.com/bhouston/verifyscript/issues/491)). Isolated checks also have limited information about constants imported from other modules ([#2216](https://github.com/bhouston/verifyscript/issues/2216)).

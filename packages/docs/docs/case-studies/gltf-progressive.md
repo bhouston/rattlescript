@@ -5,13 +5,7 @@ sidebar_label: gltf-progressive
 
 # Formal Verification of gltf-progressive
 
-[gltf-progressive](https://github.com/needle-tools/gltf-progressive) loads the meshes and textures of a glTF file in three.js at the level of detail (LOD) that the view needs. We previously verified contracts on **36 of 194 functions and methods** and found that textures lose their UV channel and rotation when a sharper version loads, that a mesh can keep its most detailed version when it is far away, and that LOD files with a path as in the project's documentation are requested from the wrong folder.
-
-[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 36 study proofs
-
-| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
-| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
-|   25 |                 9 |                 5 |              0 |    28 |         1 |       2 |
+[gltf-progressive](https://github.com/needle-tools/gltf-progressive) loads the meshes and textures of a glTF file in three.js at the level of detail (LOD) that the view needs. We used VerifyScript to formally check contracts on **36 functions and methods** and found **19 bugs**.
 
 ## Run it yourself
 
@@ -157,41 +151,4 @@ lodsManager.overrideLodLevel = 3; // both materials stay at level 0
 
 ## Why coverage stops here
 
-gltf-progressive connects a loader, a cache and the objects of three.js. Two classes contain most of the code. Their methods change meshes, materials and textures, and a third of all functions are callbacks inside another function. Support for closures would extend coverage the most, followed by objects of classes from a package.
-
-The project compiles with `noImplicitAny: false` and reads properties of three.js objects that their types do not declare. VerifyScript always checks with `strict` ([on purpose](../tsconfig.md)), and one such type error stops all methods of a class. The project also replaces the method `load` of `GLTFLoader`, which stops the methods that call a method with this name ([on purpose](../verification.md#changes-to-built-ins-prototypes-and-methods)). We took these obstacles away in a copy, and the table names the blocker that is left. It lists all 158 functions that are not verified. Some have more than one blocker, and the table counts them once.
-
-| Limitation                                                                                       | Functions | Example                                | Issue                                                                                                                                                                                       |
-| ------------------------------------------------------------------------------------------------ | --------- | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Functions inside another function, and callbacks                                                 | 67        | `processTexture`                       | [#491](https://github.com/bhouston/verifyscript/issues/491)                                                                                                                                 |
-| Static methods, if the file writes to a calculated key of an object                              | 18        | `NEEDLE_progressive.getPrimitiveIndex` | [#1722](https://github.com/bhouston/verifyscript/issues/1722)                                                                                                                               |
-| Objects of three.js classes as parameters, results and elements of arrays                        | 18        | `LODsManager.update`                   | [#1632](https://github.com/bhouston/verifyscript/issues/1632), [#2005](https://github.com/bhouston/verifyscript/issues/2005)                                                                |
-| Module variables that change, and module constants with a map, a symbol or a calculated value    | 17        | `createLoaders`                        | [#1581](https://github.com/bhouston/verifyscript/issues/1581), [#1719](https://github.com/bhouston/verifyscript/issues/1719), [#2166](https://github.com/bhouston/verifyscript/issues/2166) |
-| Promises as parameters or results                                                                | 9         | `PromiseQueue.slot`                    | [#1660](https://github.com/bhouston/verifyscript/issues/1660)                                                                                                                               |
-| Fields that hold functions, or arrays of objects with functions                                  | 9         | `LODsManager.addEventListener`         | [#491](https://github.com/bhouston/verifyscript/issues/491), [#598](https://github.com/bhouston/verifyscript/issues/598)                                                                    |
-| Browser objects: `new URL`, page elements and messages                                           | 6         | `isDevelopmentServer`                  | [#2152](https://github.com/bhouston/verifyscript/issues/2152), [#2448](https://github.com/bhouston/verifyscript/issues/2448) for `new URL`                                                  |
-| Static getters and setters, `this` in a static method, and getters that return a module constant | 6         | `NEEDLE_progressive.queue`             | [#1719](https://github.com/bhouston/verifyscript/issues/1719), [#1721](https://github.com/bhouston/verifyscript/issues/1721), [#1840](https://github.com/bhouston/verifyscript/issues/1840) |
-| Functions in a field of a class                                                                  | 5         | `NEEDLE_progressive.registerMesh`      | [#1664](https://github.com/bhouston/verifyscript/issues/1664)                                                                                                                               |
-| Getters that only return a field, where a contract would repeat the code                         | 3         | `PromiseGroup.awaitedCount`            | Nothing to state                                                                                                                                                                            |
-
-Other limitations made us rewrite code or drop a claim:
-
-- If a project uses the package `@webgpu/types`, which the types of three.js install, a method with a WebGPU object as a parameter is stopped, because its declarations differ from those of VerifyScript ([#2451](https://github.com/bhouston/verifyscript/issues/2451)).
-- `Math.log2(1024)` is not known to be 10, and the solver answers with an impossible model ([#2449](https://github.com/bhouston/verifyscript/issues/2449)). The contract of the number of mip levels states only a range.
-- `vsc test` skips every contract that uses `implies` ([#2450](https://github.com/bhouston/verifyscript/issues/2450)). The branch has a small test that tries the contracts with the generated inputs of VerifyScript.
-- `Math.pow(0.25, levels)` has no known value ([#1657](https://github.com/bhouston/verifyscript/issues/1657)), so the contract for the memory of a texture states the value only for one level.
-- A function with overloads and no declared result type stops all files that import it, or that it imports ([#2010](https://github.com/bhouston/verifyscript/issues/2010)).
-
-## Scope
-
-The total covers the folder `src`, with the worker in JavaScript. It leaves out the examples, the tools and the bundled dependencies. We tried every function in this folder.
-
-The contracts cover the choice of mesh and texture levels, the size and position of an object on the screen, the update interval, the frames in which loads are awaited, cache keys, LOD paths, the memory of textures and graphics cards, and tests of hosts and parameters. Two of the verified functions, `resolveUrl` and `getBytesPerPixel`, and one getter exist in the original. The other 33 are calculations that the branch moves out of a larger function, and the larger functions call them.
-
-[`vsc check --review`](../ai-agents.md#review-the-contract) finds that 5 contracts determine the result completely. These 5 say much the same as the short functions that they describe. Another 29 are loose, because they state only part of the behavior, such as a range or the result for a special value. The review gives no answer for 2 others.
-
-The project has no unit tests. The TypeScript compiler reports no errors before and after the changes, and the linter reports the same 5. Our reproductions give the same output with the original and with the branch. The contract for a bug often looks at the calculation alone, in a small model. We confirmed each bug by calling the original library in Node, with stand-ins for the renderer, the page and the network. We did not render anything.
-
-## Comparing check settings
-
-The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258249073) verified 34 contracts in each of five runs on the same inputs. Modular checking kept each invocation in one batch. Either extra assumption made all 25 core proofs conditional. See [how to interpret these checks](index.md#comparing-check-settings).
+The loader and cache change meshes, materials and textures across asynchronous callbacks. In `processTexture`, the result depends on values captured by the callback ([#491](https://github.com/bhouston/verifyscript/issues/491)). Local calculations leave changes to the surrounding three.js objects unchecked.

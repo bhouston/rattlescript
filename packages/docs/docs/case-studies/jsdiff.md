@@ -5,13 +5,7 @@ sidebar_label: jsdiff
 
 # Formal Verification of jsdiff
 
-[jsdiff](https://github.com/kpdecker/jsdiff), published on npm as `diff`, compares texts and creates, parses and applies patches. We verified contracts on **54 of 176 functions and methods** and found that patch emails with Windows line endings do not parse, that a patch can add a stray carriage return to a file, and that the option `oneChangePerToken` changes the context of a patch.
-
-[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 54 study proofs
-
-| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
-| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
-|   35 |                19 |                21 |              1 |    24 |         8 |       0 |
+[jsdiff](https://github.com/kpdecker/jsdiff), published on npm as `diff`, compares texts and creates, parses and applies patches. We used VerifyScript to formally check contracts on **54 functions and methods** and found **5 bugs**.
 
 ## Run it yourself
 
@@ -120,42 +114,4 @@ applyPatch('a\nq\nb\nC\n', hunk, { fuzzFactor: 2 }); // 'a\nx\nq\nC\n'
 
 ## Why coverage stops here
 
-The largest part of jsdiff is a generic class for the diff algorithm with local functions, and functions that pass callbacks. Support for closures would extend coverage the most, followed by arrays of a type parameter in classes.
-
-The table lists all 122 functions that are not verified. Some have more than one blocker, and the table counts them once.
-
-| Limitation                                                                                                                                 | Functions | Example                                | Issue                                                                                                                                                                                             |
-| ------------------------------------------------------------------------------------------------------------------------------------------ | --------- | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Closures, callbacks and local functions                                                                                                    | 54        | `applyHunk`                            | [#491](https://github.com/bhouston/verifyscript/issues/491)                                                                                                                                       |
-| Methods of the diff classes, with arrays of a type parameter, options of an intersection type and suppressed type errors in the base class | 29        | `Diff.join`                            | [#2281](https://github.com/bhouston/verifyscript/issues/2281), [#2285](https://github.com/bhouston/verifyscript/issues/2285), [on purpose](../tsconfig.md#suppressed-type-errors) for type errors |
-| A module constant that holds an instance of a class                                                                                        | 9         | `diffLines`                            | [#2284](https://github.com/bhouston/verifyscript/issues/2284)                                                                                                                                     |
-| A parameter that is an object, an array of objects or a text                                                                               | 8         | `formatPatch`                          | [#2286](https://github.com/bhouston/verifyscript/issues/2286), [#2287](https://github.com/bhouston/verifyscript/issues/2287)                                                                      |
-| A parameter of the type `Intl.Segmenter`                                                                                                   | 6         | `leadingWs`                            | [#2289](https://github.com/bhouston/verifyscript/issues/2289)                                                                                                                                     |
-| Options that can also be a function, and unions of option types                                                                            | 4         | `structuredPatch`                      | [#491](https://github.com/bhouston/verifyscript/issues/491)                                                                                                                                       |
-| Untyped values, `call` on a built-in method and an index signature                                                                         | 3         | `canonicalize`                         | [#2195](https://github.com/bhouston/verifyscript/issues/2195), [on purpose](../supported/older-javascript.md#call-apply-and-bind) for `call`                                                      |
-| `TextEncoder`, `TextDecoder` and `JSON.stringify`                                                                                          | 3         | `quoteFileNameIfNeeded`                | [#2290](https://github.com/bhouston/verifyscript/issues/2290), [#1861](https://github.com/bhouston/verifyscript/issues/1861)                                                                      |
-| Arrays of tuples in a result and `pop` on a local array                                                                                    | 3         | `parsePatch`                           | [#1650](https://github.com/bhouston/verifyscript/issues/1650), [#2288](https://github.com/bhouston/verifyscript/issues/2288)                                                                      |
-| An options parameter with the default `{}`                                                                                                 | 1         | `applyStructuredPatch`                 | [#1897](https://github.com/bhouston/verifyscript/issues/1897)                                                                                                                                     |
-| Generator functions                                                                                                                        | 1         | the iterator in `distance-iterator.ts` | [#2282](https://github.com/bhouston/verifyscript/issues/2282)                                                                                                                                     |
-| A callback that has an effect, and module variables that change                                                                            | 1         | `enqueueTask`                          | [#491](https://github.com/bhouston/verifyscript/issues/491), [#2166](https://github.com/bhouston/verifyscript/issues/2166)                                                                        |
-
-Other limitations made us rewrite code or drop a claim:
-
-- `text.indexOf(' b/', 1)` is not known to return a position where the text occurs ([#2283](https://github.com/bhouston/verifyscript/issues/2283)). The contract is on a loop with `startsWith` instead.
-- `Number('0')` is not known to be 0 ([#1847](https://github.com/bhouston/verifyscript/issues/1847)), so the contract of `getLineCount` only covers a range without a count.
-- A loop variable declared above the loop ([#1680](https://github.com/bhouston/verifyscript/issues/1680)) and `throw Error()` without `new` ([#2061](https://github.com/bhouston/verifyscript/issues/2061)) need a small rewrite.
-- An at sign in a contract has to be written as `\x40` ([#1631](https://github.com/bhouston/verifyscript/issues/1631)).
-
-## Scope
-
-The total covers the folder `src`. We tried every function in it.
-
-The contracts cover common prefixes and suffixes, line endings, the lines and ranges of a hunk, file headers, quoted file names, the reversal of a patch, XML escaping and small steps of the diff algorithms. They do not show that a diff is correct or minimal as a whole. Many of the verified functions are calculations that the branch moves out of a larger function, and the original functions call them. The 423 tests of the project pass before and after these changes. We did not run its browser tests.
-
-Many contracts state part of the behavior, such as a range or the result for a special value. A clause that is narrower than the documentation names a known limit. Two small functions are trusted: one builds an error text and one decodes UTF-8. Their contracts claim nothing. Some functions with a `@requires` are called from code without a contract, where nothing checks the requirement.
-
-Each contract for a bug looks at the calculation alone, in a small model that is not part of the branch. We read the code before we wrote these contracts and suspected most of the bugs then. We confirmed each bug by calling the original library. Reports in the project gave us more bugs, which we do not list because contracts did not lead to them.
-
-## Comparing check settings
-
-The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258249073) verified 54 contracts in each of five runs on the same inputs. Modular checking kept each invocation in one batch. Either extra assumption made all 35 core proofs conditional. See [how to interpret these checks](index.md#comparing-check-settings).
+The diff algorithm passes callbacks through a generic class. Local functions such as `applyHunk` need the state of their enclosing operation ([#491](https://github.com/bhouston/verifyscript/issues/491)). The checks on line ranges and hunk headers cover only parts of patch application. The study trusts two helpers for building error messages and decoding UTF-8. Neither has a postcondition.

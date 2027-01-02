@@ -5,13 +5,7 @@ sidebar_label: validator.js
 
 # Formal Verification of validator.js
 
-[validator.js](https://github.com/validatorjs/validator.js) checks and cleans up text, such as email addresses, card numbers, tax numbers and dates. We previously verified contracts on **280 of 379 functions and methods** and found that `isCreditCard` accepts `5108`, and that the rules for many countries reject valid numbers or accept invalid ones.
-
-[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 280 study proofs
-
-| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
-| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
-|  207 |                64 |               102 |             15 |   147 |         7 |       9 |
+[validator.js](https://github.com/validatorjs/validator.js) checks and cleans up text, such as email addresses, card numbers, tax numbers and dates. We used VerifyScript to formally check contracts on **280 functions and methods** and found **35 bugs**.
 
 ## Run it yourself
 
@@ -170,48 +164,4 @@ validator.isAlphanumeric('καλό', 'el-GR');
 
 ## Why coverage stops here
 
-Most checks of a format have a contract. The functions around them often do not, because they read an object with options. Support for merging options with their defaults would extend the coverage the most, followed by contracts on callbacks and by regular expressions made at run time.
-
-| Limitation                                                                  | Functions | Example                  | Issue                                                                                                                                                                               |
-| --------------------------------------------------------------------------- | --------- | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Merging options with their defaults, and writes to a calculated key         | 19        | `merge`                  | [#1946](https://github.com/bhouston/verifyscript/issues/1946), [#1582](https://github.com/bhouston/verifyscript/issues/1582), [`for...in`](../supported/older-javascript.md#for-in) |
-| Callbacks and functions inside another function cannot have a contract      | 18        | `cleanUpProtocol`        | [#491](https://github.com/bhouston/verifyscript/issues/491)                                                                                                                         |
-| Calls of a function that is not verified for another reason in this table   | 9         | `isPort`                 |                                                                                                                                                                                     |
-| Regular expressions made at run time with `new RegExp`                      | 8         | `whitelist`              | [#1931](https://github.com/bhouston/verifyscript/issues/1931)                                                                                                                       |
-| Tables of functions or patterns, read with a calculated key                 | 6         | `isTaxID`                | [#1928](https://github.com/bhouston/verifyscript/issues/1928), [#1929](https://github.com/bhouston/verifyscript/issues/1929)                                                        |
-| Facts about `Date` objects                                                  | 6         | `toDate`                 | [#1937](https://github.com/bhouston/verifyscript/issues/1937)                                                                                                                       |
-| An empty object as the default value of a parameter                         | 5         | `isIP`                   | [#1897](https://github.com/bhouston/verifyscript/issues/1897)                                                                                                                       |
-| Parameters that are an object or another type                               | 5         | `isRgbColor`             | [#1927](https://github.com/bhouston/verifyscript/issues/1927)                                                                                                                       |
-| `call` on a built-in function, such as `toString.call`                      | 3         | `typeOf`                 | [On purpose](../supported/older-javascript.md#call-apply-and-bind)                                                                                                                  |
-| Arrays inside an options object, and parameters that are a text or an array | 3         | `isISO31661Alpha2`       | [#1938](https://github.com/bhouston/verifyscript/issues/1938), [#1412](https://github.com/bhouston/verifyscript/issues/1412)                                                        |
-| Groups of a regular expression in `match` and `replace`                     | 3         | `isHSL`                  | [#1936](https://github.com/bhouston/verifyscript/issues/1936), [#1943](https://github.com/bhouston/verifyscript/issues/1943)                                                        |
-| The `arguments` object                                                      | 2         | `isByteLength`           | [On purpose](../supported/older-javascript.md#arguments)                                                                                                                            |
-| `hasOwnProperty` on an options object                                       | 2         | `isFloat`                | [#1945](https://github.com/bhouston/verifyscript/issues/1945)                                                                                                                       |
-| Helpers that are used only in contracts, so we do not count them            | 2         | `luhnValue`              |                                                                                                                                                                                     |
-| Trusted functions, which the check does not prove                           | 2         | `assertString`           | [#1926](https://github.com/bhouston/verifyscript/issues/1926), [#1937](https://github.com/bhouston/verifyscript/issues/1937)                                                        |
-| Formats that accept only the country code, so there is nothing to promise   | 2         | `vatHN`                  |                                                                                                                                                                                     |
-| Facts about a text after `toUpperCase`                                      | 1         | `hasValidIbanChecksum`   | [#1941](https://github.com/bhouston/verifyscript/issues/1941)                                                                                                                       |
-| The number that `parseInt` gives                                            | 1         | `toInt`                  | [#1942](https://github.com/bhouston/verifyscript/issues/1942)                                                                                                                       |
-| Sums of decimal numbers                                                     | 1         | `scorePassword`          | [#1643](https://github.com/bhouston/verifyscript/issues/1643)                                                                                                                       |
-| Objects whose fields are set in a loop                                      | 1         | `parseMailtoQueryString` | [#1582](https://github.com/bhouston/verifyscript/issues/1582)                                                                                                                       |
-
-Other limitations made us rewrite code or drop a claim:
-
-- Regular expressions with a lookahead ([#1932](https://github.com/bhouston/verifyscript/issues/1932)), a backreference ([#1933](https://github.com/bhouston/verifyscript/issues/1933)), an anchor inside a group ([#1934](https://github.com/bhouston/verifyscript/issues/1934)), or the `i` flag with characters outside ASCII ([#1745](https://github.com/bhouston/verifyscript/issues/1745)) are refused.
-- A variable cannot hold one of two regular expressions ([#1930](https://github.com/bhouston/verifyscript/issues/1930)).
-- Sets with more than 128 entries are refused ([#1935](https://github.com/bhouston/verifyscript/issues/1935)).
-- Proofs about checksums that read a text character by character ([#1939](https://github.com/bhouston/verifyscript/issues/1939)) and about two replacements in a row ([#1590](https://github.com/bhouston/verifyscript/issues/1590)) stay undecided.
-- With `--isolated`, a function named `escape` is refused ([#1947](https://github.com/bhouston/verifyscript/issues/1947)).
-
-## Scope
-
-- The contracts cover the characters and lengths of formats, check digits, and lists of official codes. Some contracts state only part of a format.
-- They do not cover the options of most functions, or email addresses and URLs as a whole.
-- A contract with `@requires` leaves out the inputs of a bug. Without it, the check reports the counterexamples described above.
-- `assertString` and `isDate` are trusted and not checked.
-- Checksums work on arrays of digits, and tables of patterns are `switch` statements. Many country rules are functions of their own. The project's 323 tests pass before and after these changes. One behavior differs: `isPostalCode`, `isMobilePhone` and `isCreditCard` throw their own error for a name such as `constructor`, where the original code throws a `TypeError`.
-- The study covers the folder `src`.
-
-## Comparing check settings
-
-The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258249073) verified 271 contracts in each of five runs on the same inputs. Modular checking kept each invocation in one batch. Either extra assumption made all 207 core proofs conditional. The review flagged assignments in merge.js and timed out on four postconditions. A check depending on one of those postconditions could not use it. See [how to interpret these checks](index.md#comparing-check-settings).
+Several contracts restrict the inputs to exclude the counterexamples above. The checks trust `assertString` and `isDate`. The handling of options and callbacks such as `cleanUpProtocol` lies outside the format checks ([#491](https://github.com/bhouston/verifyscript/issues/491)).

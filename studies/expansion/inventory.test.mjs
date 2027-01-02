@@ -14,7 +14,6 @@ writeFileSync(join(cwd, 'a.test.js'), 'test("example", () => {});');
 const fixture = {
   roots: ['.', 'a.js'],
   total: 4,
-  strip: [{ source: 'b.ts', output: 'stripped.js' }],
   proofs: ['a.js#f', 'b.ts#f'],
 };
 const summary = { name: 'f', postconditions: 2, trivialPostconditions: 0 };
@@ -23,13 +22,23 @@ const report = {
   verified: ['f', 'f', 'helper'],
   summaries: [
     { ...summary, file: join(cwd, 'a.js') },
-    { ...summary, file: join(cwd, 'stripped.js') },
+    { ...summary, file: join(cwd, 'b.ts') },
     { name: 'helper', postconditions: 0, trivialPostconditions: 0 },
   ],
 };
 
-test('counts distinct functions across files, including a type-erased module', () => {
+test('counts distinct functions across original source files', () => {
   checkInventory(cwd, fixture, report);
+});
+
+test('accepts a filename qualifier only for the same source declaration', () => {
+  const qualified = (name) => ({
+    ...report,
+    verified: ['f', name],
+    summaries: [report.summaries[0], { ...report.summaries[1], name }],
+  });
+  checkInventory(cwd, fixture, qualified('f (b.ts)'));
+  expect(() => checkInventory(cwd, fixture, qualified('f (other.ts)'))).toThrow();
 });
 
 test('rejects missing, repeated or trivial proofs and changed production counts', () => {
@@ -94,6 +103,16 @@ test('fork manifests, reports, index and homepage agree', () => {
       total.bugs += affected.length;
       total.functions += functions;
 
+      const introduction = body.split('## Run it yourself')[0].trim().split('\n\n');
+      expect(introduction, slug).toHaveLength(3);
+      const intro = introduction.at(-1);
+      expect(intro, slug).toMatch(
+        /^\[.+?\]\(https:\/\/[^)]+\)[^\n]+\. We used VerifyScript to formally check contracts on \*\*\d+ (?:functions and methods|methods and accessors)\*\* and found \*\*\d+ bugs?\*\*\.$/,
+      );
+      expect(intro, slug).toContain('**' + affected.length + (affected.length === 1 ? ' bug**' : ' bugs**'));
+      expect(body, slug).not.toContain('## Comparing check settings');
+      expect(body, slug).toContain('## Why coverage stops here');
+
       const repo = body
         .match(
           /--branch verifyscript-contracts https:\/\/github\.com\/bhouston\/(\S+)\.git|bhouston\/([^/]+)\/tree\/verifyscript-contracts/,
@@ -109,12 +128,7 @@ test('fork manifests, reports, index and homepage agree', () => {
       }
       checked.push(repo);
       const project = projects[repo];
-      const coverage = project.proofs.length + ' of ' + project.total.toLocaleString('en-US');
-      if (body.includes('**' + coverage + ' functions and methods**')) continue;
-      expect(body, slug).toContain('**' + project.proofs.length + ' functions and methods**');
-      expect(body.split('## Run it yourself')[0], slug).toContain(
-        '**' + affected.length + (affected.length === 1 ? ' bug**' : ' bugs**'),
-      );
+      expect(intro, slug).toContain('**' + project.proofs.length + ' functions and methods**');
     }
     return total;
   };
@@ -149,8 +163,11 @@ const rows = (text) =>
         .split(/ +\| +/),
     );
 
-test('study inventory totals agree with the index and any published breakdown', () => {
-  const [projects, reviews] = studyPage('index').split('## Proof levels and contract strength');
+test('study totals agree with the retained review evidence', () => {
+  const projects = studyPage('index');
+  const reviews = readFileSync(join(import.meta.dirname, 'PROOF_REVIEW.md'), 'utf8').split(
+    '## Proof levels and contract strength',
+  )[1];
   const entries = [...projects.matchAll(/^\| \[(.+?)\]\((.+?)\.md\)/gm)];
   const counts = rows(reviews).slice(2);
   expect(counts).toHaveLength(entries.length);
@@ -160,7 +177,7 @@ test('study inventory totals agree with the index and any published breakdown', 
     const [title, ...values] = counts[index];
     expect(title).toBe(name);
     const breakdown = rows(body.split('## Run it yourself')[0]).at(-1);
-    if (breakdown) expect(breakdown, slug).toEqual(values);
+    expect(breakdown, slug).toBeUndefined();
     expect(values, slug).toHaveLength(7);
     for (const value of values) expect(value, slug).toMatch(/^\d+$/);
     const [core, conditional, independent, repeated, loose, undecided, missing] = values.map(Number);
@@ -172,7 +189,16 @@ test('study inventory totals agree with the index and any published breakdown', 
 test('use root settings and keep study checkouts free of patch overlays', () => {
   const projects = JSON.parse(readFileSync(join(import.meta.dirname, 'projects.json'), 'utf8'));
   for (const [name, project] of Object.entries(projects)) {
-    expect(project, name).not.toHaveProperty('args');
+    for (const field of ['args', 'moreArgs', 'strip']) expect(project, name).not.toHaveProperty(field);
   }
   expect(readdirSync(import.meta.dirname, { recursive: true }).filter((path) => path.endsWith('.patch'))).toEqual([]);
+});
+
+test('study pages omit separate integration, location, sample input and guarantee sections', () => {
+  const removed =
+    /^#{2,6} +(?:Scope|Comparing check settings|Shared inputs to try in Node|Where the contracts and fixes are|How it was integrated|What (?:else )?the (?:contracts|checks) (?:specify|guarantee|establish|cover)) *$/im;
+  for (const file of readdirSync(join(docs, 'docs/case-studies'))) {
+    if (!file.endsWith('.md') || file === 'index.md') continue;
+    expect(studyPage(file.slice(0, -3)).match(removed)?.[0], file).toBeUndefined();
+  }
 });

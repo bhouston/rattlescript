@@ -5,15 +5,7 @@ sidebar_label: Chart.js
 
 # Formal Verification of Chart.js
 
-[Chart.js](https://github.com/chartjs/Chart.js) draws charts on a canvas. We previously verified contracts on **187 of 1,507 functions and methods** and found that hidden slices move to other data, that the hover mode `index` misses points on a reversed axis, and that areas in horizontal charts fill to the wrong side.
-
-[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 187 study proofs
-
-| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
-| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
-|   72 |               110 |                25 |             12 |   145 |         0 |       5 |
-
-5 study proofs have no matching result in the review run.
+[Chart.js](https://github.com/chartjs/Chart.js) draws charts on a canvas. We used VerifyScript to formally check contracts on **187 functions and methods** and found **10 bugs**.
 
 ## Run it yourself
 
@@ -122,42 +114,4 @@ chart.getElementsAtEventForMode(event, 'index', { intersect: true }, false); // 
 
 ## Why coverage stops here
 
-Chart.js moves from JavaScript to TypeScript file by file. Its JavaScript files import TypeScript files by a `.js` name, as TypeScript and bundlers expect. VerifyScript needs the exact path of the implementation there, and one file that it cannot read stops every file that imports it. Support for these imports would extend coverage the most, together with JavaScript parameters without a declared type, which are the next blocker ([#2010](https://github.com/bhouston/verifyscript/issues/2010)).
-
-The table lists all 1,320 functions that are not verified. Some have more than one blocker, and the table counts them once.
-
-| Limitation                                                                                                     | Functions | Example            | Issue                                                                                                                                                                                                                                                      |
-| -------------------------------------------------------------------------------------------------------------- | --------- | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| JavaScript files that import a TypeScript file by its `.js` name, and TypeScript files that import such a file | 804       | `Scale.fit`        | [#2009](https://github.com/bhouston/verifyscript/issues/2009)                                                                                                                                                                                              |
-| Closures, nested functions and functions as values                                                             | 357       | `debounced`        | [#491](https://github.com/bhouston/verifyscript/issues/491), [#1575](https://github.com/bhouston/verifyscript/issues/1575)                                                                                                                                 |
-| Type errors that strict checks report, and suppressed type errors in connected files                           | 58        | `Element.getProps` | [On purpose](../tsconfig.md#suppressed-type-errors)                                                                                                                                                                                                        |
-| Canvas, DOM and `Intl` objects                                                                                 | 41        | `getMaximumSize`   | [#1637](https://github.com/bhouston/verifyscript/issues/1637), [#1735](https://github.com/bhouston/verifyscript/issues/1735)                                                                                                                               |
-| Dictionaries with calculated keys, and arrays that a function changes or returns                               | 18        | `_lookupByKey`     | [#1582](https://github.com/bhouston/verifyscript/issues/1582), [#1583](https://github.com/bhouston/verifyscript/issues/1583), [#1628](https://github.com/bhouston/verifyscript/issues/1628), [#2011](https://github.com/bhouston/verifyscript/issues/2011) |
-| Results that are a function, or an object or `false`, and functions called with `call`                         | 15        | `isObject`         | [#2017](https://github.com/bhouston/verifyscript/issues/2017), [on purpose](../supported/older-javascript.md#call-apply-and-bind) for `call`                                                                                                               |
-| Claims about `float64` numbers that stay undecided                                                             | 13        | `easeOutCirc`      | [#1642](https://github.com/bhouston/verifyscript/issues/1642), [#1643](https://github.com/bhouston/verifyscript/issues/1643), [#1715](https://github.com/bhouston/verifyscript/issues/1715)                                                                |
-| Values of the type `unknown`                                                                                   | 6         | `isNumber`         | [#1655](https://github.com/bhouston/verifyscript/issues/1655), [#2012](https://github.com/bhouston/verifyscript/issues/2012), [#2013](https://github.com/bhouston/verifyscript/issues/2013)                                                                |
-| Functions without a result to describe                                                                         | 4         | `clipArea`         |                                                                                                                                                                                                                                                            |
-| Remainders of `float64` numbers                                                                                | 4         | `_normalizeAngle`  | [#1848](https://github.com/bhouston/verifyscript/issues/1848)                                                                                                                                                                                              |
-
-With `--isolated`, no function of the JavaScript files verifies either. The most frequent reasons there are parameters without a supported type, calls of imported functions and methods, and suppressed type errors.
-
-Other limitations made us rewrite code or drop a claim:
-
-- A binary search over `float64` numbers is undecided. The contract of `lookupNumber` uses `@numeric int`, so it covers whole numbers such as timestamps.
-- A `for` loop has to declare its variable ([#1680](https://github.com/bhouston/verifyscript/issues/1680)), and an assignment inside an expression has to become a statement ([#2016](https://github.com/bhouston/verifyscript/issues/2016)).
-- Some claims about a product or a quotient hold only at a single value, such as a width of 0 ([#1715](https://github.com/bhouston/verifyscript/issues/1715)). A few of them need an `@assert` for each step.
-- `Math.log10(0)` fails with an impossible model ([#2014](https://github.com/bhouston/verifyscript/issues/2014)), so the contract of `decimalsForLog` starts from the logarithm.
-- The difference of two rounded quotients is not known to be a whole number ([#2015](https://github.com/bhouston/verifyscript/issues/2015)).
-- With `--isolated`, a file that imports a function named like a global one, such as `isFinite`, is refused ([#1947](https://github.com/bhouston/verifyscript/issues/1947)).
-
-## Scope
-
-We tried every function in `src`. The contracts cover the arithmetic of scales, ticks, label sizes, layout boxes, bars, arcs, points, legends, tooltips, easing functions and the binary search in sorted tables.
-
-Most verified functions are calculations that the branch moves out of a larger function into a typed helper file, such as [`core.math.ts`](https://github.com/bhouston/Chart.js/blob/verifyscript-contracts/src/core/core.math.ts). The original functions call them. The unit tests of the project pass before and after these changes, with 333 tests. We did not run its browser tests, because their configuration turns off hardware rendering.
-
-Most contracts state part of the behavior, such as a range, an order or the result for a special value. Drawing on the canvas is not verified. The contract for a bug often looks at the calculation alone. We called the original library with an input for each one, on a canvas that records the calls.
-
-## Comparing check settings
-
-Both the [regular check](https://github.com/bhouston/verifyscript/actions/runs/53258978411) and the [modular check](https://github.com/bhouston/verifyscript/actions/runs/53278059223) exhausted the call stack before returning any outcomes. The worker had a 4 GiB heap. See [#4261](https://github.com/bhouston/verifyscript/issues/4261).
+The study checks calculations extracted from rendering and layout code in `src`. It leaves the scheduling of updates outside those proofs. For example, `debounced` retains state between calls through a closure ([#491](https://github.com/bhouston/verifyscript/issues/491)).

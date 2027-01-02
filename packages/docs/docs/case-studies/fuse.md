@@ -5,13 +5,7 @@ sidebar_label: Fuse.js
 
 # Formal Verification of Fuse.js
 
-[Fuse.js](https://github.com/krisk/Fuse) is a fuzzy search library for lists of texts and objects. We previously verified contracts on **49 of 261 functions and methods** and found that highlighted ranges are shifted after characters such as `İ` and `ß`, and that some invalid weights and operators are not recognized.
-
-[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 49 study proofs
-
-| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
-| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
-|   32 |                16 |                15 |              5 |    20 |         8 |       1 |
+[Fuse.js](https://github.com/krisk/Fuse) is a fuzzy search library for lists of texts and objects. We used VerifyScript to formally check contracts on **49 functions and methods** and found **3 bugs**.
 
 ## Run it yourself
 
@@ -123,46 +117,4 @@ fuse.search({ title: { $not: { other: 'x' } } });
 
 ## Why coverage stops here
 
-Most of Fuse.js works on typed arrays, on lists of objects in class fields, and with functions that are passed on or returned. VerifyScript checks functions with numbers, strings and simple arrays and objects, so it covers the calculations around the search and not the search itself.
-
-Support for typed arrays and for arrays of objects in classes would extend the coverage the most. Both are needed for the index and for the `Fuse` class. The matching algorithms also need bounds for quotients, which the solver does not find.
-
-Many functions have more than one blocker. The table counts each function once.
-
-| Limitation                                                                                        | Functions | Example             | Issue                                                                                                                        |
-| ------------------------------------------------------------------------------------------------- | --------- | ------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| Functions inside another function cannot have a contract                                          | 63        | `calcScore`         | [#491](https://github.com/bhouston/verifyscript/issues/491)                                                                  |
-| Functions as parameters, results or fields                                                        | 33        | `resolveTokenize`   | [#491](https://github.com/bhouston/verifyscript/issues/491)                                                                  |
-| Typed arrays, except for reads at a constant index                                                | 31        | `myersSearch`       | [#1654](https://github.com/bhouston/verifyscript/issues/1654)                                                                |
-| Objects and arrays of objects in the fields and results of a class                                | 30        | `Fuse._findMatches` | [#1653](https://github.com/bhouston/verifyscript/issues/1653)                                                                |
-| Values of type `any` and unknown keys                                                             | 17        | `compileClause`     | [#1655](https://github.com/bhouston/verifyscript/issues/1655)                                                                |
-| Async methods with objects, workers, URLs and `navigator`                                         | 15        | `FuseWorker.search` | [#1660](https://github.com/bhouston/verifyscript/issues/1660)                                                                |
-| Arrays of tuples, parameters of type `string \| string[]`, and changes to the objects in an array | 9         | `mergeIndices`      | [#1650](https://github.com/bhouston/verifyscript/issues/1650), [#1628](https://github.com/bhouston/verifyscript/issues/1628) |
-| Imported functions in class methods                                                               | 3         | `Fuse.add`          | [#1663](https://github.com/bhouston/verifyscript/issues/1663)                                                                |
-| Regular expressions as parameters                                                                 | 2         | `getMatch`          | [#1652](https://github.com/bhouston/verifyscript/issues/1652)                                                                |
-| A `Map` in a field of a parameter                                                                 | 2         | `docFrequency`      | [#1651](https://github.com/bhouston/verifyscript/issues/1651)                                                                |
-| `call` on a built-in function                                                                     | 2         | `getTag`            | By design                                                                                                                    |
-| `String.prototype.normalize`                                                                      | 2         | `stripDiacritics`   | [#1661](https://github.com/bhouston/verifyscript/issues/1661)                                                                |
-| Functions assigned to a static field when the module loads                                        | 2         | `Fuse.match`        | [#1664](https://github.com/bhouston/verifyscript/issues/1664)                                                                |
-| The range of a quotient                                                                           | 1         | `computeScore`      | [#1643](https://github.com/bhouston/verifyscript/issues/1643)                                                                |
-
-Other limitations made us rewrite code or drop a claim:
-
-- `bitCount` is verified for a result of at most 60. The solver does not prove the exact limit of 32 ([#1644](https://github.com/bhouston/verifyscript/issues/1644)).
-- The contracts of the term matchers do not describe the highlighted range, because a contract cannot read a tuple in a field of the result ([#1650](https://github.com/bhouston/verifyscript/issues/1650)).
-- `normalizeScore` promises its result only for a weight of 0 or a sum of 0, because the range of the quotient is undecided ([#1643](https://github.com/bhouston/verifyscript/issues/1643)).
-- `computeScoreSingle` takes its default from a constant of its own, because `Config` is built with spreads ([#1656](https://github.com/bhouston/verifyscript/issues/1656)).
-- Methods cannot use a `$` in a name ([#1658](https://github.com/bhouston/verifyscript/issues/1658)) or `JSON.stringify` ([#1662](https://github.com/bhouston/verifyscript/issues/1662)), and one suppression comment stops all methods of a class that call the function ([#1659](https://github.com/bhouston/verifyscript/issues/1659)).
-- `2 ** n` ([#1657](https://github.com/bhouston/verifyscript/issues/1657)), powers of 1 ([#1646](https://github.com/bhouston/verifyscript/issues/1646)) and whole numbers in a loop measure ([#1645](https://github.com/bhouston/verifyscript/issues/1645)) are unsupported or undecided.
-
-## Scope
-
-- The contracts cover the combination of scores, the order of results, the matchers for exact, prefix, suffix and inverse terms, the split of a query into terms, the word count, the bookkeeping of the indexes, type checks and error messages.
-- They do not cover the fuzzy matching algorithms, the highlighted ranges, or `search` as a whole.
-- Two contracts name limits that callers can exceed. `isAllowedWeight` requires a finite weight, and `isKnownOperator` requires a name that starts with `$`. Without them, the check reports the counterexamples described above.
-- Some calculations are functions of their own, so that they can have a contract. The project's 692 tests pass before and after these changes.
-- The study covers the folder `src`.
-
-## Comparing check settings
-
-The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258249073) verified 48 contracts in each of five runs on the same inputs. Modular checking kept each invocation in one batch. Either extra assumption made all 32 core proofs conditional. See [how to interpret these checks](index.md#comparing-check-settings).
+The scoring checks leave the fuzzy matching algorithm and the choice of tokenizer outside the proof. `resolveTokenize` works with functions as values ([#491](https://github.com/bhouston/verifyscript/issues/491)). `isAllowedWeight` assumes a finite weight and `isKnownOperator` assumes a name starting with `$`.
