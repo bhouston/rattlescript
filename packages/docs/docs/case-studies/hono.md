@@ -11,9 +11,7 @@ sidebar_label: Hono
 
 | Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
 | ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
-|   40 |                 3 |                 9 |              3 |    28 |         3 |       1 |
-
-One study proof has no matching result in the review run.
+|   41 |                 3 |                 9 |              3 |    29 |         3 |       0 |
 
 ## Run it yourself
 

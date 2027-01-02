@@ -11,9 +11,7 @@ sidebar_label: tanstack-router-ga4
 
 | Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
 | ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
-|    4 |                 0 |                 3 |              0 |     1 |         0 |       1 |
-
-One study proof has no matching result in the review run.
+|    4 |                 1 |                 3 |              0 |     1 |         1 |       0 |
 
 ## Run it yourself
 

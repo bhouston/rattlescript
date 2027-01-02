@@ -11,9 +11,7 @@ sidebar_label: T3 Code
 
 | Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
 | ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
-|  152 |                70 |                25 |              9 |   174 |        14 |      37 |
-
-37 study proofs have no matching result in the review run.
+|  178 |                81 |                30 |             12 |   197 |        20 |       0 |
 
 ## Run it yourself
 

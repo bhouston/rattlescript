@@ -112,7 +112,7 @@ The two [proof levels](../verification.md#proof-levels) describe what a proof re
 
 These tables use the batch review of the study inventories. Individual project reviews in the scope sections can cover different sets of functions, including helpers. Read the two breakdowns separately. Each counts the same functions with nontrivial postconditions once. **Missing** counts study proofs without a matching result in the review run. Add it to either breakdown to recover the study total. A missing proof can reflect a failed check or an incomplete run.
 
-We used the [study reports](https://github.com/bhouston/verifyscript/actions/runs/53178070493) and earlier reports for [Motion](https://github.com/bhouston/verifyscript/actions/runs/53158508470), [React Three Fiber](https://github.com/bhouston/verifyscript/actions/runs/53110515966) and [eight other studies](https://github.com/bhouston/verifyscript/actions/runs/53094924795).
+The [follow-up review](https://github.com/bhouston/verifyscript/actions/runs/53212340173) supplied the counts for Hono, ies-tools, jest-gpu, OpenLayers, PlayCanvas, T3 Code, tanstack-router-ga4, Three.js, Understand-Anything and vitest-gpu. For the remaining projects we used the [study reports](https://github.com/bhouston/verifyscript/actions/runs/53178070493) and earlier reports for [Motion](https://github.com/bhouston/verifyscript/actions/runs/53158508470), [React Three Fiber](https://github.com/bhouston/verifyscript/actions/runs/53110515966) and [eight other studies](https://github.com/bhouston/verifyscript/actions/runs/53094924795).
 
 | Project             | Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
 | ------------------- | ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
@@ -142,7 +142,7 @@ We used the [study reports](https://github.com/bhouston/verifyscript/actions/run
 | glMatrix            |    0 |               237 |                 3 |              8 |    45 |       181 |       0 |
 | gltf-progressive    |   25 |                 9 |                 5 |              0 |    28 |         1 |       2 |
 | God's Eye View      |    0 |               138 |                10 |              2 |   121 |         5 |       0 |
-| Hono                |   40 |                 3 |                 9 |              3 |    28 |         3 |       1 |
+| Hono                |   41 |                 3 |                 9 |              3 |    29 |         3 |       0 |
 | HyperFrames         |  253 |               164 |                22 |             26 |   341 |        28 |      63 |
 | Immer               |    0 |                13 |                 3 |              4 |     2 |         4 |       0 |
 | jsdiff              |   35 |                19 |                21 |              1 |    24 |         8 |       0 |
@@ -158,12 +158,12 @@ We used the [study reports](https://github.com/bhouston/verifyscript/actions/run
 | nodemon             |    0 |                15 |                12 |              0 |     3 |         0 |       0 |
 | OpenClaw            |  142 |                67 |                39 |             21 |   137 |        12 |      41 |
 | OpenCode            |  118 |                49 |                61 |              2 |    92 |        12 |      50 |
-| OpenLayers          |    0 |               345 |                 6 |              8 |    63 |       268 |      61 |
+| OpenLayers          |    0 |               346 |                 6 |              8 |    63 |       269 |      60 |
 | OpenSpec            |   93 |                39 |                15 |              0 |    73 |        44 |       9 |
 | Orca                |  132 |                76 |                26 |             15 |   147 |        20 |       1 |
 | pi                  |  104 |                75 |                15 |              5 |   111 |        48 |      12 |
 | PixiJS              |   21 |                 8 |                 9 |              3 |    13 |         4 |      76 |
-| PlayCanvas          |    0 |               381 |                 9 |              4 |    64 |       304 |      56 |
+| PlayCanvas          |    0 |               383 |                 9 |              4 |    64 |       306 |      54 |
 | Pretext             |   31 |                37 |                17 |              3 |    44 |         4 |       0 |
 | qs                  |    0 |                30 |                17 |              1 |    12 |         0 |       0 |
 | Ramda               |    0 |                72 |                33 |             15 |    17 |         7 |       0 |
@@ -172,14 +172,14 @@ We used the [study reports](https://github.com/bhouston/verifyscript/actions/run
 | Recharts            |   77 |                30 |                34 |             35 |    33 |         5 |      95 |
 | Recordly            |   66 |               120 |                25 |              6 |   144 |        11 |      19 |
 | Simple Statistics   |    0 |                75 |                 6 |              0 |    63 |         6 |       0 |
-| T3 Code             |  152 |                70 |                25 |              9 |   174 |        14 |      37 |
-| Three.js            |    0 |               683 |                23 |             18 |     5 |       637 |     220 |
+| T3 Code             |  178 |                81 |                30 |             12 |   197 |        20 |       0 |
+| Three.js            |    0 |               688 |                23 |             18 |     5 |       642 |     215 |
 | TLA-ts              |  132 |               198 |                96 |              4 |   215 |        15 |       0 |
 | TradingAgents       |   43 |                49 |                 4 |              3 |    73 |        12 |      44 |
 | Turf                |   36 |                20 |                15 |             18 |    15 |         8 |      10 |
 | tween.js            |   23 |                22 |                 0 |              4 |    38 |         3 |       0 |
 | Underscore          |    0 |                 7 |                 3 |              3 |     1 |         0 |       0 |
-| Understand-Anything |   75 |                22 |                20 |              3 |    51 |        23 |      15 |
+| Understand-Anything |   85 |                27 |                21 |              3 |    59 |        29 |       0 |
 | uuid                |   21 |                10 |                16 |              0 |     8 |         7 |       0 |
 | validator.js        |  212 |                64 |               102 |             15 |   152 |         7 |       4 |
 | World Monitor       |  171 |               122 |                24 |              7 |   241 |        21 |      21 |
@@ -189,12 +189,12 @@ We used the [study reports](https://github.com/bhouston/verifyscript/actions/run
 | fastify-file-router |    7 |                 2 |                 3 |              1 |     2 |         3 |       0 |
 | HDRify              |   25 |                19 |                14 |              3 |    25 |         2 |       2 |
 | humanize-units      |    0 |                 2 |                 2 |              0 |     0 |         0 |       0 |
-| ies-tools           |   10 |                11 |                 8 |              5 |     7 |         1 |      17 |
-| jest-gpu            |    2 |                 3 |                 2 |              0 |     0 |         3 |       1 |
+| ies-tools           |   14 |                24 |                 8 |              5 |    19 |         6 |       0 |
+| jest-gpu            |    2 |                 4 |                 2 |              0 |     0 |         4 |       0 |
 | node-prewarm        |    2 |                 6 |                 5 |              0 |     3 |         0 |       0 |
-| tanstack-router-ga4 |    4 |                 0 |                 3 |              0 |     1 |         0 |       1 |
+| tanstack-router-ga4 |    4 |                 1 |                 3 |              0 |     1 |         1 |       0 |
 | Threeify            |    0 |                 8 |                 3 |              0 |     5 |         0 |       0 |
 | VerifyScript        |   19 |                24 |                27 |              1 |     8 |         7 |       0 |
-| vitest-gpu          |    2 |                 3 |                 2 |              0 |     0 |         3 |       1 |
+| vitest-gpu          |    2 |                 4 |                 2 |              0 |     0 |         4 |       0 |
 | yargs-file-commands |    5 |                 0 |                 2 |              1 |     0 |         2 |       0 |
 | zstdify             |    5 |                 6 |                 6 |              0 |     4 |         1 |       0 |
