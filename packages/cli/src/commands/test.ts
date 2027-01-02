@@ -1,3 +1,4 @@
+import { milliseconds } from '../quantities.js';
 import { spawnSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -59,17 +60,18 @@ export const command = defineCommand({
         seed: { type: 'number', default: 114, requiresArg: true, describe: 'Random input seed' },
         inputs: { type: 'number', default: 100, requiresArg: true, describe: 'Number of valid calls per function' },
         timeout: {
-          type: 'number',
-          default: 5000,
+          type: 'string',
+          default: '5s',
           requiresArg: true,
-          describe: 'Time limit in milliseconds per function',
+          describe: 'Time limit in seconds or ms per function',
         },
         json: { type: 'boolean', describe: 'Print inputs, outcomes and skip reasons as JSON' },
       } as const),
-  async handler({ files, seed, inputs, timeout, json }) {
+  async handler({ files, seed, inputs, timeout: duration, json }) {
+    const timeout = milliseconds(duration);
     if (!files.length) throw new Error('Provide at least one trusted source file');
-    if (!Number.isSafeInteger(seed) || ![inputs, timeout].every((n) => Number.isSafeInteger(n) && n > 0))
-      throw new Error('Expected an integer seed and positive integer inputs and timeout');
+    if (!Number.isSafeInteger(seed) || !Number.isSafeInteger(inputs) || inputs < 1)
+      throw new Error('Expected an integer seed and positive integer inputs');
     const results = [];
     let tested = 0,
       failed = 0,

@@ -33,7 +33,7 @@ const shared = {
   requireCertificates: flag,
   requirePostconditions: flag,
   queryResourceLimit: z.int().positive().optional(),
-  queryTimeoutMs: z.int().positive().optional(),
+  queryTimeout: z.union([text, z.number().positive()]).optional(),
 };
 
 export const sharedOptions = Object.keys(shared);
@@ -44,10 +44,13 @@ export const schema = z
     files: z.array(text).min(1).optional(),
     export: target.optional(),
     ...shared,
+    timeout: z.union([text, z.number().positive()]).optional(),
     isolated: flag,
     json: flag,
     all: flag,
     contractsOnly: flag,
+    assumeStableGlobals: flag,
+    assumeNoExternalAliasing: flag,
     strictStores: flag,
     closedRegexImports: flag,
     closedCollectionImports: flag,
@@ -64,6 +67,8 @@ export const schema = z
     allowWeak: z.array(text).optional(),
     clauseCoverage: flag,
     requireClauseCoverage: flag,
+    heapSize: z.union([text, z.number().positive()]).optional(),
+    modular: flag,
     workers: z.int().positive().optional(),
     watch: flag,
     progress: flag,

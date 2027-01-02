@@ -1,3 +1,4 @@
+import { milliseconds } from '../quantities.js';
 import { defineCommand } from 'yargs-file-commands';
 import { verifyWithReplay } from '@verifyscript/core';
 import { leftOut, nullChecks, printReport, projectOf, sourceOptions, verificationOptions } from '../cli-shared.js';
@@ -10,10 +11,10 @@ export const command = defineCommand({
       isolated: { type: 'boolean', describe: 'Check only annotated JavaScript functions, also in CommonJS files' },
       json: { type: 'boolean', describe: 'Print verification diagnostics and replay observations as JSON' },
       timeout: {
-        type: 'number',
+        type: 'string',
         requiresArg: true,
-        default: 5000,
-        describe: 'Limit in milliseconds per diagnostic including shrink attempts',
+        default: '5s',
+        describe: 'Limit in seconds or ms per diagnostic including shrink attempts',
       },
     } as const),
   async handler(args) {
@@ -22,7 +23,11 @@ export const command = defineCommand({
     options.isolated = args.isolated;
     const project = projectOf(args, args.isolated ? '.js' : undefined);
     const { files, compilerOptions, skipped } = project;
-    const report = await verifyWithReplay(files, { ...options, compilerOptions, otherFiles: skipped }, args.timeout);
+    const report = await verifyWithReplay(
+      files,
+      { ...options, compilerOptions, otherFiles: skipped },
+      milliseconds(args.timeout),
+    );
     printReport({ ...report, summaries, ...leftOut(project), ...nullChecks(compilerOptions) }, args.json);
     if (!args.json)
       for (const replay of report.replays) {

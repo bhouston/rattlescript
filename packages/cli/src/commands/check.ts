@@ -1,3 +1,4 @@
+import { heapMiB } from '../quantities.js';
 import { appendFileSync, writeFileSync } from 'node:fs';
 import { relative, resolve } from 'node:path';
 import { defineCommand } from 'yargs-file-commands';
@@ -10,7 +11,7 @@ import {
   verificationOptions,
   printReport,
 } from '../cli-shared.js';
-import { monitor } from '../recovery.js';
+import { monitor, recovery } from '../recovery.js';
 import { progress, stderrProgress } from '../progress.js';
 import { watch } from '../watch.js';
 import {
@@ -36,6 +37,12 @@ export const command = defineCommand({
       parser,
       'JavaScript, TypeScript or .vts files, or globs such as "src/**/*.ts". Without files, check the project of the nearest tsconfig.json',
     ).options({
+      'heap-size': {
+        type: 'string',
+        requiresArg: true,
+        describe: 'Heap per process, e.g. 1.5gb or 512m (default 1g, bare numbers are bytes)',
+      },
+      modular: { type: 'boolean', describe: 'Load independent modules in smaller batches where possible' },
       workers: {
         type: 'number',
         requiresArg: true,
@@ -67,6 +74,14 @@ export const command = defineCommand({
         requiresArg: true,
         conflicts: ['watch', 'review', 'review-changes', 'gen-tests', 'evidence', 'assumptions', 'isolated'],
         describe: 'Check loop annotations from a separate JSON file together with one TypeScript file',
+      },
+      'assume-stable-globals': {
+        type: 'boolean',
+        describe: 'Assume other modules cannot replace built-ins through their parameters',
+      },
+      'assume-no-external-aliasing': {
+        type: 'boolean',
+        describe: 'Assume parameters in unrelated modules do not alias checked instances',
       },
       'strict-stores': {
         type: 'boolean',
@@ -207,6 +222,16 @@ export const command = defineCommand({
       },
     } as const),
   async handler(args) {
+    const heapSize = args.heapSize;
+    if (heapSize !== undefined) {
+      const limitMiB = heapMiB(heapSize);
+      if (!recovery.startup) throw new Error('Setting heap-size requires the vsc executable');
+      // V8 reads the limit at startup. Hand off the resolved config before loading any project files.
+      if (!recovery.startup.fixedHeap && limitMiB !== 1024) {
+        recovery.send!({ limitMiB, settings: recovery.startup.settings! });
+        return;
+      }
+    }
     const allowed = new Set(
       (args.allowWeak ?? []).map((entry) => {
         const split = entry.lastIndexOf('#');
@@ -220,9 +245,14 @@ export const command = defineCommand({
       (!Number.isSafeInteger(args.workers) || args.workers < 1 || args.workers > 2147483647)
     )
       throw new Error('Expected workers to be a positive integer from 1 to 2147483647');
+    options.modular = args.modular;
+    const moduleBatches: number[] = [];
+    if (args.modular) options.onModuleBatch = (batch) => moduleBatches.push(batch.length);
     options.workers = args.workers;
     options.proofLevels = true;
     options.isolated = args.isolated;
+    options.assumeStableGlobals = args.assumeStableGlobals;
+    options.assumeNoExternalAliasing = args.assumeNoExternalAliasing;
     options.strictStores = args.strictStores;
     options.closedRegexImports = args.closedRegexImports;
     options.closedCollectionImports = args.closedCollectionImports;
@@ -275,7 +305,13 @@ export const command = defineCommand({
     if (args.initProof === undefined) monitor(options, !!(json || args.assumptions || args.evidence));
     const { files, compilerOptions, skipped } = project;
     Object.assign(options, { compilerOptions, otherFiles: skipped });
-    const rest = { requireCore: args.requireCore, summaries, ...leftOut(project), ...nullChecks(compilerOptions) };
+    const rest = {
+      ...(args.modular && { moduleBatches }),
+      requireCore: args.requireCore,
+      summaries,
+      ...leftOut(project),
+      ...nullChecks(compilerOptions),
+    };
     if (args.initProof !== undefined || args.proof !== undefined) {
       if (args.files.length !== 1 || files.length !== 1)
         throw new Error('Provide one TypeScript file for the loop proof');
@@ -354,6 +390,7 @@ export const command = defineCommand({
         sites: [...sites.values()],
         events,
         elapsedMs: performance.now() - start,
+        heapLimitBytes: process.getBuiltinModule('node:v8').getHeapStatistics().heap_size_limit,
         peakRSSKiB: process.resourceUsage().maxRSS,
       };
       const measured = { ...report, ...rest, metrics };

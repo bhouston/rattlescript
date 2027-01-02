@@ -3915,6 +3915,7 @@ export function lower(
   // Whether the original of a projection writes to a method that the text of an array calls.
   replacesText: (file: string) => boolean = () => false,
   closedHelperImports = false,
+  assumeStableGlobals = false,
 ): {
   functions: Fn[];
   diagnostics: Diagnostic[];
@@ -6066,6 +6067,10 @@ export function lower(
     if (code)
       return (ts.isClassLike(code) && !!code.heritageClauses) || prototypes.some((other) => !other || other === code);
     const declared = ts.isIdentifier(object) && resolveSymbol(object, checker)?.valueDeclaration;
+    // A parameter of an unrelated module could be a built-in object at runtime.
+    // Never waive a named replacement, a local write or a write in a dependency.
+    if (assumeStableGlobals && elsewhere.has(given.getSourceFile()) && declared && ts.isParameter(declared))
+      return false;
     // The DOM exposes style.filter as text. Keep counting aliases, casts, user-defined
     // style members and programs that can pass a built-in prototype to the writer.
     if (

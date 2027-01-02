@@ -54,7 +54,7 @@ export function lengthOf(a: readonly number[]): number { return a.length; }
 `,
   );
   const checked = cli('check', file, '--types', 'node', '--json');
-  const replayed = cli('replay', file, '--types', 'node', '--timeout', '2000', '--json');
+  const replayed = cli('replay', file, '--types', 'node', '--timeout', '2000MS', '--json');
   expect(checked.status).toBe(1);
   expect(replayed.status).toBe(1);
   const report = JSON.parse(replayed.stdout);

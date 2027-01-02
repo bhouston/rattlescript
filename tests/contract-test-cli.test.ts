@@ -80,7 +80,7 @@ test('a thrown error and a timeout include their inputs', () => {
  export function hangs(n:number){while(true){}}
  `,
   );
-  const result = run('bad.ts', '--timeout', '1500');
+  const result = run('bad.ts', '--timeout', '1.5s');
   expect(result.status).toBe(1);
   expect(result.stdout).toMatch(/threw \[ 0 \].*oops/);
   expect(result.stdout).toContain('timeout [ 0 ]');

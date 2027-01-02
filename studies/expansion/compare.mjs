@@ -60,7 +60,28 @@ function verify(label, params = args, executable = cli) {
   // These whole-project checks need more than the default CLI worker heap.
   const nodeArgs = ['hono', 'motion', 'react-three-fiber'].includes(name) ? ['--max-old-space-size=8192'] : [];
   if (name === 'date-fns') nodeArgs.push('--max-old-space-size=4096');
-  const report = runCheck(cwd, resolve('study-results', label), [...nodeArgs, executable], params);
+  // Temporary headroom for #4225. Pinned comparison CLIs predate --heap-size.
+  const large = [
+    'pixijs',
+    'recharts',
+    'engine',
+    'openlayers',
+    'opencode',
+    'worldmonitor',
+    'TradingAgents',
+    't3code',
+    'pi',
+    'tla-ts',
+  ];
+  const limits = executable === cli && large.includes(name) ? ['--heap-size', '4g'] : [];
+  const modular = process.env.MODULAR === 'true' && !mode ? ['--modular'] : [];
+  const report = runCheck(
+    cwd,
+    resolve('study-results', label),
+    [...nodeArgs, executable],
+    [...limits, ...modular, ...params],
+  );
+  if (report.moduleBatches) console.log(label, 'module batch sizes', report.moduleBatches);
   console.log(label, report.verified.length, 'verified,', report.diagnostics.length, 'diagnostics');
   for (const d of report.diagnostics) console.log(d.file, d.line, d.message);
   return report;

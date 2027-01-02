@@ -46,6 +46,10 @@ export interface Assumptions extends Location, NumericAssumptions {
   closedCollectionImports?: true;
   /** All consumers of exported default helper objects are present and use static ES module imports. */
   closedHelperImports?: true;
+  /** Assume other modules cannot replace built-ins through their parameters. */
+  assumeStableGlobals?: true;
+  /** Assume parameters in unrelated modules do not alias checked instances. */
+  assumeNoExternalAliasing?: true;
   /** Verified function or method. */
   name: string;
   /** Class fields that supply record inputs to this function or functions it calls. */

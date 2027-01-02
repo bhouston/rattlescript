@@ -47,6 +47,10 @@ export type { Assumptions } from './assumptions.js';
 export interface Options {
   /** Maximum solver processes for independent module groups in a batch check. Defaults to one. */
   workers?: number;
+  /** Check independent source batches in separate TypeScript programs when possible. */
+  modular?: boolean;
+  /** Report planned module batches before solving them. */
+  onModuleBatch?: (files: readonly string[]) => void;
   /** Include proof levels and the extra assumptions behind each successful proof. */
   proofLevels?: boolean;
   /**
@@ -108,6 +112,10 @@ export interface Options {
   inverseTrigImplementation?: string;
   /** Expand direct calls to verified functions without a decreases measure. */
   inlineCalls?: boolean;
+  /** Assume other modules cannot replace built-ins through their parameters. */
+  assumeStableGlobals?: boolean;
+  /** Assume parameters in unrelated modules do not alias checked instances. */
+  assumeNoExternalAliasing?: boolean;
   /** Assume all consumers of exported regular expressions are supplied and use static ES module imports. */
   closedRegexImports?: boolean;
   /** Assume every consumer of exported readonly sets and maps is supplied and uses static ES imports. */
@@ -354,6 +362,8 @@ export function createVerificationSession() {
         closedRegexImports: config.closedRegexImports,
         closedCollectionImports: config.closedCollectionImports,
         closedHelperImports: config.closedHelperImports,
+        assumeStableGlobals: config.assumeStableGlobals,
+        assumeNoExternalAliasing: config.assumeNoExternalAliasing,
         strictStores: config.strictStores,
         requireCertificates: config.requireCertificates,
         failFast: config.failFast,

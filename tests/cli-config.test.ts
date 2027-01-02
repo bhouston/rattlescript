@@ -1,3 +1,4 @@
+import { heapMiB, milliseconds } from '../packages/cli/src/quantities.js';
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -256,8 +257,53 @@ test('solver attempts default to ten seconds and CLI timeouts override the proje
     return JSON.parse(result.stderr.split('\n')[0]).timeoutMs;
   }
   expect(timeout()).toBe(10_000);
-  write('verify.config.js', 'export default { queryTimeoutMs: 30000 }');
+  write('verify.config.js', 'export default { queryTimeout: 30 }');
   expect(timeout()).toBe(30_000);
-  expect(timeout('--query-timeout-ms', '15000')).toBe(15_000);
-  expect(run('check', '--query-timeout-ms', '0', 'discount.js').status).toBe(2);
+  expect(timeout('--query-timeout', '1.5')).toBe(1500);
+  write('verify.config.js', "export default { queryTimeout: '2500MS' }");
+  expect(timeout()).toBe(2500);
+  expect(timeout('--query-timeout', '15S')).toBe(15_000);
+  expect(run('check', '--query-timeout-ms', '1000', 'discount.js').status).toBe(2);
+  expect(run('check', '--query-timeout', '0', 'discount.js').status).toBe(2);
 }, 60000);
+
+test('resolve the worker heap before checking and evaluate config only once', () => {
+  const { write, run } = fixture();
+  write('verify.config.js', "console.error('read once');export default {heapSize: '1.5GB', files:['discount.js']};");
+  for (const [args, mb] of [
+    [[], 1536],
+    [['--heap-size', '2048m'], 2048],
+  ] as const) {
+    const result = run('--json', '--study-metrics', ...args);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stderr.match(/read once/g)).toHaveLength(1);
+    expect(JSON.parse(result.stdout).metrics.heapLimitBytes).toBe(mb * 2 ** 20);
+  }
+  for (const n of ['0', '-1', '1.3tb', 'abc']) expect(run('--heap-size', n).status).toBe(2);
+}, 60000);
+
+test('heap units are case insensitive and unsuffixed amounts are bytes', () => {
+  for (const input of [
+    1610612736,
+    '1610612736',
+    '1610612736B',
+    '1572864k',
+    '1572864Kb',
+    '1536M',
+    '1536mb',
+    '1.5g',
+    '1.5GB',
+  ])
+    expect(heapMiB(input)).toBe(1536);
+  expect(heapMiB('0.5G')).toBe(512);
+  expect(heapMiB('1.01m')).toBe(2);
+  for (const invalid of ['1gbb', '-1', 'NaN', '0', '1e2', '2 tb']) expect(() => heapMiB(invalid)).toThrow();
+});
+
+test('durations use seconds by default and round up to whole milliseconds', () => {
+  for (const input of [1.25, '1.25s', '1.25S', '1250mS', '1250'])
+    expect(milliseconds(input)).toBe(input === '1250' ? 1250000 : 1250);
+  expect(milliseconds('2.007')).toBe(2007);
+  expect(milliseconds('.1ms')).toBe(1);
+  for (const value of ['0', 'nan', '-1', '2h', '123456789s']) expect(() => milliseconds(value)).toThrow();
+});
