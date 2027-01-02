@@ -3171,9 +3171,7 @@ export function wrongStores(
       // For a function, a value that only other code can make wrong counts under the declaration of the type that it reads.
       const named = !asked || declares(store.object);
       const plain = !named && value && target && !mismatch(typeAt(unwrap(value), checker), target);
-      const wrong: { message: string; start?: number; passed?: boolean } | undefined =
-        (plain && !isApart.has(source) ? undefined : misfitAt(store, asks)) ??
-        (target && !generic ? widerStore(store, key, target, !!indexType) : undefined);
+      const problem = plain && !isApart.has(source) ? undefined : misfitAt(store, asks);
       // An object of a generic class says which types its parameters stand for.
       const object = generic && !ts.isClassLike(store.object) ? origin(store.object) : store.object;
       const instance = checker.getPropertyOfType(checker.getNonNullableType(typeAt(object, checker)), key);
@@ -3182,6 +3180,23 @@ export function wrongStores(
           ? checker.getTypeOfSymbol(instance)
           : undefined;
       const wanted = given && !holdsAny(given) ? given : target;
+      // A caller can violate an instantiation like Cache<string, number>. Inside Cache<K, V>
+      // an insertion into Map<K, V> assumes nothing about either argument if both types are open.
+      const openMap =
+        problem?.passed &&
+        cls?.typeParameters &&
+        store.object.kind === ts.SyntaxKind.ThisKeyword &&
+        property?.valueDeclaration &&
+        ts.getCombinedModifierFlags(property.valueDeclaration) & ts.ModifierFlags.Private &&
+        insertionAt(store.node)?.name === 'set' &&
+        wanted?.symbol?.name === 'Map' &&
+        wanted.symbol.declarations?.some(builtIn) &&
+        checker
+          .getTypeArguments(wanted as ts.TypeReference)
+          .every((t) => t.isTypeParameter() && !checker.getBaseConstraintOfType(t));
+      const wrong: { message: string; start?: number; passed?: boolean } | undefined =
+        (openMap ? undefined : problem) ??
+        (target && !generic ? widerStore(store, key, target, !!indexType) : undefined);
       const hidden =
         target &&
         (given || !generic) &&
