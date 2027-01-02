@@ -1,0 +1,464 @@
+{
+  "floating-ui": {
+    "name": "floating-ui",
+    "ref": "fc083ed831921a23791efac5567e8ef2ae9118f1",
+    "binary": "pnpm@9.6.0",
+    "install": "pnpm install --frozen-lockfile",
+    "verify": "pnpm verify"
+  },
+  "color.js": {
+    "name": "color.js",
+    "ref": "57dee4e71a49d790dce1cbcbb99184ed1f14cc01",
+    "binary": "",
+    "install": "npm install",
+    "verify": "npm run verify"
+  },
+  "ramda": {
+    "name": "ramda",
+    "ref": "08eb77e038b284e9bbf6b637ddeed7166da4934e",
+    "binary": "",
+    "install": "npm ci",
+    "verify": "npm run verify"
+  },
+  "qs": {
+    "name": "qs",
+    "ref": "e8d227cfe5603a39743075656c9928c5591a3e52",
+    "binary": "",
+    "install": "npm install",
+    "verify": "npm run verify"
+  },
+  "tla-ts": {
+    "name": "tla-ts",
+    "ref": "150fe29222ba5778c166e372af4d46bf5fda2db1",
+    "binary": "pnpm@10.12.1",
+    "install": "pnpm install --frozen-lockfile",
+    "verify": "pnpm verify"
+  },
+  "lodash": {
+    "name": "lodash",
+    "ref": "2039f176312c7dd81298a012c1af080cf3f626a7",
+    "binary": "",
+    "install": "npm ci --ignore-scripts",
+    "verify": "npm run verify"
+  },
+  "deepseek-harness": {
+    "name": "deepseek-harness",
+    "ref": "55ff1a9d6ca47e9d730035812702a5d3e4f496cd",
+    "binary": "pnpm@11.28.5",
+    "install": "pnpm install --frozen-lockfile",
+    "verify": "pnpm verify"
+  },
+  "jsdiff": {
+    "name": "jsdiff",
+    "ref": "a6e8cea304c9ec33df746637bb8500287e5f9923",
+    "binary": "@yarnpkg/cli-dist@4.18.1",
+    "install": "yarn install --immutable",
+    "verify": "yarn verify"
+  },
+  "fabric.js": {
+    "name": "fabric.js",
+    "ref": "65cfce76a1d0644c01b10cc21e8523809e78fb1f",
+    "binary": "pnpm@11.28.10",
+    "install": "pnpm install --frozen-lockfile",
+    "verify": "pnpm verify"
+  },
+  "recharts": {
+    "name": "recharts",
+    "ref": "69a6292c72de4c43fc17a4f2082a3530c7747b6c",
+    "binary": "",
+    "install": "npm ci --ignore-scripts",
+    "verify": "npm run verify"
+  },
+  "gl-matrix": {
+    "name": "gl-matrix",
+    "ref": "f3a3d9fcb1fac875a94a90e5131b5b4acf56de0d",
+    "binary": "",
+    "install": "npm ci",
+    "verify": "npm run verify"
+  },
+  "immer": {
+    "name": "immer",
+    "ref": "021a6d6b973a7e37865ab33177150680d01f923e",
+    "binary": "yarn@1.22.22",
+    "install": "yarn install --frozen-lockfile",
+    "verify": "yarn verify"
+  },
+  "archify": {
+    "name": "archify",
+    "ref": "3614429d2961dc3890c6434e44a56c342c7a1a92",
+    "binary": "pnpm@12.21.0",
+    "install": "pnpm install --frozen-lockfile",
+    "verify": "pnpm verify"
+  },
+  "mathjs": {
+    "name": "mathjs",
+    "ref": "e27af6ec079a5fcc00632859b7e6b3ecefef2a0c",
+    "binary": "",
+    "install": "npm ci",
+    "verify": "npm run verify"
+  },
+  "turf": {
+    "name": "turf",
+    "ref": "d3f15c69fb2f57ae9bd3d2f27b57263df8620df9",
+    "binary": "pnpm@12.16.1",
+    "install": "pnpm install --frozen-lockfile",
+    "verify": "pnpm verify"
+  },
+  "astryx": {
+    "name": "astryx",
+    "ref": "75fdad9b2029bc204deca5f367c72ad61e2b668c",
+    "binary": "pnpm@11.10.0",
+    "install": "pnpm install --frozen-lockfile",
+    "verify": "pnpm verify"
+  },
+  "koa": {
+    "name": "koa",
+    "ref": "574f710020fc94f091aa01d0351752efd7488573",
+    "binary": "",
+    "install": "npm ci",
+    "verify": "npm run verify"
+  },
+  "motion": {
+    "name": "motion",
+    "ref": "d0f630858bf9bdde65a87b2a702fb4c8685612b4",
+    "binary": "@yarnpkg/cli-dist@3.6.4",
+    "install": "yarn install --immutable",
+    "verify": "yarn verify"
+  },
+  "uuid": {
+    "name": "uuid",
+    "ref": "39f76097717f562f1e9d5f461e4c0a95708f120d",
+    "binary": "",
+    "install": "npm ci",
+    "verify": "npm run verify"
+  },
+  "matter-js": {
+    "name": "matter-js",
+    "ref": "5c30fd009eafabf5aa3ddd255c48fa4385c7b68e",
+    "binary": "pnpm@12.16.1",
+    "install": "pnpm install --frozen-lockfile",
+    "verify": "pnpm verify"
+  },
+  "react-three-fiber": {
+    "name": "react-three-fiber",
+    "ref": "554f54f08ce12d5764fd0c61696e9a4dc5e30a1b",
+    "binary": "yarn@1.22.22",
+    "install": "yarn install --frozen-lockfile",
+    "verify": "yarn verify"
+  },
+  "Recordly": {
+    "name": "Recordly",
+    "ref": "ad152c7c5a3bf19b34c0f9128f1ca97ea6179031",
+    "binary": "",
+    "install": "npm ci --ignore-scripts",
+    "verify": "npm run verify"
+  },
+  "Fuse": {
+    "name": "Fuse",
+    "ref": "05183f3956121c63fed7db00149189110454b394",
+    "binary": "",
+    "install": "npm ci",
+    "verify": "npm run verify"
+  },
+  "gltf-progressive": {
+    "name": "gltf-progressive",
+    "ref": "a6849adcd10e928c9f8beaea075bd34b6a4c8549",
+    "binary": "",
+    "install": "npm ci",
+    "verify": "npm run verify"
+  },
+  "gods-eye-view": {
+    "name": "gods-eye-view",
+    "ref": "a173c4c216a6ad3b00fef14d6c4398d53167a491",
+    "binary": "",
+    "install": "npm ci",
+    "verify": "npm run verify"
+  },
+  "luxon": {
+    "name": "luxon",
+    "ref": "9ad06bc927b7deedd7396fe9e629c4ea0bd12fba",
+    "binary": "",
+    "install": "npm ci",
+    "verify": "npm run verify"
+  },
+  "openclaw": {
+    "name": "openclaw",
+    "ref": "0960a357db2850cb74368d052fc4f5250f17796d",
+    "binary": "pnpm@12.15.0",
+    "install": "pnpm install --frozen-lockfile",
+    "verify": "pnpm verify"
+  },
+  "d3-ease": {
+    "name": "d3-ease",
+    "ref": "3692327a5817ac422201a2f8f070f581c193703a",
+    "binary": "pnpm@12.16.1",
+    "install": "pnpm install --frozen-lockfile",
+    "verify": "pnpm verify"
+  },
+  "hyperframes": {
+    "name": "hyperframes",
+    "ref": "1706e6c7f6195fbc4b09a41d9c5f9aad31ea1e70",
+    "binary": "bun@1.4.4",
+    "install": "bun install --frozen-lockfile",
+    "verify": "bun run verify"
+  },
+  "express": {
+    "name": "express",
+    "ref": "66486458e24144a317141087070abb830355c1b0",
+    "binary": "",
+    "install": "npm ci",
+    "verify": "npm run verify"
+  },
+  "d3-array": {
+    "name": "d3-array",
+    "ref": "ce02de70f45b095aef47e7c9c694a7c387368cd9",
+    "binary": "pnpm@12.16.1",
+    "install": "pnpm install --frozen-lockfile",
+    "verify": "pnpm verify"
+  },
+  "cron-parser": {
+    "name": "cron-parser",
+    "ref": "e7ef444f85056c2aa8cb2a22e187c1124ecae4d2",
+    "binary": "",
+    "install": "npm ci",
+    "verify": "npm run verify"
+  },
+  "Chart.js": {
+    "name": "Chart.js",
+    "ref": "3e1c5f836f0342f4df19fc7d322895356a32879e",
+    "binary": "pnpm@12.21.0",
+    "install": "pnpm install --frozen-lockfile",
+    "verify": "pnpm verify"
+  },
+  "es-toolkit": {
+    "name": "es-toolkit",
+    "ref": "17fa6e46d8f73539728d13447f26d9dc2275123b",
+    "binary": "",
+    "install": "node .yarn/releases/yarn-4.12.0.cjs install --immutable --mode=skip-build",
+    "verify": "node .yarn/releases/yarn-4.12.0.cjs verify"
+  },
+  "simple-statistics": {
+    "name": "simple-statistics",
+    "ref": "f3fe235f3a85ec25cf3d995923f4e1d28c82d182",
+    "binary": "pnpm@12.16.1",
+    "install": "pnpm install --frozen-lockfile",
+    "verify": "pnpm verify"
+  },
+  "worldmonitor": {
+    "name": "worldmonitor",
+    "ref": "c51b52ac0d4e7f47706104b06c3701c959dd0c8b",
+    "binary": "",
+    "install": "npm ci --ignore-scripts",
+    "verify": "npm run verify"
+  },
+  "orca": {
+    "name": "orca",
+    "ref": "080e9988dff2c7363ebeac9045b02475ef8b77a1",
+    "binary": "pnpm@12.18.0",
+    "install": "pnpm install --frozen-lockfile",
+    "verify": "pnpm verify"
+  },
+  "node-semver": {
+    "name": "node-semver",
+    "ref": "856fda78644ae2e208e42c1843a6621017229dd6",
+    "binary": "",
+    "install": "npm install",
+    "verify": "npm run verify"
+  },
+  "nodemon": {
+    "name": "nodemon",
+    "ref": "9a13bc655b3f8f2881edfa0197668d81792ec8be",
+    "binary": "",
+    "install": "npm ci",
+    "verify": "npm run verify"
+  },
+  "TradingAgents": {
+    "name": "TradingAgents",
+    "ref": "de134724aa5cca81db6603e4c55ca921c1999930",
+    "binary": "",
+    "install": "npm ci --ignore-scripts",
+    "verify": "npm run verify"
+  },
+  "pretext": {
+    "name": "pretext",
+    "ref": "5e478235a931d19cf921913166ce9e76bf86f197",
+    "binary": "bun@1.4.4",
+    "install": "bun install --frozen-lockfile",
+    "verify": "bun run verify"
+  },
+  "dayjs": {
+    "name": "dayjs",
+    "ref": "11bb87582ddcc969d6abf8b9dd1418ffeaf038f4",
+    "binary": "",
+    "install": "npm ci",
+    "verify": "npm run verify"
+  },
+  "pixijs": {
+    "name": "pixijs",
+    "ref": "ad21c3f9bead5f21482901236a7d298aee1804e9",
+    "binary": "",
+    "install": "npm ci --ignore-scripts",
+    "verify": "npm run verify"
+  },
+  "validator.js": {
+    "name": "validator.js",
+    "ref": "7bfab106de40abd5775285ace5e9d940139a5b53",
+    "binary": "",
+    "install": "npm install",
+    "verify": "npm run verify"
+  },
+  "engine": {
+    "name": "engine",
+    "ref": "bbe832da747e7fcf78c654f9baba90b92d895310",
+    "binary": "",
+    "install": "npm ci",
+    "verify": "npm run verify"
+  },
+  "decimal.js": {
+    "name": "decimal.js",
+    "ref": "d13b903495df2de3e4bade52d0ef6c81919ddd12",
+    "binary": "",
+    "install": "npm install",
+    "verify": "npm run verify"
+  },
+  "chroma.js": {
+    "name": "chroma.js",
+    "ref": "843563a6381c7cc6dd5f14837eccdae3f2d5cc3b",
+    "binary": "pnpm@10.24.0",
+    "install": "pnpm install --frozen-lockfile",
+    "verify": "pnpm verify"
+  },
+  "anime": {
+    "name": "anime",
+    "ref": "645c00bfb455c619cc200c63b0365d62912fb783",
+    "binary": "",
+    "install": "npm ci",
+    "verify": "npm run verify"
+  },
+  "react": {
+    "name": "react",
+    "ref": "94e2ec08a0d773324c1a04cb2c2e5ffe89b3002a",
+    "binary": "yarn@1.22.22",
+    "install": "yarn install --ignore-scripts --frozen-lockfile",
+    "verify": "yarn verify"
+  },
+  "Understand-Anything": {
+    "name": "Understand-Anything",
+    "ref": "de1181ec911d85c721ca38e2745d0ca647b2d2da",
+    "binary": "pnpm@10.6.2",
+    "install": "pnpm install --ignore-scripts --frozen-lockfile",
+    "verify": "pnpm verify"
+  },
+  "formaljs": {
+    "name": "formaljs",
+    "ref": "b1d19efa7e275bfb54986bc2149dc8b62606a6dc",
+    "binary": "pnpm@10.12.1",
+    "install": "pnpm install --frozen-lockfile",
+    "verify": "pnpm verify"
+  },
+  "tween.js": {
+    "name": "tween.js",
+    "ref": "da9b87073105b47c5cefad947a5a1d543397fef0",
+    "binary": "",
+    "install": "npm ci",
+    "verify": "npm run verify"
+  },
+  "axios": {
+    "name": "axios",
+    "ref": "d9cc6dd016da833a13a034d11b6df49fed56031c",
+    "binary": "",
+    "install": "npm ci",
+    "verify": "npm run verify"
+  },
+  "hono": {
+    "name": "hono",
+    "ref": "71a8c1a7af61d3f7599532adacd1ea764e5b8add",
+    "binary": "pnpm@12.6.0",
+    "install": "pnpm install --frozen-lockfile --ignore-scripts",
+    "verify": "pnpm verify"
+  },
+  "opencode": {
+    "name": "opencode",
+    "ref": "a53828039e554b587b9591d53bf6d1424f17d73c",
+    "binary": "bun@1.4.4",
+    "install": "bun install --frozen-lockfile",
+    "verify": "bun run verify"
+  },
+  "OpenSpec": {
+    "name": "OpenSpec",
+    "ref": "b9af69bdf3df8d388c710549df56dbd19ccb805d",
+    "binary": "pnpm@10.34.5",
+    "install": "pnpm install --frozen-lockfile",
+    "verify": "pnpm verify"
+  },
+  "pi": {
+    "name": "pi",
+    "ref": "550d8c3617c8619f98b4a6a69208969f257a8338",
+    "binary": "",
+    "install": "npm ci --ignore-scripts",
+    "verify": "npm run verify"
+  },
+  "moment": {
+    "name": "moment",
+    "ref": "2be59d19a971ae76ddcde15c9a5c0b7f19bfe2be",
+    "binary": "pnpm@11.22.0",
+    "install": "pnpm install --frozen-lockfile",
+    "verify": "pnpm verify"
+  },
+  "Leaflet": {
+    "name": "Leaflet",
+    "ref": "a1208f01ea022ef8b6ccbfff8578d03931cb3158",
+    "binary": "",
+    "install": "npm ci",
+    "verify": "npm run verify"
+  },
+  "excalidraw": {
+    "name": "excalidraw",
+    "ref": "566e44737c8271e223bf7829868ba51ec61cf5cb",
+    "binary": "pnpm@11.28.12",
+    "install": "pnpm install --frozen-lockfile",
+    "verify": "pnpm verify"
+  },
+  "fastify": {
+    "name": "fastify",
+    "ref": "8ebed02194cd2e4cc44283ccca9da15835acb38a",
+    "binary": "",
+    "install": "npm ci",
+    "verify": "npm run verify"
+  },
+  "openlayers": {
+    "name": "openlayers",
+    "ref": "9d5d2233ef2a8621c658039fa7497c2e2fd46a81",
+    "binary": "",
+    "install": "npm ci",
+    "verify": "npm run verify"
+  },
+  "t3code": {
+    "name": "t3code",
+    "ref": "07e7cc931b1ff49013733569d2e76ca78c4e3a6e",
+    "binary": "pnpm@12.26.0",
+    "install": "pnpm install --ignore-scripts --frozen-lockfile",
+    "verify": "pnpm verify"
+  },
+  "underscore": {
+    "name": "underscore",
+    "ref": "fb9ada1c39a44a764275e7c870a5783902614c27",
+    "binary": "",
+    "install": "npm ci",
+    "verify": "npm run verify"
+  },
+  "fflate": {
+    "name": "fflate",
+    "ref": "86c68488639525c9d58f66b5ed511fe9fdfb399c",
+    "binary": "",
+    "install": "npm ci",
+    "verify": "npm run verify"
+  },
+  "date-fns": {
+    "name": "date-fns",
+    "ref": "c3efac23895fc30c6658f5931e6b1e452ee8eae7",
+    "binary": "pnpm@12.16.1",
+    "install": "pnpm install --frozen-lockfile --ignore-scripts",
+    "verify": "pnpm verify"
+  }
+}

@@ -1,104 +1,81 @@
-name: Study coverage
+name: Check published verification commands
 on:
   workflow_dispatch:
     inputs:
       studies:
-        description: Names from projects.json, separated by spaces. Leave empty to run all of them.
-        default: ''
-      effects:
-        description: Compare checked frames with expansion or identity tracking with strict stores.
-        type: choice
-        options: ['off', frames, identity]
-        default: 'off'
-      modular:
-        description: Check eligible inputs in independent module batches during coverage runs.
-        type: boolean
-        default: false
-      strict_stores:
-        description: Compare contracted proofs with and without --strict-stores instead of checking coverage.
-        type: boolean
-        default: false
+        required: true
+        description: Space-separated publication names
 permissions:
   contents: read
 jobs:
   list:
     runs-on: ubuntu-latest
     outputs:
-      targets: ${{ steps.projects.outputs.targets }}
+      selected: ${{ steps.names.outputs.selected }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - id: projects
+      - id: names
         env:
-          STUDIES: ${{ inputs.studies }}
+          NAMES: ${{ inputs.studies }}
         run: |
-          targets=$(jq -ce '(env.STUDIES | [splits("\\s+")] - [""]) as $only
-            | if $only - keys != [] then error("Unknown studies: \($only - keys)") else . end
-            | to_entries | map(select($only == [] or IN(.key; $only[])) | {name: .key, ref: .value.ref})' studies/expansion/projects.json)
-          echo "targets=$targets" >> "$GITHUB_OUTPUT"
-  study:
+          selected=$(jq -ce '[. as $all | env.NAMES | split(" ")[] | $all[.] // error("missing")]' reader.json)
+          echo "selected=$selected" >> "$GITHUB_OUTPUT"
+  publication:
     needs: list
     runs-on: ubuntu-latest
-    # These two projects exceeded one hour on the first verification pass.
-    timeout-minutes: ${{ (matrix.name == 'motion' || matrix.name == 'react-three-fiber') && 120 || 60 }}
+    timeout-minutes: 125
     strategy:
       fail-fast: false
+      max-parallel: 8
       matrix:
-        include: ${{ fromJSON(needs.list.outputs.targets) }}
+        include: ${{ fromJSON(needs.list.outputs.selected) }}
     name: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@v7
         with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup
-      - uses: actions/checkout@v7
-        if: inputs.effects != 'off'
-        with:
-          ref: 8c485c92530067e957ef8b96ab590355a590349f
-          path: baseline
-          persist-credentials: false
-      - name: Build the comparison verifier
-        if: inputs.effects != 'off'
-        working-directory: baseline
-        run: |
-          pnpm install --frozen-lockfile
-          pnpm --filter verifyscript... run build
-      - uses: actions/checkout@v7
-        with:
           repository: bhouston/${{ matrix.name }}
           ref: ${{ matrix.ref }}
-          path: target
           persist-credentials: false
-      - env:
-          MODULAR: ${{ inputs.modular && inputs.effects == 'off' && !inputs.strict_stores }}
-        run: node studies/expansion/compare.mjs "${{ matrix.name }}" target ${{ inputs.effects == 'frames' && '--frames' || inputs.effects == 'identity' && '--identity' || inputs.strict_stores && '--strict-stores' || '' }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+      - name: Install recorded dependencies
+        env:
+          TOOL: ${{ matrix.binary }}
+          INSTALL: ${{ matrix.install }}
+          YARN_ENABLE_SCRIPTS: 'false'
+          npm_config_ignore_scripts: 'true'
+        run: |
+          test "$(jq -r '.devDependencies.verifyscript' package.json)" = 0.0.27
+          if [ -n "$TOOL" ]; then
+            npm install -g --prefix "$RUNNER_TEMP/tools" --ignore-scripts=false "$TOOL"
+            export PATH="$RUNNER_TEMP/tools/bin:$PATH"
+            echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
+          fi
+          read -ra args <<< "$INSTALL"
+          "${args[@]}"
+      - name: Run the reader command
+        env:
+          VERIFY: ${{ matrix.verify }}
+        run: |
+          read -ra args <<< "$VERIFY"
+          set +e
+          "${args[@]}" > "$RUNNER_TEMP/reader.log" 2>&1
+          status=$?
+          set -e
+          echo "$status" > "$RUNNER_TEMP/status.txt"
+          tail -25 "$RUNNER_TEMP/reader.log"
+          if [ "$status" -eq 1 ] && grep -Eq '[0-9]+ verified, .*diagnostic' "$RUNNER_TEMP/reader.log"; then
+            echo "Reader command exited 1 with diagnostics. See the raw log and exit status." >> "$GITHUB_STEP_SUMMARY"
+          else
+            exit "$status"
+          fi
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: ${{ matrix.name }}
-          path: study-results/
-          if-no-files-found: ignore
-  reviews:
-    if: inputs.studies == '' && inputs.effects == 'off' && !inputs.strict_stores
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup
-      - uses: actions/checkout@v7
-        with:
-          repository: bhouston/three.js
-          ref: d8f389e3d5ab4a88d3cc391d7751eaf46eba00a9
-          path: target
-          sparse-checkout: |
-            src
-          persist-credentials: false
-      - run: pnpm exec tsx scripts/extra-reviews.ts
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: reviews
-          path: study-results/
+          path: |
+            ${{ runner.temp }}/reader.log
+            ${{ runner.temp }}/status.txt
