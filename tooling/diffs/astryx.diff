@@ -105,9 +105,9 @@ index 57ed5a82..9db4e3d9 100644
        typescript: 6.0.3
        yargs: 18.2.0
 diff --git a/verify.config.js b/verify.config.js
-index 66bad6b2..15288ca3 100644
+index 66bad6b2..34d483ee 100644
 --- a/verify.config.js
 +++ b/verify.config.js
 @@ -1 +1 @@
 -export default {project: './verifyscript.tsconfig.json'};
-+export default { heapSize: '4g',project: './verifyscript.tsconfig.json'};
++export default { heapSize: '8g', project: './verifyscript.tsconfig.json'};
