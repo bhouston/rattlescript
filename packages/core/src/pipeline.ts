@@ -74,6 +74,7 @@ import {
   instanceCaller,
   scalarClassCaller,
   classesAsJavaScript,
+  sourceClasses,
   keptClasses,
   type ImportClass,
 } from './ts-classes.js';
@@ -92,7 +93,7 @@ import { strictStores } from './strict-stores.js';
 import { checkSettings, type Settings } from './settings.js';
 import { indirectStores, outsideStores } from './outside-stores.js';
 import { namedWrites } from './module-writes.js';
-import { mayDerive, memberPlace, unrelatedObjects, type Overrider } from './patches.js';
+import { mayDerive, unrelatedObjects, type Overrider } from './patches.js';
 import { browserArguments, browserObjects, otherMaps, seenAs, wrongStores, type BuiltinWrite } from './wrong-stores.js';
 import { namesOf } from './scopes.js';
 import { boundArrow, functionNames, loadsNothing, moduleSpecifier } from './module-scope.js';
@@ -1705,7 +1706,9 @@ function classInputs(
     };
   const rewrite = (file: string, source: ts.SourceFile) => {
     try {
-      const rewritten = classesAsJavaScript(source, program.getSourceFile(file)!, checker, importClass(file));
+      const direct =
+        files.size === 1 && files.has(file) ? sourceClasses(source, program.getSourceFile(file)!, checker) : undefined;
+      const rewritten = direct ?? classesAsJavaScript(source, program.getSourceFile(file)!, checker, importClass(file));
       for (const { unsupported, message } of rewritten.problems)
         diagnostics.push({ ...location(unsupported), file, message });
       const { statements } = program.getSourceFile(file)!;
@@ -1756,7 +1759,7 @@ function classInputs(
           }
         }
       }
-      generated.set(file + '.js', {
+      generated.set(direct ? file : file + '.js', {
         ...rewritten,
         optionalObjects,
         source,
@@ -1886,13 +1889,18 @@ function classInputs(
       continue;
     }
     if (classFiles.has(file + '.js')) throw new Error('Reserved compiler path already exists: ' + file + '.js');
-    if (rewrite(file, source)) roots.push(file + '.js');
+    if (rewrite(file, source)) {
+      if (generated.has(file)) {
+        distrusted.set(file, names);
+        roots.push(file);
+      } else roots.push(file + '.js');
+    }
   }
   // Rewriting a file can add the files that it imports.
   for (const file of imported) if (!generated.has(file + '.js')) rewrite(file, classFiles.get(file)!);
   // A method can break an invariant in a file that this run does not check. The errors of that file are not of this run.
   for (const [file, source] of classFiles) {
-    if (!typescriptFile.test(file) || generated.has(file + '.js')) continue;
+    if (!typescriptFile.test(file) || generated.has(file) || generated.has(file + '.js')) continue;
     if (!source.statements.some((s) => ts.isClassDeclaration(s) && classInvariants(s).length)) continue;
     const reported = diagnostics.length;
     rewrite(file, source);
@@ -1933,9 +1941,8 @@ function classInputs(
       distrusted,
       wrongStore,
       indirectStores: indirectStores(program),
-      replaced: (cls, key) =>
-        replacedMembers.get(memberPlace(written(resolve(cls.getSourceFile().fileName)), cls, key)),
-      replacedNames: (file) => replacedNames.get(resolve(written(resolve(file)))),
+      replaced: replacedMembers,
+      replacedNames,
       mayWrite: (file, cls, key, kind) => {
         const [source, named] = [program.getSourceFile(written(resolve(file.fileName))), inProgram(cls)];
         const objects = source && namedWrites(source)[kind].get(key);
@@ -1956,8 +1963,7 @@ function classInputs(
             ),
         };
       },
-      overridden: (cls, key) =>
-        overriders.get(memberPlace(written(resolve(cls.getSourceFile().fileName)), cls, key)) ?? [],
+      overridden: overriders,
       mayDerive: (...classes) => {
         const [cls, from] = classes.map(inProgram);
         return !cls || !from || mayDerive(cls, from, checker);
@@ -2010,7 +2016,7 @@ async function checkClasses(
   const lines = new Map<string, ts.SourceFile>();
   const locate = <T extends Location>(loc: T): T => {
     const entry = classes.generated.get(resolve(loc.file));
-    if (!entry) return loc;
+    if (!entry || entry.typed) return loc;
     let text = lines.get(loc.file);
     if (!text) lines.set(loc.file, (text = ts.createSourceFile(loc.file, entry.text, ts.ScriptTarget.ES2022)));
     const offset = text.getPositionOfLineAndCharacter(loc.line - 1, loc.column - 1);

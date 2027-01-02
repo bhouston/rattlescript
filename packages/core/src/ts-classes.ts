@@ -761,6 +761,104 @@ function viewInvariants(cls: ts.ClassDeclaration, checker: ts.TypeChecker) {
   });
 }
 
+/** Classes whose annotations have the same meaning in the ordinary and method checkers.
+ * More complex types still need the adaptations below. */
+export function sourceClasses(source: ts.SourceFile, program: ts.SourceFile, checker: ts.TypeChecker) {
+  // A type alias is available by name only in the ordinary program. Keep its
+  // declaration node, which has a real source range and a checked primitive type.
+  const primitive = new Set([
+    ts.SyntaxKind.NumberKeyword,
+    ts.SyntaxKind.BigIntKeyword,
+    ts.SyntaxKind.BooleanKeyword,
+    ts.SyntaxKind.StringKeyword,
+  ]);
+  const aliases = new Map<string, ts.TypeNode>();
+  for (const node of program.statements) {
+    if (!ts.isTypeAliasDeclaration(node) || node.typeParameters || knownNumericType(node.name.text)) continue;
+    const type = checker.getTypeFromTypeNode(node.type);
+    if (
+      type.flags & (ts.TypeFlags.Number | ts.TypeFlags.String | ts.TypeFlags.Boolean | ts.TypeFlags.BigInt) &&
+      primitive.has(node.type.kind)
+    )
+      aliases.set(node.name.text, node.type);
+  }
+  function supportedType(type: ts.TypeNode | undefined): boolean {
+    if (!type) return false;
+    if (ts.isTypeReferenceNode(type))
+      return !type.typeArguments && ts.isIdentifier(type.typeName) && aliases.has(type.typeName.text);
+    if (ts.isUnionTypeNode(type))
+      return type.types.every(
+        (t) =>
+          supportedType(t) ||
+          t.kind === ts.SyntaxKind.UndefinedKeyword ||
+          (ts.isLiteralTypeNode(t) && t.literal.kind === ts.SyntaxKind.NullKeyword),
+      );
+    if (ts.isArrayTypeNode(type)) return supportedType(type.elementType);
+    return primitive.has(type.kind) || type.kind === ts.SyntaxKind.VoidKeyword;
+  }
+  const parameter = (p: ts.ParameterDeclaration) =>
+    ts.isIdentifier(p.name) &&
+    supportedType(p.type) &&
+    !p.questionToken &&
+    !p.initializer &&
+    !p.dotDotDotToken &&
+    !p.modifiers;
+  if (
+    !source.statements.every((node, index) => {
+      if (ts.isTypeAliasDeclaration(node)) return aliases.has(node.name.text);
+      if (ts.isFunctionDeclaration(node))
+        return (
+          !!node.body &&
+          supportedType(node.type) &&
+          node.parameters.every(parameter) &&
+          !node.typeParameters &&
+          !classCaller(node) &&
+          !instanceCaller(node)
+        );
+      if (
+        !plainClass(node) ||
+        unsupportedMember(node) ||
+        !node.name ||
+        node.typeParameters ||
+        node.heritageClauses ||
+        !!scalarIn(checker.getTypeAtLocation(program.statements[index]!), checker)
+      )
+        return false;
+      return node.members.every((member) => {
+        if (ts.isConstructorDeclaration(member)) return !!member.body && member.parameters.every(parameter);
+        if (
+          !member.name ||
+          !ts.isIdentifier(member.name) ||
+          (ts.canHaveDecorators(member) && ts.getDecorators(member)?.length)
+        )
+          return false;
+        if (ts.isPropertyDeclaration(member))
+          return !!member.initializer && supportedType(member.type) && !member.questionToken;
+        return (
+          (ts.isMethodDeclaration(member) || ts.isGetAccessorDeclaration(member)) &&
+          !!member.body &&
+          !member.typeParameters &&
+          supportedType(member.type) &&
+          member.parameters.every(parameter)
+        );
+      });
+    })
+  )
+    return;
+  if (!source.statements.some(contractClass)) return;
+  return {
+    text: source.text,
+    origin: (offset: number) => offset,
+    typed: aliases,
+    packageTypes: new Map<string, ts.Type>(),
+    fixedViews: new Map<string, string[]>(),
+    emitterBases: emitterBases(program, checker),
+    outputDefaults: new Set<number>(),
+    problems: [],
+    hasContracts: true,
+  };
+}
+
 export function classesAsJavaScript(
   source: ts.SourceFile,
   // The same module as the type checker sees it.
