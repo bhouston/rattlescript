@@ -1,3 +1,4 @@
+import { proofOptions, runOptions, selectOptions } from './option-policy.js';
 import { ClauseInventory, type ClauseCoverage } from './clause-coverage.js';
 export type { ClauseCoverage, ClauseVerdict } from './clause-coverage.js';
 import { readFileSync } from 'node:fs';
@@ -355,24 +356,7 @@ export function createVerificationSession() {
         );
       // Capture the settings before the first await, including the pack list.
       const options: Options = {
-        queryResourceLimit: config.queryResourceLimit,
-        queryTimeoutMs: config.queryTimeoutMs,
-        numericMode: config.numericMode,
-        smallAngleTrigImplementation: config.smallAngleTrigImplementation,
-        inverseTrigImplementation: config.inverseTrigImplementation,
-        isolated: config.isolated,
-        contractsOnly: config.contractsOnly,
-        warnNumberTypes: config.warnNumberTypes,
-        inlineCalls: config.inlineCalls,
-        closedRegexImports: config.closedRegexImports,
-        closedCollectionImports: config.closedCollectionImports,
-        closedHelperImports: config.closedHelperImports,
-        assumeStableGlobals: config.assumeStableGlobals,
-        assumeNoExternalAliasing: config.assumeNoExternalAliasing,
-        strictStores: config.strictStores,
-        requireCertificates: config.requireCertificates,
-        failFast: config.failFast,
-        requirePostconditions: config.requirePostconditions,
+        ...selectOptions(config, proofOptions),
         compilerOptions: { ...config.compilerOptions },
         approvedContracts: config.approvedContracts?.slice(),
         schemaPlugins: config.schemaPlugins?.slice(),
@@ -387,15 +371,8 @@ export function createVerificationSession() {
         paths,
         {
           ...options,
+          ...selectOptions(config, runOptions),
           otherFiles,
-          onQuery: config.onQuery,
-          proofLevels: config.proofLevels,
-          onStudy: config.onStudy,
-          onProgress: config.onProgress,
-          onAttemptProgress: config.onAttemptProgress,
-          onSummary: config.onSummary,
-          onCheckedFrame: config.onCheckedFrame,
-          onFrameRetry: config.onFrameRetry,
         },
         session,
       );

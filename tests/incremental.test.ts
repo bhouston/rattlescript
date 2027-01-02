@@ -127,3 +127,15 @@ test('invalidates an induction group and transitive callers as a unit', async ()
   write('mutual.vts', source);
   expect((await check(5, 1)).diagnostics).toEqual([]);
 });
+
+test('changing observers keeps proofs and sends counts only to the current observer', async () => {
+  const file = write('observed.ts', 'export function observed(): bigint { return 1n; }');
+  const session = createVerificationSession();
+  const first: number[] = [],
+    second: number[] = [];
+  await session.verify([file], { onChecked: (n) => first.push(n) });
+  const report = await session.verify([file], { onChecked: (n) => second.push(n) });
+  expect(report.reused).toBe(1);
+  expect(first).toEqual([1]);
+  expect(second).toEqual([1]);
+});

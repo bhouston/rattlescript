@@ -1194,7 +1194,7 @@ export type Rejection = Diagnostic & { others?: Diagnostic[] };
 export function annotate(
   file: string,
   givenInput: string,
-  ...options: OptionsOfAnnotate
+  options: OptionsOfAnnotate = {},
 ): Parsed | Rejection | undefined {
   // The contract tag is only in a comment, so most files need no copy.
   const source = directiveWord.test(givenInput)
@@ -1202,8 +1202,8 @@ export function annotate(
     : undefined;
   const copies = source && copyObjectMethods(source);
   if (!copies) {
-    const result = annotateText(file, givenInput, ...options);
-    const [, , , , projected, , methodSources] = options;
+    const result = annotateText(file, givenInput, options);
+    const { projected, methodSources } = options;
     // Keep rejected implementations and types visible but withhold their signatures from proofs.
     if (!source || !result || !('message' in result) || !methodSources || projected || source.statements.length < 2)
       return result;
@@ -1284,7 +1284,7 @@ export function annotate(
           problem: { ...problem, file: methodFile(file) },
         });
       }
-      const kept = annotateText(file, masked.join(''), ...options);
+      const kept = annotateText(file, masked.join(''), options);
       if (!kept) return result;
       if (!('message' in kept)) return { ...kept, invalidContracts };
       rejection = kept;
@@ -1296,7 +1296,7 @@ export function annotate(
   };
   const [problem, ...others] = copies.problems.map(({ offset, message }) => ({ file, ...at(offset), message }));
   if (problem) return { ...problem, ...(others.length && { others }) };
-  const result = annotateText(file, copies.text, ...options);
+  const result = annotateText(file, copies.text, options);
   if (!result) return;
   const copied = ts.createSourceFile(file, copies.text, ts.ScriptTarget.ES2022, false);
   const back = <T extends Diagnostic>(d: T): T => ({
@@ -1322,25 +1322,36 @@ export function remapAnnotation(
   };
 }
 
-type OptionsOfAnnotate = Parameters<typeof annotateText> extends [string, string, ...infer Rest] ? Rest : never;
+interface OptionsOfAnnotate {
+  // Rewrite the declarations with contracts as a projection, which leaves out the rest of the file.
+  project?: boolean;
+  float64?: boolean;
+  usage?: MethodFields;
+  packTypes?: ReadonlySet<string>;
+  // A projection drops a module's own forall, which must not become the quantifier. `ownFunction` has rejected
+  // a contract that calls the module's own version of the others, and code cannot call the contract function.
+  projected?: boolean | 'flow';
+  // Declarations that an isolated projection leaves out, because a comment hides a type error.
+  untrusted?: ReadonlySet<string>;
+  // A projection needs this to check classes.
+  methodSources?: MethodSources;
+  // Leave top-level functions out of the projection.
+  classesOnly?: boolean;
+}
 
 function annotateText(
   file: string,
   givenInput: string,
-  // Rewrite the declarations with contracts as a projection, which leaves out the rest of the file.
-  project = false,
-  float64 = false,
-  usage?: MethodFields,
-  packTypes: ReadonlySet<string> = new Set(),
-  // A projection drops a module's own forall, which must not become the quantifier. `ownFunction` has rejected
-  // a contract that calls the module's own version of the others, and code cannot call the contract function.
-  projected: boolean | 'flow' = false,
-  // Declarations that an isolated projection leaves out, because a comment hides a type error.
-  untrusted: ReadonlySet<string> = new Set(),
-  // A projection needs this to check classes.
-  methodSources?: MethodSources,
-  // Leave top-level functions out of the projection.
-  classesOnly = false,
+  {
+    project = false,
+    float64 = false,
+    usage,
+    packTypes = new Set(),
+    projected = false,
+    untrusted = new Set(),
+    methodSources,
+    classesOnly = false,
+  }: OptionsOfAnnotate,
 ): Parsed | Rejection | undefined {
   let input = givenInput;
   // The names of the inserted calls are reserved in every file.
@@ -1473,7 +1484,7 @@ function annotateText(
       source,
       unbound,
       diagnostic,
-      (text, typed) => annotate(file, text, false, false, undefined, undefined, typed ? 'flow' : true),
+      (text, typed) => annotate(file, text, { projected: typed ? 'flow' : true }),
       float64,
       usage,
       classesOnly,
