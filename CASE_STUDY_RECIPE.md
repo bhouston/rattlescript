@@ -58,6 +58,6 @@ Omit proof-level tables, shared-input tutorials, integration history, locations 
 
 ### 5. Publish and verify
 
-Reproduce the page from a clean checkout. Compare exact declarations and diagnostics with the prior inventory. Count each eligible production implementation with a verified nontrivial postcondition once. Extra clauses, aliases and generated helpers add no coverage. Keep interrupted results out of completed totals.
+Reproduce the page from a clean checkout. Compare exact declarations and diagnostics with the prior inventory. See [what case-study CI checks](CI_CASE_STUDY_STRATEGY.md). Count each eligible production implementation with a verified nontrivial postcondition once. Extra clauses, aliases and generated helpers add no coverage. Keep interrupted results out of completed totals.
 
 Update the [manifest](studies/expansion/projects.json), [review evidence](studies/expansion/PROOF_REVIEW.md), page, index, homepage and sidebar as applicable. Follow [AGENTS.md](AGENTS.md) for counts, CI and promotion. Run the inventory tests, submit a draft PR against `next`, and check the live page after promotion and deployment.
