@@ -1,3 +1,4 @@
+import { heapMiB } from '../quantities.js';
 import { appendFileSync, writeFileSync } from 'node:fs';
 import { relative, resolve } from 'node:path';
 import { defineCommand } from 'yargs-file-commands';
@@ -10,7 +11,7 @@ import {
   verificationOptions,
   printReport,
 } from '../cli-shared.js';
-import { monitor } from '../recovery.js';
+import { monitor, recovery } from '../recovery.js';
 import { progress, stderrProgress } from '../progress.js';
 import { watch } from '../watch.js';
 import {
@@ -36,6 +37,11 @@ export const command = defineCommand({
       parser,
       'JavaScript, TypeScript or .vts files, or globs such as "src/**/*.ts". Without files, check the project of the nearest tsconfig.json',
     ).options({
+      'heap-size': {
+        type: 'string',
+        requiresArg: true,
+        describe: 'Heap per process, e.g. 1.5gb or 512m (default 1g, bare numbers are bytes)',
+      },
       workers: {
         type: 'number',
         requiresArg: true,
@@ -207,6 +213,16 @@ export const command = defineCommand({
       },
     } as const),
   async handler(args) {
+    const heapSize = args.heapSize;
+    if (heapSize !== undefined) {
+      const limitMiB = heapMiB(heapSize);
+      if (!recovery.startup) throw new Error('Setting heap-size requires the vsc executable');
+      // V8 reads the limit at startup. Hand off the resolved config before loading any project files.
+      if (!recovery.startup.fixedHeap && limitMiB !== 1024) {
+        recovery.send!({ limitMiB, settings: recovery.startup.settings! });
+        return;
+      }
+    }
     const allowed = new Set(
       (args.allowWeak ?? []).map((entry) => {
         const split = entry.lastIndexOf('#');
@@ -354,6 +370,7 @@ export const command = defineCommand({
         sites: [...sites.values()],
         events,
         elapsedMs: performance.now() - start,
+        heapLimitBytes: process.getBuiltinModule('node:v8').getHeapStatistics().heap_size_limit,
         peakRSSKiB: process.resourceUsage().maxRSS,
       };
       const measured = { ...report, ...rest, metrics };

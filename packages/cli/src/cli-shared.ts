@@ -1,3 +1,4 @@
+import { milliseconds } from './quantities.js';
 import { existsSync, globSync, readFileSync, statSync } from 'node:fs';
 import { relative, resolve } from 'node:path';
 import { styleText } from 'node:util';
@@ -62,10 +63,10 @@ export function sourceOptions(parser: Argv, describe: string) {
       type: 'boolean',
       describe: 'Expand direct calls to verified functions without a decreases clause',
     },
-    'query-timeout-ms': {
-      type: 'number',
+    'query-timeout': {
+      type: 'string',
       requiresArg: true,
-      describe: 'Limit processor time per solver attempt in milliseconds (10000 by default)',
+      describe: 'Limit processor time per solver attempt in seconds or ms (default 10s)',
     },
     'query-resource-limit': {
       type: 'number',
@@ -139,7 +140,7 @@ export function verificationOptions(args: SourceArguments) {
     requireCertificates: args.requireCertificates,
     inlineCalls: args.inlineCalls,
     queryResourceLimit: args.queryResourceLimit,
-    queryTimeoutMs: args.queryTimeoutMs,
+    queryTimeoutMs: args.queryTimeout === undefined ? undefined : milliseconds(args.queryTimeout),
     failFast: args.failFast,
   };
   return { options, summaries };
