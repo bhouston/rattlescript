@@ -5,21 +5,7 @@ sidebar_label: God's Eye View
 
 # Formal Verification of God's Eye View
 
-[God's Eye View](https://github.com/bilawalsidhu/gods-eye-view) is a web application that shows live public data feeds on a 3D globe. We studied only the parts with the most calculation and parsing. We verified contracts on **138 of 835 functions and methods** in these parts, and found that two mismatched position messages can give a latitude of 145°, and that a train without a delay report can stay active after its arrival at the last stop.
-
-The study covers these parts of `src`:
-
-- The folders `geo`, `share`, `render/camera` and `render/motion`.
-- The modules `geoDistance.js`, `cockpitMath.js`, `cockpitOrbital.js`, `cockpitSwath.js`, `sdr/adsbDecoder.js` and `time/ageUnit.js`.
-- In `data`: `aircraftMotionRegime.js`, `approxDistance.js`, `areaGeometry.js`, `distanceFormat.js`, `firmsCsv.js`, `firmsIntensity.js`, `geoImportFit.js`, `gtfsRealtime.js`, `headingDegrees.js`, `iconTrueSize.js`, `motionModel.js`, `positionPlausibility.js`, `railSchedule.js`, `railTimeZones.js`, `satellitePasses.js`, `trailContinuity.js` and `transitMovement.js`.
-
-We tried contracts on 216 functions, in order of importance. We did not study the rest of the application.
-
-[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 138 study proofs
-
-| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
-| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
-|    0 |               138 |                10 |              2 |   121 |         5 |       0 |
+[God's Eye View](https://github.com/bilawalsidhu/gods-eye-view) is a web application that shows live public data feeds on a 3D globe. We used VerifyScript to formally check contracts on **138 functions and methods** and found **2 bugs**.
 
 ## Run it yourself
 
@@ -124,50 +110,4 @@ activeTrips(schedule, now, { delays: { T1: { delaySec: 0 } } }).length; // 0
 
 ## Why coverage stops here
 
-We limited the study to a part of the application on purpose. The table explains the 78 functions that we tried and that did not verify. Each function counts once, under the first cause. A function that calls another one from the same row counts there too.
-
-| Limitation                                                                                                                                         | Functions | Example                  | Issue                                                                                                                                                                                       |
-| -------------------------------------------------------------------------------------------------------------------------------------------------- | --------- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| An object or `null` as the result of a function in JavaScript                                                                                      | 12        | `areaParts`              | [#2527](https://github.com/bhouston/verifyscript/issues/2527)                                                                                                                               |
-| A vector, a length or a blend of two sizes: equal products, a sum of squares with a correction, and the cosine of a latitude                       | 9         | `cross`                  | [#2546](https://github.com/bhouston/verifyscript/issues/2546), [#2547](https://github.com/bhouston/verifyscript/issues/2547), [#2548](https://github.com/bhouston/verifyscript/issues/2548) |
-| A constant that is calculated from an imported constant or from a field of a constant                                                              | 6         | `parallelRadius`         | [#2490](https://github.com/bhouston/verifyscript/issues/2490), [#2528](https://github.com/bhouston/verifyscript/issues/2528)                                                                |
-| The sine or cosine of an angle that is calculated with a sine                                                                                      | 6         | `lowPrecisionSun`        | Fixed on the main branch                                                                                                                                                                    |
-| A type error of TypeScript: a field that can be missing and is tested with `Number.isFinite` or `Boolean`, or an object that is read by a text key | 6         | `finiteVector`           | Needs a test that TypeScript understands                                                                                                                                                    |
-| A turn toward a course: a blend between two ends, and a union of two kinds of motion                                                               | 5         | `courseSlewCapDps`       | [#2549](https://github.com/bhouston/verifyscript/issues/2549), [#2550](https://github.com/bhouston/verifyscript/issues/2550)                                                                |
-| A function that changes an object and returns it                                                                                                   | 5         | `copyInto`               | [#2360](https://github.com/bhouston/verifyscript/issues/2360)                                                                                                                               |
-| The range of `Math.atan2`                                                                                                                          | 5         | `initialBearingRad`      | [#2408](https://github.com/bhouston/verifyscript/issues/2408)                                                                                                                               |
-| `Math.acos` or `Math.asin` of a quotient                                                                                                           | 4         | `cprNl`                  | [#2551](https://github.com/bhouston/verifyscript/issues/2551)                                                                                                                               |
-| The square of a decimal number, written as `x ** 2`                                                                                                | 4         | `greatCircleKm`          | [#2529](https://github.com/bhouston/verifyscript/issues/2529)                                                                                                                               |
-| Rounding of a quotient or a remainder                                                                                                              | 4         | `lonCell`                | [#2552](https://github.com/bhouston/verifyscript/issues/2552)                                                                                                                               |
-| A loop or a bound that needs more annotations than we wrote                                                                                        | 3         | `circleRing`             | Not a limitation                                                                                                                                                                            |
-| A table of arrays or of frozen objects                                                                                                             | 2         | `searchLeapSeconds`      | [#2554](https://github.com/bhouston/verifyscript/issues/2554), [#2553](https://github.com/bhouston/verifyscript/issues/2553)                                                                |
-| A default value from a constant                                                                                                                    | 2         | `firePassesFilter`       | [#2532](https://github.com/bhouston/verifyscript/issues/2532)                                                                                                                               |
-| A constant that is calculated with `Math.log10`                                                                                                    | 1         | `sliderPositionForFrp`   | [#2555](https://github.com/bhouston/verifyscript/issues/2555)                                                                                                                               |
-| A power with the exponent 3                                                                                                                        | 1         | `zoomTransitionProgress` | [#2556](https://github.com/bhouston/verifyscript/issues/2556)                                                                                                                               |
-| An error class of the project with its own constructor                                                                                             | 1         | `asciiText`              | [#2459](https://github.com/bhouston/verifyscript/issues/2459)                                                                                                                               |
-| A character that a regular expression allows, looked up in a constant text                                                                         | 1         | `layerTokenNumber`       | [#2557](https://github.com/bhouston/verifyscript/issues/2557)                                                                                                                               |
-| A function inside another function                                                                                                                 | 1         | `judgeFix`               | [#491](https://github.com/bhouston/verifyscript/issues/491)                                                                                                                                 |
-
-The four inverse angle examples in [#2551](https://github.com/bhouston/verifyscript/issues/2551) need different guarantees. The default checks prove that the two `Math.acos` results for the latitude and guarded quotient examples are nonnegative. For the two differences of angles, proving the lower bound of −0.001 radians needs an [explicit runtime accuracy assumption](../numbers.md#inverse-angles-on-a-known-runtime). Use `--inverse-trig-implementation` with a runtime name and version only with independent evidence that the absolute error is at most 2⁻⁴⁰ for sine and cosine in the first quadrant and for their inverses on [0, 1]. The study does not make that assumption.
-
-Other limitations made us rewrite code or drop a claim:
-
-- The study allows a slightly larger upper bound than `Math.PI` for `Math.acos(x)`. The ES pack bounds the result by `Math.PI` on its domain ([#2530](https://github.com/bhouston/verifyscript/issues/2530)).
-- A `for` loop with the update `j = i, i += 1` is refused, so we moved `j = i` to the end of the loop ([#2531](https://github.com/bhouston/verifyscript/issues/2531)).
-- A parameter default that reads a field of an earlier parameter is refused ([#2532](https://github.com/bhouston/verifyscript/issues/2532)).
-- For a called function without a contract, the message says only that its name cannot be found ([#2533](https://github.com/bhouston/verifyscript/issues/2533)).
-- An imported arrow function cannot be called, so we declared the vector functions with `function` ([#2215](https://github.com/bhouston/verifyscript/issues/2215)).
-
-## Scope
-
-The contracts cover calculations on single values, small objects and arrays. They do not cover the drawing on the map, the network requests or the state of the layers. Most contracts state a range, a special value or a relation, and not the exact result. The review of VerifyScript finds 8 contracts that allow only one result, and one of these repeats the function body. It finds 114 contracts that allow more than one result, and it cannot decide this for 16.
-
-Several contracts limit the size of the input, for example to angles of at most a million degrees.
-
-`src/verifyscript.test.mjs` tests 68 properties with the generated inputs of VerifyScript, also for functions without a contract. These are tests and not proofs.
-
-We did not run the application and did not call any live service. All inputs on this page are made up. The project asks for Node 24, and we used Node 26. There, 25,776 of its 25,788 tests pass with and without our changes, 8 are skipped, and 4 fail with and without them. The 4 tests measure how much memory V8 allocates.
-
-## Comparing check settings
-
-The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258978411) compared the same inputs with five settings. Regular checking verified 138 contracts. Modular checking verified 138 contracts. Modular checking with no external aliases verified 138 contracts. Modular checking with stable globals verified 137 contracts. Modular checking with both assumptions verified 138 contracts. The solver reached the time limit on a postcondition in viewCodec.js in the stable-globals run. The study keeps the ordinary check. See [how to interpret these checks](index.md#comparing-check-settings).
+The study checks calculations on small inputs and excludes map rendering, live requests and layer state. For two differences of inverse angles, a lower bound of −0.001 radians needs an [explicit runtime accuracy assumption](../numbers.md#inverse-angles-on-a-known-runtime) ([#2551](https://github.com/bhouston/verifyscript/issues/2551)). The default proofs do not make this assumption.

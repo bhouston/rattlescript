@@ -5,13 +5,7 @@ sidebar_label: Archify
 
 # Formal Verification of Archify
 
-[Archify](https://github.com/tt-a1i/archify) lets AI agents draw architecture, workflow, sequence and other diagrams from JSON, and checks the layout of each diagram. We verified contracts on **128 of 1,778 functions and methods** and found that a label on a connector with two points sits near the start instead of the middle, so that a valid diagram is rejected, that a rounding error reports a diagram of the requested text size as too small, and that an output file with a reserved Windows name is accepted.
-
-[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 128 study proofs
-
-| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
-| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
-|    0 |               128 |                24 |             10 |    87 |         7 |       0 |
+[Archify](https://github.com/tt-a1i/archify) lets AI agents draw architecture, workflow, sequence and other diagrams from JSON, and checks the layout of each diagram. We used VerifyScript to formally check contracts on **128 functions and methods** and found **3 bugs**.
 
 ## Run it yourself
 
@@ -116,44 +110,4 @@ validatePortablePath('con .html', { profile: 'output' });
 
 ## Why coverage stops here
 
-More than half of the functions are inside another function. The larger modules, such as the ones that place labels or bake style sheets into an SVG, consist of one long function with many small ones that share its variables. Support for closures would extend coverage the most. After it come objects with fields of any kind, because diagrams are JSON without declared types and the renderers add fields to copies of them.
-
-The table lists all 1,650 functions that are not verified. Some have more than one blocker, and the table counts them once.
-
-| Limitation                                                                                                                           | Functions | Example                     | Issue                                                                                                                                                                                                                                                                                                                     |
-| ------------------------------------------------------------------------------------------------------------------------------------ | --------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Functions inside another function, and callbacks                                                                                     | 998       | `isEnglishTag`              | [#491](https://github.com/bhouston/verifyscript/issues/491)                                                                                                                                                                                                                                                               |
-| Objects without a fixed set of fields: spread, optional chaining on JSON, calculated keys, and results with nested objects or arrays | 182       | `relationshipSubject`       | [#1491](https://github.com/bhouston/verifyscript/issues/1491), [#1650](https://github.com/bhouston/verifyscript/issues/1650), [#1946](https://github.com/bhouston/verifyscript/issues/1946), [#2012](https://github.com/bhouston/verifyscript/issues/2012), [#2195](https://github.com/bhouston/verifyscript/issues/2195) |
-| Files, processes, hashes, web addresses and promises of Node.js                                                                      | 132       | `captureRegularFileBinding` | [#1660](https://github.com/bhouston/verifyscript/issues/1660), [#2448](https://github.com/bhouston/verifyscript/issues/2448), by design for modules without a contract                                                                                                                                                    |
-| Regular expressions with groups, lazy quantifiers, lookahead or the flag `u`, and the parts of a match                               | 84        | `parseSvgLength`            | [#1586](https://github.com/bhouston/verifyscript/issues/1586), [#1727](https://github.com/bhouston/verifyscript/issues/1727), [#1932](https://github.com/bhouston/verifyscript/issues/1932), [#1943](https://github.com/bhouston/verifyscript/issues/1943), [#2415](https://github.com/bhouston/verifyscript/issues/2415) |
-| Tables of a module with unknown contents, module variables that change, and functions that read them                                 | 72        | `fittedNodeFontSize`        | [#1581](https://github.com/bhouston/verifyscript/issues/1581), [#1719](https://github.com/bhouston/verifyscript/issues/1719), [#1743](https://github.com/bhouston/verifyscript/issues/1743), [#2011](https://github.com/bhouston/verifyscript/issues/2011)                                                                |
-| Maps and sets that hold objects, or that a function builds or returns                                                                | 43        | `automaticPortSpread`       | [#1581](https://github.com/bhouston/verifyscript/issues/1581), [#2001](https://github.com/bhouston/verifyscript/issues/2001)                                                                                                                                                                                              |
-| Calls of a function that is not verified for one of the other reasons                                                                | 39        | `connectorPath`             | Follows from the other rows                                                                                                                                                                                                                                                                                               |
-| A function as a parameter, as a field or as the argument of an array method                                                          | 33        | `roundedPath`               | [#491](https://github.com/bhouston/verifyscript/issues/491), [#1929](https://github.com/bhouston/verifyscript/issues/1929)                                                                                                                                                                                                |
-| Numbers: a fraction as text, and undecided formulas such as a cross product near zero                                                | 21        | `collinearForward`          | [#1577](https://github.com/bhouston/verifyscript/issues/1577), [#1849](https://github.com/bhouston/verifyscript/issues/1849)                                                                                                                                                                                              |
-| Callbacks and methods outside a function, and generator functions                                                                    | 18        | `attrEntries`               | [#1575](https://github.com/bhouston/verifyscript/issues/1575), [#2282](https://github.com/bhouston/verifyscript/issues/2282)                                                                                                                                                                                              |
-| Pairs of numbers: array patterns as parameters, a read at a calculated index, and results with pairs                                 | 17        | `mergeBorderOverlaps`       | [#1650](https://github.com/bhouston/verifyscript/issues/1650), [#1716](https://github.com/bhouston/verifyscript/issues/1716), [#2407](https://github.com/bhouston/verifyscript/issues/2407)                                                                                                                               |
-| Texts: `for...of` over a text, `toLocaleLowerCase`, `normalize`, and `encodeURIComponent` in a callback                              | 11        | `cardTextWidth`             | [#1661](https://github.com/bhouston/verifyscript/issues/1661), [#2464](https://github.com/bhouston/verifyscript/issues/2464), [#2522](https://github.com/bhouston/verifyscript/issues/2522), [#2523](https://github.com/bhouston/verifyscript/issues/2523)                                                                |
-
-Other limitations made us rewrite code or drop a claim:
-
-- `points.every(Number.isFinite)` has to become an arrow function ([#2419](https://github.com/bhouston/verifyscript/issues/2419)).
-- Two values cannot be exchanged with `[left, right] = [right, left]` ([#1707](https://github.com/bhouston/verifyscript/issues/1707)).
-- The flag `u` of a regular expression is not supported ([#2415](https://github.com/bhouston/verifyscript/issues/2415)). The branch leaves it out of four patterns that mean the same without it.
-- `Number(part)` in the callback of `map` is refused, although it is accepted elsewhere ([#2413](https://github.com/bhouston/verifyscript/issues/2413)).
-- After four replacements in a text, the claim that no `<` is left is undecided ([#1590](https://github.com/bhouston/verifyscript/issues/1590)). The contract of `escapeHtml` covers only the apostrophe.
-- `Math.round(value * 100) / 100` is not known to equal a whole `value` ([#2524](https://github.com/bhouston/verifyscript/issues/2524)). The contracts for rounded coordinates state only the sign.
-
-## Scope
-
-The total covers the folder `archify/renderers/shared`, which all renderers use. It holds the geometry, the routing checks, text fitting, the scanning of SVG and HTML, style sheets, paths, output files and brand marks. It leaves out the generated files in this folder. We worked through every other function there. We did not study the renderers of the single diagram types, the scripts, the viewer in the browser and the module for code analysis.
-
-[`vsc check --review`](../ai-agents.md#review-the-contract) looks at how much each contract states. 30 of the 128 contracts allow only one result for each permitted input, and 7 of these repeat the body of the function. 76 allow more than one result, because they state only part of the behavior. The review gives no answer for the other 22.
-
-The branch moves small functions out of larger ones where they use no variables of the outer function, and the original code calls them. The tests of the project give the same results before and after these changes: 6,538 pass, 258 browser tests are skipped, and one test fails on our computer with the original code too.
-
-The file `verifyscript.test.mjs` on the branch states 52 more properties, most of them of functions that `vsc check` cannot verify yet, and checks them with generated inputs from VerifyScript. They do not add to the number of verified functions.
-
-## Comparing check settings
-
-The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258978411) verified 128 contracts in each of five runs on the same inputs. Modular checking kept each invocation in one batch. Assuming stable globals or no external aliases added no coverage. See [how to interpret these checks](index.md#comparing-check-settings).
+The study covers `archify/renderers/shared`. Label placement and SVG rendering use callbacks such as `isEnglishTag` ([#491](https://github.com/bhouston/verifyscript/issues/491)). In `relationshipSubject`, the verifier also has to resolve a computed key on an object with named fields ([#2195](https://github.com/bhouston/verifyscript/issues/2195)).

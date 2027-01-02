@@ -5,13 +5,7 @@ sidebar_label: humanize-units
 
 # Formal Verification of humanize-units
 
-[humanize-units](https://github.com/bhouston/humanize-units) formats numbers with a unit chosen from a table of thresholds, so 1,500 with kilometres at 1,000 and metres at 1 becomes `1.5km`. We verified contracts on **2 of 5 functions**, `selectUnit` and `scaleValue`, and found that conversions lost signs, used linear scales for areas and volumes, and put two prefixes on kilograms.
-
-[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the review of 2 study proofs
-
-| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
-| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
-|    0 |                 2 |                 2 |              0 |     0 |         0 |       0 |
+[humanize-units](https://github.com/bhouston/humanize-units) formats numbers with a unit chosen from a table of thresholds, so 1,500 with kilometres at 1,000 and metres at 1 becomes `1.5km`. We used VerifyScript to formally check contracts on **2 functions and methods** and found **3 bugs**.
 
 ## Run it yourself
 
@@ -103,35 +97,4 @@ Regression tests caught both table errors. The selector's contract alone cannot 
 
 ## Why coverage stops here
 
-The proof covers selection and scaling on normal returns. The postconditions leave open which inputs throw and whether the public formatter prints the right text. The regression tests call the public formatter to check rejection and the zero fallback.
-
-Each of the three other functions stops at a construct of its own.
-
-The table lists all 3 functions that are not verified. Some have more than one blocker, and the table counts them once.
-
-| Limitation                                                                                                            | Functions | Example        | Issue                                                                                                                                                                                       |
-| --------------------------------------------------------------------------------------------------------------------- | --------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A function as a result                                                                                                | 1         | `createHelper` | [#491](https://github.com/bhouston/verifyscript/issues/491)                                                                                                                                 |
-| The contents of a constant table of objects, and powers of ten that are no safe integer or have a calculated exponent | 1         | `metricPowers` | [#2553](https://github.com/bhouston/verifyscript/issues/2553), [#2676](https://github.com/bhouston/verifyscript/issues/2676), [#2945](https://github.com/bhouston/verifyscript/issues/2945) |
-| A list that a pattern takes from one of two objects, and `Intl.NumberFormat`                                          | 1         | `humanizeUnit` | [#2803](https://github.com/bhouston/verifyscript/issues/2803), [#2946](https://github.com/bhouston/verifyscript/issues/2946)                                                                |
-
-## Where the contracts and fixes are
-
-- **The contracts:** [PR #74](https://github.com/bhouston/humanize-units/pull/74) has the first contract and the CI check, and [PR #82](https://github.com/bhouston/humanize-units/pull/82) has the `scaleValue` contract and the full selection rule.
-- **The fixes:** [PR #76](https://github.com/bhouston/humanize-units/pull/76) validates thresholds, strengthens the contract and tests negative values, both infinities, `NaN` and zero. [PR #84](https://github.com/bhouston/humanize-units/pull/84) and [PR #81](https://github.com/bhouston/humanize-units/pull/81) correct the tables.
-
-## How it was integrated
-
-We wrote the contracts in JSDoc and installed `verifyscript` as a development dependency. The `verify` script runs `vsc` against the root TypeScript project.
-
-The [source contracts](https://github.com/bhouston/humanize-units/blob/main/src/humanizeUnit.ts) require a scale of one to preserve the value, including the sign of zero. They also check that scaling NaN produces NaN.
-
-## Scope
-
-The total counts the functions in `src`. The helpers for each quantity, such as `humanizeArea`, are results of `createHelper` and do not count as functions of their own. The total leaves out callbacks and functions inside other functions.
-
-The review flags three uses outside verified code. For example, the caller of [`selectUnit`](https://github.com/bhouston/humanize-units/blob/main/src/humanizeUnit.ts#L137) must supply at least one unit. The contract does not establish that the caller builds a nonempty table.
-
-## Comparing check settings
-
-The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258249073) verified 2 contracts in each of five runs on the same inputs. Modular checking kept each invocation in one batch. Assuming stable globals or no external aliases added no coverage. See [how to interpret these checks](index.md#comparing-check-settings).
+`selectUnit` requires at least one unit. Its proof leaves the caller responsible for building a nonempty table. The selection and scaling checks cover normal returns and leave throwing inputs and the final formatted string open. The function returned by `createHelper` retains its settings ([#491](https://github.com/bhouston/verifyscript/issues/491)).

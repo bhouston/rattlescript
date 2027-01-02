@@ -5,13 +5,7 @@ sidebar_label: Moment.js
 
 # Formal Verification of Moment.js
 
-[Moment.js](https://github.com/moment/moment) parses, validates, changes and displays dates in more than 100 languages. We verified contracts on **393 of 869 functions and methods** and found that Turkish, Turkmen and Azerbaijani show the 40th day as `NaN`, 24 locales reject 24-hour times with a day period, and several languages use the wrong ending for numbers above 100.
-
-[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 393 study proofs
-
-| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
-| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
-|    0 |               393 |               139 |             14 |   236 |         4 |       0 |
+[Moment.js](https://github.com/moment/moment) parses, validates, changes and displays dates in more than 100 languages. We used VerifyScript to formally check contracts on **393 functions and methods** and found **11 bugs**.
 
 ## Run it yourself
 
@@ -164,44 +158,4 @@ The names `uz_Latn_UZ` and `tzm_Latn_MA` also select the other script. In these 
 
 ## Why coverage stops here
 
-Moment.js is written in the style from before JavaScript classes. Its methods are functions that use `this` and are attached to a prototype later. VerifyScript supports `this` in classes only, by design. This stops 234 of the 476 functions that are not verified.
-
-The other large groups read or change a `Moment` or a configuration object, replace digits with a callback, or fill an array with the parts of a date. Support for plain objects as parameters, for callbacks in `replace` and for writes to an array parameter would extend the coverage the most. Many functions have more than one blocker, and the table counts each function once.
-
-| Limitation                                                                              | Functions | Example            | Issue                                                                                                                        |
-| --------------------------------------------------------------------------------------- | --------- | ------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
-| `this` in functions outside a class                                                     | 234       | `Moment.diff`      | [On purpose](../supported/older-javascript.md#this-outside-a-class)                                                          |
-| Parameters and results that are a `Moment`, a configuration or another plain object     | 61        | `checkOverflow`    | [#1635](https://github.com/bhouston/verifyscript/issues/1635)                                                                |
-| `replace` with a callback, a group or alternatives in the regular expression            | 43        | `preparse`         | [#1586](https://github.com/bhouston/verifyscript/issues/1586), [#1753](https://github.com/bhouston/verifyscript/issues/1753) |
-| Writes to an element of an array parameter                                              | 30        | `parseMs`          | [#1687](https://github.com/bhouston/verifyscript/issues/1687)                                                                |
-| Functions that take, return or contain a function                                       | 26        | `makeGetSet`       | [#491](https://github.com/bhouston/verifyscript/issues/491)                                                                  |
-| Objects of a module that change, such as the list of locales                            | 23        | `defineLocale`     | [#1719](https://github.com/bhouston/verifyscript/issues/1719)                                                                |
-| Type tests with `Object.prototype.toString.call`, `hasOwnProperty.call` or `instanceof` | 15        | `isObject`         | [On purpose](../supported/older-javascript.md#call-apply-and-bind)                                                           |
-| Constants that hold arrays from `split`, or tables of arrays                            | 12        | `monthsShort`      | [#1742](https://github.com/bhouston/verifyscript/issues/1742), [#1743](https://github.com/bhouston/verifyscript/issues/1743) |
-| Creating a date and reading the clock                                                   | 11        | `createUTCDate`    | [#1733](https://github.com/bhouston/verifyscript/issues/1733)                                                                |
-| Parameters that change their meaning after a `typeof` test                              | 8         | `listMonths`       | [#1655](https://github.com/bhouston/verifyscript/issues/1655)                                                                |
-| Numbers that are read from a text                                                       | 5         | `untruncateYear`   | [#1490](https://github.com/bhouston/verifyscript/issues/1490)                                                                |
-| Empty functions, which have nothing to promise                                          | 3         | `updateOffset`     |                                                                                                                              |
-| `toLowerCase` and the `i` flag for letters outside ASCII                                | 2         | `isPM` in Greek    | [#1745](https://github.com/bhouston/verifyscript/issues/1745), [#1746](https://github.com/bhouston/verifyscript/issues/1746) |
-| A regular expression as a parameter                                                     | 1         | `offsetFromString` | [#1652](https://github.com/bhouston/verifyscript/issues/1652)                                                                |
-| `concat` as a result                                                                    | 1         | `shiftWeekdays`    | [Use spread](../supported/arrays.md)                                                                                         |
-| `substr`                                                                                | 1         | `zeroFill`         | [#1747](https://github.com/bhouston/verifyscript/issues/1747)                                                                |
-
-Other limitations made us rewrite code or drop a claim:
-
-- Contracts on function expressions ([#1575](https://github.com/bhouston/verifyscript/issues/1575)), locals without an initial value ([#823](https://github.com/bhouston/verifyscript/issues/823)) and loops whose variable is declared above them ([#1680](https://github.com/bhouston/verifyscript/issues/1680)).
-- In isolated functions, imported constants declared with `var` ([#1649](https://github.com/bhouston/verifyscript/issues/1649)), default imports ([#1673](https://github.com/bhouston/verifyscript/issues/1673)), named clauses in imported helpers ([#1679](https://github.com/bhouston/verifyscript/issues/1679)), and a `switch` in a function that calls an imported helper ([#1726](https://github.com/bhouston/verifyscript/issues/1726)).
-- A record in a local that is read with a calculated key ([#1744](https://github.com/bhouston/verifyscript/issues/1744)). These tables are constants of the module on the branch.
-- Proofs without a result about `~~` ([#1748](https://github.com/bhouston/verifyscript/issues/1748)), the exact division `(x - x % 100) / 100` ([#1749](https://github.com/bhouston/verifyscript/issues/1749)), the last digit of `String(x)` ([#1750](https://github.com/bhouston/verifyscript/issues/1750)), and longer tables of texts ([#1751](https://github.com/bhouston/verifyscript/issues/1751), [#1752](https://github.com/bhouston/verifyscript/issues/1752)).
-
-## Scope
-
-- The contracts cover calculations with years, months, weeks and offsets, and the ordinals, plurals, day periods, digits and calendar phrases of the locales.
-- They do not cover the methods of `Moment`, `Duration` and `Locale`, or parsing and formatting as a whole.
-- Some contracts name limits that callers can exceed, such as an hour from 1 to 12 for `meridiemHour`. Without these limits, the check reports the bugs described above. [VERIFYSCRIPT.md](https://github.com/bhouston/moment/blob/verifyscript-contracts/VERIFYSCRIPT.md) lists them.
-- Checked callbacks and methods are named functions on the branch, and some calculations and tables are declarations of their own. The project's 3,944 tests pass before and after these changes, with the time zone UTC.
-- The study covers the folder `src` without its tests.
-
-## Comparing check settings
-
-The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258249073) verified 393 contracts in each of five runs on the same inputs. Modular checking split the work into separate batches. Assuming stable globals or no external aliases added no coverage. See [how to interpret these checks](index.md#comparing-check-settings).
+Moment attaches functions to a prototype after defining them. `makeGetSet` creates accessors that retain their settings ([#491](https://github.com/bhouston/verifyscript/issues/491)). A proof of an individual calendar calculation leaves the state and dispatch of those accessors unchecked.

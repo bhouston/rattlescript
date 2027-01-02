@@ -5,13 +5,7 @@ sidebar_label: fflate
 
 # Formal Verification of fflate
 
-[fflate](https://github.com/101arrowz/fflate) compresses and decompresses GZIP, Zlib, DEFLATE and ZIP data. We previously verified contracts on **47 of 232 functions and methods** and found that some file names make a GZIP file unreadable, and that dates from 2044 on come back 128 years too early.
-
-[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 47 study proofs
-
-| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
-| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
-|   35 |                10 |                17 |              1 |    25 |         2 |       2 |
+[fflate](https://github.com/101arrowz/fflate) compresses and decompresses GZIP, Zlib, DEFLATE and ZIP data. We used VerifyScript to formally check contracts on **47 functions and methods** and found **3 bugs**.
 
 ## Run it yourself
 
@@ -102,38 +96,4 @@ zip.add(new ZipPassThrough('b')); // 12 'stream finishing'
 
 ## Why coverage stops here
 
-A compression library works on `Uint8Array`. VerifyScript can read the elements of one in a parameter. A checked function cannot create or return a `Uint8Array`, write to it or pass it to another checked function. Support for this would extend coverage the most, since many of the classes and callbacks in the table work on byte arrays too.
-
-The table lists all 185 functions that are not verified. Many have more than one blocker, and the table counts them once.
-
-| Limitation                                                                                 | Functions | Example         | Issue                                                                                                                                                                                       |
-| ------------------------------------------------------------------------------------------ | --------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Closures, callbacks and functions as values                                                | 106       | `zip`           | [#491](https://github.com/bhouston/verifyscript/issues/491)                                                                                                                                 |
-| Creating, returning, writing or passing a `Uint8Array`                                     | 38        | `wbits`         | [#2062](https://github.com/bhouston/verifyscript/issues/2062), [#2063](https://github.com/bhouston/verifyscript/issues/2063), [#2064](https://github.com/bhouston/verifyscript/issues/2064) |
-| Classes with type errors under strict checks, and classes that call each other with `call` | 34        | `Inflate.push`  | On purpose for [type errors](../tsconfig.md#suppressed-type-errors) and [`call`](../supported/older-javascript.md#call-apply-and-bind)                                                      |
-| Loops with `for...in`                                                                      | 3         | `fltn`          | [On purpose](../supported/older-javascript.md#for-in)                                                                                                                                       |
-| A method whose name another object in a connected file also writes                         | 1         | `Zip.terminate` | On purpose. Such an object can be a `Zip`                                                                                                                                                   |
-| An `Error` that gets an additional field                                                   | 1         | `err`           | [#2065](https://github.com/bhouston/verifyscript/issues/2065)                                                                                                                               |
-| `new Date` with separate numbers for year, month and day                                   | 1         | `rzd`           | [#2066](https://github.com/bhouston/verifyscript/issues/2066)                                                                                                                               |
-| A result that is one of several `as const` tuples                                          | 1         | `z64hs`         | [#2067](https://github.com/bhouston/verifyscript/issues/2067)                                                                                                                               |
-
-Other limitations made us rewrite code or narrow a claim:
-
-- The library reads behind the end of its input and takes a missing byte as zero. VerifyScript asks for a proof that each index of a `Uint8Array` is inside, so the contracts of the readers need complete input ([#2068](https://github.com/bhouston/verifyscript/issues/2068)).
-- The claims about `(p / 8) | 0`, the byte that contains bit `p`, stay undecided. With `Math.trunc(p / 8) | 0` they verify, and the result is the same ([#2069](https://github.com/bhouston/verifyscript/issues/2069)).
-- A sum of two numbers that are each put together with `|` and `<<` stays undecided. Each part needs its own `@assert` ([#2070](https://github.com/bhouston/verifyscript/issues/2070)).
-- `size & -32768` is not known to be a multiple of 32768. The contract states this with `&` ([#2071](https://github.com/bhouston/verifyscript/issues/2071)).
-- `Uint8Array.every` is not supported in a contract. `forall` works ([#2072](https://github.com/bhouston/verifyscript/issues/2072)).
-- `Uint8Array | number[]` is not supported as the type of a parameter ([#2073](https://github.com/bhouston/verifyscript/issues/2073)).
-
-## Scope
-
-We tried every function in `src`. The contracts cover the bit readers, the symbols and code lengths of DEFLATE, the sums in the checksums, the headers of GZIP, Zlib and ZIP, dates, ZIP64 sizes and the length of UTF-8 characters. Compression and decompression as a whole are not verified.
-
-Of the verified functions, 34 are calculations that the branch moves out of larger functions, which now call them. They stay in `index.ts`, because the library copies its functions by name into web workers. The project's tests for compression and sizes pass before and after the changes, all 15 of them, on Node.js 24. On Node.js 26, two of them fail in the original code. We did not run the project's benchmark.
-
-Most contracts state part of the behavior. A `@requires` that is narrower than the documentation names a known limit, such as the dates before 2044. For the bugs, a contract looks at the calculation alone, and for the finished ZIP at a small model of it. We called the original library with an input for each one.
-
-## Comparing check settings
-
-The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258249073) verified 45 contracts in each of five runs on the same inputs. Modular checking kept each invocation in one batch. Either extra assumption made all 35 core proofs conditional. See [how to interpret these checks](index.md#comparing-check-settings).
+The contracts check individual calculations used by compression and ZIP processing. The callbacks in `zip` can capture state across calls ([#491](https://github.com/bhouston/verifyscript/issues/491)). Some proofs have narrower inputs than the public API, including a date bound that excludes 2044 and later.

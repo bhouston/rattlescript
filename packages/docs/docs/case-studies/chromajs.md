@@ -5,13 +5,7 @@ sidebar_label: chroma.js
 
 # Formal Verification of chroma.js
 
-[chroma.js](https://github.com/gka/chroma.js) converts, mixes and scales colors. We verified contracts on **62 of 294 functions and methods** and found that mixing two ordinary colors in `hsv` or `hcg` can throw an error.
-
-[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 62 study proofs
-
-| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
-| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
-|    0 |                62 |                 4 |              1 |    43 |        14 |       0 |
+[chroma.js](https://github.com/gka/chroma.js) converts, mixes and scales colors. We used VerifyScript to formally check contracts on **62 functions and methods** and found **2 bugs**.
 
 ## Run it yourself
 
@@ -82,37 +76,4 @@ chroma('#ff1919').hcg(); // [0, 0.9019607843137255, 1.0000000000000002]
 
 ## Why coverage stops here
 
-Most public functions accept their arguments in several forms, such as three numbers, an array or an object. They take a rest parameter and pass it to a shared function that sorts out the form. With `--isolated`, VerifyScript cannot pass an array to an imported function, or check a function that has a rest parameter and calls an imported one. Support for both would extend coverage the most. The other large groups are closures, such as the one behind `chroma.scale`, and methods that the project adds to `Color.prototype`. The branch moves the calculations out of all three into functions with typed parameters.
-
-The table lists all 232 functions that are not verified. Some have more than one blocker, and the table counts them once.
-
-| Limitation                                                                                | Functions | Example            | Issue                                                                                                                        |
-| ----------------------------------------------------------------------------------------- | --------- | ------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
-| Rest parameters together with calls of imported functions                                 | 65        | `rgb2hsl`          | [#1701](https://github.com/bhouston/verifyscript/issues/1701), [#1671](https://github.com/bhouston/verifyscript/issues/1671) |
-| Closures that share variables, and the callbacks inside them                              | 58        | `scale`            | [#491](https://github.com/bhouston/verifyscript/issues/491)                                                                  |
-| Methods assigned to a prototype                                                           | 35        | `Color.luminance`  | [On purpose](../supported/older-javascript.md#methods-on-a-prototype)                                                        |
-| `Color` objects, whose constructor has a rest parameter and whose methods are added later | 30        | `average`          | [#1702](https://github.com/bhouston/verifyscript/issues/1702)                                                                |
-| Type checks at run time, and values without one type                                      | 19        | `limits`           |                                                                                                                              |
-| Arrays of arrays, and arrays that a variable replaces                                     | 18        | `multiplyMatrices` | [#1716](https://github.com/bhouston/verifyscript/issues/1716), [#1708](https://github.com/bhouston/verifyscript/issues/1708) |
-| Module variables and objects that change, and a `Proxy`                                   | 7         | `setLabWhitePoint` | [#1719](https://github.com/bhouston/verifyscript/issues/1719)                                                                |
-
-Floating-point arithmetic also limits what the contracts say. The solver often cannot decide that a product or a weighted sum of numbers from 0 to 1 stays in that range ([#1643](https://github.com/bhouston/verifyscript/issues/1643)). Calculations that depend on such a bound have no contract, such as the square root in the `lrgb` mode, the Bézier curves and the search for a color temperature.
-
-Other limitations made us rewrite code or drop a claim:
-
-- Isolated functions cannot call an imported default export ([#1673](https://github.com/bhouston/verifyscript/issues/1673)), an imported function with `@trusted` ([#1700](https://github.com/bhouston/verifyscript/issues/1700)) or an imported helper with a named clause ([#1679](https://github.com/bhouston/verifyscript/issues/1679)), and cannot return a tuple ([#1703](https://github.com/bhouston/verifyscript/issues/1703)).
-- Destructuring is refused for functions and constants of `Math` ([#1705](https://github.com/bhouston/verifyscript/issues/1705)), for the array that a function returns ([#1706](https://github.com/bhouston/verifyscript/issues/1706)) and for exchanging two variables ([#1707](https://github.com/bhouston/verifyscript/issues/1707)).
-- Nested constants ([#1704](https://github.com/bhouston/verifyscript/issues/1704)), a contract on an exported arrow function without a name ([#1717](https://github.com/bhouston/verifyscript/issues/1717)), a loop that counts up or down ([#1709](https://github.com/bhouston/verifyscript/issues/1709)) and an old `// @requires` note ([#1718](https://github.com/bhouston/verifyscript/issues/1718)) are refused.
-- Correct claims about `Math.floor` of a product ([#1710](https://github.com/bhouston/verifyscript/issues/1710)), `Math.pow` of 1 ([#1646](https://github.com/bhouston/verifyscript/issues/1646)) and `parseInt` with base 16 ([#1711](https://github.com/bhouston/verifyscript/issues/1711)) fail with a model that cannot happen. Claims about `Math.cos` ([#1713](https://github.com/bhouston/verifyscript/issues/1713)), rounded array indexes ([#1714](https://github.com/bhouston/verifyscript/issues/1714)) and the ends of a curve ([#1715](https://github.com/bhouston/verifyscript/issues/1715)) stay undecided.
-
-## Scope
-
-We went through every function in `src`. Where functions share a form that VerifyScript rejects, we tried that form on a small example and not on each of them. The contracts cover the calculations behind the color conversions, hues and their distance, blend modes, contrast, luminance, color classes and the reading of CSS numbers.
-
-Most verified functions are calculations that the branch moves out of a larger function. The public functions call them. The 2,841 tests of the project pass before and after these changes.
-
-Many contracts state part of the behavior, such as the result for black and white, the sign or the value of one channel, and not the full formula. They assume inputs in the documented ranges. The contract of `wrapHue` leaves out negative hues above `-1e-13` and hues of more than one turn, because of the bugs above.
-
-## Comparing check settings
-
-The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53259913938) verified 62 contracts in each of five runs on the same inputs. Modular checking split the work into separate batches. Assuming stable globals or no external aliases added no coverage. See [how to interpret these checks](index.md#comparing-check-settings).
+Public color functions accept numbers, arrays and objects. The arithmetic checks cover selected representations and special values such as black and white. A function such as `scale` also retains configuration across calls through a closure ([#491](https://github.com/bhouston/verifyscript/issues/491)). The `wrapHue` contract excludes negative hues above `-1e-13` and hues exceeding one turn.

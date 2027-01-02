@@ -5,13 +5,7 @@ sidebar_label: Matter.js
 
 # Formal Verification of Matter.js
 
-[Matter.js](https://github.com/liabru/matter-js) is a 2D physics engine for the web. We verified contracts on **76 of 359 functions and methods** and found that moving a composite leaves its nested composites behind, that a body with a time scale of 0 gets the position `NaN`, and that nine more inputs give wrong results.
-
-[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 76 study proofs
-
-| Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
-| ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
-|    0 |                76 |                20 |              2 |    28 |        26 |       0 |
+[Matter.js](https://github.com/liabru/matter-js) is a 2D physics engine for the web. We used VerifyScript to formally check contracts on **76 functions and methods** and found **11 bugs**.
 
 ## Run it yourself
 
@@ -183,41 +177,4 @@ render.bounds; // { min: { x: NaN, y: 100 }, max: { x: NaN, y: 100 } }
 
 ## Why coverage stops here
 
-Matter.js uses CommonJS, which VerifyScript does not support by design. Its isolated mode still checks a top-level function on its own. So we moved methods and calculations out of the module wrappers and passed the state of a module as a parameter. A call to another module, such as `Common.extend`, stays out of reach. The module wrappers and these calls are the first blocker for 92 functions, and most of the others contain such calls too.
-
-Apart from CommonJS, coverage would grow the most if a function could loop over an array and change the objects in it, and if it could call another function that changes its argument. Vertices, bodies and pairs all live in such arrays.
-
-| Limitation                                                                                       | Functions | Example               | Issue                                                         |
-| ------------------------------------------------------------------------------------------------ | --------- | --------------------- | ------------------------------------------------------------- |
-| A call through a CommonJS module object, or the use of its state                                 | 62        | `Composite.translate` | By design                                                     |
-| An array or a dictionary of objects that the function changes, returns or stores                 | 59        | `Vertices.translate`  | [#1628](https://github.com/bhouston/verifyscript/issues/1628) |
-| The canvas, DOM events, timers and other browser objects                                         | 59        | `Render.bodies`       | No open issue                                                 |
-| Options and objects with arbitrary fields, `arguments`, `for...in` and `Function.prototype.call` | 32        | `Body.create`         | [#1635](https://github.com/bhouston/verifyscript/issues/1635) |
-| The function that wraps each CommonJS module                                                     | 30        | `Vector`              | By design                                                     |
-| A statement that calls a function to change its argument                                         | 17        | `Body.setDensity`     | [#1629](https://github.com/bhouston/verifyscript/issues/1629) |
-| A callback or a nested function inside a function that is not verified                           | 13        | `Bodies.fromVertices` | [#491](https://github.com/bhouston/verifyscript/issues/491)   |
-| A returned object that comes from another function or holds other objects                        | 7         | `Contact.create`      | [#1632](https://github.com/bhouston/verifyscript/issues/1632) |
-| An inconclusive proof about sums, turns or parsed numbers                                        | 3         | `Vertices.inertia`    | [#1643](https://github.com/bhouston/verifyscript/issues/1643) |
-| `toString` with a radix                                                                          | 1         | `Pair.id`             | [#1647](https://github.com/bhouston/verifyscript/issues/1647) |
-
-Each function counts once, under the first cause. `arguments`, `for...in` and `Function.prototype.call` are unsupported by design.
-
-Other limitations made us rewrite code or drop a claim:
-
-- In isolated functions, a changed parameter needs a class as its type ([#1630](https://github.com/bhouston/verifyscript/issues/1630)), a function with such a parameter cannot return a new object ([#1633](https://github.com/bhouston/verifyscript/issues/1633)), and a result cannot use a `@typedef` ([#1634](https://github.com/bhouston/verifyscript/issues/1634)).
-- A test whether a built-in method exists is refused ([#1640](https://github.com/bhouston/verifyscript/issues/1640)).
-- Proofs are undecided for a quotient with a default ([#1642](https://github.com/bhouston/verifyscript/issues/1642)) and for a loop over the edges of a shape ([#1641](https://github.com/bhouston/verifyscript/issues/1641)).
-
-## Scope
-
-The contracts cover all methods of `Vector`, and the arithmetic of bounds, vertices, bodies, contacts, constraints, filters and version ranges. Several of them cover one element of a loop, such as [`verticesRotateVertex`](https://github.com/bhouston/matter-js/blob/verifyscript-contracts/src/geometry/Vertices.js) for `Vertices.rotate`. The loop itself is not verified.
-
-The counterexamples above come from contracts on such extracted calculations. Where a function on the branch has a contract, a `@requires` clause excludes the input. We confirmed every bug by calling the original functions.
-
-Some contracts are partial. For example, the one for `Vertices.contains` covers the edge from the last vertex to the first, the exact value of `Vertices.area` is checked for triangles, and the averages are checked for at most one element. The contract for the snapped frame rate allows any whole number from 1, because a closer bound is inconclusive.
-
-The test suite compares 46 example simulations with the previous release. It gives the same result with and without our changes. We did not run the browser demos.
-
-## Comparing check settings
-
-The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258249073) verified 76 contracts in each of five runs on the same inputs. Modular checking split the work into separate batches. Assuming stable globals or no external aliases added no coverage. The two batches contained 16 and three files. Peak resident memory fell from 1,071 MiB to 962 MiB, with about 11 seconds of additional running time. The [repeat check](https://github.com/bhouston/verifyscript/actions/runs/53263646312) confirmed the modular default. See [how to interpret these checks](index.md#comparing-check-settings).
+The isolated checks treat the extracted calculations as standalone functions with their declared input types. The simulation also depends on callbacks and nested functions, as in `Bodies.fromVertices` ([#491](https://github.com/bhouston/verifyscript/issues/491)). Those local proofs leave object construction and state changes across simulation steps open.

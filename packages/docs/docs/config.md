@@ -42,7 +42,7 @@ Neither setting changes what the proof assumes. Two further options change what 
 - `assumeStableGlobals: true` assumes writes through parameters in unrelated modules leave globals and built-ins intact.
 - `assumeNoExternalAliasing: true` assumes unrelated modules cannot use another reference to mutate a checked instance. Check objects passed to callbacks or shared through caches before relying on this.
 
-Either option makes **all proofs in the run conditional**, including callers. `--require-core` rejects them. If only one group needs an assumption, set it on that named check and document why it holds. The [case studies](case-studies/index.md#comparing-check-settings) compare the settings on the same inputs.
+Either option makes **all proofs in the run conditional**, including callers. `--require-core` rejects them. If only one group needs an assumption, set it on that named check and document why it holds.
 
 ### Trace a write across files
 
