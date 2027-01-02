@@ -103,6 +103,10 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup
       - run: pnpm check:sound
+      - name: Check protected contracts in pinned projects
+        run: |
+          npm exec --yes --package=git-dedup@3.0.2 -- pnpm studies checkout
+          npm exec --yes --package=git-dedup@3.0.2 -- pnpm studies test --required
 
   windows:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft

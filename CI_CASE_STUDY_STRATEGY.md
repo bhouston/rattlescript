@@ -1,49 +1,70 @@
 # What case-study CI checks
 
-The [Study coverage workflow](.github/workflows/studies.yml) asks **can this build of VerifyScript still prove the recorded contracts on the same project revisions?** The default comparison requires an exact match. It can fail when the verifier gains a proof as well as when it loses one.
+A published case study records what happened with a particular project and release. **Shipping a verifier release requires no changes to existing studies.** Choose the workflow according to the question.
 
-CI has no expected counterexample count. It does not check whether the examples in “Bugs found” still fail through the public API. A study can reproduce a real bug for a reader and fail the default CI comparison for that very reason.
+| Question                                          | Evidence                                                                          | When it runs                                 | Can block promotion? |
+| ------------------------------------------------- | --------------------------------------------------------------------------------- | -------------------------------------------- | -------------------- |
+| Does a protected property still hold?             | [Integration expectations](studies/integration/projects.json) on pinned real code | Standard CI                                  | Yes                  |
+| Can the verifier still detect a specific mistake? | [Bug and correction pairs](tests/study-bugs.test.ts)                              | Standard CI                                  | Yes                  |
+| What changed across the wider corpus?             | [Study coverage](.github/workflows/studies.yml)                                   | Nightly after changes to `next` or on demand | No                   |
+| Do the site and its recorded evidence agree?      | [Inventory tests](studies/expansion/inventory.test.mjs)                           | Standard CI, offline                         | Yes                  |
+| Are there candidates for refreshing test inputs?  | [Maintenance report](.github/workflows/study-maintenance.yml)                     | Weekly or on demand                          | No                   |
 
-## Which command runs?
+## Protect a property
 
-| Context                                           | Verifier and inputs                                                                                   | What the result means                                                                                    |
-| ------------------------------------------------- | ----------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| Reader running `npm run verify` or its equivalent | The published version installed by the project, using the root `verify.config.js`                     | Shows the study’s actual results. A failing contract can produce a counterexample and a nonzero exit.    |
-| Study coverage on `next`                          | A fresh build of VerifyScript from the selected workflow revision, run against pinned project commits | Tests for changes in verification results against the saved inventory.                                   |
-| Regular [CI](.github/workflows/ci.yml)            | Repository tests, including the [study consistency tests](studies/expansion/inventory.test.mjs)       | Checks that the reports, counts and manifests agree. Passing CI on `next` promotes the commit to `main`. |
+Keep a small isolated test for each verifier feature. When real code exercises an important interaction, add a focused example to the [integration manifest](studies/integration/projects.json). Choose a commit in a repository under `bhouston`, the minimum verification options, a feature, a source path and a qualified declaration name. Prefer a named clause for a single guarantee.
 
-Study coverage is a separate, manually dispatched workflow. Its result does not gate promotion or npm publication. Maintainers run it on `next` after verifier changes land. See [AGENTS.md](AGENTS.md#maintaining-the-case-studies) for when to dispatch it.
+```json
+{
+  "target": "src/chunk.js#slices",
+  "clause": "bounded",
+  "feature": "arrays",
+  "expect": "verified"
+}
+```
 
-## What makes the default comparison pass?
+| Expected outcome | Evidence                                                                                                        |
+| ---------------- | --------------------------------------------------------------------------------------------------------------- |
+| `verified`       | The named clause is proved, or the declaration verifies with nontrivial postconditions when no clause is named. |
+| `counterexample` | The selected claim is refuted with a concrete witness. Use a named clause to distinguish multiple claims.       |
+| `unverified`     | The claim is refuted or inconclusive. Use this only where a proof would be incorrect.                           |
+| `observe`        | Log the outcome for exploration. It imposes no proof expectation.                                               |
 
-The workflow reads [projects.json](studies/expansion/projects.json), checks out each selected revision, and installs dependencies where configured. The [study runner](studies/expansion/compare.mjs) invokes the development CLI directly with `check --json --review`. It reads the project config without invoking the package’s verify script. The project’s own CI and a clean installation remain separate checks.
+Missing evidence cannot satisfy a protected expectation. Diagnostic text, result order and unrelated additional proofs carry no expectations. A missing required checkout, crash or incomplete report fails the check.
 
-The [report reader](studies/expansion/check.mjs) accepts a complete report from exit code 0 or 1 so that a failed proof can be inspected. A crash, incomplete report, malformed output or other exit code fails the job. The subsequent assertions require **zero diagnostics** for either manifest format.
+After [setup](CONTRIBUTING.md#set-up), use the following commands from the root with `git-dedup` available.
 
-- **66 study forks** use `proofs`. The [inventory check](studies/expansion/inventory.mjs) recounts function bodies under the production roots and requires the recorded total. It compares the exact set of source paths and function names with verified, nontrivial postconditions. Each counted summary needs a matching verified name. Duplicate proofs and proofs outside the inventory fail the check. Additional verified names without qualifying postconditions do not count.
-- **14 projects with their own contracts** use `upstreamProofs`. Both the verified names and the names with nontrivial postconditions must match the saved list. These checks do not compare a separate production total.
+```sh
+pnpm studies checkout d3-array ramda
+pnpm studies test --feature arrays
+pnpm studies test ramda --required
+pnpm studies checkout
+pnpm studies test --required
+```
 
-For example, if the inventory expects `parse` and `format`, proving `parse` and `print` still fails. Proving all three also fails. Proof levels, contract strength and assurance measurements are saved for review. The default inventory check does not require those measurements to remain identical.
+Local tests skip absent checkouts by default (`--available`). The cache lives under `~/.cache/verifyscript/integration` and raw reports go to `build/integration`. The [sound job](.github/workflows/ci.yml) fetches every integration pin and requires every selected project. The runner checks only selected files with the workspace CLI and explicit options. It ignores the project's root verification configuration. Keep inputs small enough to run without installing the project's dependencies.
 
-## What does the extra review do?
+A pin may point to independently instrumented code. Keep test-only instrumentation off the branch readers clone. Use `pnpm studies update <project> <full-sha>` to test a candidate before recording its revision. Review changes together by feature. The maintenance workflow proposes candidates and leaves the decision to maintainers. Updating a documentation branch or its [publication manifest](studies/expansion/projects.json) never moves a test pin.
 
-A full ordinary run also calls [extra-reviews.ts](scripts/extra-reviews.ts) for two projects outside the manifest.
+For a confirmed bug, keep a reduced failing calculation, the public input and a corrected calculation in the regression suite. Check the behavior in Node, require a concrete witness for the intended clause and prove the correction. These examples remain useful after a project fixes the bug. Reproduce the original public API separately when [publishing](CASE_STUDY_RECIPE.md).
 
-- **Three.js** uses a [historical list](studies/expansion/three-baseline.txt) of 903 entries. The review bypasses the branch config, checks isolated JavaScript in groups of three files and retries missing entries on individual files. [The comparison](scripts/three-inventory.ts) records which entries verified in the group, only on retry, or in neither run. Missing proofs alone do not fail this comparison. Changing the source selection this way differs from changing only the CLI worker lifetime with `batchSize`.
-- **VerifyScript** reviews its own modules with the [self-check settings](scripts/self-options.ts) and saves the reports. This job has no expected counterexample count or proof-list assertion for those modules.
+## Read a coverage change
 
-## Reading a run
+Each night a small job checks the previous scheduled run on `next`. If it targeted the current commit, the workflow skips all project jobs, extra reviews and summary generation. Only a first run or a new commit triggers the full survey. Failed, cancelled and incomplete attempts also count. Manual runs bypass this check and never reset the nightly schedule.
 
-Check the failing step first. Installation failures, job timeouts, incomplete reports, diagnostics and inventory differences can all turn a job red. A red job alone cannot establish that the verifier regressed. A green job cannot establish that a known bug was reproduced or that every proof is sound.
+The survey reuses the published source revisions as inputs to the development CLI. It never rewrites pages or test expectations. Run `pnpm studies coverage <project>` locally or select names in the workflow. Reserve full surveys for `next`.
 
-Open the project artifact to inspect the JSON report, diagnostics and recorded proofs. A stopped check may leave only a partial report. Missing output provides no coverage measurement. See the [study tooling guide](studies/expansion/README.md) for commands and artifacts.
+Each ordinary run reports complete measurements in its job summary. The `study-history` artifact from a full default run on `next` contains two files.
 
-## Which runs are comparable?
+- `history.json` retains the latest complete measurement and verifier commit for each project. The first run or an expired history starts a baseline.
+- `comparison.json` records this run's status and changes for each requested project. It lists gained and lost proofs separately, even when the total stays constant. It also tracks counterexample sites, abstract models, other diagnostic sites, unsupported and inconclusive contract reviews, proof levels, strength and assurance. Wording changes alone do not matter.
 
-Selecting study names limits the manifest jobs and skips both extra reviews. The optional workflow inputs also change what the results mean.
+Compare only identical project revisions and settings. Changed inputs start a fresh baseline. A missing or partial report means incomplete coverage. Keep the last good result for the next comparison and investigate setup, resource limits or a crash. Those operational failures can turn a job red. A complete measurement with fewer proofs or more diagnostics succeeds.
 
-- **Modular** adds `--modular` to the ordinary manifest checks. The same inventory assertions apply.
-- **Strict stores** compares the current build with and without `--strict-stores` and reports gained and lost proofs.
-- **Effects** compares the current build with an older pinned verifier that could disable checked frames or store identity tracking. Other differences between those builds can affect the result.
+Inspect the affected declarations and raw project artifacts. A lost proof may expose an unsound assumption. A disappearing counterexample may expose a false proof. Reproduce the behavior before deciding whether to change the verifier. Never weaken a contract, remove instrumentation or restore unsound behavior to match a count. Change protected expectations only after reviewing the intended semantics.
 
-Strict-store and effects comparisons skip both the ordinary inventory assertions and the extra reviews.
+Selected runs save a separate `study-comparison` artifact. Modular runs stay outside default history. Strict-store and effects experiments compare modes separately. The additional Three.js and self reviews retain their own reports. See the [tooling guide](studies/expansion/README.md) for details.
+
+## Publish a study
+
+Follow the [case study recipe](CASE_STUDY_RECIPE.md) when publishing, correcting or deliberately revisiting a study. Record what readers can reproduce with the pinned release. A project may intentionally exhibit failing contracts. Neither a survey result nor a green integration check establishes what the reader will see.

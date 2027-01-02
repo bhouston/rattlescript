@@ -9,3 +9,6 @@ packages/docs/.docusaurus/
 packages/docs/docs/cli/
 packages/docs/verifyscript.json
 packages/docs/docs/api/core/
+/study-results/
+/study-maintenance.json
+/study-maintenance.md
