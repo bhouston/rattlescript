@@ -47,6 +47,10 @@ export type { Assumptions } from './assumptions.js';
 export interface Options {
   /** Maximum solver processes for independent module groups in a batch check. Defaults to one. */
   workers?: number;
+  /** Check independent source batches in separate TypeScript programs when possible. */
+  modular?: boolean;
+  /** Report planned module batches before solving them. */
+  onModuleBatch?: (files: readonly string[]) => void;
   /** Include proof levels and the extra assumptions behind each successful proof. */
   proofLevels?: boolean;
   /**

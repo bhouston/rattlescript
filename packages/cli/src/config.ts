@@ -66,6 +66,7 @@ export const schema = z
     allowWeak: z.array(text).optional(),
     clauseCoverage: flag,
     requireClauseCoverage: flag,
+    modular: flag,
     workers: z.int().positive().optional(),
     watch: flag,
     progress: flag,

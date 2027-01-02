@@ -28,6 +28,8 @@ Use `--assume-stable-globals` or `assumeStableGlobals: true` to assume writes th
 
 Use `--assume-no-external-aliasing` or `assumeNoExternalAliasing: true` to assume unrelated modules cannot mutate checked instances through external aliases. This marks all proofs in the run as conditional, including callers. `--require-core` rejects them.
 
+Run `vsc check --modular` or use `modular: true` to load independent modules in batches of 16 input files. Dependencies can join adjacent batches. This trades a second pass over the inputs for smaller TypeScript programs. JSON lists batch sizes in `moduleBatches`. The verifier keeps the ordinary check when it cannot separate the inputs safely. It introduces no additional proof assumptions. You can combine it with either assumption above.
+
 Run `vsc check --workers 4` to use up to four solver processes, or set `workers: 4` in `verify.config.ts` for bare `vsc`. The default is one. Use `--workers 1` to override a project setting. Each process needs its own JavaScript heap and solver memory, so choose a count that fits your machine.
 
 Independent groups of modules can run in parallel during ordinary checks and reviews. Files connected by runtime imports or method proofs stay together. A single group, watch sessions, proof replay, clause coverage, evidence collection and test generation use the sequential solver.

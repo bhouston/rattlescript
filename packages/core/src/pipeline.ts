@@ -1,3 +1,4 @@
+import { planModules, checkBatches, type Plan } from './modular.js';
 import { parallelGroups } from './proof-workers.js';
 import { validQueryLimit } from './verified-es.js';
 import type { ClauseInventory } from './clause-coverage.js';
@@ -101,6 +102,7 @@ import type { CompileOptions, CompileReport, Evidence, Options, Output } from '.
 
 /** Extra results that an entry point asks for. {@link analyze} adds to the lists that are present. */
 interface Collectors {
+  moduleNames?: Plan['names'];
   /** Source forms of inferred loop clauses. The suggester checks them again as explicit annotations. */
   loops?: (at: Location, name: string, invariant?: string, decreases?: string) => void;
   /** Verified top-level functions in their checked representation, for proof export. */
@@ -1327,6 +1329,7 @@ async function checkProgram(
     // The path of the file that the user wrote.
     (file) => (loaded.virtual(file) ? file.replace(/\.[jt]s$/, '') : file),
     (source) => parsedSource(source.fileName)?.methods ?? [],
+    collectors.moduleNames,
   );
   const typeSources = types.flatMap((file) => program.getSourceFile(file) ?? []);
   const library = libraryImports(
@@ -2260,6 +2263,34 @@ export async function analyze(
     options.assumeStableGlobals || options.assumeNoExternalAliasing ? { ...options, proofLevels: true } : options;
   validate(paths, build, config);
   const settings = { ...checkSettings(config), useFrames };
+  if (
+    config.modular &&
+    !build &&
+    !proposal &&
+    !collectors.pass &&
+    !collectors.tests &&
+    !collectors.replay &&
+    !collectors.clauses &&
+    !collectors.tape &&
+    !collectors.loops &&
+    !collectors.verifiedFunctions
+  ) {
+    const plan = planModules(paths, settings);
+    if (plan) {
+      const report = await checkBatches(plan, (files) => {
+        config.onModuleBatch?.(files);
+        return analyze(
+          files,
+          false,
+          { ...config, modular: false },
+          { ...collectors, moduleNames: plan.names, kinds, useFrames },
+        );
+      });
+      requireContracts(report, config, paths);
+      return report;
+    }
+    config.onModuleBatch?.(paths);
+  }
   const {
     verified,
     trusted,
@@ -2343,13 +2374,7 @@ export async function analyze(
   for (const { contracts } of typesOnly) total += contracts;
   diagnostics.push(...explainUnapproved(loaded.unapproved, unmodeled));
   // A file without a contract is fine among others, but a report without any proof is no success.
-  if (config.contractsOnly && !verified.length && !trusted.length && !diagnostics.length)
-    diagnostics.push({
-      file: resolve(paths[0]!),
-      line: 1,
-      column: 1,
-      message: 'No functions with a contract to verify',
-    });
+  if (!collectors.moduleNames) requireContracts({ verified, trusted, diagnostics }, config, paths);
   if (collectors.verifiedFunctions && !diagnostics.length)
     for (const group of checked.groups)
       for (const name of group.verified) collectors.verifiedFunctions.push(group.signatures.get(name)!.fn);
@@ -2369,4 +2394,18 @@ export async function analyze(
     ...(warnings && { warnings }),
     outputs: built && !diagnostics.length ? built.outputs : [],
   };
+}
+
+function requireContracts(
+  { verified, trusted, diagnostics }: Pick<CompileReport, 'verified' | 'trusted' | 'diagnostics'>,
+  config: Options,
+  paths: string[],
+) {
+  if (config.contractsOnly && !verified.length && !trusted?.length && !diagnostics.length)
+    diagnostics.push({
+      file: resolve(paths[0]!),
+      line: 1,
+      column: 1,
+      message: 'No functions with a contract to verify',
+    });
 }

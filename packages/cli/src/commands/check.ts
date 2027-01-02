@@ -36,6 +36,7 @@ export const command = defineCommand({
       parser,
       'JavaScript, TypeScript or .vts files, or globs such as "src/**/*.ts". Without files, check the project of the nearest tsconfig.json',
     ).options({
+      modular: { type: 'boolean', describe: 'Load independent modules in smaller batches where possible' },
       workers: {
         type: 'number',
         requiresArg: true,
@@ -228,6 +229,9 @@ export const command = defineCommand({
       (!Number.isSafeInteger(args.workers) || args.workers < 1 || args.workers > 2147483647)
     )
       throw new Error('Expected workers to be a positive integer from 1 to 2147483647');
+    options.modular = args.modular;
+    const moduleBatches: number[] = [];
+    if (args.modular) options.onModuleBatch = (batch) => moduleBatches.push(batch.length);
     options.workers = args.workers;
     options.proofLevels = true;
     options.isolated = args.isolated;
@@ -285,7 +289,13 @@ export const command = defineCommand({
     if (args.initProof === undefined) monitor(options, !!(json || args.assumptions || args.evidence));
     const { files, compilerOptions, skipped } = project;
     Object.assign(options, { compilerOptions, otherFiles: skipped });
-    const rest = { requireCore: args.requireCore, summaries, ...leftOut(project), ...nullChecks(compilerOptions) };
+    const rest = {
+      ...(args.modular && { moduleBatches }),
+      requireCore: args.requireCore,
+      summaries,
+      ...leftOut(project),
+      ...nullChecks(compilerOptions),
+    };
     if (args.initProof !== undefined || args.proof !== undefined) {
       if (args.files.length !== 1 || files.length !== 1)
         throw new Error('Provide one TypeScript file for the loop proof');
