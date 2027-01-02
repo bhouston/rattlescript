@@ -1018,7 +1018,9 @@ export function copiedValues(
    */
   type Hub = Walk & { start: ts.Expression; core: Set<ts.Node>; types?: Set<ts.Type> };
   let hub: Hub | undefined;
-  let hubTries = 0;
+  const rejected = new Set<ts.Expression>();
+  const maxCandidates = 8;
+  let largeWalks = 0;
   const walkFrom = (value: ts.Expression, aliased: boolean, own?: Hub, hits?: Map<ts.Node, number>): Walk => {
     const found: ts.Expression[] = [];
     const whole = new Set<ts.Node>();
@@ -1110,18 +1112,23 @@ export function copiedValues(
   const findOrigins = (value: ts.Expression) => walkFrom(value, false).found;
   /** The origins of a value, also through another name of an object. Searches can share a part. */
   const aliasedOrigins = (value: ts.Expression): Walk => {
-    const hits = hub || hubTries > 2 ? undefined : new Map<ts.Node, number>();
+    const hits = hub || largeWalks >= 3 || rejected.size >= maxCandidates ? undefined : new Map<ts.Node, number>();
     const walk = walkFrom(value, true, undefined, hits);
     if (!hits || walk.whole.size < minHub) return walk;
-    // Most searches get to the value without a known type that this one found most often.
-    hubTries++;
-    let start: ts.Expression | undefined;
-    for (const [node, n] of hits)
-      if (ts.isExpression(node) && isOpen(limitOf(node)) && n > (start ? hits.get(start)! : 0)) start = node;
-    if (!start) return walk;
-    const own: Hub = { start, core: new Set([start]), found: [], whole: new Set(), visited: new Map() };
-    Object.assign(own, walkFrom(start, true, own));
-    if (own.whole.size >= minHub) hub = own;
+    largeWalks++;
+    // A frequently read value can be a leaf. Try the next most frequent open expression
+    // until one reaches a large part of the graph. Bound the extra searches per graph.
+    for (const [start] of [...hits].sort((a, b) => b[1] - a[1])) {
+      if (!ts.isExpression(start) || rejected.has(start) || !isOpen(limitOf(start))) continue;
+      const own: Hub = { start, core: new Set([start]), found: [], whole: new Set(), visited: new Map() };
+      Object.assign(own, walkFrom(start, true, own));
+      if (own.whole.size >= minHub) {
+        hub = own;
+        break;
+      }
+      rejected.add(start);
+      if (rejected.size >= maxCandidates) break;
+    }
     return walk;
   };
   files.forEach(collect);
@@ -1135,7 +1142,8 @@ export function copiedValues(
     rootMatches.clear();
     cachedPositions = 0;
     hub = undefined;
-    hubTries = 0;
+    rejected.clear();
+    largeWalks = 0;
   };
   const typesOf = (found: ts.Expression[]) =>
     new Set(found.flatMap((origin) => (isAny(origin) ? [] : partsOf(typeOf(origin)))));
