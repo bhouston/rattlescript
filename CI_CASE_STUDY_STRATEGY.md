@@ -2,13 +2,13 @@
 
 A published case study records what happened with a particular project and release. **Shipping a verifier release requires no changes to existing studies.** Choose the workflow according to the question.
 
-| Question                                          | Evidence                                                                          | When it runs                   | Can block promotion? |
-| ------------------------------------------------- | --------------------------------------------------------------------------------- | ------------------------------ | -------------------- |
-| Does a protected property still hold?             | [Integration expectations](studies/integration/projects.json) on pinned real code | Standard CI                    | Yes                  |
-| Can the verifier still detect a specific mistake? | [Bug and correction pairs](tests/study-bugs.test.ts)                              | Standard CI                    | Yes                  |
-| What changed across the wider corpus?             | [Study coverage](.github/workflows/studies.yml)                                   | Nightly on `next` or on demand | No                   |
-| Do the site and its recorded evidence agree?      | [Inventory tests](studies/expansion/inventory.test.mjs)                           | Standard CI, offline           | Yes                  |
-| Are there candidates for refreshing test inputs?  | [Maintenance report](.github/workflows/study-maintenance.yml)                     | Weekly or on demand            | No                   |
+| Question                                          | Evidence                                                                          | When it runs                                 | Can block promotion? |
+| ------------------------------------------------- | --------------------------------------------------------------------------------- | -------------------------------------------- | -------------------- |
+| Does a protected property still hold?             | [Integration expectations](studies/integration/projects.json) on pinned real code | Standard CI                                  | Yes                  |
+| Can the verifier still detect a specific mistake? | [Bug and correction pairs](tests/study-bugs.test.ts)                              | Standard CI                                  | Yes                  |
+| What changed across the wider corpus?             | [Study coverage](.github/workflows/studies.yml)                                   | Nightly after changes to `next` or on demand | No                   |
+| Do the site and its recorded evidence agree?      | [Inventory tests](studies/expansion/inventory.test.mjs)                           | Standard CI, offline                         | Yes                  |
+| Are there candidates for refreshing test inputs?  | [Maintenance report](.github/workflows/study-maintenance.yml)                     | Weekly or on demand                          | No                   |
 
 ## Protect a property
 
@@ -49,6 +49,8 @@ A pin may point to independently instrumented code. Keep test-only instrumentati
 For a confirmed bug, keep a reduced failing calculation, the public input and a corrected calculation in the regression suite. Check the behavior in Node, require a concrete witness for the intended clause and prove the correction. These examples remain useful after a project fixes the bug. Reproduce the original public API separately when [publishing](CASE_STUDY_RECIPE.md).
 
 ## Read a coverage change
+
+Each night a small job checks the previous scheduled run on `next`. If it targeted the current commit, the workflow skips all project jobs, extra reviews and summary generation. Only a first run or a new commit triggers the full survey. Failed, cancelled and incomplete attempts also count. Manual runs bypass this check and never reset the nightly schedule.
 
 The survey reuses the published source revisions as inputs to the development CLI. It never rewrites pages or test expectations. Run `pnpm studies coverage <project>` locally or select names in the workflow. Reserve full surveys for `next`.
 

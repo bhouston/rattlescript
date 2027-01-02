@@ -24,14 +24,31 @@ permissions:
   contents: read
 jobs:
   list:
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-latest
     outputs:
       targets: ${{ steps.projects.outputs.targets }}
     steps:
+      - name: Check whether next changed since the previous nightly
+        id: nightly
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          previous=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/studies.yml/runs?event=schedule&branch=next&per_page=2" \
+            --jq ".workflow_runs | map(select(.id < $GITHUB_RUN_ID)) | first | .head_sha // empty")
+          if [ "$previous" = "$GITHUB_SHA" ]; then
+            echo "unchanged=true" >> "$GITHUB_OUTPUT"
+            echo "Skipping the survey because next is still at $GITHUB_SHA as in the previous nightly." >> "$GITHUB_STEP_SUMMARY"
+          fi
       - uses: actions/checkout@v7
+        if: steps.nightly.outputs.unchanged != 'true'
         with:
           persist-credentials: false
       - id: projects
+        if: steps.nightly.outputs.unchanged != 'true'
         env:
           STUDIES: ${{ inputs.studies }}
         run: |
@@ -41,6 +58,7 @@ jobs:
           echo "targets=$targets" >> "$GITHUB_OUTPUT"
   study:
     needs: list
+    if: needs.list.outputs.targets != ''
     runs-on: ubuntu-latest
     # These two projects exceeded one hour on the first verification pass.
     timeout-minutes: ${{ (matrix.name == 'motion' || matrix.name == 'react-three-fiber') && 120 || 60 }}
@@ -92,7 +110,7 @@ jobs:
           overwrite: true
   summary:
     needs: [list, study]
-    if: always() && needs.list.result == 'success' && (!inputs.effects || inputs.effects == 'off') && !inputs.strict_stores
+    if: always() && needs.list.result == 'success' && needs.list.outputs.targets != '' && (!inputs.effects || inputs.effects == 'off') && !inputs.strict_stores
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -128,7 +146,8 @@ jobs:
           path: survey/
           overwrite: true
   reviews:
-    if: inputs.studies == '' && (!inputs.effects || inputs.effects == 'off') && !inputs.strict_stores
+    needs: list
+    if: needs.list.outputs.targets != '' && inputs.studies == '' && (!inputs.effects || inputs.effects == 'off') && !inputs.strict_stores
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
