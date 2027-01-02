@@ -1357,6 +1357,7 @@ export function functionNames(
   original = (file: string) => file,
   /** The methods of a file that its text leaves out. */
   methods: (source: ts.SourceFile) => readonly LoweredMethod[] = () => [],
+  catalog?: Map<string, Set<string>>,
 ) {
   const found = new Map<string, Map<ts.SourceFile, ts.Declaration[]>>();
   for (const source of sources) {
@@ -1373,16 +1374,18 @@ export function functionNames(
   }
   const names = new Map<ts.Declaration, string>();
   for (const [name, files] of found) {
-    const paths = [...files.keys()].map((source) => original(source.fileName).split(/[\\/]/));
-    for (const [i, nodes] of [...files.values()].entries()) {
+    const locations = catalog?.get(name) ?? new Set<string>();
+    for (const file of files.keys()) locations.add(original(file.fileName));
+    catalog?.set(name, locations);
+    const paths = new Map([...locations].map((path) => [path, path.split(/[\\/]/)] as const));
+    const parts = [...paths.values()];
+    for (const [file, nodes] of files) {
+      const own = paths.get(original(file.fileName))!;
       const end = (path: string[], length: number) => path.slice(-length).join('/');
       let length = 1;
-      while (
-        length < paths[i]!.length &&
-        paths.some((path, j) => j !== i && end(path, length) === end(paths[i]!, length))
-      )
+      while (length < own.length && parts.some((path) => path !== own && end(path, length) === end(own, length)))
         length++;
-      const unique = files.size > 1 ? `${name} (${end(paths[i]!, length)})` : name;
+      const unique = locations.size > 1 ? `${name} (${end(own, length)})` : name;
       for (const node of nodes) names.set(node, unique);
     }
   }

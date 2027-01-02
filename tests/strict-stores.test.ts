@@ -231,3 +231,17 @@ test('strict checks recompute local effects after edits to a transitive callee o
   }
   expect((await check('p.src')).verified).toContain('Counter.ok');
 });
+
+test('external alias premise is conditional and cannot mask a local store', async () => {
+  const file = source('reader-alias.ts', counter);
+  const writer = source('other-alias.ts', "export function patch(c: {x:number|string}) { c.x='oops'; }");
+  const config = { otherFiles: [writer], contractsOnly: true };
+  const session = createVerificationSession();
+  expect((await session.verify([file], config)).verified).not.toContain('Counter.ok');
+  const relaxed = await session.verify([file], { ...config, assumeNoExternalAliasing: true });
+  expect(relaxed.verified, JSON.stringify(relaxed.diagnostics)).toContain('Counter.ok');
+  expect(relaxed.proofLevels?.[0]?.reasons).toContainEqual(expect.stringContaining('external aliases'));
+  expect((await session.verify([file], config)).verified).not.toContain('Counter.ok');
+  const local = source('local-alias.ts', counter + "export function patch(c: Counter) { (c as any).x='oops'; }");
+  expect((await verify([local], { assumeNoExternalAliasing: true })).verified).not.toContain('Counter.ok');
+});

@@ -860,6 +860,7 @@ export function wrongStores(
    * such a project gives another place, so only the stores in the field and the direct copies of it count then.
    */
   withoutNullChecks?: () => ts.Program,
+  assumeNoExternalAliasing = false,
 ): WrongStore {
   const checker = program.getTypeChecker();
   // Distinct writes and copies can compare the same two types repeatedly. Keep the
@@ -2079,7 +2080,9 @@ export function wrongStores(
       (type, other) => maySame(type)(other),
       (type) => outside.shapeOf(type),
     ));
-  const elsewhere = apart.length ? outsideStores(files, program, generated, apart) : undefined;
+  const elsewhere = apart.length
+    ? outsideStores(files, program, generated, apart, undefined, false, assumeNoExternalAliasing)
+    : undefined;
   const outside = outsideStores(files, program, generated, undefined, elsewhere);
   /** The only escape of a fresh result is a direct return from an unreferenced generic builder.
    * An explicit return type could supply a reader with that type even without a call in this file. */
@@ -3627,7 +3630,17 @@ export function wrongStores(
       found = judge(subject, key, isStatic, undefined, undefined, undefined, false, checking, explicitResult);
     }
     if (found || !withoutNullChecks) return found;
-    inner ??= wrongStores(withoutNullChecks(), files, written, original, generated, apart, () => undefined);
+    inner ??= wrongStores(
+      withoutNullChecks(),
+      files,
+      written,
+      original,
+      generated,
+      apart,
+      () => undefined,
+      undefined,
+      assumeNoExternalAliasing,
+    );
     return inner(given, key, isStatic, checking, explicitResult);
   };
 }

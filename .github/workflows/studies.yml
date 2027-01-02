@@ -10,6 +10,10 @@ on:
         type: choice
         options: ['off', frames, identity]
         default: 'off'
+      modular:
+        description: Check eligible inputs in independent module batches during coverage runs.
+        type: boolean
+        default: false
       strict_stores:
         description: Compare contracted proofs with and without --strict-stores instead of checking coverage.
         type: boolean
@@ -66,7 +70,9 @@ jobs:
           ref: ${{ matrix.ref }}
           path: target
           persist-credentials: false
-      - run: node studies/expansion/compare.mjs "${{ matrix.name }}" target ${{ inputs.effects == 'frames' && '--frames' || inputs.effects == 'identity' && '--identity' || inputs.strict_stores && '--strict-stores' || '' }}
+      - env:
+          MODULAR: ${{ inputs.modular && inputs.effects == 'off' && !inputs.strict_stores }}
+        run: node studies/expansion/compare.mjs "${{ matrix.name }}" target ${{ inputs.effects == 'frames' && '--frames' || inputs.effects == 'identity' && '--identity' || inputs.strict_stores && '--strict-stores' || '' }}
       - uses: actions/upload-artifact@v7
         if: always()
         with:

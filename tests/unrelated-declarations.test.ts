@@ -1751,3 +1751,22 @@ export class Cell extends Base {
     expect((await run({ 'a.js': js, 'b.js': load + loud })).verified).toEqual([]);
   });
 });
+
+test('stable globals discounts ambiguous writes in unrelated modules but rejects explicit replacements', async () => {
+  const source =
+    '/** @ensures result === true */\nexport function all(xs: readonly number[]): boolean { return xs.every((x) => true || x === 1); }';
+  const writer = 'export function patch(x: any) { x.every = () => false; }';
+  const paths = save({ 'main.ts': source, 'other.ts': writer });
+  const options = { assumeStableGlobals: true, proofLevels: true };
+  expect((await verify(paths)).verified).not.toContain('all');
+  const report = await verify(paths, options);
+  expect(report.verified, JSON.stringify(report.diagnostics)).toContain('all');
+  expect(report.proofLevels?.find((p) => p.name === 'all')).toMatchObject({
+    level: 'conditional',
+    reasons: expect.arrayContaining([expect.stringContaining('globals')]),
+  });
+  expect(
+    (await verify(save({ 'main.ts': source, 'other.ts': 'export {}; Array.prototype.every = () => false;' }), options))
+      .verified,
+  ).not.toContain('all');
+});

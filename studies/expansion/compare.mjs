@@ -74,7 +74,14 @@ function verify(label, params = args, executable = cli) {
     'tla-ts',
   ];
   const limits = executable === cli && large.includes(name) ? ['--heap-size', '4g'] : [];
-  const report = runCheck(cwd, resolve('study-results', label), [...nodeArgs, executable], [...limits, ...params]);
+  const modular = process.env.MODULAR === 'true' && !mode ? ['--modular'] : [];
+  const report = runCheck(
+    cwd,
+    resolve('study-results', label),
+    [...nodeArgs, executable],
+    [...limits, ...modular, ...params],
+  );
+  if (report.moduleBatches) console.log(label, 'module batch sizes', report.moduleBatches);
   console.log(label, report.verified.length, 'verified,', report.diagnostics.length, 'diagnostics');
   for (const d of report.diagnostics) console.log(d.file, d.line, d.message);
   return report;

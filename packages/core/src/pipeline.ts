@@ -1,3 +1,4 @@
+import { planModules, checkBatches, type Plan } from './modular.js';
 import { parallelGroups } from './proof-workers.js';
 import { validQueryLimit } from './verified-es.js';
 import type { ClauseInventory } from './clause-coverage.js';
@@ -101,6 +102,7 @@ import type { CompileOptions, CompileReport, Evidence, Options, Output } from '.
 
 /** Extra results that an entry point asks for. {@link analyze} adds to the lists that are present. */
 interface Collectors {
+  moduleNames?: Plan['names'];
   /** Source forms of inferred loop clauses. The suggester checks them again as explicit annotations. */
   loops?: (at: Location, name: string, invariant?: string, decreases?: string) => void;
   /** Verified top-level functions in their checked representation, for proof export. */
@@ -752,7 +754,15 @@ async function checkGroup(
       trustedElsewhere,
       (object, cls) =>
         elsewhere.has(object.getSourceFile())
-          ? (stores ??= outsideStores([...all, ...others], program, new Map(), [...elsewhere])).holds(object, cls)
+          ? (stores ??= outsideStores(
+              [...all, ...others],
+              program,
+              new Map(),
+              [...elsewhere],
+              undefined,
+              false,
+              config.assumeNoExternalAliasing,
+            )).holds(object, cls)
           : mayBe(object, cls),
       config.contractsOnly && !config.projected,
       program.getCompilerOptions(),
@@ -761,6 +771,7 @@ async function checkGroup(
       browserArguments,
       (file) => !!parsedSource(file)?.replacesText,
       !config.projected && config.closedHelperImports,
+      config.assumeStableGlobals,
     );
   if (sources.length !== files.length) {
     // The other problems of the modules, so that one run lists them all.
@@ -1082,6 +1093,10 @@ function proofLevel(item: Assumptions): NonNullable<CompileReport['proofLevels']
   if (item.closedCollectionImports) reasons.push('all readonly set and map imports are known');
   if (item.closedRegexImports) reasons.push('all regular expression imports are known');
   if (item.closedHelperImports) reasons.push('all default helper imports are known');
+  if (item.assumeStableGlobals)
+    reasons.push('writes through parameters in unrelated modules leave globals and built-ins unchanged');
+  if (item.assumeNoExternalAliasing)
+    reasons.push('unrelated modules cannot mutate checked instances through external aliases');
   if (item.inverseTrig) reasons.push('inverse trigonometric accuracy of ' + item.inverseTrig.implementation);
   if (item.smallAngleTrig) reasons.push('trigonometric accuracy of ' + item.smallAngleTrig.implementation);
   if (item.instanceFields)
@@ -1110,6 +1125,8 @@ function describeProofs(
       ...(config.closedCollectionImports && !config.projected && { closedCollectionImports: true as const }),
       ...(config.closedRegexImports && !config.projected && { closedRegexImports: true as const }),
       ...(config.closedHelperImports && !config.projected && { closedHelperImports: true as const }),
+      ...(config.assumeStableGlobals && { assumeStableGlobals: true as const }),
+      ...(config.assumeNoExternalAliasing && { assumeNoExternalAliasing: true as const }),
       ...(config.inverseTrigImplementation &&
         item.trusted.some(({ name }) => name === 'Math.asin' || name === 'Math.acos') && {
           inverseTrig: { implementation: config.inverseTrigImplementation, maxAbsError: 2 ** -40 },
@@ -1312,6 +1329,7 @@ async function checkProgram(
     // The path of the file that the user wrote.
     (file) => (loaded.virtual(file) ? file.replace(/\.[jt]s$/, '') : file),
     (source) => parsedSource(source.fileName)?.methods ?? [],
+    collectors.moduleNames,
   );
   const typeSources = types.flatMap((file) => program.getSourceFile(file) ?? []);
   const library = libraryImports(
@@ -1625,6 +1643,7 @@ function classInputs(
   replacedNames: ReadonlyMap<string, GroupResult['replacedNames']>,
   mayBe: MayBe,
   linked: LinkedFunctions,
+  assumeNoExternalAliasing = false,
 ) {
   const diagnostics: Diagnostic[] = [];
   const generated = new Map<string, ClassProjection>();
@@ -1872,6 +1891,7 @@ function classInputs(
     others,
     (...field) => unsetField?.(...field),
     withoutNullChecks,
+    assumeNoExternalAliasing,
   );
   let staticStores: ReturnType<typeof outsideStores> | undefined;
   return {
@@ -2230,7 +2250,7 @@ function validate(paths: string[], build: boolean, config: Options) {
 export async function analyze(
   paths: string[],
   build: boolean,
-  config: CompileOptions,
+  options: CompileOptions,
   // `kinds` keeps the kind of each solver failure in the report.
   {
     source: proposal,
@@ -2239,8 +2259,38 @@ export async function analyze(
     ...collectors
   }: Collectors & { source?: string; kinds?: boolean; useFrames?: boolean } = {},
 ): Promise<CompileReport> {
+  const config =
+    options.assumeStableGlobals || options.assumeNoExternalAliasing ? { ...options, proofLevels: true } : options;
   validate(paths, build, config);
   const settings = { ...checkSettings(config), useFrames };
+  if (
+    config.modular &&
+    !build &&
+    !proposal &&
+    !collectors.pass &&
+    !collectors.tests &&
+    !collectors.replay &&
+    !collectors.clauses &&
+    !collectors.tape &&
+    !collectors.loops &&
+    !collectors.verifiedFunctions
+  ) {
+    const plan = planModules(paths, settings);
+    if (plan) {
+      const report = await checkBatches(plan, (files) => {
+        config.onModuleBatch?.(files);
+        return analyze(
+          files,
+          false,
+          { ...config, modular: false },
+          { ...collectors, moduleNames: plan.names, kinds, useFrames },
+        );
+      });
+      requireContracts(report, config, paths);
+      return report;
+    }
+    config.onModuleBatch?.(paths);
+  }
   const {
     verified,
     trusted,
@@ -2284,6 +2334,7 @@ export async function analyze(
     new Map(checked.groups.flatMap((group) => group.files.map((file) => [resolve(file), group.replacedNames]))),
     checked.mayBe,
     linkedFunctions(checked),
+    config.assumeNoExternalAliasing,
   );
   diagnostics.push(...selected.diagnostics);
   const used = new Set<string>();
@@ -2323,13 +2374,7 @@ export async function analyze(
   for (const { contracts } of typesOnly) total += contracts;
   diagnostics.push(...explainUnapproved(loaded.unapproved, unmodeled));
   // A file without a contract is fine among others, but a report without any proof is no success.
-  if (config.contractsOnly && !verified.length && !trusted.length && !diagnostics.length)
-    diagnostics.push({
-      file: resolve(paths[0]!),
-      line: 1,
-      column: 1,
-      message: 'No functions with a contract to verify',
-    });
+  if (!collectors.moduleNames) requireContracts({ verified, trusted, diagnostics }, config, paths);
   if (collectors.verifiedFunctions && !diagnostics.length)
     for (const group of checked.groups)
       for (const name of group.verified) collectors.verifiedFunctions.push(group.signatures.get(name)!.fn);
@@ -2349,4 +2394,18 @@ export async function analyze(
     ...(warnings && { warnings }),
     outputs: built && !diagnostics.length ? built.outputs : [],
   };
+}
+
+function requireContracts(
+  { verified, trusted, diagnostics }: Pick<CompileReport, 'verified' | 'trusted' | 'diagnostics'>,
+  config: Options,
+  paths: string[],
+) {
+  if (config.contractsOnly && !verified.length && !trusted?.length && !diagnostics.length)
+    diagnostics.push({
+      file: resolve(paths[0]!),
+      line: 1,
+      column: 1,
+      message: 'No functions with a contract to verify',
+    });
 }
