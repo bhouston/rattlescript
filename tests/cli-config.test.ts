@@ -261,3 +261,18 @@ test('solver attempts default to ten seconds and CLI timeouts override the proje
   expect(timeout('--query-timeout-ms', '15000')).toBe(15_000);
   expect(run('check', '--query-timeout-ms', '0', 'discount.js').status).toBe(2);
 }, 60000);
+
+test('resolve the worker heap before checking and evaluate config only once', () => {
+  const { write, run } = fixture();
+  write('verify.config.js', "console.error('read once');export default {heapSizeMb: 1536, files:['discount.js']};");
+  for (const [args, mb] of [
+    [[], 1536],
+    [['--heap-size-mb', '2048'], 2048],
+  ] as const) {
+    const result = run('--json', '--study-metrics', ...args);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stderr.match(/read once/g)).toHaveLength(1);
+    expect(JSON.parse(result.stdout).metrics.heapLimitBytes).toBe(mb * 2 ** 20);
+  }
+  for (const n of ['0', '-1', '1.3', 'abc']) expect(run('--heap-size-mb', n).status).toBe(2);
+}, 60000);

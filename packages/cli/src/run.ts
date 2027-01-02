@@ -23,7 +23,8 @@ export async function runCli(argv: string[], loadCommands: () => Promise<Command
       return fromYargs(documented, { title: name, binary: name, version, summary: description });
     };
     if (!(await handleOpenCliRequest(argv, document))) {
-      const settings = await configArguments(argv);
+      const settings = recovery.startup?.settings ?? (await configArguments(argv));
+      if (recovery.startup) recovery.startup.settings = settings;
       await yargs(settings.argv)
         .option('config', {
           type: 'string',

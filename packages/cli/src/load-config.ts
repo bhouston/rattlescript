@@ -42,7 +42,7 @@ const sources = ['check', 'build', 'replay', 'suggest', 'test'];
 const exporters = ['export-lean', 'export-tla'];
 const commands = [...sources, ...exporters, 'explore-aliases'];
 
-interface Settings {
+export interface Settings {
   argv: string[];
   defaults?: Record<string, unknown>;
   files?: string[];

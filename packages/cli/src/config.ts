@@ -64,6 +64,7 @@ export const schema = z
     allowWeak: z.array(text).optional(),
     clauseCoverage: flag,
     requireClauseCoverage: flag,
+    heapSizeMb: z.int().positive().max(2147483647).optional(),
     workers: z.int().positive().optional(),
     watch: flag,
     progress: flag,
