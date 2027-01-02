@@ -1,3 +1,4 @@
+import { applyEdits, type TextEdit } from './text-edits.js';
 import { declaredNames, entryDeclaration } from './entry-value.js';
 import { confusedLimit, contractEdits } from './contract-expression.js';
 import { ownLimit } from './module-writes.js';
@@ -10,11 +11,8 @@ interface Token {
   end: number;
   text: string;
 }
-interface Edit {
+interface Edit extends TextEdit {
   clause?: string;
-  start: number;
-  end: number;
-  text: string;
 }
 // Keep proof-only modifiers out of the executable AST. Track the exact
 // declaration rather than trusting synthetic names or comments in user code.
@@ -337,16 +335,8 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
 
   edits.push(...closing);
   edits.sort((a, b) => a.start - b.start);
-  let text = '';
-  let cursor = 0;
-  const offsets: number[] = [];
-  for (const edit of edits) {
-    text += input.slice(cursor, edit.start);
-    offsets.push(text.length);
-    text += edit.text;
-    cursor = edit.end;
-  }
-  text += input.slice(cursor);
+  const rewrite = applyEdits(input, edits);
+  let text = rewrite.text;
   const end = text.length;
   text +=
     '\nimport { type int, type float64, type float32, type IncreasingBigInt, type GrowingStep, forall, exists, ' +
@@ -374,13 +364,8 @@ export function parse(file: string, input: string): Parsed | Diagnostic {
   }
   // The edit before a rewritten position, and the position in the input.
   function origin(offset: number) {
-    for (let i = edits.length - 1; i >= 0; i--) {
-      const edit = edits[i]!;
-      const delta = offset - offsets[i]!;
-      if (delta < 0) continue;
-      const start = delta < edit.text.length ? edit.start : edit.end + delta - edit.text.length;
-      return { edit, start: Math.min(input.length, start) };
-    }
+    const edit = rewrite.data(offset);
+    if (edit) return { edit, start: Math.min(input.length, rewrite.origin(offset)) };
   }
   const importType = (node: ts.Node): ts.Node | undefined =>
     ts.isImportTypeNode(node) && /^'\.|^"\./.test(node.argument.getText(generated))

@@ -56,6 +56,8 @@ clamp.js:7:22  Postcondition failed [inRange]
 
 ## 1. Rewrite contracts as calls
 
+`text-edits.ts` maps UTF-16 offsets in rewritten text to the input. `applyEdits` handles replacements and insertions. `TextBuilder` also assembles fragments out of order for isolated declarations, copied methods and class projections. A copied range preserves relative offsets, while generated syntax can point to a single tag. Nested maps compose from the last rewrite to the first. The parser retains clause labels and construction errors alongside these positions.
+
 Before the type and proof passes, `contractSpelling` joins adjacent comments containing only `@requires` and `@ensures` clauses to the final JSDoc of a top-level function or bound arrow. Only that final JSDoc can supply type tags. A standalone line or block comment also works. Each additional clause in a block must begin on a separate line. The rewrite preserves line and column positions and leaves ambiguous markers for diagnostics.
 
 `tagWarnings` checks spelling against the [tags VerifyScript reads](../jsdoc-reference.md). Project-specific tags keep their own spelling.

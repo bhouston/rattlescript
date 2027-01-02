@@ -1,3 +1,4 @@
+import type { MappedText } from './text-edits.js';
 import { configureSchemas, schemaDeclarationException } from './schema-providers.js';
 import { entryOnly } from './entry-value.js';
 import { basename, dirname, resolve } from 'node:path';
@@ -67,21 +68,19 @@ import type { indirectStores } from './outside-stores.js';
 import { wrongStores, type BrowserObject, type OtherMap, type SeenAs, type WrongStore } from './wrong-stores.js';
 
 /** The JavaScript form of a TypeScript class module, with the original types of its tagged parameters. */
-export interface ClassProjection {
+export interface ClassProjection extends MappedText {
   packageTypes: ReadonlyMap<string, ts.Type>;
   /** Private readonly fields whose typed array length gets a checked invariant, by class. */
   fixedViews: ReadonlyMap<string, readonly string[]>;
   /** Optional outputs whose first assignment supplies a checked zero literal. */
   outputDefaults: ReadonlySet<number>;
   emitterBases: ReadonlyMap<string, ReadonlySet<string>>;
-  text: string;
   packageField: (
     cls: string,
     key: string,
     member: string,
     call: boolean,
   ) => { declaration: ts.Declaration; name: string; package: string } | undefined;
-  origin: (offset: number) => number;
   source: ts.SourceFile;
   /** Fields whose original type permits only objects and undefined. */
   optionalObjects: ReadonlySet<string>;
