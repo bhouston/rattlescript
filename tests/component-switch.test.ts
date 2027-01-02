@@ -36,27 +36,35 @@ test('a reachable throwing default is a verification failure', async () => {
   expect(report.diagnostics[0]).toMatchObject({ counterexample: { i: '2' } });
 });
 test.each([
-  read.replace('case 1', 'case 0'),
-  read.replace('this.x', 'this.x++'),
-  write.replace('break;', ''),
-  write.replace('throw Error();', 'break;'),
-])('rejects unsupported control flow %s', async (code) => {
-  expect((await check(code, 'true')).diagnostics).toHaveLength(1);
+  [write.replace('break;', ''), 'Object.is(this.y, v)', 'Object.is(this.y, old(this.y))'],
+  [write.replace('throw Error();', 'break;'), 'Object.is(this.x, i === 0 ? v : old(this.x))', 'Object.is(this.x, v)'],
+  [write.replace('return this;', 'return v;'), 'Object.is(result, v)', 'Object.is(result, 1)'],
+  [write.replace('this.x=v', 'this.x=i+v'), 'Object.is(this.x, i === 0 ? i + v : old(this.x))', 'this.x === 42'],
+  [read.replace('return this.x;', ''), 'Object.is(result, this.y)', 'Object.is(result, this.x)'],
+])('checks the selected path of %s', async (body, post, wrong) => {
+  expect((await check(body, post)).verified).toEqual(['Point.access']);
+  expect((await check(body, wrong)).diagnostics[0]?.message).toBe('Postcondition failed');
 });
 
 test.each([
-  [write.replace('return this;', 'return v;'), 'return this'],
-  [write.replace('this.x=v', 'this.x=i+v'), 'numeric parameter'],
-  [read.replace('switch(i)', 'switch(this.x)'), 'numeric parameter'],
-  [read.replace('case 0', 'case "0"'), 'numeric switch labels'],
-  [read.replace('return this.x;', ''), 'fallthrough'],
-])('rejects an ambiguous component selector or assignment in %s', async (body, reason) => {
+  read.replace('case 1', 'case 0'),
+  read.replace('switch(i)', 'switch(this.x)'),
+  'const k = i + 2; ' + read.replace('switch(i)', 'switch(k)'),
+])('requires an unreachable throwing default in %s', async (body) => {
   const report = await check(body, 'true');
   expect(report.verified).toEqual([]);
-  expect(report.diagnostics[0].message).toContain(reason);
+  expect(report.diagnostics[0]?.message).toBe('Assertion failed');
 });
 
-test('rejects a non-numeric selector even when every label is numeric', async () => {
-  const report = await check(read, 'true', 'true', 'boolean');
-  expect(report.diagnostics[0]?.message).toContain('numeric parameter');
+test('refuses an increment whose result is returned', async () => {
+  expect((await check(read.replace('this.x', 'this.x++'), 'true')).diagnostics).toHaveLength(1);
+});
+
+test('checks the type of the labels against the selector', async () => {
+  expect((await check(read.replace('case 0', 'case "0"'), 'true')).diagnostics[0]?.message).toContain(
+    'Expected float64, got string',
+  );
+  expect((await check(read, 'true', 'true', 'boolean')).diagnostics[0]?.message).toContain(
+    'Expected boolean, got float64',
+  );
 });

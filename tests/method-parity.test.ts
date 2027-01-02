@@ -71,6 +71,22 @@ async function checkMethod(row: Row) {
 
 const rows: Row[] = [
   {
+    name: 'switch on a local',
+    params: { x: 'bigint' },
+    returns: 'bigint',
+    ensures: 'result === (x % 2n === 0n ? 1n : 2n)',
+    wrong: 'result === 1n',
+    body: 'const k = x % 2n; switch (k) { case 0n: return 1n; default: return 2n; }',
+  },
+  {
+    name: 'switch with fallthrough and break',
+    params: { x: 'bigint' },
+    returns: 'bigint',
+    ensures: 'result === (x === 0n ? 3n : x === 1n ? 2n : 0n)',
+    wrong: 'result !== 3n',
+    body: 'let v = 0n; switch (x) { case 0n: v++; case 1n: v += 2n; break; default: v = 0n; } return v;',
+  },
+  {
     name: 'scalars as conditions',
     params: { s: 'string', n: 'number' },
     returns: 'number',
