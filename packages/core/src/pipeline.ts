@@ -146,12 +146,13 @@ function connectedFiles(
   { verbatimModuleSyntax: verbatim = false, allowImportingTsExtensions: direct = false }: ts.CompilerOptions,
   /** The files with proofs that the methods of a file need. A projection has no imports. */
   proofs: (file: string) => readonly string[] = () => [],
+  sourceOf: (file: string) => ts.SourceFile | undefined = (file) => program.getSourceFile(file),
 ): { groups: string[][]; types: string[]; loaded: (group: string[], later?: boolean) => string[] } {
   const checker = program.getTypeChecker();
   const edges = new Map<string, Set<string>>();
   const types = new Set<string>();
   function* imports(file: string) {
-    const source = program.getSourceFile(file);
+    const source = sourceOf(file);
     const written = [
       ...(source?.statements ?? []),
       // `@import` tags, and types such as `import('./b.js').T`. TypeScript lists every specifier that it resolves.
@@ -175,7 +176,7 @@ function connectedFiles(
   }
   /** The scripts that imports such as `./c.js?x` load. TypeScript does not find them, so they are no part of a group. */
   const urlImports = (file: string) =>
-    (program.getSourceFile(file)?.statements ?? []).flatMap((node) => {
+    (sourceOf(file)?.statements ?? []).flatMap((node) => {
       const name = moduleSpecifier(node)?.text;
       if (!name || loadsNothing(node, direct || verbatim || urlPaths(name).some((path) => typescriptFile.test(path))))
         return [];
@@ -237,13 +238,11 @@ function connectedFiles(
   }
   /** The files that `import('./b.js')` can load. */
   const dynamicImports = (file: string) =>
-    ((program.getSourceFile(file) as { imports?: ts.StringLiteralLike[] } | undefined)?.imports ?? []).flatMap(
-      (name) => {
-        const target =
-          ts.isCallExpression(name.parent) && checker.getSymbolAtLocation(name)?.declarations?.find(ts.isSourceFile);
-        return target && (relativePath(name.text) || aliased(target)) ? [resolve(target.fileName)] : [];
-      },
-    );
+    ((sourceOf(file) as { imports?: ts.StringLiteralLike[] } | undefined)?.imports ?? []).flatMap((name) => {
+      const target =
+        ts.isCallExpression(name.parent) && checker.getSymbolAtLocation(name)?.declarations?.find(ts.isSourceFile);
+      return target && (relativePath(name.text) || aliased(target)) ? [resolve(target.fileName)] : [];
+    });
   // The files that run with a group and are not part of it. Set `later` to add those that a dynamic import can load.
   const loaded = (group: string[], later = false) => {
     const own = new Set(group);
@@ -477,6 +476,7 @@ function checkTypes(
     parsedSource,
     unmodeled: rejected,
     files: named,
+    methodFiles,
   }: LoadedProgram,
   verbatim: boolean,
   projected: boolean,
@@ -487,6 +487,13 @@ function checkTypes(
   const unmodeled = new Set<string>(rejected);
   const untrusted = new Map<ts.Node, Distrust>();
   for (const file of group) {
+    // Empty projections only supply method names and proof dependencies. The
+    // ordinary source of the same name must not be checked or lowered again.
+    const projectedFile = methodFiles?.get(file);
+    if (projectedFile) {
+      sources.push(projectedFile);
+      continue;
+    }
     const source = program.getSourceFile(file);
     const reject = (message: string) => diagnostics.push({ file, line: 1, column: 1, message });
     if (!source || (!virtual(file) && !ts.sys.fileExists(file))) {
@@ -719,7 +726,7 @@ async function checkGroup(
         : diagnostics,
     failures: [],
     unchecked: files.reduce((sum, file) => {
-      const source = rejectedSources.get(file) ?? program.getSourceFile(file);
+      const source = rejectedSources.get(file) ?? loaded.methodFiles?.get(file) ?? program.getSourceFile(file);
       return sum + (source ? countFunctions(source, false) : 0);
     }, 0),
     withoutContract: 0,
@@ -1252,6 +1259,7 @@ async function checkProgram(
   collectors: Collectors,
   {
     classes,
+    ordinary,
     contractHelper,
     proposal,
     kinds,
@@ -1260,6 +1268,7 @@ async function checkProgram(
   }: {
     countSkipped?: boolean;
     classes?: ClassInputs;
+    ordinary?: ts.Program;
     contractHelper?: ContractHelper;
     proposal?: string;
     kinds?: boolean;
@@ -1273,11 +1282,16 @@ async function checkProgram(
     if (!classes) for (const path of paths) clauses.read(path);
   }
   const describe = !!(collectors.assumptions ?? collectors.evidence);
-  const connect = (program: ts.Program, files: string[], proofs?: (file: string) => readonly string[]) =>
-    connectedFiles(program, files, isImplementation(program), config.compilerOptions ?? {}, proofs);
+  const connect = (
+    program: ts.Program,
+    files: string[],
+    proofs?: (file: string) => readonly string[],
+    sourceOf?: (file: string) => ts.SourceFile | undefined,
+  ) => connectedFiles(program, files, isImplementation(program), config.compilerOptions ?? {}, proofs, sourceOf);
   let connection: ReturnType<typeof connect> | undefined;
   const loaded = loadProgram(paths, config, {
     classes,
+    ordinary,
     proposal,
     trackFields: describe || !!pass,
     keepOriginals: !!tests || !!collectors.replay,
@@ -1326,22 +1340,29 @@ async function checkProgram(
   if (pass && !classes) pass.declarations = loaded.declarationFiles;
   const trusted = (describe || config.proofLevels) && declarationIndex(loaded.contracts);
   const verbatim = !!config.compilerOptions?.verbatimModuleSyntax;
+  const sourceOf = (file: string) =>
+    loaded.methodFiles ? loaded.methodFiles.get(resolve(file)) : program.getSourceFile(file);
   const {
     groups: connected,
     types,
     loaded: runs,
   } = connection ??
-  connect(program, loaded.files, (file) => parsedSource(file)?.methods?.flatMap((method) => method.proofs) ?? []);
+  connect(
+    program,
+    loaded.files,
+    (file) => parsedSource(file)?.methods?.flatMap((method) => method.proofs) ?? [],
+    sourceOf,
+  );
   if (clauses && !classes)
     for (const file of connected.flat()) clauses.read(loaded.virtual(file) ? file.slice(0, -3) : file);
   const names = functionNames(
-    connected.flat().flatMap((file) => program.getSourceFile(file) ?? []),
+    connected.flat().flatMap((file) => sourceOf(file) ?? []),
     // The path of the file that the user wrote.
     (file) => (loaded.virtual(file) ? file.replace(/\.[jt]s$/, '') : file),
     (source) => parsedSource(source.fileName)?.methods ?? [],
     collectors.moduleNames,
   );
-  const typeSources = types.flatMap((file) => program.getSourceFile(file) ?? []);
+  const typeSources = types.flatMap((file) => sourceOf(file) ?? []);
   const library = libraryImports(
     program,
     loaded.options,
@@ -1356,7 +1377,7 @@ async function checkProgram(
   const running = connected.flatMap((files) => runs(files));
   const near = new Set([...checked, ...running]);
   const apart = [...loaded.others, ...runs([...near, ...loaded.others], true)].filter((file) => !near.has(file));
-  const sourcesOf = (files: Iterable<string>) => [...files].flatMap((file) => program.getSourceFile(file) ?? []);
+  const sourcesOf = (files: Iterable<string>) => [...files].flatMap((file) => sourceOf(file) ?? []);
   const trustedCode = sourcesOf(checked).map((file) => [file, trustedBodies(file)] as const);
   const all = sourcesOf([...near, ...apart]);
   // A store in any of the files can give a static field another object.
@@ -2026,6 +2047,7 @@ async function checkClasses(
       return group.trusted.includes(name) ? inSource(signature, previous.loaded) : undefined;
     },
     classes,
+    ordinary: previous.loaded.program,
     firstCase,
     kinds: kinds || !!collectors.clauses,
   });

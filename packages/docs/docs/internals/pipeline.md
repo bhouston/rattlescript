@@ -1342,6 +1342,8 @@ For a nullable text field, `expandGetter` combines the heap tag with the stored 
 
 For `number | string` method inputs, `annotated` and `obligation` both use `numberOrString` to check that the input has one of those two kinds. A class instance or an array of that class uses an unrestricted value. A test with `Array.isArray` observes that value in the contract and in the body.
 
+**Programs for class proofs.** `rewriteProgram` prepares the class projections before creating a program. If every root already has lowered methods and no remaining text, `checkClasses` can reuse the ordinary program. The empty projections still supply distinct file identities for method names and proof dependencies. They keep ordinary functions and imports out of the class pass. A remaining constructor check, helper dependency that needs another projection or conflict with a global keeps the separate program and its type checks.
+
 **Classes in ordinary modules** take a second pass. The first pass skips them. Then `analyze` calls `checkClasses`, which runs the same stages with isolated checking on the files that contain contract classes. `classInputs` chooses those files, and `classesAsJavaScript` converts TypeScript classes to JavaScript with JSDoc types. `checkClasses` maps the results back to the TypeScript source.
 
 For method parameters and results, `annotation` in `ts-classes.ts` resolves a direct type alias for `number` or `string` at its use in the original TypeScript program. It writes the primitive into the projected JSDoc, including when an alias named `int` means any number.
