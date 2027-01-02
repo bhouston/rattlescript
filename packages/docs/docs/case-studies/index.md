@@ -120,7 +120,7 @@ The two [proof levels](../verification.md#proof-levels) describe what a proof re
 
 [Contract strength](../ai-agents.md#review-the-contract) describes what the contract says about the result. An exact contract allows one result for each input. We split exact contracts into **independent** and **repeated** according to whether they repeat the implementation. A **loose** contract allows several results for some input. **Undecided** includes unsupported and inconclusive reviews.
 
-These tables use the batch review of the study inventories. Individual project reviews in the scope sections can cover different sets of functions, including helpers. Read the two breakdowns separately. Each counts the same functions with nontrivial postconditions once. **Missing** counts study proofs without a matching result in the review run. Add it to either breakdown to recover the study total. A missing proof can reflect a failed check or an incomplete run.
+These tables use the batch review of the study inventories. The [glMatrix](gl-matrix.md) row also includes a focused review of its three vector scaling functions. Individual project reviews in the scope sections can cover different sets of functions, including helpers. Read the two breakdowns separately. Each counts the same functions with nontrivial postconditions once. **Missing** counts study proofs without a matching result in the review run. Add it to either breakdown to recover the study total. A missing proof can reflect a failed check or an incomplete run.
 
 When a review does not finish, the table retains the previous measurement.
 
@@ -149,7 +149,7 @@ When a review does not finish, the table retains the previous measurement.
 | Floating UI         |   32 |                21 |                14 |              3 |    32 |         4 |      18 |
 | Formal JavaScript   |   12 |                10 |                 3 |              1 |    17 |         1 |       0 |
 | Fuse.js             |   32 |                16 |                15 |              5 |    20 |         8 |       1 |
-| glMatrix            |    0 |               237 |                 3 |              8 |    45 |       181 |       0 |
+| glMatrix            |    0 |               240 |                 3 |              8 |    45 |       184 |       0 |
 | gltf-progressive    |   25 |                 9 |                 5 |              0 |    28 |         1 |       2 |
 | God's Eye View      |    0 |               138 |                10 |              2 |   121 |         5 |       0 |
 | Hono                |   42 |                 3 |                 9 |              3 |    30 |         3 |       0 |

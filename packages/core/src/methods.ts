@@ -79,6 +79,7 @@ import {
   extensionOf,
   importedScript,
   javascriptFile,
+  javascriptSource,
   ownModule,
   packageProblem,
   packageScript,
@@ -976,7 +977,7 @@ function contradiction(file: ts.SourceFile, key: string) {
 }
 
 // Only constant reads can also use explicit package files.
-function importedName(file: ts.SourceFile, name: string, constants = false) {
+function importedName(file: ts.SourceFile, name: string, constants = false, stripped?: ReadonlyMap<string, string>) {
   for (const node of file.statements) {
     if (!ts.isImportDeclaration(node) || !ts.isStringLiteral(node.moduleSpecifier)) continue;
     const bindings = node.importClause?.namedBindings;
@@ -985,7 +986,7 @@ function importedName(file: ts.SourceFile, name: string, constants = false) {
     const isDefault = node.importClause?.name?.text === name;
     const path =
       (binding ?? isDefault) &&
-      (importedScript(file.fileName, node.moduleSpecifier.text) ??
+      (importedScript(file.fileName, node.moduleSpecifier.text, stripped) ??
         (constants && packageScript(file.fileName, node.moduleSpecifier.text)));
     if (path) return { path, name: binding ? (binding.propertyName ?? binding.name).text : 'default' };
   }
@@ -1004,13 +1005,13 @@ export function stable<T extends ts.ClassDeclaration | ts.FunctionDeclaration | 
 const inherited = new Set(Object.getOwnPropertyNames(Object.prototype));
 
 // The file of the class that a JSDoc alias imports under its own name.
-function typedefFile(ref: ClassRef) {
+function typedefFile(ref: ClassRef, stripped?: ReadonlyMap<string, string>) {
   const tag = typedef(ref);
   const type = tag && ts.isJSDocTypedefTag(tag) && tag.typeExpression;
   if (!type || !ts.isJSDocTypeExpression(type) || !ts.isImportTypeNode(type.type)) return;
   const { argument, qualifier } = type.type;
   if (qualifier?.getText() !== ref.name || !ts.isLiteralTypeNode(argument)) return;
-  return importedScript(ref.file.fileName, (argument.literal as ts.StringLiteral).text);
+  return importedScript(ref.file.fileName, (argument.literal as ts.StringLiteral).text, stripped);
 }
 
 // The `@import` tags at the top level of a file.
@@ -1156,22 +1157,24 @@ export class Methods {
   private read(path: string, invalid?: Map<string, Error>) {
     const cached = this.files.get(path) ?? this.parsed.get(path);
     if (cached) return cached;
-    const text = this.checked?.generated?.get(path)?.text ?? ts.sys.readFile(path);
+    const erased = this.checked?.stripped.get(resolve(path));
+    const text = erased ?? this.checked?.generated?.get(path)?.text ?? ts.sys.readFile(path);
     if (text === undefined) {
       const source = path.replace(/\.js$/, '');
       if (typescriptFile.test(source) && ts.sys.fileExists(source))
         throw new Error(
           this.checked?.generated
             ? `Cannot use the import of ${source} here, because its classes have no contracts or cannot be checked`
-            : `--isolated reads only JavaScript files, and this import leads to ${source}. Check the file without --isolated`,
+            : `This import leads to ${source}. Select its erasable source explicitly or check without --isolated`,
         );
       throw new Error('Cannot resolve method dependency ' + path);
     }
-    const kind = javascriptFile.test(path)
-      ? ts.ScriptKind.JS
-      : path.endsWith('.tsx')
-        ? ts.ScriptKind.TSX
-        : ts.ScriptKind.TS;
+    const kind =
+      erased !== undefined || javascriptFile.test(path)
+        ? ts.ScriptKind.JS
+        : path.endsWith('.tsx')
+          ? ts.ScriptKind.TSX
+          : ts.ScriptKind.TS;
     const parse = (code: string) => ts.createSourceFile(path, code, ts.ScriptTarget.ES2022, true, kind);
     let source = parse(text);
     // `annotate` does this for the checked file itself.
@@ -1228,7 +1231,7 @@ export class Methods {
         : node.importClause?.name?.text === name
           ? 'default'
           : undefined;
-      const path = exported && importedScript(file.fileName, node.moduleSpecifier.text);
+      const path = exported && importedScript(file.fileName, node.moduleSpecifier.text, this.checked?.stripped);
       if (!path) continue;
       this.load(path);
       const found = this.consult(() => this.exported(path, exported, match, seen));
@@ -1263,7 +1266,7 @@ export class Methods {
     };
     const own = (name: string) => through(this.declaration({ file, name }, match, file.statements, inner) ?? null);
     const from = (module: ts.Expression, name: string) => {
-      const target = ts.isStringLiteral(module) && importedScript(path, module.text);
+      const target = ts.isStringLiteral(module) && importedScript(path, module.text, this.checked?.stripped);
       return target ? through(this.exported(target, name, match, inner)) : null;
     };
     for (const s of file.statements) {
@@ -1299,7 +1302,7 @@ export class Methods {
 
   /** An isolated function can copy the initializer of a frozen record with literal fields. */
   importedObject(name: string, file: ts.SourceFile) {
-    const binding = importedName(file, name);
+    const binding = importedName(file, name, false, this.checked?.stripped);
     if (!binding) return;
     const source = this.load(binding.path);
     for (const statement of source.statements) {
@@ -1342,7 +1345,7 @@ export class Methods {
   /** A direct import of an empty, stable subclass with the standard Error constructor. */
   importedError(id: ts.Identifier) {
     const file = id.getSourceFile();
-    const binding = importedName(file, id.text);
+    const binding = importedName(file, id.text, false, this.checked?.stripped);
     if (!binding || foreignWrites(file).changesPrototype) return;
     const source = this.load(binding.path);
     if (foreignWrites(source).changesPrototype) return;
@@ -1368,7 +1371,7 @@ export class Methods {
   /** The value of an imported constant. Set `at` for a name in a comment, to the node with the comment. */
   numericImport(id: ts.Identifier, at: ts.Node = id) {
     const file = at.getSourceFile();
-    const binding = importedName(file, id.text, !this.checked?.generated);
+    const binding = importedName(file, id.text, !this.checked?.generated, this.checked?.stripped);
     if (!binding) return;
     const method = ts.findAncestor(
       at,
@@ -1403,7 +1406,8 @@ export class Methods {
       if (!item) continue;
       const local = (item.propertyName ?? item.name).text;
       if (!s.moduleSpecifier) return this.moduleNumber(source, local, inner, new Set());
-      const module = ts.isStringLiteral(s.moduleSpecifier) && importedScript(path, s.moduleSpecifier.text);
+      const module =
+        ts.isStringLiteral(s.moduleSpecifier) && importedScript(path, s.moduleSpecifier.text, this.checked?.stripped);
       return module ? this.exportedNumber(module, local, inner) : undefined;
     }
   }
@@ -1443,7 +1447,7 @@ export class Methods {
       if (claim) throw new Error(claim);
       return value;
     }
-    const binding = importedName(source, name);
+    const binding = importedName(source, name, false, this.checked?.stripped);
     if (binding) return this.exportedNumber(binding.path, binding.name, modules);
   }
 
@@ -1462,7 +1466,7 @@ export class Methods {
     const named = importClause?.namedBindings;
     const binding = named && ts.isNamedImports(named) && named.elements.find((e) => e.name.text === ref.name);
     if (!binding || !ts.isStringLiteral(moduleSpecifier)) return;
-    const path = importedScript(ref.file.fileName, moduleSpecifier.text);
+    const path = importedScript(ref.file.fileName, moduleSpecifier.text, this.checked?.stripped);
     if (!path) return;
     const file = this.load(path);
     const name = (binding.propertyName ?? binding.name).text;
@@ -1506,7 +1510,7 @@ export class Methods {
         .map((extension) => resolve(dirname(fileName), type.name + extension))
         // Some file systems also find `zone.js` for `Zone.js`. The result must be the same on all of them.
         .find((file) => ts.sys.fileExists(file) && basename(ts.sys.realpath?.(file) ?? file) === basename(file));
-      if (path && (!this.imported(type) || typedefFile(type) === path))
+      if (path && (!this.imported(type) || typedefFile(type, this.checked?.stripped) === path))
         cls = this.declaration({ file: this.load(path), name: type.name }, ts.isClassDeclaration);
     }
     return cls;
@@ -2033,7 +2037,7 @@ export class Methods {
       const { argument, qualifier } = only;
       const path =
         ts.isLiteralTypeNode(argument) && ts.isStringLiteral(argument.literal)
-          ? importedScript(only.getSourceFile().fileName, argument.literal.text)
+          ? importedScript(only.getSourceFile().fileName, argument.literal.text, this.checked?.stripped)
           : undefined;
       return path && qualifier ? this.memberType({ file: this.load(path), name: qualifier.getText() }, key) : undefined;
     }
@@ -2386,7 +2390,7 @@ export class Methods {
           ? 'default'
           : name.text;
       try {
-        const path = importedScript(file.fileName, text);
+        const path = importedScript(file.fileName, text, this.checked?.stripped);
         cls = (path && this.consult(() => this.exported(path, exported, ts.isClassDeclaration))) || undefined;
       } catch {}
     }
@@ -2424,11 +2428,19 @@ export class Methods {
           yield other;
     // The other files of an isolated check. An ordinary check finds the subclasses in them, and `overridden` has those.
     const known = new Set([...this.filesOf(below)].map((file) => resolve(file.fileName)));
-    for (const path of this.checked?.generated ? [] : (this.checked?.auditInputs ?? []))
-      if (!known.has(resolve(path)) && ts.sys.fileExists(path))
-        for (const other of derivedClasses(this.read(resolve(path))))
-          if (match(other) && !includesClass([cls], other) && this.mayDerive(other, cls)) yield other;
+    if (!this.checked || this.checked.generated) return;
+    // All field and override queries in this projection inspect the same audit roots.
+    // Cache syntax only. Resolve the lineage and apply the caller's predicate each time.
+    this.auditRoots ??= this.checked.auditInputs.map((file) => ({ path: resolve(file) }));
+    for (const source of this.auditRoots) {
+      if (known.has(source.path)) continue;
+      source.classes ??= ts.sys.fileExists(source.path) ? derivedClasses(this.read(source.path)) : [];
+      for (const other of source.classes)
+        if (match(other) && !includesClass([cls], other) && this.mayDerive(other, cls)) yield other;
+    }
   }
+
+  private auditRoots?: { path: string; classes?: readonly ts.ClassLikeDeclaration[] }[];
 
   private sibling(
     owner: ts.ClassDeclaration,
@@ -3251,9 +3263,7 @@ export class Methods {
     const held = this.program()
       // A typed class root also needs the stability check. TypeScript can retain
       // a narrowing across an intervening write, getter or call.
-      .filter(
-        (file) => javascriptFile.test(file.fileName) || this.checked?.generated?.get(resolve(file.fileName))?.typed,
-      )
+      .filter((file) => javascriptSource(file) || this.checked?.generated?.get(resolve(file.fileName))?.typed)
       .flatMap((file) => placesOf(file).get(key) ?? [])
       .filter((place) => this.mayHold(place.object, cls) === true)
       .flatMap((place) => placeValue(place) ?? []);
@@ -3869,7 +3879,8 @@ export class Methods {
   // file imports can show that, also if it is another name that the file imports from there.
   private shownNumber({ file, name }: ClassRef, type: ts.TypeNode | undefined, seen: readonly ts.Node[]): boolean {
     const shows = (from: ts.SourceFile, module: ts.Expression | undefined, name: string, paths: string[]): boolean => {
-      const path = module && ts.isStringLiteral(module) && importedScript(from.fileName, module.text);
+      const path =
+        module && ts.isStringLiteral(module) && importedScript(from.fileName, module.text, this.checked?.stripped);
       if (!path) return false;
       const target = paths.includes(path) ? undefined : this.known(() => this.load(path));
       if (!target) return false;

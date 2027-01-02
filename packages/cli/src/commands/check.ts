@@ -1,3 +1,4 @@
+import { declarationCoverage } from '../coverage.js';
 import { checkFlags, selectOptions } from '@verifyscript/core/option-policy';
 import { heapMiB } from '../quantities.js';
 import { appendFileSync, writeFileSync } from 'node:fs';
@@ -6,7 +7,7 @@ import { defineCommand } from 'yargs-file-commands';
 import {
   leftOut,
   nullChecks,
-  projectOf,
+  checkProject,
   sourceOptions,
   strengthCounts,
   verificationOptions,
@@ -38,6 +39,17 @@ export const command = defineCommand({
       parser,
       'JavaScript, TypeScript or .vts files, or globs such as "src/**/*.ts". Without files, check the project of the nearest tsconfig.json',
     ).options({
+      discover: {
+        type: 'boolean',
+        conflicts: ['all', 'require-postconditions'],
+        describe: 'Select files with contracts as verification targets, keeping the others for dependency analysis',
+      },
+      coverage: {
+        type: 'boolean',
+        conflicts: ['watch', 'init-proof', 'proof', 'gen-tests', 'clause-coverage', 'require-clause-coverage'],
+        describe: 'Report declaration coverage and write coverage/verifyscript/index.html and coverage.json',
+      },
+      group: { type: 'string', requiresArg: true, describe: 'Run one named check from the root configuration' },
       'heap-size': {
         type: 'string',
         requiresArg: true,
@@ -108,7 +120,7 @@ export const command = defineCommand({
         conflicts: 'isolated',
         describe: 'Assume all consumers of exported default helper objects use static imports in this project',
       },
-      isolated: { type: 'boolean', describe: 'Check only annotated JavaScript functions and instance methods' },
+      isolated: { type: 'boolean', describe: 'Check JSDoc contracts in JavaScript and erasable TypeScript' },
       'contracts-only': {
         type: 'boolean',
         conflicts: ['all', 'isolated', 'require-postconditions'],
@@ -262,11 +274,16 @@ export const command = defineCommand({
     options.proofLevels = true;
     // A strict policy about contracts is a policy about the functions without one.
     options.contractsOnly =
-      (!args.files.length || !!args.contractsOnly) && !args.all && !args.isolated && !args.requirePostconditions;
+      (!args.files.length || !!args.contractsOnly || !!args.discover) &&
+      !args.all &&
+      !args.isolated &&
+      !args.requirePostconditions;
     if (args.traceSolver)
       options.onQuery = (timing) => console.error(JSON.stringify({ argv: process.argv.slice(2), ...timing }));
-    const { genTests, json } = args;
-    const load = () => projectOf(args, args.isolated ? '.js' : undefined);
+    const { genTests } = args;
+    const json = recovery.startup?.group || args.json;
+    const batch = recovery.startup?.settings?.batch;
+    const load = () => batch ?? checkProject(args);
     const github = args.format === 'github';
     let checked = 0;
     const minimum = github ? process.env.RTS_MINIMUM_COVERAGE : undefined;
@@ -310,7 +327,7 @@ export const command = defineCommand({
       ...(args.modular && { moduleBatches }),
       requireCore: args.requireCore,
       summaries,
-      ...leftOut(project),
+      ...(!batch && leftOut(project)),
       ...nullChecks(compilerOptions),
     };
     if (args.initProof !== undefined || args.proof !== undefined) {
@@ -394,7 +411,12 @@ export const command = defineCommand({
         heapLimitBytes: process.getBuiltinModule('node:v8').getHeapStatistics().heap_size_limit,
         peakRSSKiB: process.resourceUsage().maxRSS,
       };
-      const measured = { ...report, ...rest, metrics };
+      const measured = {
+        ...report,
+        ...rest,
+        metrics,
+        ...(!batch && args.coverage && { coverage: declarationCoverage(project, summaries, report) }),
+      };
       printReport(measured, true);
       return;
     }
@@ -417,7 +439,11 @@ export const command = defineCommand({
       }
     }
     printReport(
-      { ...report, ...rest },
+      {
+        ...report,
+        ...rest,
+        ...(!batch && args.coverage && { coverage: declarationCoverage(project, summaries, report) }),
+      },
       args.evidence || args.assumptions || json,
       github,
       options.warnNumberTypes,

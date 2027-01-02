@@ -42,7 +42,7 @@ Neither setting changes what the proof assumes. Two further options change what 
 - `assumeStableGlobals: true` assumes writes through parameters in unrelated modules leave globals and built-ins intact.
 - `assumeNoExternalAliasing: true` assumes unrelated modules cannot use another reference to mutate a checked instance. Check objects passed to callbacks or shared through caches before relying on this.
 
-Either option makes **all proofs in the run conditional**, including callers. `--require-core` rejects them. If only one group needs an assumption, use a separate config for that group and document why it holds. The [case studies](case-studies/index.md#comparing-check-settings) compare the settings on the same inputs.
+Either option makes **all proofs in the run conditional**, including callers. `--require-core` rejects them. If only one group needs an assumption, set it on that named check and document why it holds. The [case studies](case-studies/index.md#comparing-check-settings) compare the settings on the same inputs.
 
 ### Trace a write across files
 
@@ -113,31 +113,82 @@ Save the following as `theme.json`. For `release.json`, change the file to `src/
 }
 ```
 
-With VerifyScript installed at the root, add this script to `package.json`. Run `npm run verify` from there. The second command runs only if the first succeeds, so either failure fails the script.
+Use one root `verify.config.js` and set the `verify` script in `package.json` to `"vsc"`.
 
-```json
-{
-  "scripts": {
-    "verify": "vsc check --no-config --project theme.json && vsc check --no-config --project release.json"
-  }
-}
+```js
+export default {
+  checks: [
+    { name: 'theme', project: './theme.json' },
+    { name: 'release', project: './release.json', heapSize: '2g', queryResourceLimit: 2_000_000 },
+  ],
+};
 ```
+
+Run `npm run verify` to check both projects. To investigate one, run `npx vsc check --group release`. The CLI loads the config once, validates every group's options and runs the selected checks in order in separate processes. A failed check, an interruption or a group with no verified declarations fails the command. The remaining groups run after a failure unless you set `failFast: true` or pass `--fail-fast`.
+
+Each check needs a unique name and either `project` or `files`. Set numeric modes, assumptions, solver limits and heap sizes on individual checks. For example, a third group can check JavaScript methods with `{ name: 'classes', files: ['src/fsum.js'], isolated: true }`. An explicit Node heap limit conflicts with per-check heap settings. CLI proof flags apply to every selected group. Use `--no-config` for ad hoc files, other commands, watch mode or specialized output such as proof templates.
+
+Set output and policy options such as `json`, `review`, `requireStrength` and `requireCore` at the root. Run `npx vsc check --json --review` for one report. Inspect `groups` for each group's settings, status and proof locations, and `diagnostics[].group` for failures. The combined list counts a declaration once by source location. If checks overlap, the first supplies its summary and review. The combined proof lists assumptions from all checks. Two functions with the same name in different files still count twice.
 
 For a case study, use the same arguments in the project's entry in [projects.json](https://github.com/bhouston/verifyscript/blob/main/studies/expansion/projects.json). These are the verification and inventory fields only.
 
 ```json
 {
-  "args": ["--no-config", "--project", "theme.json"],
-  "moreArgs": [["--no-config", "--project", "release.json"]],
+  "args": [],
   "roots": ["src"],
   "total": 2,
   "proofs": ["src/theme.ts#matches", "src/release.ts#matches"]
 }
 ```
 
-The script checks the contracts. The [study runner](https://github.com/bhouston/verifyscript/blob/main/studies/expansion/compare.mjs) also checks the count. It runs `check --json --review` with `args` and then each list in `moreArgs`. The [inventory check](https://github.com/bhouston/verifyscript/blob/main/studies/expansion/inventory.mjs) requires a clean diagnostic list and the expected production total. It takes only summaries with `postconditions > trivialPostconditions`, rejects duplicate source paths paired with the same function name and compares the sorted pairs with `proofs`. Each pair consumes one occurrence of its name in `verified`. The example gives two proofs out of two. Omitting the second check, running the first twice or replacing either clause with `@ensures true` fails the inventory. Adding another clause to one function still counts it once.
+The script checks the contracts. The [study runner](https://github.com/bhouston/verifyscript/blob/main/studies/expansion/compare.mjs) also checks the count. It runs `check --json --review` with the root config. The [inventory check](https://github.com/bhouston/verifyscript/blob/main/studies/expansion/inventory.mjs) requires a clean diagnostic list and the expected production total. It takes only summaries with `postconditions > trivialPostconditions`, rejects duplicate source paths paired with the same function name and compares the sorted pairs with `proofs`. Each pair consumes one occurrence of its name in `verified`. The example gives two proofs out of two. Omitting the second check, running the first twice or replacing either clause with `@ensures true` fails the inventory. Adding another clause to one function still counts it once.
 
-For larger examples see the root scripts in [Understand-Anything](https://github.com/bhouston/Understand-Anything/blob/verifyscript-contracts/package.json) and [T3 Code](https://github.com/bhouston/t3code/blob/verifyscript-contracts/package.json). The former builds the core package and uses the default, extra and loops configurations. The latter uses the default project and separate release and theme projects. Inspect every group's resolved inputs and keep the union of production roots in the inventory.
+Inspect every group's resolved inputs and keep the union of production roots in the inventory.
+
+## Discover contracts and measure coverage
+
+To check a large JavaScript source tree, put the following in `verify.config.js` and run `npm run verify` with the package script `"verify": "vsc"`.
+
+```js
+export default {
+  files: ['src'],
+  discover: true,
+  isolated: true,
+  coverage: true,
+};
+```
+
+`discover` scans directories and globs for files with contracts, including files added later. It uses the same detection as a TypeScript project, so a malformed annotation can still produce a diagnostic. Files without contracts remain available for dependency and write analysis. An empty selection fails. Use `npx vsc check --discover --coverage src` to try discovery without isolated checking. Projects selected with `project` already discover contracts.
+
+`isolated` checks annotated declarations under [isolation assumptions](verification.md). Leave it off when you need whole-program checks. Discovery alone does not enable isolation.
+
+`coverage` prints a summary and writes a browsable report to `coverage/verifyscript/index.html` and data to `coverage/verifyscript/coverage.json`. With `--json`, stdout includes the same data under `coverage`. A completed run reports coverage even if a contract fails. The command keeps its usual exit status.
+
+The numerator counts implementations with a proved postcondition beyond literal `true`. A function with three such clauses counts once. The denominator includes functions, methods, accessors, arrows and callbacks across the selected sources, including files without annotations. Constructors, declaration files and unannotated test files excluded by the project loader do not count. Choose roots that exclude test and generated code. A coverage report describes only those roots. This differs from [clause coverage](diagnostics.md#find-clauses-that-did-not-get-a-proof), which counts obligations within contracts.
+
+### Bound worker memory for isolated checks
+
+If a long isolated check runs out of solver memory, set `batchSize` on that check. This example reuses a worker for up to three target files before starting a fresh worker.
+
+```js
+export default {
+  files: ['src'],
+  discover: true,
+  isolated: true,
+  batchSize: 3,
+  coverage: true,
+};
+```
+
+Batching requires `isolated: true`. The CLI first determines which files need to be checked together. Each such unit gets its own verification call with the project’s compiler options and declarations. Files outside the unit remain available for source audits. A proof still assumes that runtime values satisfy the declared types.
+
+`batchSize` controls when the worker is recycled. If the next unit would exceed the limit, it starts in a new worker. A unit larger than the limit runs intact in a worker of its own. Changing the limit leaves the verification inputs for each unit unchanged.
+
+The default `batchOrder: 'path'` schedules units by resolved path with forward slashes in code unit order. Set `batchOrder: 'input'` to schedule each unit at the first occurrence of one of its files in the input list. Use `--progress` to log each batch to stderr.
+
+In JSON, `groups[].batches` lists each worker’s files, elapsed milliseconds, counts and status. Each batch lists its `units` with their files and status. A diagnostic’s one-based `unit` number follows path order within its check, even when workers run in input order. A single batched check has the name `default`.
+
+Coverage counts the full selection once, including files without contracts. A worker crash preserves completed units and marks the interrupted unit incomplete. Later units can still run unless the check was cancelled or `--fail-fast` stopped it. Skipped or incomplete units set `complete: false`, fail the command and suppress partial coverage.
 
 ## Select files with globs
 
@@ -155,6 +206,21 @@ export default defineConfig({
 ```
 
 Use either `files` or `project`. Each [glob](cli-guide.md#name-files-with-globs) must match a source file. With neither setting, `vsc check` uses the nearest `tsconfig.json`.
+
+## Check erasable TypeScript
+
+An isolated check can name `.ts`, `.mts` and `.cts` files alongside JavaScript. It requires a Node.js runtime with `module.stripTypeScriptTypes`. The check strips TypeScript syntax in memory and uses each source file's original path and positions. Source modules do not run. Config files still run as Node.js code.
+
+```js
+module.exports = {
+  isolated: true,
+  files: ['src/format.ts', 'src/units.ts', 'src/round.js'],
+};
+```
+
+Write the input and result types in JSDoc. Isolated proofs assume those declarations hold at runtime. A TypeScript annotation such as `n: 1` supplies no such fact. List the TypeScript helpers a proof needs in the same check. Type-only imports disappear. Enums, parameter properties, decorators and TSX require a different check. To use TypeScript's checked signatures, omit `isolated` and check the project.
+
+By default, the CLI still discovers the applicable `tsconfig.json`. If isolated files span independent projects, you can add `project: false` to the config alongside `files` and `isolated: true`. This skips project discovery, including compiler options and declaration files supplied by the projects. Use it only if the default runtime model and explicitly selected packs describe those inputs. Keep interacting files together so the verifier can see writes across files.
 
 ## Override a setting
 
@@ -210,12 +276,12 @@ Run `npx vsc > major.tla.ts` and check the result with [FormalJS](exports/formal
 
 The config uses camelCase names for [CLI flags](cli-guide.md). Unknown settings and invalid value types are errors.
 
-| Commands                         | Settings                                                                                                                                                                                                                                                             |
-| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Check, build, suggest and replay | `lib`, `types`, `schemaPlugins`, `approvedContracts`, `float64`, `mixed`, `safeInteger`, `inlineCalls`, `failFast`, `requireCertificates`, `requirePostconditions`, `queryResourceLimit`, `queryTimeoutMs`                                                           |
-| Check                            | `all`, `closedRegexImports`, `strictStores`, `warnNumberTypes`, `traceSolver`, `evidence`, `assumptions`, `review`, `reviewChanges`, `requireStrength`, `allowWeak`, `clauseCoverage`, `requireClauseCoverage`, `watch`, `workers`, `progress`, `reporter`, `format` |
-| Check and replay                 | `isolated`                                                                                                                                                                                                                                                           |
-| Check, suggest, replay and test  | `json`                                                                                                                                                                                                                                                               |
-| Build                            | `checkedExports`, `outDir`                                                                                                                                                                                                                                           |
+| Commands                         | Settings                                                                                                                                                                                                                                                                                                           |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Check, build, suggest and replay | `lib`, `types`, `schemaPlugins`, `approvedContracts`, `float64`, `mixed`, `safeInteger`, `inlineCalls`, `failFast`, `requireCertificates`, `requirePostconditions`, `queryResourceLimit`, `queryTimeout`                                                                                                           |
+| Check                            | `checks`, `heapSize`, `discover`, `coverage`, `all`, `closedRegexImports`, `strictStores`, `warnNumberTypes`, `traceSolver`, `evidence`, `assumptions`, `review`, `reviewChanges`, `requireStrength`, `allowWeak`, `clauseCoverage`, `requireClauseCoverage`, `watch`, `workers`, `progress`, `reporter`, `format` |
+| Check and replay                 | `isolated`                                                                                                                                                                                                                                                                                                         |
+| Check, suggest, replay and test  | `json`                                                                                                                                                                                                                                                                                                             |
+| Build                            | `checkedExports`, `outDir`                                                                                                                                                                                                                                                                                         |
 
 Use comma-separated strings for `lib`, `types`, `schemaPlugins` and `approvedContracts`, as on the command line. Commands that need files, such as `test`, `replay` and `suggest`, read them from `files`. The [Node API](api.md) does not load this file.

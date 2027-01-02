@@ -4,7 +4,7 @@ import ts from 'typescript';
 import { classInvariants, contractClass } from './methods.js';
 import { hasContractTag } from './contract-expression.js';
 import { boundArrow } from './module-scope.js';
-import { javascriptFile } from './extensions.js';
+import { javascriptSource } from './extensions.js';
 import { statesContract } from './frontend.js';
 import { marker } from './lowering.js';
 import { location } from './unsupported.js';
@@ -144,7 +144,7 @@ export function numberWarnings(
       if (owner) warn(owner.at, owner.name, owner.type.getText().replace(/\s*\n[\s*]*/g, ' '), owner.result);
       return;
     }
-    if (javascriptFile.test(node.getSourceFile().fileName))
+    if (javascriptSource(node.getSourceFile()))
       for (const doc of ts.getJSDocCommentsAndTags(node))
         if (ts.isJSDoc(doc) && doc.parent === node)
           // A type that a comment declares counts where code uses it.

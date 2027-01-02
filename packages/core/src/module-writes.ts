@@ -2,7 +2,7 @@ import { isEntryDeclaration } from './entry-value.js';
 import ts from 'typescript';
 import { bodyTags, clauseCalls, confusedLimit, limitName, operations, trustedBody } from './contract-expression.js';
 import { errorChecks } from '@verifyscript/ir';
-import { javascriptFile } from './extensions.js';
+import { javascriptSource } from './extensions.js';
 import { bindingName, unnamedType } from './jsdoc-numeric.js';
 import { bindingOf, bindingsOf, isAmbient, isFileVar, isGlobal, isVoidZero, namesOf } from './scopes.js';
 import { fail, replacesNames, Unsupported } from './unsupported.js';
@@ -530,7 +530,7 @@ const isOutput = (given: ts.Expression) => {
  * a file without one can run as a script. A type and an import that only a type uses are not in the JavaScript.
  */
 const staysModule = (file: ts.SourceFile) => {
-  const typed = !javascriptFile.test(file.fileName);
+  const typed = !javascriptSource(file);
   return file.statements.some((node) => {
     if (ts.isImportDeclaration(node))
       return typed ? !node.importClause : node.moduleSpecifier.getText().slice(1, -1) !== '@verifyscript/core';

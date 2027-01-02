@@ -38,6 +38,8 @@ import {
   declarationFile,
   implementationFile,
   javascriptFile,
+  javascriptSource,
+  erasableFile,
   relativePath,
   sourceOfMethod,
   typescriptFile,
@@ -302,10 +304,7 @@ const inClass = (node: ts.Node, offset: number): boolean =>
 // `{Array}` in a comment of a .js file. TypeScript reads it as `any[]`, and reports it only if `noImplicitAny` is on.
 // The methods of a class cannot use such an array.
 const bareArray = (source: ts.SourceFile, error: ts.Diagnostic) =>
-  error.code === 2314 &&
-  errorText(error) === 'Array' &&
-  javascriptFile.test(source.fileName) &&
-  !inClass(source, error.start!);
+  error.code === 2314 && errorText(error) === 'Array' && javascriptSource(source) && !inClass(source, error.start!);
 
 // Convert a type error, with a hint for a declaration that an isolated check leaves out.
 function typeError(error: ts.Diagnostic, parsed?: Parsed): Diagnostic {
@@ -364,7 +363,7 @@ const stopsLoading = ({ code }: ts.Diagnostic) =>
 // A module can test for a host global before loading its adapter. A missing name
 // under typeof gives 'undefined'. Reading the global itself still needs its types.
 function hostTest(source: ts.SourceFile, error: ts.Diagnostic) {
-  if (!javascriptFile.test(source.fileName) || !libraryName(error)) return false;
+  if (!javascriptSource(source) || !libraryName(error)) return false;
   const id = namesOf(source)
     .get(errorText(error))
     ?.find((id) => id.getStart() === error.start);
@@ -392,7 +391,7 @@ function hostTest(source: ts.SourceFile, error: ts.Diagnostic) {
 
 // JavaScript subtracts a comparison as 0 or 1. Leave other arithmetic errors to TypeScript.
 function subtractsComparison(source: ts.SourceFile, { code, start }: ts.Diagnostic) {
-  if ((code !== 2362 && code !== 2363) || start === undefined || !javascriptFile.test(source.fileName)) return false;
+  if ((code !== 2362 && code !== 2363) || start === undefined || !javascriptSource(source)) return false;
   function visit(node: ts.Node): boolean {
     if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.MinusToken) {
       let side = code === 2362 ? node.left : node.right;
@@ -1325,7 +1324,7 @@ async function checkProgram(
     cases: [],
     reasons: [],
   };
-  if (connection && !classes) result.typeErrors = stoppingErrors(loaded, connection.groups.flat());
+  if (connection && !classes && loaded.program) result.typeErrors = stoppingErrors(loaded, connection.groups.flat());
   if (loaded.rejected) return { ...result, diagnostics: loaded.rejected };
   const { program, parsedSource } = loaded;
   if (config.strictStores && !classes) {
@@ -2273,8 +2272,8 @@ function validate(paths: string[], build: boolean, config: Options) {
   const mode = config.numericMode ?? 'mixed';
   if (mode !== 'safe-integer' && mode !== 'float64' && mode !== 'mixed') throw new Error('Invalid numeric mode');
   const roots = paths.map((path) => resolve(path)).filter((path) => !declarationFile.test(path));
-  if (config.isolated && (build || roots.some((file) => !javascriptFile.test(file))))
-    throw new Error('Isolated verification requires JavaScript inputs');
+  if (config.isolated && (build || roots.some((file) => !javascriptFile.test(file) && !erasableFile.test(file))))
+    throw new Error('Isolated verification requires JavaScript or erasable TypeScript inputs');
   if (!roots.length) throw new Error('Provide at least one source file');
 }
 

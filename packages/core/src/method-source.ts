@@ -222,6 +222,7 @@ export class MethodSources {
   /** Present only when selecting calls for the checked field summary experiment. */
   readonly frames?: Pick<Options, 'onCheckedFrame'>;
   /** Include skipped files in isolated source audits without making them proof roots. */
+  readonly stripped: ReadonlyMap<string, string>;
   readonly auditInputs: readonly string[];
 
   constructor(
@@ -238,16 +239,19 @@ export class MethodSources {
       frames,
       auditInputs = inputs,
       written,
+      stripped = new Map<string, string>(),
     }: {
       classes?: (ClassInputs & ClassScope) | Pick<ClassInputs, 'generated'>;
       unsetField?: UnsetField;
       inputs?: readonly string[];
       frames?: Pick<Options, 'onCheckedFrame'>;
       auditInputs?: readonly string[];
+      stripped?: ReadonlyMap<string, string>;
       written?: () => ts.Program;
     } = {},
   ) {
     this.inputs = inputs;
+    this.stripped = stripped;
     this.auditInputs = auditInputs;
     this.frames = frames;
     this.unsetField = unsetField;
@@ -293,7 +297,10 @@ export class MethodSources {
     const { shared } = this;
     if (!shared.has(path)) {
       const file = this.declarations(path);
-      shared.set(path, file && javascriptFile.test(path) ? parseScript(path, file.text) : file);
+      shared.set(
+        path,
+        file && (javascriptFile.test(path) || this.stripped.has(resolve(path))) ? parseScript(path, file.text) : file,
+      );
     }
     return shared.get(path);
   }
@@ -343,7 +350,12 @@ export class MethodSources {
   /** Whether a projection can import another file: the import can have no other meaning. */
   canImport(file: string, importer: string) {
     const path = resolve(file);
-    if (path === resolve(importer) || this.refused.has(path) || !javascriptFile.test(path) || mapped(path))
+    if (
+      path === resolve(importer) ||
+      this.refused.has(path) ||
+      (!javascriptFile.test(path) && !this.stripped.has(path)) ||
+      mapped(path)
+    )
       return false;
     const name = './' + basename(path);
     const found = ts.resolveModuleName(name, path, this.options, this.host).resolvedModule?.resolvedFileName;

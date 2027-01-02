@@ -25,7 +25,7 @@ React, d3-array, Understand-Anything and T3 Code still need supplemental groups 
 
 [The inventory](inventory.mjs) counts JavaScript and TypeScript function bodies in the production paths listed in `roots` on the fork. That includes methods, accessors, arrows, nested functions and callbacks. It excludes constructors, declarations without bodies and test files. The count includes any helpers extracted on the branch. The reports describe those changes and each proof's input assumptions. A proof of a helper leaves its callers and the rest of the library unchecked.
 
-The glMatrix job also checks the [output writes](https://github.com/bhouston/gl-matrix/blob/verifyscript-contracts/verification/writes.mjs) on dense arrays. Its separate `writes.json` records checks of typed function bodies that omit the final return. These checks do not contribute to the verified function total.
+The [glMatrix contracts](https://github.com/bhouston/gl-matrix/tree/verifyscript-contracts/src) check the destination array and its returned identity together on the original JavaScript declarations. Each function has one entry in the inventory.
 
 ## Contracts on the original project
 
@@ -39,7 +39,7 @@ The [Three.js study](https://github.com/bhouston/three.js/tree/verifyscript-cont
 
 ## Measuring the effect of strict stores
 
-Select `strict_stores` in **Study coverage** or add `--strict-stores` after the target directory in the local command. For each project the runner checks the same contracted source twice, once with the default settings and once with `--strict-stores`. For projects with patches, it applies the patch before both checks. The comparison skips inventory assertions, supplementary writes and contract review. Run ordinary coverage separately to check the inventory.
+Select `strict_stores` in **Study coverage** or add `--strict-stores` after the target directory in the local command. For each project the runner checks the same contracted source twice, once with the default settings and once with `--strict-stores`. The comparison skips inventory assertions and contract review. Run ordinary coverage separately to check the inventory.
 
 Each project's artifact includes the two sets of raw reports and `strict-stores.json`. The comparison counts each file and qualified name once if its verified contract has a nontrivial postcondition. It lists losses and gains separately, records the baseline diagnostic count and includes new diagnostics with their reasons. A diagnostic can affect several proofs. Only explicit affected declarations appear under `affected`.
 

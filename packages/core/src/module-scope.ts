@@ -26,7 +26,7 @@ import {
   compilesTo,
   extensionOf,
   implementationFile,
-  javascriptFile,
+  javascriptSource,
   mapped,
   pathCandidates,
   relativePath,
@@ -930,7 +930,7 @@ export function moduleValue(
   const kind = ts.getCombinedNodeFlags(declaration) & ts.NodeFlags.BlockScoped;
   const problem = !kind && ts.isVariableDeclaration(declaration) && varProblem(declaration, checker);
   if (problem) return problem;
-  const lost = statement && javascriptFile.test(declaration.getSourceFile().fileName) && lostConstantType(statement);
+  const lost = statement && javascriptSource(declaration.getSourceFile()) && lostConstantType(statement);
   if (lost) return lost;
   const table =
     kind !== ts.NodeFlags.Let && ts.isVariableDeclaration(declaration) && moduleTable(declaration, checker, constants);
@@ -1616,7 +1616,7 @@ export function constant(
   closedCollections = false,
 ) {
   const kind = node.declarationList.flags & ts.NodeFlags.BlockScoped;
-  const lost = javascriptFile.test(node.getSourceFile().fileName) && lostConstantType(node);
+  const lost = javascriptSource(node.getSourceFile()) && lostConstantType(node);
   for (const d of node.declarationList.declarations) {
     if (inertArrowBinding(d)) continue;
     const math = mathPattern(d);

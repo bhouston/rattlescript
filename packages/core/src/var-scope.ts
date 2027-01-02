@@ -1,6 +1,6 @@
 import { basename } from 'node:path';
 import ts from 'typescript';
-import { javascriptFile, relativePath } from './extensions.js';
+import { javascriptSource, relativePath } from './extensions.js';
 import { commentType, isNative } from './syntax.js';
 import { bindingsOf, namesOf } from './scopes.js';
 import { fail, findJsx, location } from './unsupported.js';
@@ -204,7 +204,7 @@ const emitted = (d: ts.Declaration) =>
  */
 export function isModule(file: ts.SourceFile, checker: ts.TypeChecker | undefined) {
   if (/\.m[jt]s$/.test(file.fileName)) return true;
-  const typed = !javascriptFile.test(file.fileName);
+  const typed = !javascriptSource(file);
   const value = (name: ts.Node) => ts.isIdentifier(name) && declarationsOf(name, checker!).some(emitted);
   return file.statements.some((node) => {
     if (ts.isImportDeclaration(node))
@@ -553,8 +553,7 @@ export function moduleRecord(d: ts.Node | undefined, checker: ts.TypeChecker) {
   const type = d.type.types.find(ts.isTypeReferenceNode);
   if (!type || type.typeArguments || !ts.isIdentifier(type.typeName)) return;
   const file = d.getSourceFile();
-  if (!isModule(file, checker) || isNative(file) || javascriptFile.test(file.fileName) || namesOf(file).has('eval'))
-    return;
+  if (!isModule(file, checker) || isNative(file) || javascriptSource(file) || namesOf(file).has('eval')) return;
   const symbol = checker.getSymbolAtLocation(type.typeName);
   const [shape, other] = symbol?.declarations ?? [];
   if (
@@ -666,7 +665,7 @@ export function moduleScalar(
     file.isDeclarationFile ||
     !isModule(file, checker) ||
     isNative(file) ||
-    javascriptFile.test(file.fileName) ||
+    javascriptSource(file) ||
     namesOf(file).has('eval')
   )
     return;
