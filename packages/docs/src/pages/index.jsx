@@ -213,7 +213,11 @@ const featureLinks = {
   ],
   'null and undefined': [issue(2698, 'Unguarded reads with arbitrary dictionary keys')],
   'Generic functions': [issue(2767, 'Mapped results and overlapping fields')],
-  Classes: [issue(3110, 'Sharing partially initialized instances'), issue(3322, 'Early reads in imported classes')],
+  Classes: [
+    ['Update a field in a method or function', '/docs/classes#update-a-field-in-a-method-or-function'],
+    issue(3110, 'Sharing partially initialized instances'),
+    issue(3322, 'Early reads in imported classes'),
+  ],
   'Proofs checked without the solver': [issue(503, 'Rounded arithmetic')],
   'Writes to object parameters': [issue(3108, 'Unrelated writes'), issue(4017, 'Fields preserved across loops')],
   'Arrays of objects': [issue(2679, 'Unions of array types')],
