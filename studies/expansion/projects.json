@@ -1221,7 +1221,7 @@
   "d3-array": {
     "upstream": "d3/d3-array",
     "base": "24c015e4d894ee44af6cf6a2cc9e300b1885b0d9",
-    "ref": "0cd010131fc2fbc71523646e6179523b02ea89eb",
+    "ref": "e46d104c5163a9e1262c4b5d482f02068021a71b",
     "roots": ["src"],
     "total": 151,
     "proofs": [
@@ -1700,7 +1700,7 @@
   "immer": {
     "upstream": "immerjs/immer",
     "base": "06364d1444eb72619418154391762dc589c65890",
-    "ref": "2c362ed6d4b998cd30a6c69af45b878aef549ee3",
+    "ref": "d14250cc445bd993f1cfd361dd19eb6cd74fa6ff",
     "roots": ["src"],
     "total": 197,
     "proofs": [
@@ -4511,7 +4511,7 @@
   "react": {
     "upstream": "react/react",
     "base": "599f5cd016e136d27f191af4312be13d20284397",
-    "ref": "b602712891a6c0fbd1a265e9c7fba20e96a7aa97",
+    "ref": "1657c9c3faa1317e6853bba6f39df132dd15f62b",
     "roots": [
       "packages/react/src",
       "packages/react-dom/src",
@@ -7334,7 +7334,7 @@
   "Understand-Anything": {
     "upstream": "KnowifyLab/Understand-Anything",
     "base": "c52a8315e7e6df3c56cac6313a3d3dd9cbd7900a",
-    "ref": "c478e902cbd05e36d72e6bb8fb89e135472efacb",
+    "ref": "682ce11b136e0d9fdea3a21ab7653b28e1f66eb0",
     "manager": "pnpm@10.6.2",
     "setup": ["prepare"],
     "roots": [
@@ -9682,7 +9682,7 @@
   "t3code": {
     "upstream": "pingdotgg/t3code",
     "base": "6e9e48ccb4560914e9bd1013ead8555a9d5b0437",
-    "ref": "ef1e09f1a10b74249350ce9a3e33f4c12717473e",
+    "ref": "b82b8bf68218dc77c35dbfa53ccf19a3e90e7ed1",
     "manager": "pnpm@12.26.0",
     "roots": ["packages/shared/src"],
     "total": 4185,
