@@ -51,6 +51,76 @@ function originsOf(graph: ReturnType<typeof copiedValues>, value: ts.Expression)
   return found;
 }
 
+test('unchecked arguments reuse direct origins in discovery order but compare each member separately (#4355)', () => {
+  const file = join(directory, 'unchecked-member.ts');
+  writeFileSync(
+    file,
+    `
+const bag: { item: any } = { item: "initial" };
+bag.item = "direct";
+function use(p: { x: number; y: number }) { return p; }
+use(bag.item);
+`,
+  );
+  const program = ts.createProgram([file], { noLib: true, strict: true });
+  const unit = program.getSourceFile(file)!;
+  const checker = program.getTypeChecker();
+  const compared: string[] = [];
+  const graph = copiedValues(
+    [unit],
+    checker,
+    () => '',
+    (type, _target, [name]) => {
+      const text = checker.typeToString(type);
+      compared.push(`${name} ${text}`);
+      if (name === 'y' && text === '"direct"') return;
+      return { message: text };
+    },
+  );
+  const parameter = unit.statements.find(ts.isFunctionDeclaration)!.parameters[0]!.name as ts.Identifier;
+  const copied = graph.copied(
+    () => undefined,
+    () => true,
+  );
+  const lookups = vi.spyOn(checker, 'getSymbolAtLocation');
+  // The assignment is one step away. The initializer is reached through the bag.
+  expect(copied(parameter, ['x'])).toContain('"direct"');
+  expect(copied(parameter, ['y'])).toContain('"initial"');
+  expect(copied(parameter, ['x'])).toContain('"direct"');
+  expect(compared).toEqual(['x "direct"', 'y "direct"', 'y "initial"']);
+  expect(lookups.mock.calls.filter(([node]) => node.getText() === 'item')).toHaveLength(1);
+});
+
+test('a recursive any argument cannot justify ignoring a tuple mismatch (#4355)', () => {
+  const file = join(directory, 'recursive-argument.ts');
+  writeFileSync(
+    file,
+    `
+interface Array<T> { [n: number]: T; length: number }
+type Pair = [Pair, Pair];
+let input: any;
+input = [input, input];
+function use(p: Pair) { return p; }
+use(input);
+`,
+  );
+  const program = ts.createProgram([file], { noLib: true, strict: true });
+  const unit = program.getSourceFile(file)!;
+  const checker = program.getTypeChecker();
+  const graph = copiedValues(
+    [unit],
+    checker,
+    () => '',
+    (type, target) => (checker.isTypeAssignableTo(type, target) ? undefined : { message: 'tuple mismatch' }),
+  );
+  const parameter = unit.statements.find(ts.isFunctionDeclaration)!.parameters[0]!.name as ts.Identifier;
+  const copied = graph.copied(
+    () => undefined,
+    () => true,
+  );
+  expect(copied(parameter)).toContain('tuple mismatch');
+});
+
 test('repeated reads of an indexed type share complete depth searches (#3133)', () => {
   const file = join(directory, 'indexed.ts');
   writeFileSync(
