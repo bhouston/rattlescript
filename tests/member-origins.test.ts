@@ -202,6 +202,12 @@ test.each<[string, string, string, string]>([
   ],
   [
     'Box.get',
+    'two aliases sharing a store but reading different paths',
+    "export function f(flag: boolean, k: string) { const o = new Box(); const a: any = {}, b: any = {}; const same = flag ? a : b; same.item = { left: {}, right: o }; same.item.left[k] = 'x'; a.item.right[k] = 'x'; return o.get(); }",
+    "return f(true, 'n');",
+  ],
+  [
+    'Box.get',
     'a list of type any',
     "export function f(k: string) { const o = new Box(); const box: any = []; const same = box; same.push(o); box[0][k] = 'x'; return o.get(); }",
     "return f('n');",
@@ -252,6 +258,11 @@ test.each<[string, string, string]>([
   ],
   ['read', 'a right value', held('set(p: PI): void { this.a = p; } poison(): void { this.a.n = 2; }')],
   ['read', 'a write before only reads', held('set(p: PI): void { this.a = p; } seen(): unknown { return this.a.n; }')],
+  [
+    'Box.get',
+    'repeated aliases to objects outside the checked instance',
+    "export function f(flag: boolean, k: string) { const o = new Box(); const a: any = {}, b: any = {}; const same = flag ? a : b; same.item = { left: {}, right: {} }; same.item.left[k] = 'x'; same.item.right[k] = 'x'; return o.get(); }",
+  ],
   [
     'Box.get',
     'another container of type any',

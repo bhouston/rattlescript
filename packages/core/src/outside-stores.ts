@@ -357,8 +357,7 @@ export function outsideStores(
     if (fits(type, compared)) return true;
     // An interface can fit a generic class for some arguments, but no array or `Map` is an object of one.
     const [cls, other] = a ? [a, compared] : [b, type];
-    const container = checker.isArrayLikeType(other) || isCollection(other);
-    if (cls && !container) return fitsClass(cls, other);
+    if (cls && !checker.isArrayLikeType(other) && !isCollection(other)) return fitsClass(cls, other);
     if (cls?.typeParameters) return !!cls.heritageClauses;
     // `T[]` can be any array, and `Map<K, V>` any `Map`.
     const [from, to] = [type, compared] as ts.TypeReference[];
@@ -670,6 +669,9 @@ export function outsideStores(
         for (const from of takeNamed(other)) add(named.get(from)!);
         if (!namedOnly && !dictionary(other)) for (const from of takeShapes(other)) add(shapes.get(from)!);
       }
+      // The owner starts the conversion search, but its direct comparison already failed.
+      // Only dictionaries and intersections have additional rules in sees.
+      if (namedOnly || (!owner.isIntersection() && !dictionary(owner))) found.delete(owner);
       cache.set(owner, others);
     }
     for (const other of others) if ((namedOnly ? names : other === owner ? sees : seesGiven)(type, other)) return true;

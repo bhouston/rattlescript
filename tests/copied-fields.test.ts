@@ -1605,6 +1605,35 @@ export const go = (v?: number): number => {
   }
 });
 
+test('dense and sparse roots retain writes across bitmap word boundaries (#4349)', () => {
+  const file = join(directory, 'dense-roots.ts');
+  const writes = Array.from({ length: 67 }, (_, i) => `a.x = ${i};`);
+  writeFileSync(
+    file,
+    `function read(flag: boolean, a: any, b: any, c: any) {
+    const either = flag ? a : b;
+    ${writes.join(' ')}
+    b.x = 67;
+    c.x = 68;
+    return either.x;
+  }`,
+  );
+  const program = ts.createProgram([file], { noLib: true, strict: true });
+  const input = program.getSourceFile(file)!;
+  const graph = copiedValues(
+    [input],
+    program.getTypeChecker(),
+    () => '',
+    () => undefined,
+  );
+  const fn = input.statements[0] as ts.FunctionDeclaration;
+  const result = fn.body!.statements.at(-1) as ts.ReturnStatement;
+  const values = originsOf(graph, result.expression!)
+    .filter(ts.isNumericLiteral)
+    .map((node) => Number(node.text));
+  expect(values).toEqual(Array.from({ length: 68 }, (_, i) => i));
+});
+
 test('overlapping roots retain each alias store and its source order (#4231)', () => {
   const file = join(directory, 'alias-roots.ts');
   writeFileSync(
@@ -1633,16 +1662,28 @@ function read(c: boolean, a: any, b: any, first: number, second: number, unrelat
   expect(values.filter((name) => ['first', 'second', '0'].includes(name))).toEqual(['first', 'second']);
 });
 
-test('searches that share a large part find the same origins as searches of their own (#3846)', () => {
+test('searches that share a large part find the same origins as searches of their own despite frequent leaves (#3846, #4351)', () => {
   const file = join(directory, 'shared-search.ts');
   const size = 200;
   // The value of type any connects all the members, so the search of each use gets to all of them.
   const members = Array.from({ length: size }, (_, i) => `bag.k${i} = { v: bag.k0, w: bag };`);
   const uses = [0, 1, 2, 3].map(
     (i) => `function put${i}(p${i}: { n: number }) { bag.a${i} = p${i}; }
-function use${i}(own${i}: any, c: boolean) { return c ? bag.a${i} : own${i}; }`,
+function use${i}(own${i}: any, c: boolean) { return c ? bag.a${i} : flag ? other : own${i}; }`,
   );
-  writeFileSync(file, `const bag: any = {};\nfunction fill() { ${members.join(' ')} }\n${uses.join('\n')}\n`);
+  // Each of the three returns has more hits than the bag, but leads only to cfg.
+  writeFileSync(
+    file,
+    `
+declare const cfg: any;
+declare const flag: boolean;
+function getCfg(): any { if (flag) return cfg; if (flag) return cfg; return cfg; }
+const other = [${'getCfg(),'.repeat(size + 20)}];
+const bag: any = {};
+function fill() { ${members.join(' ')} }
+${uses.join('\n')}
+`,
+  );
   const program = ts.createProgram([file], { noLib: true, strict: true });
   const source = program.getSourceFile(file)!;
   const graphOf = () =>
@@ -1658,9 +1699,16 @@ function use${i}(own${i}: any, c: boolean) { return c ? bag.a${i} : own${i}; }`,
     .map(({ body }) => (body!.statements[0] as ts.ReturnStatement).expression!);
   const textsOf = (graph: ReturnType<typeof copiedValues>, value: ts.Expression) =>
     [...new Set(originsOf(graph, value))].map((node) => `${node.pos} ${node.getText()}`).toSorted();
+  const fill = source.statements.filter(ts.isFunctionDeclaration).find(({ name }) => name!.text === 'fill')!;
+  const last = fill.body!.statements.at(-1) as ts.ExpressionStatement;
+  const literal = (last.expression as ts.BinaryExpression).right as ts.ObjectLiteralExpression;
   const shared = graphOf();
   values.forEach((value, i) => {
+    // Expanding this member inspects its properties for spreads. Only the first search needs to do that.
+    const visits = vi.spyOn(literal.properties, 'filter');
     const found = textsOf(shared, value);
+    expect(visits.mock.calls.length > 0).toBe(i === 0);
+    visits.mockRestore();
     // The first search of a graph is always one of its own.
     expect(found).toEqual(textsOf(graphOf(), value));
     expect(found.some((text) => text.endsWith(` p${(i + 1) % 4}`))).toBe(true);
