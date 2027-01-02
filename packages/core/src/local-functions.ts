@@ -1,5 +1,5 @@
 import ts from 'typescript';
-import { arrayWrites } from './array-reads.js';
+import { arrayWrites, collectionWrites, reflectedWrites, writesOf } from './write-index.js';
 import {
   arrayType,
   hasDate,
@@ -24,7 +24,7 @@ import {
   sortParts,
 } from '@verifyscript/ir';
 import { constantFits, numericAnnotationName, typeFits } from './jsdoc-numeric.js';
-import { isAccess, pureParameters, reflected } from './module-writes.js';
+import { accessKey, directWrite, isAccess, pureParameters } from './module-writes.js';
 import { parameterType } from './signature-types.js';
 import { platformFile } from './library.js';
 import { givesPromise, resultAnnotation } from './lower-await.js';
@@ -62,25 +62,12 @@ import { pairShape } from './records.js';
 const elsewhere =
   'A function inside a function can be a const, be called at once, or be passed to an array method or to a checked function. It cannot be stored in another way or returned';
 
-const assigns = ({ kind }: ts.BinaryOperatorToken) =>
-  kind >= ts.SyntaxKind.FirstAssignment && kind <= ts.SyntaxKind.LastAssignment;
-
 const cannotAssign =
   'A function inside a function cannot assign. Return the new value and assign it where the function is called';
 
 /** What a node writes to, if it is a write: the left side of an assignment, or what `++`, `--` and `delete` change. */
 function written(node: ts.Node): ts.Expression | undefined {
-  if (ts.isBinaryExpression(node) && assigns(node.operatorToken)) return node.left;
-  if (
-    (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) &&
-    (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken)
-  )
-    return node.operand;
-  if (ts.isDeleteExpression(node)) return node.expression;
-  // `for (x of xs)` assigns to a variable that is declared elsewhere.
-  if ((ts.isForOfStatement(node) || ts.isForInStatement(node)) && !ts.isVariableDeclarationList(node.initializer))
-    return node.initializer;
-  return;
+  return directWrite(node)?.target;
 }
 
 /** Whether only the file of a constant can reach its list, record or collection, by its name. */
@@ -110,8 +97,6 @@ function keepsObject(at: ts.VariableDeclaration, checker: ts.TypeChecker): boole
   return !leaves(at.getSourceFile());
 }
 
-const collectionWrites = new Set(['set', 'add', 'delete', 'clear', 'getOrInsert', 'getOrInsertComputed']);
-
 const collects = (node: ts.Expression) =>
   ts.isNewExpression(node) &&
   ts.isIdentifier(node.expression) &&
@@ -128,27 +113,18 @@ function changesOwner(owner: string, method: string): boolean {
   return owner.endsWith('Array') && (arrayWrites.has(method) || method.startsWith('set'));
 }
 
-/** The functions of `Object` and `Reflect` that change their first argument. */
-const reflectedWrites = new Set([
-  'assign',
-  'defineProperties',
-  'defineProperty',
-  'deleteProperty',
-  'set',
-  'setPrototypeOf',
-]);
-
-/** The object that a call of a built-in function changes, as in `d.setTime(0)` and `Object.assign(o, p)`. */
+/** The object that a call of a built-in function changes, as in `d.setTime(0)` and `xs.push(v)`. */
 function changedByCall(node: ts.CallExpression, checker: ts.TypeChecker): ts.Expression | undefined {
-  if (reflectedWrites.has(reflected(node) ?? '')) return node.arguments[0];
+  const index = writesOf(node.getSourceFile());
+  const change = index.calls.get(node);
   const called = unwrap(node.expression);
   if (!isAccess(called)) return;
   // `Date.prototype.setTime.call(d, 0)`
   const inner = unwrap(called.expression);
-  const passed = ['call', 'apply'].includes(accessName(called) ?? '') && isAccess(inner);
-  const callee = passed ? inner : called;
-  const object = passed ? node.arguments[0] : called.expression;
-  const name = accessName(callee);
+  const passed = ['call', 'apply'].includes(accessKey(called)?.text ?? '') && isAccess(inner);
+  const callee = change?.method ?? (passed ? inner : called);
+  const object = change?.receiver ?? (passed ? node.arguments[0] : called.expression);
+  const name = accessKey(callee)?.text;
   if (!name || !object) return;
   const type = checker.getNonNullableType(checker.getTypeAtLocation(callee.expression));
   // Without the built-in type only the name says it. Many other objects have an `add` or a `set`, such as the class list
@@ -166,13 +142,6 @@ function changedByCall(node: ts.CallExpression, checker: ts.TypeChecker): ts.Exp
         });
   return changes ? object : undefined;
 }
-
-const accessName = (node: ts.PropertyAccessExpression | ts.ElementAccessExpression) =>
-  ts.isPropertyAccessExpression(node)
-    ? node.name.text
-    : ts.isStringLiteralLike(node.argumentExpression)
-      ? node.argumentExpression.text
-      : undefined;
 
 /**
  * What a function writes to in an argument, unless the parameter itself gets another value, or in an object of the
@@ -235,20 +204,7 @@ function changedObject(
     const value = ts.isForOfStatement(loop) ? loop.expression : from.initializer;
     return value && !seen.includes(from) ? root(value, [...seen, from]) : undefined;
   };
-  /** What an assignment to a pattern writes to, as in `[m.id] = ids`. */
-  const targets = (node: ts.Expression): ts.Expression[] => {
-    const at = unwrap(node);
-    if (ts.isArrayLiteralExpression(at)) return at.elements.flatMap(targets);
-    if (ts.isObjectLiteralExpression(at))
-      return at.properties.flatMap((p) => {
-        if (ts.isPropertyAssignment(p)) return targets(p.initializer);
-        if (ts.isSpreadAssignment(p)) return targets(p.expression);
-        return ts.isShorthandPropertyAssignment(p) ? [p.name] : [];
-      });
-    if (ts.isSpreadElement(at)) return targets(at.expression);
-    // A default, as in `[m.id = 1] = ids`.
-    return ts.isBinaryExpression(at) && assigns(at.operatorToken) ? targets(at.left) : [at];
-  };
+  const { operations, reflections } = writesOf(fn.getSourceFile());
   /** Whether a value is that of a parameter if it has one, as in `m || {}`. */
   const orParameter = (value: ts.Expression | undefined): boolean => {
     const at = value && unwrap(value);
@@ -267,16 +223,25 @@ function changedObject(
       const given = ts.isBindingElement(node) || node.initializer || loop;
       if (given && ts.isIdentifier(node.name) && !orParameter(node.initializer)) replaced.add(symbol(node.name));
     }
-    const target = written(node);
-    for (const to of target ? targets(target) : []) {
+    for (const to of operations.get(node)?.leaves ?? []) {
       if (!ts.isIdentifier(to)) found.push([to, to, false]);
       // `m ??= {}` and `m = m ?? {}` keep an object that is there.
       else if (!ts.isBinaryExpression(node) || !(keeps.has(node.operatorToken.kind) || orParameter(node.right)))
         replaced.add(symbol(to));
       if (ts.isIdentifier(to)) reassigned.add(symbol(to));
     }
-    const object = ts.isCallExpression(node) && changedByCall(node, checker);
-    if (object) found.push([object, object, true]);
+    if (ts.isCallExpression(node)) {
+      const reflection = reflections.get(node);
+      if (reflection && (reflectedWrites.has(reflection.name) || reflection.name === 'setPrototypeOf')) {
+        const [target, , , receiver] = reflection.args;
+        if (target) found.push([target, target, true]);
+        // Reflect.set can invoke a setter on the target or create a property on the explicit receiver.
+        if (reflection.name === 'set' && receiver) found.push([receiver, receiver, true]);
+      } else {
+        const object = changedByCall(node, checker);
+        if (object) found.push([object, object, true]);
+      }
+    }
     ts.forEachChild(node, visit);
   };
   if (body) visit(body);

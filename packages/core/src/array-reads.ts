@@ -2,6 +2,9 @@ import ts from 'typescript';
 import { basename } from 'node:path';
 import { anything, arrayKinds, arrayType, scalarUnion } from './declared-sorts.js';
 import { builtIn } from './extensions.js';
+import { arrayWrites, writesOf } from './write-index.js';
+import { writeAt } from './module-writes.js';
+export { arrayWrites } from './write-index.js';
 import { unwrapped } from './field-types.js';
 import type { Fn } from '@verifyscript/ir';
 import { platformGlobal } from './library.js';
@@ -40,31 +43,9 @@ const reads = new Set([
   'entries',
   'reduceRight',
 ]);
-/** The methods that change an array in place. */
-export const arrayWrites = new Set([
-  'copyWithin',
-  'fill',
-  'pop',
-  'push',
-  'reverse',
-  'shift',
-  'sort',
-  'splice',
-  'unshift',
-]);
-
-// Whether an assignment, ++, -- or delete changes this expression.
+/** A direct write to this expression, including a target inside a pattern. */
 export function written(node: ts.Expression): boolean {
-  const { parent } = node;
-  return (
-    ts.isDeleteExpression(parent) ||
-    ((ts.isPrefixUnaryExpression(parent) || ts.isPostfixUnaryExpression(parent)) &&
-      (parent.operator === ts.SyntaxKind.PlusPlusToken || parent.operator === ts.SyntaxKind.MinusMinusToken)) ||
-    (ts.isBinaryExpression(parent) &&
-      parent.left === node &&
-      parent.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
-      parent.operatorToken.kind <= ts.SyntaxKind.LastAssignment)
-  );
+  return !!writeAt(node);
 }
 
 /** A list whose elements have no single supported shape still has a length.
@@ -297,6 +278,9 @@ export function checkArrayReads(
         ? checker.getShorthandAssignmentValueSymbol(use)
         : checker.getSymbolAtLocation(node);
       if (target !== symbol) return;
+      const index = writesOf(node.getSourceFile());
+      const mutation = index.receivers.get(node);
+      if (mutation && arrayWrites.has(index.calls.get(mutation)!.name)) changed(mutation);
       if ((ts.isPropertyAccessExpression(use) || ts.isElementAccessExpression(use)) && use.expression === node) {
         if (written(use)) changed(use);
         if (methodTest(use, checker) || (ts.isTypeOfExpression(use.parent) && builtInMethod(use, checker))) return;
@@ -304,7 +288,6 @@ export function checkArrayReads(
         if (ts.isCallExpression(use.parent) && use.parent.expression === use) {
           const method = use.name.text;
           if (reads.has(method)) return;
-          if (arrayWrites.has(method)) changed(use.parent);
           fail(use.parent, unsupportedMethod(method));
         }
       }

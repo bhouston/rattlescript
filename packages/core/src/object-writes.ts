@@ -45,6 +45,7 @@ import {
   scalarIn,
   type Policy,
 } from './declared-sorts.js';
+import { type Access, directWrite, reflected, keyOf as syntaxKey } from './write-index.js';
 import { unionMembers } from './field-types.js';
 import { checked, taggedShape } from './tagged-unions.js';
 import { iterate, literalArgument } from './lower-arrays.js';
@@ -99,7 +100,6 @@ import { isLemma, proofOnly, commentReturnType, commentType } from './syntax.js'
 import { fail, location, Unsupported } from './unsupported.js';
 
 type Callable = (ts.FunctionDeclaration | ts.ArrowFunction) & { body: ts.Block };
-type Access = ts.PropertyAccessExpression | ts.ElementAccessExpression;
 
 /** Whether the key is no literal, as in `r[i]`. */
 const isCalculated = (node: Access): node is ts.ElementAccessExpression =>
@@ -127,9 +127,8 @@ const within = (index: Expr, length: number): Expr =>
   }));
 
 function keyOf(node: Access): string {
-  if (ts.isPropertyAccessExpression(node)) return node.name.text;
-  if (ts.isStringLiteral(node.argumentExpression) || ts.isNumericLiteral(node.argumentExpression))
-    return node.argumentExpression.text;
+  // The object lowering treats templates as calculated indices, even without a substitution.
+  if (!isCalculated(node)) return syntaxKey(node)!;
   return fail(node, 'Use a literal field name for an object that can change, as in a.x or a["x"]');
 }
 
@@ -237,14 +236,8 @@ const unwrap = (node: ts.Expression): ts.Expression =>
 
 /** The target of an assignment, `++` or `--`. */
 export function written(node: ts.Node): ts.Expression | undefined {
-  if (ts.isBinaryExpression(node)) {
-    const { kind } = node.operatorToken;
-    return kind >= ts.SyntaxKind.FirstAssignment && kind <= ts.SyntaxKind.LastAssignment
-      ? unwrap(node.left)
-      : undefined;
-  }
-  if (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node))
-    return compoundOperator(node.operator) ? unwrap(node.operand) : undefined;
+  const write = directWrite(node);
+  if (write?.kind === 'assignment' || write?.kind === 'update') return unwrap(write.target);
 }
 
 // Both the value and the cell must use exactly the same unconstrained T.
@@ -745,8 +738,7 @@ export function objectChangers(
           return true;
         if (
           ts.isCallExpression(node) &&
-          ts.isPropertyAccessExpression(node.expression) &&
-          node.expression.getText() === 'Object.assign' &&
+          reflected(node) === 'assign' &&
           node.arguments[0] &&
           fromParameter(node.arguments[0], fn, checker)
         )
@@ -1849,11 +1841,7 @@ export class ObjectWrites {
         return { sort: 'boolean', expr: { kind: 'binary', op: '===', left, right, loc: location(node) } };
       }
       const callee = calleeOf(node, checker);
-      if (
-        ts.isPropertyAccessExpression(node.expression) &&
-        node.expression.getText() === 'Object.assign' &&
-        passed.length
-      )
+      if (reflected(node) === 'assign' && passed.length)
         fail(node, 'Write each field of the object separately, as in a.x = v');
       if (!this.changing.has(callee!) && !passed.length) {
         // The callee could keep an object or return it, and a write would then change what the caller knows of it.
