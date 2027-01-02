@@ -1,4 +1,4 @@
-import { combined, parallelStores, unroll } from './object-fields.js';
+import { absentField, bindFields, readField, writeSaved, combined, parallelStores, unroll } from './object-fields.js';
 import { validMatrixIndex } from './verified-es.js';
 // Describes a method and its callees to lowerBody of frontend.ts, and lowers the forms that use objects:
 // `this`, fields, references and method calls. The design is in docs/design/object-ir.md. A method with
@@ -3027,7 +3027,6 @@ function lowerWith(
       index?: Expr,
     ): Typed {
       const { sort } = declared;
-      const path = object.object?.path && object.object.path + '.' + key;
       const when = object.object?.type?.tagged?.find((f) => f.name === key)?.when;
       if (when) {
         const tag = field(when.tag, { sort: when.sort }, method);
@@ -3043,11 +3042,11 @@ function lowerWith(
           ),
         };
       }
-      return {
-        sort,
-        expr: { kind: 'field', loc, object: object.expr, field: key, ...(index && { index }), ...(entry && { entry }) },
-        ...(sort === 'object' && { object: { ...reference(declared), path } }),
-      };
+      return readField(object, key, sort, loc, {
+        entry,
+        index,
+        object: sort === 'object' ? reference(declared) : undefined,
+      });
     }
 
     /** The field that a path such as `this.min.x` in `@preserves` or `@writes` names. */
@@ -6001,17 +6000,7 @@ function lowerWith(
         if (!target?.domain || !target.declared) return;
         const loc = location(node);
         access(self, left.name.text, 'read', left, {});
-        const absent = (value: bigint): Expr => ({
-          kind: 'binary',
-          op: '===',
-          left: target.kind,
-          right: { kind: 'literal', value, loc },
-          loc,
-        });
-        const test: Expr =
-          target.domain.null && target.domain.undefined
-            ? { kind: 'binary', op: '||', left: absent(0n), right: absent(1n), loc }
-            : absent(target.domain.null ? 0n : 1n);
+        const test = absentField(target.kind, loc, target.domain);
         return [{ kind: 'if', test, yes: storeNullish(lowering, target, left.getText(), right, scope), else: [], loc }];
       }
       if (!op && operator !== ts.SyntaxKind.EqualsToken) return;
@@ -6431,14 +6420,19 @@ function lowerWith(
       }
       for (const { key, declared, id, resizes: array } of places.toReversed()) {
         statements.push({ kind: 'const', name: '#stored' + id, expr: assigned(stored, declared, right), loc });
-        const { sort, refinement } = declared;
-        const domain = refinement && numericRefinement(refinement, '#stored' + id, loc, false, sort);
-        if (domain) statements.push({ kind: 'assert', expr: domain, refinement: declared.refinement!, loc });
-        const object = name(id, '#owner');
-        const next = name(id, '#stored');
-        const old: Expr = { kind: 'field', object, field: key, loc };
-        const value = array ? shorter('#shorter' + id, next, old) : next;
-        statements.push({ kind: 'write', object, field: key, value, loc });
+        statements.push(
+          ...writeSaved(
+            {
+              key,
+              object: name(id, '#owner'),
+              sort: declared.sort,
+              refinement: declared.refinement,
+              resize: array ? (next, old) => shorter('#shorter' + id, next, old) : undefined,
+            },
+            '#stored' + id,
+            loc,
+          ),
+        );
       }
       return statements;
     }
@@ -6488,33 +6482,21 @@ function lowerWith(
       const owner = object.object?.type;
       if (!owner || object.object?.union || object.object?.nil || !pattern.elements.length)
         return fail(init, 'Expected an object of a known class with fields to read');
-      const loc = location(init);
-      const name = '#pattern' + temporaries++;
-      const saved: Typed = { ...object, expr: { kind: 'var', name, loc } };
-      const result: Stmt[] = [{ kind: 'const', name, expr: object.expr, loc }];
-      for (const item of pattern.elements) {
-        const key = item.propertyName ?? item.name;
-        if (!ts.isIdentifier(key) || !ts.isIdentifier(item.name) || item.dotDotDotToken || item.initializer)
-          fail(item, 'Name each field separately, as in const { x, y } = point');
+      return bindFields(lowering, scope, pattern, object, '#pattern' + temporaries++, (saved, key, item) => {
         const predicates =
-          init.kind === ts.SyntaxKind.ThisKeyword && pattern.elements.length === 1 && predicateKeys(key.text);
+          init.kind === ts.SyntaxKind.ThisKeyword && pattern.elements.length === 1 && predicateKeys(key);
         if (predicates) {
           callbackRecords.set(item, predicates);
-          continue;
+          return;
         }
-        const declared = data(object, key.text, item, undefined, views);
+        const declared = data(object, key, item, undefined, views);
         const instance = declared.type && methods.classDeclaration(declared.type);
         if ((declared.sort === 'object' && !instance && !declared.view) || declared.nullable || declared.missing)
           fail(item, 'Declare this field in a separate const');
-        const slot = field(key.text, declared, item, owner);
-        access(object, key.text, 'read', item, {});
-        const id = lowering.introduce(item.name, scope);
-        scope.set(id, declared.sort);
-        const value = load(saved, slot, declared, location(item));
-        if (value.object) lowering.methods!.known.set(id, value.object);
-        result.push({ kind: 'const', name: id, expr: value.expr, loc });
-      }
-      return result;
+        const slot = field(key, declared, item, owner);
+        access(object, key, 'read', item, {});
+        return load(saved, slot, declared, location(item));
+      });
     }
 
     /** Each arm initializes the same open lets, in the same order. */

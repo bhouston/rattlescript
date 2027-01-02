@@ -78,7 +78,7 @@ import { platformFile, platformGlobal } from './library.js';
 import { parameterType } from './signature-types.js';
 import { isObjectKeys } from './lower-records.js';
 import { pairShape, reading, recordShape, refuseKey } from './records.js';
-import { combined, parallelStores, unroll } from './object-fields.js';
+import { absentField, bindFields, readField, writeSaved, combined, parallelStores, unroll } from './object-fields.js';
 import { compoundOperator, type ObjectType, type Typed } from './scalar.js';
 import { arrowBinding, declarations, functionBinding, inertArrowBinding, resolveSymbol } from './module-scope.js';
 import {
@@ -1748,7 +1748,18 @@ export class ObjectWrites {
       const field = this.field(shape, key, node);
       if (field.shape && !field.dense && !field.view) this.refuseClass(node, checker.getTypeAtLocation(node));
       const loc = location(node);
-      const expr: Expr = { kind: 'field', loc, object: value.expr, field: key, ...(mode.entry && { entry: true }) };
+      const result = readField(value, key, field.sort, loc, {
+        entry: mode.entry,
+        object: field.shape
+          ? ({
+              shape: field.shape,
+              dense: field.dense,
+              view: field.view,
+              ...(field.optional && { nil: 'undefined' }),
+            } as Reference)
+          : undefined,
+      });
+      const { expr } = result;
       if (field.view && field.optional && !testing) {
         return once(lowering, { sort: 'object', expr }, ({ expr }) => ({
           sort: 'object',
@@ -1762,19 +1773,7 @@ export class ObjectWrites {
           ),
         }));
       }
-      return {
-        sort: field.sort,
-        expr,
-        ...(field.shape && {
-          object: {
-            shape: field.shape,
-            dense: field.dense,
-            view: field.view,
-            ...(field.optional && { nil: 'undefined' }),
-            path: value.object?.path + '.' + key,
-          } as Reference,
-        }),
-      };
+      return result;
     };
 
     /** `every` and `some` of typed arrays and dense array contracts, quantified over the visible cells. */
@@ -2513,25 +2512,19 @@ export class ObjectWrites {
         owner.expr.kind === 'var' &&
         !owner.expr.guard &&
         owner.expr.name;
-      const write = (key: string, refinement: string | undefined, test?: Expr): Stmt[] => {
-        const domain = refinement ? numericRefinement(refinement, '#stored' + id, loc, false, field.sort) : undefined;
-        const other: Expr = { kind: 'field', object: name('#owner'), field: key, loc };
-        const expr =
-          domain && test
-            ? { kind: 'binary', op: '||', left: { kind: 'unary', op: '!', operand: test, loc }, right: domain, loc }
-            : domain;
-        return [
-          ...(expr ? [{ kind: 'assert', expr, refinement: refinement!, loc } as Stmt] : []),
+      const write = (key: string, refinement: string | undefined, test?: Expr) =>
+        writeSaved(
           {
-            kind: 'write',
             object: name('#owner'),
-            field: key,
-            value: test ? { kind: 'conditional', test, yes: name('#stored'), else: other, loc } : name('#stored'),
-            loc,
-            ...(direct && { objectParameter: direct }),
+            key,
+            sort: field.sort,
+            refinement,
+            test,
+            objectParameter: direct || undefined,
           },
-        ];
-      };
+          '#stored' + id,
+          loc,
+        );
       const writes: Stmt[] = [
         { kind: 'const', name: '#stored' + id, expr: stored.expr, loc },
         ...(place
@@ -2548,13 +2541,7 @@ export class ObjectWrites {
       }
       if (nullish) {
         // Only the owner and field read run unconditionally. Keep calls and range checks inside the branch.
-        const test: Expr = {
-          kind: 'binary',
-          op: '==',
-          loc,
-          left: { kind: 'field', object: name('#owner'), field: key, loc },
-          right: { kind: 'literal', value: null, loc },
-        };
+        const test = absentField({ kind: 'field', object: name('#owner'), field: key, loc }, loc);
         return [...before, { kind: 'if', test, yes: writes, else: [], loc }];
       }
       return [...before, ...writes];
@@ -2728,19 +2715,22 @@ export class ObjectWrites {
         ) {
           const { value, shape } = object(lowering, first.initializer, scope, {});
           if (shape.length) {
-            return first.name.elements.map((part) => {
-              const key = part.propertyName ?? part.name;
-              if (part.initializer || part.dotDotDotToken || !ts.isIdentifier(part.name) || !ts.isIdentifier(key))
-                return fail(part, 'Use named fields without defaults in an object pattern');
-              const field = this.field(shape, key.text, part);
-              if (field.optional || (field.sort === 'object' && !field.view))
-                return fail(part, 'Destructure only scalar and required typed array fields');
-              const name = lowering.introduce(part.name, scope, true);
-              scope.set(name, field.sort);
-              if (field.view) known.set(name, { shape: [], view: field.view } as Reference);
-              const loc = location(part);
-              return { kind: 'const', name, expr: { kind: 'field', object: value.expr, field: key.text, loc }, loc };
-            });
+            return bindFields(
+              lowering,
+              scope,
+              first.name,
+              value,
+              '#pattern' + this.temporaries++,
+              (saved, key, part) => {
+                const field = this.field(shape, key, part);
+                if (field.optional || (field.sort === 'object' && !field.view))
+                  return fail(part, 'Destructure only scalar and required typed array fields');
+                return readField(saved, key, field.sort, location(part), {
+                  object: field.view ? ({ shape: [], view: field.view } as Reference) : undefined,
+                });
+              },
+              true,
+            );
           }
         }
         const made = first?.initializer && unwrap(first.initializer);

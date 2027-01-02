@@ -1,9 +1,9 @@
 import { validLoopCount } from './verified-es.js';
 import ts from 'typescript';
-import { sortParts, type Sort, type Stmt, type Expr } from '@verifyscript/ir';
+import { numericRefinement, sortParts, type Sort, type Stmt, type Expr } from '@verifyscript/ir';
 import type { Scope } from './loop-inference.js';
 import { marker, type Lowering } from './lowering.js';
-import { binary, compoundOperator, numeric, type Typed } from './scalar.js';
+import { binary, compoundOperator, numeric, type ObjectType, type Typed } from './scalar.js';
 import { fail, location } from './unsupported.js';
 
 const unwrap = (node: ts.Expression): ts.Expression =>
@@ -141,4 +141,95 @@ export function unroll(
   // Another loop can have a var of the name, with the same symbol.
   counters.delete(checker.getSymbolAtLocation(counter.name)!);
   return statements;
+}
+
+/** Resolve the class or shape first. Both then read the same heap slot. */
+export function readField(
+  receiver: Typed,
+  key: string,
+  sort: Sort,
+  loc: Expr['loc'],
+  { entry, index, object }: { entry?: boolean; index?: Expr; object?: ObjectType } = {},
+): Typed {
+  const parent = receiver.object?.path;
+  const path = parent && parent + '.' + key;
+  return {
+    sort,
+    expr: { kind: 'field', object: receiver.expr, field: key, loc, ...(entry && { entry }), ...(index && { index }) },
+    ...(object && { object: { ...object, path } }),
+  };
+}
+
+/** An object pattern reads its receiver once, then binds each field in source order. */
+export function bindFields(
+  lowering: Lowering,
+  scope: Scope,
+  pattern: ts.ObjectBindingPattern,
+  receiver: Typed,
+  name: string,
+  read: (saved: Typed, key: string, item: ts.BindingElement) => Typed | undefined,
+  shadow = false,
+): Stmt[] {
+  const loc = receiver.expr.loc;
+  const saved: Typed = { ...receiver, expr: { kind: 'var', name, loc } };
+  const result: Stmt[] = [{ kind: 'const', name, expr: receiver.expr, loc }];
+  for (const item of pattern.elements) {
+    const key = item.propertyName ?? item.name;
+    if (!ts.isIdentifier(key) || !ts.isIdentifier(item.name) || item.dotDotDotToken || item.initializer)
+      fail(item, 'Name each field separately, as in const { x, y } = point');
+    const value = read(saved, key.text, item);
+    if (!value) continue;
+    const id = lowering.introduce(item.name, scope, shadow);
+    scope.set(id, value.sort);
+    if (value.object) lowering.methods!.known.set(id, value.object);
+    result.push({ kind: 'const', name: id, expr: value.expr, loc: location(item) });
+  }
+  return result;
+}
+
+/** A nullable scalar uses null/undefined directly or a separate presence tag on a class. */
+export function absentField(value: Expr, loc: Expr['loc'], tags?: { null: boolean; undefined: boolean }): Expr {
+  if (!tags) return { kind: 'binary', op: '==', left: value, right: { kind: 'literal', value: null, loc }, loc };
+  const is = (tag: bigint): Expr => ({
+    kind: 'binary',
+    op: '===',
+    left: value,
+    right: { kind: 'literal', value: tag, loc },
+    loc,
+  });
+  if (tags.null && tags.undefined) return { kind: 'binary', op: '||', left: is(0n), right: is(1n), loc };
+  return is(tags.null ? 0n : 1n);
+}
+
+interface Slot {
+  key: string;
+  object: Expr;
+  sort: Sort;
+  refinement?: string;
+  objectParameter?: string;
+  /** A calculated tuple key selects just one of several possible fields. */
+  test?: Expr;
+  resize?: (next: Expr, old: Expr) => Expr;
+}
+
+/** Check the declared range before updating the heap. A conditional store only
+ * owes this proof on the selected arm. The value is already evaluated. */
+export function writeSaved(slot: Slot, name: string, loc: Expr['loc']): Stmt[] {
+  const { object, key, sort, refinement, test, objectParameter, resize } = slot;
+  const domain = refinement && numericRefinement(refinement, name, loc, false, sort);
+  const expr: Expr | undefined =
+    domain && test
+      ? { kind: 'binary', op: '||', left: { kind: 'unary', op: '!', operand: test, loc }, right: domain, loc }
+      : domain || undefined;
+  const old: Expr = { kind: 'field', object, field: key, loc };
+  const next: Expr = { kind: 'var', name, loc };
+  const value: Expr = test
+    ? { kind: 'conditional', test, yes: next, else: old, loc }
+    : resize
+      ? resize(next, old)
+      : next;
+  const result: Stmt[] = [];
+  if (expr) result.push({ kind: 'assert', expr, refinement: refinement!, loc });
+  result.push({ kind: 'write', object, field: key, value, loc, ...(objectParameter && { objectParameter }) });
+  return result;
 }
