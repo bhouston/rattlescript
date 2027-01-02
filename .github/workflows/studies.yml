@@ -66,7 +66,14 @@ jobs:
           node-version-file: release/.nvmrc
       - run: pnpm install --frozen-lockfile --ignore-scripts
         working-directory: release
-      - name: Check the published CLI
+      - uses: actions/checkout@v7
+        with:
+          path: current
+          ref: 86d4623e0d74f720fd526fb75589ff936fbf204a
+          persist-credentials: false
+      - run: pnpm install --frozen-lockfile && pnpm --filter verifyscript... run build
+        working-directory: current
+      - name: Cross-check diagnostic on main
         env:
           VERSION: 0.0.26
           NAME: ${{ matrix.name }}
@@ -78,6 +85,7 @@ jobs:
           if test -f "tooling/diffs/$NAME.diff"; then
             export CANDIDATE_DIFF="$PWD/tooling/diffs/$NAME.diff"
           fi
+          mv tsconfig.json parent-tsconfig.json
           node tooling/release.mjs "$NAME" "$PWD/target"
       - uses: actions/upload-artifact@v7
         if: always()

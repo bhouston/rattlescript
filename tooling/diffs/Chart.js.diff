@@ -84,6 +84,44 @@ index 74d6347..8c638a9 100644
        jiti: 2.7.0
        typescript: 6.0.3
        yargs: 18.2.1
+diff --git a/src/helpers/helpers.easing.ts b/src/helpers/helpers.easing.ts
+index 7595b67..aaabeb2 100644
+--- a/src/helpers/helpers.easing.ts
++++ b/src/helpers/helpers.easing.ts
+@@ -125,6 +125,11 @@ function easeOutQuint(t: number) {
+   return t * t * t * t * t + 1;
+ }
+ 
++/**
++ * @requires 0 <= t && t <= 1
++ * @ensures start: implies(t === 0, result === 0)
++ * @ensures end: implies(t === 1, result === 1)
++ */
+ function easeInOutQuint(t: number) {
+   t /= 0.5;
+   if (t < 1) {
+@@ -185,11 +190,21 @@ const easeInOutExpo = (t: number) => atEdge(t) ? t : t < 0.5
+  */
+ const easeInCirc = (t: number) => (t >= 1) ? t : -(Math.sqrt(1 - t * t) - 1);
+ 
++/**
++ * @requires 0 <= t && t <= 1
++ * @ensures start: implies(t === 0, result === 0)
++ * @ensures end: implies(t === 1, result === 1)
++ */
+ function easeOutCirc(t: number) {
+   t -= 1;
+   return Math.sqrt(1 - t * t);
+ }
+ 
++/**
++ * @requires 0 <= t && t <= 1
++ * @ensures start: implies(t === 0, result === 0)
++ * @ensures end: implies(t === 1, result === 1)
++ */
+ function easeInOutCirc(t: number) {
+   t /= 0.5;
+   if (t < 1) {
 diff --git a/verify.config.js b/verify.config.js
 index d545e22..394b21e 100644
 --- a/verify.config.js

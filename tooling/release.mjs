@@ -577,7 +577,10 @@ if (import.meta.main) {
     apply(cwd, file);
     if (basename(file) === "expanded.patch") expanded = true;
   };
-  globalThis.installStudyRelease = (cwd, manager) => install(cwd, manager, version);
+  globalThis.installStudyRelease = (cwd, manager) => {
+    install(cwd, manager, version);
+    return resolve("current/packages/cli/dist/cli.js");
+  };
   const experiment =
     plan &&
     capture({
