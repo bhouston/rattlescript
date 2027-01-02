@@ -199,3 +199,43 @@ test('a constant symbol method and its ordinary sibling can both be checked', as
     (await check(source.replace('const start: unique symbol', 'let start'), false, 'ts')).diagnostics.length,
   ).toBeGreaterThan(0);
 });
+
+test.each([1, 2])(
+  'isolated JavaScript constructor functions do not crash the verifier (claim %s)',
+  async (expected) => {
+    const result = await check(
+      `class Base {
+      fire() { return 1; }
+      /** @ensures result === ${expected} */
+      ok() { return this.fire(); }
+    }
+    /** @param {typeof Base} value */
+    function register(value) {}
+    function create() {
+      const ctor = function () { this.arg = null; };
+      ctor.prototype = Object.create(Base.prototype);
+      ctor.prototype.constructor = ctor;
+      Object.setPrototypeOf(ctor, Base);
+      register(ctor);
+      return ctor;
+    }`,
+      true,
+    );
+    expect(result.verified).toEqual([]);
+    expect(result.diagnostics.some((diagnostic) => diagnostic.message.includes('must be that class'))).toBe(true);
+    expect(result.diagnostics.some((diagnostic) => diagnostic.message.includes('not declared as a class'))).toBe(true);
+  },
+);
+
+test('a genuine inherited class retains its proof and false postconditions still fail', async () => {
+  const source = `class Base {
+    fire() { return 1; }
+    /** @ensures result === 1 */
+    ok() { return this.fire(); }
+  }
+  class Derived extends Base {}`;
+  expect(await check(source, true)).toMatchObject({ verified: ['Base.ok'], diagnostics: [] });
+  const bad = await check(source.replace('result === 1', 'result === 2'), true);
+  expect(bad.verified).toEqual([]);
+  expect(bad.diagnostics.some((diagnostic) => diagnostic.message === 'Postcondition failed')).toBe(true);
+});
