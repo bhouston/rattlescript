@@ -135,7 +135,8 @@ test('names the files whose contracts were not checked and succeeds', () => {
   expect(JSON.parse(run('--json').stdout)).toMatchObject({ unchecked: 1, typesOnly: [{ contracts: 1 }] });
 });
 
-const status = (...args: string[]) => spawnSync(process.execPath, [...cli, 'check', ...args]).status;
+const status = (...args: string[]) =>
+  spawnSync(process.execPath, [...cli, 'check', ...args], { timeout: 30_000 }).status;
 
 test.each(['', '--format=github', '--json', '--review', '--assumptions', '--evidence'])(
   'exit codes separate verified and failed checks with the flag "%s"',
@@ -160,7 +161,8 @@ test('exit codes separate misused checks', () => {
   ])
     expect(status('examples/refund.js', '--watch', flags), flags).toBe(2);
   expect(status('examples/refund.js', '--format', 'github', '--json')).toBe(2);
-  expect(status('examples/clamp.ts', '--watch', '--isolated')).toBe(2);
+  // Erasable TypeScript is a valid watch target. Native .vts files require ordinary checking.
+  expect(status('examples/failing/broken.vts', '--watch', '--isolated')).toBe(2);
 }, 90000);
 
 const source = (n: string) => `/** @ensures result === 1n */\nexport function one(){return ${n};}\n`;
