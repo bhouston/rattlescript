@@ -545,7 +545,12 @@ function rewriteProgram(
       inputs: classes?.running ?? inputs.files,
       frames: config.useFrames ? config : undefined,
       auditInputs: projected && !classes && inputs.others.length ? [...inputs.files, ...inputs.others] : undefined,
-      written: () => (written ??= sourceProgram(inputs.files, options, sourceHost)),
+      // MethodSymbols only uses positions where the texts agree. For a typed class it can
+      // query the ordinary checker directly and fall back to lexical lookup after a rewrite.
+      written:
+        ordinary && inputs.files.every((path) => classes?.generated.get(path)?.typed)
+          ? () => ordinary
+          : () => (written ??= sourceProgram(inputs.files, options, sourceHost)),
     },
   );
   // Functions that contracts call by name. Native clauses read only `implies` that way.
