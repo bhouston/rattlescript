@@ -3,8 +3,8 @@ import { calculates, changed, changedParameter, fieldChanges, placeValue, type F
 import { classesOf, classStandIns, misplaced, parameterAt, typeAt } from './class-types.js';
 import { hasContractTag } from './contract-expression.js';
 import { classInvariants, contractClass, isStaticMember, Methods } from './methods.js';
-import { mutators, reflectedWrites, writesOf } from './write-index.js';
-import { accessKey, isAccess, memberKey, reflected, unwrap, wrapper, isPattern, modifies } from './module-writes.js';
+import { keyOf, mutators, reflectedWrites, writesOf } from './write-index.js';
+import { isAccess, memberKey, reflected, unwrap, wrapper, isPattern, modifies } from './module-writes.js';
 import { resolveSymbol } from './module-scope.js';
 import { classesIn, derivedClasses, mayDerive } from './patches.js';
 import { asDeclared } from './property-origin.js';
@@ -24,7 +24,7 @@ type Read = { owner?: ts.Type | undefined; key: string };
 type Argument = { value?: ts.Expression; type: ts.Type };
 type Reflection = { node: ts.CallExpression; name: string; given: Argument[] };
 
-export const keyOf = (node: ts.PropertyAccessExpression | ts.ElementAccessExpression) => accessKey(node)?.text;
+export { keyOf };
 
 /** Whether a change can be one of a field. */
 export function changes({ key, node }: FieldChange, name: string, checker: ts.TypeChecker) {

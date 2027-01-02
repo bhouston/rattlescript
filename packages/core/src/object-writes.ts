@@ -45,7 +45,7 @@ import {
   scalarIn,
   type Policy,
 } from './declared-sorts.js';
-import { directWrite, reflected } from './module-writes.js';
+import { type Access, directWrite, reflected, keyOf as syntaxKey } from './write-index.js';
 import { unionMembers } from './field-types.js';
 import { checked, taggedShape } from './tagged-unions.js';
 import { iterate, literalArgument } from './lower-arrays.js';
@@ -100,7 +100,6 @@ import { isLemma, proofOnly, commentReturnType, commentType } from './syntax.js'
 import { fail, location, Unsupported } from './unsupported.js';
 
 type Callable = (ts.FunctionDeclaration | ts.ArrowFunction) & { body: ts.Block };
-type Access = ts.PropertyAccessExpression | ts.ElementAccessExpression;
 
 /** Whether the key is no literal, as in `r[i]`. */
 const isCalculated = (node: Access): node is ts.ElementAccessExpression =>
@@ -128,9 +127,8 @@ const within = (index: Expr, length: number): Expr =>
   }));
 
 function keyOf(node: Access): string {
-  if (ts.isPropertyAccessExpression(node)) return node.name.text;
-  if (ts.isStringLiteral(node.argumentExpression) || ts.isNumericLiteral(node.argumentExpression))
-    return node.argumentExpression.text;
+  // The object lowering treats templates as calculated indices, even without a substitution.
+  if (!isCalculated(node)) return syntaxKey(node)!;
   return fail(node, 'Use a literal field name for an object that can change, as in a.x or a["x"]');
 }
 

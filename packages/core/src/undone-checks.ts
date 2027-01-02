@@ -2047,6 +2047,12 @@ export function hiddenMisfits(file: ts.SourceFile, context: Context) {
     };
     if (write) {
       if (map) item(write.key, types[0]);
+      if (map && types.length && write.unknownResult)
+        found.push({
+          store: node,
+          message: 'Cannot check what getOrInsertComputed stores. Use a callback with a single return expression',
+          nullable: false,
+        });
       const target = map ? types[1] : set ? types[0] : type.getNumberIndexType();
       for (const value of write.values) item(value, target);
     } else if (types.length && node.arguments?.[0]) {

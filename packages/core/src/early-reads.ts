@@ -10,7 +10,7 @@ import { lostStatementType } from './jsdoc-numeric.js';
 import { platformFile } from './library.js';
 import { classInvariants, fieldMixin, isStaticMember } from './methods.js';
 import { instanceClass, isAccess, reflected, literalKey, memberKey, wrapper } from './module-writes.js';
-import { writesOf as syntaxWrites } from './write-index.js';
+import { type Access, keyOf as syntaxKey, reflectionReceiver, writesOf as syntaxWrites } from './write-index.js';
 import { resolveSymbol } from './module-scope.js';
 import { reachedCode, platformResizeObserver, type FieldRead } from './reached-code.js';
 import { isGlobal, isVoidZero, namesOf } from './scopes.js';
@@ -1566,10 +1566,7 @@ function walk(
     const type = checker.getTypeAtLocation(value);
     return type.isStringLiteral() || type.isNumberLiteral() ? String(type.value) : undefined;
   };
-  const keyOf = (node: ts.PropertyAccessExpression | ts.ElementAccessExpression) => {
-    if (ts.isPropertyAccessExpression(node)) return node.name.text;
-    return literal(node.argumentExpression);
-  };
+  const keyOf = (node: Access) => syntaxKey(node, literal);
   /** The variable that a name reads, also in `{ x }`. */
   const symbolOf = (node: ts.Identifier) => resolveSymbol(node, checker);
   /** Whether the new object also has a type, such as `{ x: number }`. */
@@ -2919,7 +2916,7 @@ function walk(
   /** `Object.assign(this, { x })` and `Object.defineProperty(this, 'x', { value })`. */
   function defines(node: ts.CallExpression, name: string | undefined, args: ts.Expression[]): boolean {
     const object = (node.expression as ts.PropertyAccessExpression).expression;
-    if (!ts.isIdentifier(object) || (object.text !== 'Object' && object.text !== 'Reflect')) return false;
+    if (!reflectionReceiver(object)) return false;
     const exact = surely(node) && isThis(args[0]!);
     // An accessor that is not found gets the object as its receiver.
     const describes = (given: ts.Expression | undefined): boolean => {

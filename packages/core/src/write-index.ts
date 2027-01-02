@@ -36,6 +36,11 @@ export function accessKey(node: Access) {
   return ts.isStringLiteralLike(key) || ts.isNumericLiteral(key) ? key : undefined;
 }
 
+/** A known property name. Some checks can also resolve a computed expression by its type. */
+export const keyOf = (node: Access, resolve?: (key: ts.Expression) => string | undefined) =>
+  accessKey(node)?.text ??
+  (ts.isElementAccessExpression(node) && resolve ? resolve(node.argumentExpression) : undefined);
+
 /** The value that a constant such as `assign` in `const assign = Object.assign` names, or the node itself. */
 export function constantValue(given: ts.Expression): ts.Expression {
   const node = unwrap(given);
@@ -78,11 +83,16 @@ export function constantKey(key: ts.Expression): string | undefined {
   return literalKey(node);
 }
 
+/** A direct receiver. A check that relies on the built-in also needs the global binding. */
+export function reflectionReceiver(node: ts.Expression): node is ts.Identifier {
+  return ts.isIdentifier(node) && (node.text === 'Object' || node.text === 'Reflect');
+}
+
 /** Whether an expression is `Object` or `Reflect`, or one that another module may export. */
 function reflects(expression: ts.Expression) {
   // A name counts by itself, as one of a local constant can be the built-in.
   const own = unwrap(expression);
-  const given = ts.isIdentifier(own) && ['Object', 'Reflect'].includes(own.text) ? own : constantValue(own);
+  const given = reflectionReceiver(own) ? own : constantValue(own);
   const object = isAccess(given) ? accessKey(given) : given;
   return !!object && 'text' in object && ['Object', 'Reflect'].includes(object.text as string);
 }
@@ -128,10 +138,11 @@ export const storing: ReadonlySet<string> = new Set(['=', '??=', '||=', '&&=']);
 
 const addingArrays = ['push', 'unshift', 'splice', 'fill'];
 export const arrayWrites = new Set([...addingArrays, 'pop', 'shift', 'sort', 'reverse', 'copyWithin']);
-export const collectionWrites = new Set(['set', 'add', 'delete', 'clear', 'getOrInsert', 'getOrInsertComputed']);
+const keyed = new Set(['set', 'getOrInsert', 'getOrInsertComputed']);
+export const collectionWrites = new Set([...keyed, 'add', 'delete', 'clear']);
 export const mutators = new Set([...arrayWrites, ...collectionWrites]);
 export const reflectedWrites = new Set(['assign', 'defineProperties', 'defineProperty', 'deleteProperty', 'set']);
-const changers = new Set([...addingArrays, 'set', 'add']);
+const changers = new Set([...addingArrays, ...keyed, 'add']);
 
 /** Values of an explicit list, including a list saved in a local constant. */
 function elements(expression: ts.Expression) {
@@ -201,15 +212,29 @@ function mutation(invocationInfo: NonNullable<ReturnType<typeof invocation>>) {
   const name = accessKey(method)?.text;
   if (!name || !mutators.has(name) || (name === 'set' && invocationInfo.reflection === 'set')) return;
   const given = expanded(args);
-  const start = name === 'splice' ? 2 : name === 'set' ? 1 : 0;
-  const single = name === 'fill' || name === 'set' || name === 'add';
+  const start = name === 'splice' ? 2 : keyed.has(name) ? 1 : 0;
+  const single = name === 'fill' || keyed.has(name) || name === 'add';
+  let values = changers.has(name) ? given.slice(start, single ? start + 1 : undefined) : [];
+  // A computed insertion stores the result of calling the second argument with the key.
+  if (name === 'getOrInsertComputed') {
+    const argument = values.at(0);
+    const callback = argument && constantValue(argument);
+    const body =
+      callback && (ts.isArrowFunction(callback) || ts.isFunctionExpression(callback)) ? callback.body : undefined;
+    const result =
+      body && ts.isBlock(body)
+        ? body.statements.length === 1 && ts.isReturnStatement(body.statements[0]!) && body.statements[0]!.expression
+        : body;
+    values = result ? [result] : [];
+  }
   return {
     receiver,
     method,
     name,
     via,
-    values: changers.has(name) ? given.slice(start, single ? start + 1 : undefined) : [],
-    key: name === 'set' ? given[0] : undefined,
+    values,
+    unknownResult: name === 'getOrInsertComputed' && !values.length,
+    key: keyed.has(name) ? given[0] : undefined,
   };
 }
 

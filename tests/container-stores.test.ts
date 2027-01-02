@@ -25,6 +25,8 @@ const cases = [
   ...[
     "const vs: [string, number][] = [['a', p.x]]; this.m = new Map(vs)",
     "this.m.set('a', p.x)",
+    "this.m.getOrInsert('a', p.x)",
+    "this.m.getOrInsertComputed('a', () => p.x!)",
     "this.m.set('a', null as unknown as number)",
     "this.m = new Map([['a', p.x]])",
   ].map((write) => [write, ...map]),
@@ -43,10 +45,17 @@ export class C {
     source + '\nfunction run(){const c = new C(); c.f(new P()); return c.ok();}',
     { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } },
   );
-  expect(evaluate(outputText, 'run').run()).toBe(false);
-  const { verified, diagnostics } = await check(source, {}, 'ts');
+  const insert = write.includes('getOrInsert');
+  if (!insert || 'getOrInsert' in Map.prototype) expect(evaluate(outputText, 'run').run()).toBe(false);
+  const options = insert ? { compilerOptions: { lib: ['lib.esnext.d.ts'] } } : {};
+  const { verified, diagnostics } = await check(source, options, 'ts');
+  if (insert) expect(diagnostics.map((d) => d.message).join('\n')).not.toMatch(/TS2550/);
   expect(verified).not.toContain('C.ok');
-  expect(diagnostics.map((d) => d.message).join('\n')).toMatch(/Field (xs|m) is given a value of another type.*null/);
+  expect(diagnostics.map((d) => d.message).join('\n')).toMatch(
+    write.includes('getOrInsertComputed')
+      ? /Field m .*p.x! hides a possible null/
+      : /Field (xs|m) is given a value of another type.*null/,
+  );
 });
 
 test('Set.add checks the element after a call, while a saved value stays valid', async () => {
@@ -62,6 +71,22 @@ export class C {
   expect(bad.verified).not.toContain('C.ok');
   expect(bad.diagnostics.map((d) => d.message).join('\n')).toMatch(/Field s is given a value of another type.*null/);
   const good = await check(source.replace('add(p.x)', 'add(x)'), {}, 'ts');
+  expect(good.diagnostics).toEqual([]);
+  expect(good.verified).toContain('C.ok');
+});
+
+test('computed insertions check the returned value and require a known result', async () => {
+  const source = `export class C {
+    m: Map<string, number> = new Map();
+    f(make: () => number): void { this.m.getOrInsertComputed('a', make); }
+    /** @ensures result === true */
+    ok(): boolean { const v = this.m.get('a'); return v !== null; }
+  }`;
+  const options = { compilerOptions: { lib: ['lib.esnext.d.ts'] } };
+  const bad = await check(source, options, 'ts');
+  expect(bad.verified).not.toContain('C.ok');
+  expect(bad.diagnostics.map((d) => d.message).join('\n')).toMatch(/Cannot check what getOrInsertComputed stores/);
+  const good = await check(source.replace("'a', make", "'a', () => { return 1; }"), options, 'ts');
   expect(good.diagnostics).toEqual([]);
   expect(good.verified).toContain('C.ok');
 });

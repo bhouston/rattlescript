@@ -2039,7 +2039,8 @@ export function wrongStores(
   const localAssignments = memo((call: ts.CallExpression) => localAssignment(call, checker));
   const misfitAt = (store: FieldChange, asks: Parameters<typeof misfitOf>[2]) => {
     // `xs.splice(i, 1)` adds nothing.
-    if (insertionAt(changedElement(store).node)?.values?.length === 0) return;
+    const insertion = insertionAt(changedElement(store).node);
+    if (insertion?.values.length === 0 && !insertion.unknownResult) return;
     const source = store.node.getSourceFile();
     const value = isApart.has(source) ? placeValue(store) : undefined;
     const misfits = misfitsIn(source);

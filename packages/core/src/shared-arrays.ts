@@ -1,6 +1,7 @@
 import ts from 'typescript';
 import { beforeGuard } from './tested-casts.js';
 import { builtIn } from './extensions.js';
+import { arrayWrites } from './write-index.js';
 import { changed, containerWrite, modifies, placeValue, reassigned } from './field-types.js';
 import { isConstant, literalKey, memberKey, reflected, unwrap, wrapper } from './module-writes.js';
 import { bindingOf, bindingsOf, namesOf } from './scopes.js';
@@ -597,7 +598,7 @@ export function sharedArrays(
     const write = containerWrite(node);
     if (write) {
       const { receiver: array, values } = write;
-      if (write.name !== 'set' && write.name !== 'add' && write.via === 'direct')
+      if (arrayWrites.has(write.name) && write.via === 'direct')
         stores.push({ node, array, values, index: undefined, misfit: (target) => misfitAt(array, target) });
       else if (write.via !== 'direct' || collectionsOf(typeAt(array), checker).length) explicit(node, array, values);
     }

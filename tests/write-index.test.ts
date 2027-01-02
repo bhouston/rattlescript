@@ -12,35 +12,102 @@ import { changes } from '../packages/core/src/outside-stores.js';
 import { writesOf as earlyWrites } from '../packages/core/src/early-reads.js';
 import { assigned } from '../packages/core/src/untrusted.js';
 
-// Every pass sees the same writer. Most of the helpers classify writes before a type-specific
-// policy decides whether to refuse a proof. The strict and trusted checks make the decision here.
-// A dash is a question with no applicable syntax, such as a direct access in Object.assign.
+// A positive write classification refuses the assumption that the location is untouched.
+// Later type and alias checks may still justify a proof. Strict stores and changesArgument
+// give actual policy decisions. A missing expression cannot be queried by a target predicate.
+const refuse = (reason: string) => ({ expected: true, reason });
+const accept = (reason: string) => ({ expected: false, reason });
+const irrelevant = { expected: '-', reason: 'no field access expression to inspect' };
 const direct = {
-  binding: true,
-  arrayTarget: true,
-  object: true,
-  module: true,
-  typed: true,
-  early: true,
-  strict: true,
-  change: true,
-  outside: true,
-  trusted: true,
+  binding: refuse('assignment to an access'),
+  arrayTarget: refuse('the access is a write target'),
+  object: refuse('the operation updates an object'),
+  module: refuse('a write names x'),
+  typed: refuse('the field can carry a type annotation'),
+  early: refuse('a named property can receive a value'),
+  strict: refuse('an indirect write, computed result or call needs checking'),
+  change: refuse('the field can change'),
+  outside: refuse('the write reaches the named field'),
+  trusted: refuse('an argument can change'),
 };
 const contents = {
   ...direct,
-  binding: false,
-  arrayTarget: false,
-  object: false,
-  module: false,
-  typed: false,
-  early: false,
+  binding: accept('the binding is unchanged'),
+  arrayTarget: accept('the access supplies a receiver'),
+  object: accept('no assignment or update expression'),
+  module: accept('the named property itself is unchanged'),
+  typed: accept('no type declaration on a content write'),
+  early: accept('the named property gets no new value'),
 };
-const reflection = { ...direct, binding: '-', arrayTarget: '-', object: false, change: '-' };
-const pattern = { ...direct, typed: false };
+const reflection = {
+  ...direct,
+  binding: irrelevant,
+  arrayTarget: irrelevant,
+  change: irrelevant,
+  object: accept('reflection uses a call'),
+};
+const pattern = { ...direct, typed: accept('only a simple assignment declares a type') };
+const indirect = {
+  ...reflection,
+  typed: accept('no declared type on the adapter'),
+  outside: accept('handled separately by the indirect store check'),
+  early: accept('the call has no direct x definition'),
+};
+const definition = {
+  ...reflection,
+  object: accept('a definition is not an assignment'),
+  module: accept('a new class declares its own field'),
+  early: accept('the initializer is a literal, not a callback'),
+  strict: accept('a numeric literal matches the declared field sort'),
+  trusted: accept('a new class does not write its enclosing argument'),
+};
+const noInsertion = {
+  ...contents,
+  change: accept('no new element supplied'),
+  outside: accept('no inserted value to check for a narrower type'),
+};
 const cases = [
+  ['class Box { x=1 }', 'definition', definition],
+  [
+    'class Box { constructor(public x:number){} }',
+    'definition',
+    {
+      ...definition,
+      typed: accept('a parameter property uses the parameter declaration'),
+      strict: refuse('the parameter has no literal initializer'),
+      early: accept('a parameter property has no named initializer'),
+    },
+  ],
+  ["o['x'] = 1", 'assignment', direct],
+  [
+    'o[k] = 1',
+    'assignment',
+    {
+      ...direct,
+      module: accept('an unknown key is recorded separately'),
+      typed: accept('a type declaration needs a known key'),
+      outside: accept('checked separately as a computed store'),
+      early: accept('an unknown key cannot identify a named initializer'),
+    },
+  ],
+  ...['??=', '||=', '&&=', '*='].map((op) => [`o.x ${op} 1`, 'assignment', direct] as const),
+  ['const assign=Object.assign; assign(o,{x:1})', 'reflection', reflection],
+  [
+    "Reflect.deleteProperty(o,'x')",
+    'reflection',
+    { ...indirect, outside: accept('a delete stores no new value'), typed: accept('a delete cannot declare a type') },
+  ],
+  ["Object.defineProperty.apply(null,[o,'x',{value:1}])", 'reflection', indirect],
+  ...['pop()', 'shift()', 'sort()', 'reverse()', 'copyWithin(0,1)', 'delete(k)', 'clear()'].map(
+    (method) => [`o.x.${method}`, 'container', noInsertion] as const,
+  ),
+  ['o.x.getOrInsert(k, 1)', 'container', contents],
+  ['o.x.getOrInsertComputed(k, () => 1)', 'container', contents],
+  ['const push = Array.prototype.push; push.call(o.x,1)', 'container', contents],
+  ['o.x.push(...[1])', 'container', contents],
+  ["o.x['push'](1)", 'container', contents],
   // A numeric literal agrees with the field type, so strict mode can accept it.
-  ['o.x = 1', 'assignment', { ...direct, strict: false }],
+  ['o.x = 1', 'assignment', { ...direct, strict: accept('the literal matches the numeric sort') }],
   ['o.x += 1', 'assignment', direct],
   // An update cannot state a field type. Neither can a pattern or loop target.
   ['o.x++', 'update', pattern],
@@ -49,12 +116,21 @@ const cases = [
   ['({k: o.x = 1} = obj)', 'pattern', pattern],
   ['[...o.x] = xs', 'pattern', pattern],
   // The object lowering helper asks only for assignments and updates.
-  ['for (o.x of xs) {}', 'loop', { ...pattern, object: false }],
-  ['for (o.x in obj) {}', 'loop', { ...pattern, object: false }],
+  ['for (o.x of xs) {}', 'loop', { ...pattern, object: accept('a loop target is not an assignment expression') }],
+  ['for (o.x in obj) {}', 'loop', { ...pattern, object: accept('a loop target is not an assignment expression') }],
   // A deletion removes the field but cannot put a new value or callback in it.
-  ['delete o.x', 'delete', { ...pattern, object: false, binding: false, early: false }],
+  [
+    'delete o.x',
+    'delete',
+    {
+      ...pattern,
+      object: accept('a delete is neither an update nor an assignment'),
+      binding: accept('deleting a property assigns no value'),
+      early: accept('a delete cannot store a callback'),
+    },
+  ],
   // A change to the contents preserves the binding and property. Index assignment still has a left side.
-  ['o.x[0] = 1', 'assignment', { ...contents, object: true }],
+  ['o.x[0] = 1', 'assignment', { ...contents, object: refuse('the element assignment updates the object') }],
   ['o.x.push(1)', 'container', contents],
   ['o.x.splice(0, 1, 2)', 'container', contents],
   ['o.x.fill(1)', 'container', contents],
@@ -70,25 +146,28 @@ const cases = [
   ['Object.defineProperties(o, {x:{value:1}})', 'reflection', reflection],
   ['Object.assign(o,{x:1})', 'reflection', reflection],
   // For indirect reflection the field checks defer to their separate type-aware alias pass.
-  ['Object.assign.call(null,o,{x:1})', 'reflection', { ...reflection, typed: false, outside: false, early: false }],
-  [
-    "Reflect.apply(Reflect.set,null,[o,'x',1])",
-    'reflection',
-    { ...reflection, typed: false, outside: false, early: false },
-  ],
+  ['Object.assign.call(null,o,{x:1})', 'reflection', indirect],
+  ["Reflect.apply(Reflect.set,null,[o,'x',1])", 'reflection', indirect],
 ] as const;
 
 test.each(cases)('write inventory and pass decisions for %s', (source, kind, expected) => {
   // A nested method named add can also be a user method. The trust check asks for the library owner.
   const collection =
-    source === 'o.x.add(1)' ? '{ x: Set<number> }' : source === 'o.x.set(k, 1)' ? '{ x: Map<string, number> }' : 'any';
+    source === 'o.x.add(1)'
+      ? '{ x: Set<number> }'
+      : /^o\.x\.(set|clear|delete|getOrInsert|getOrInsertComputed)\(/.test(source)
+        ? '{ x: Map<string, number> }'
+        : 'any';
   const file = ts.createSourceFile(
     'write.ts',
     `function mutate(o: ${collection}) { ${source} }`,
     ts.ScriptTarget.ESNext,
     true,
   );
-  const options: ts.CompilerOptions = { lib: collection === 'any' ? [] : ['lib.es2015.collection.d.ts'], types: [] };
+  const options: ts.CompilerOptions = {
+    lib: collection === 'any' ? [] : ['lib.es2015.collection.d.ts', 'lib.esnext.collection.d.ts'],
+    types: [],
+  };
   const host = ts.createCompilerHost(options);
   const read = host.getSourceFile.bind(host);
   host.getSourceFile = (path, ...args) => (path === file.fileName ? file : read(path, ...args));
@@ -101,7 +180,11 @@ test.each(cases)('write inventory and pass decisions for %s', (source, kind, exp
   let access: ts.Expression | undefined;
   let lowered = false;
   const visit = (node: ts.Node) => {
-    if (ts.isPropertyAccessExpression(node) && node.getText() === 'o.x') access = node;
+    if (
+      (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) &&
+      ['o.x', "o['x']", 'o[k]'].includes(node.getText())
+    )
+      access = node;
     if (objectTarget(node)) lowered = true;
     ts.forEachChild(node, visit);
   };
@@ -109,7 +192,7 @@ test.each(cases)('write inventory and pass decisions for %s', (source, kind, exp
   const stores = fieldChanges(file);
   expect(fieldChanges(file)).toBe(stores);
   const check = strictStores(() => [file]);
-  expect({
+  const actual = {
     binding: access ? assigned(access) : '-',
     arrayTarget: access ? arrayTarget(access) : '-',
     object: lowered,
@@ -120,7 +203,11 @@ test.each(cases)('write inventory and pass decisions for %s', (source, kind, exp
     early: earlyWrites(file, checker).has('x'),
     strict: !!check({ heap: [{ name: 'x', sort: 'number' }] } as Fn),
     trusted: changesArgument(fn, checker),
-  }).toEqual(expected);
+  };
+  for (const key of Object.keys(actual) as (keyof typeof actual)[]) {
+    const decision = expected[key];
+    expect(actual[key], `${key}: ${decision.reason}`).toBe(decision.expected);
+  }
 });
 
 test('the inventory keeps computed keys, aliases, argument adapters and values separate', () => {
