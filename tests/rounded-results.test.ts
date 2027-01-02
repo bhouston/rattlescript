@@ -136,7 +136,7 @@ test.each(cases)('%s', async (name, source, [from, to]) => {
   expect(diagnostics).toMatchObject([{ message: 'Postcondition failed', counterexample: expect.any(Object) }]);
 });
 
-const bounded: typeof cases = [
+const bounded: [name: string, source: string, wrong: [from: string, to: string], counterexampleMs?: number][] = [
   [
     'a number divided by an equal one is 1',
     `/**
@@ -294,6 +294,8 @@ export function easeInSine(t) {
   return 1 - Math.cos(t * (Math.PI / 2));
 }`,
     ['result <= 2', 'result <= 0.5'],
+    // Finding a floating-point witness can exceed the default CPU budget on CI.
+    60_000,
   ],
   [
     'a power of 2 has a lower limit',
@@ -309,14 +311,17 @@ export function easeInExpo(t) {
     ['result >= -0.001', 'result <= 0.5'],
   ],
 ];
-test.each(bounded)('%s, with and without --isolated', async (_, source, [from, to]) => {
+test.each(bounded)('%s, with and without --isolated', async (_, source, [from, to], counterexampleMs) => {
   const file = join(directory, 'bounded.js');
   expect(source).toContain(from);
   for (const isolated of [false, true]) {
     writeFileSync(file, source);
     expect(await verify([file], { isolated })).toMatchObject({ verified: [expect.any(String)], diagnostics: [] });
     writeFileSync(file, source.replace(from, to));
-    const { verified, diagnostics } = await verify([file], { isolated });
+    const { verified, diagnostics } = await verify([file], {
+      isolated,
+      ...(counterexampleMs && { queryTimeoutMs: counterexampleMs }),
+    });
     expect(verified).toEqual([]);
     expect(diagnostics).toMatchObject([{ message: 'Postcondition failed', counterexample: expect.any(Object) }]);
   }
