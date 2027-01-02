@@ -123,6 +123,11 @@ class Scene {
     expect(holds(source)).toBe(true);
   });
 
+  test('a type comment on a descriptor cannot hide a bad value', async () => {
+    const wrong = source.replace('new Position(0,0,0)', '42');
+    expect((await check(wrong)).verified).toEqual([]);
+  });
+
   function rejectedAndReplays(code: string) {
     return async () => {
       expect(code).not.toBe(source);

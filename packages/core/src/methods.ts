@@ -70,6 +70,7 @@ import {
   unwrapped,
   type TypedPlace,
 } from './field-types.js';
+import { descriptorValue } from './write-index.js';
 import { contains, varProblem } from './var-scope.js';
 import { mathConstant } from './numeric-limits.js';
 import { bindingOf, isGlobal, isVoidZero, namesOf } from './scopes.js';
@@ -4655,7 +4656,17 @@ export function misfitOf(
   if (!misfits.length) return;
   const trusted =
     checking && key !== undefined && ts.findAncestor(node, ts.isClassElement) === checking && storesFirst(node, key);
-  const whole = around(node);
+  // In Object.defineProperties a field's @type annotates the stored value. TypeScript
+  // compares the whole descriptor with that type, so follow the value and its sources.
+  const described =
+    ts.isPropertyAssignment(node) &&
+    reflected(node.parent.parent) === 'defineProperties' &&
+    placeType(node) &&
+    ts.isObjectLiteralExpression(node.initializer) &&
+    dataDescriptor(node.initializer) &&
+    node.initializer.properties.filter((p) => p.name && memberKey(p.name) === 'value').length === 1 &&
+    descriptorValue(node.initializer);
+  const whole = described || around(node);
   // The code that gives a variable its value, without the functions in it, which do not run there.
   const givers = new Set<ts.Node>();
   // What the calls in the file give the parameters in this code, or a call without the argument.
