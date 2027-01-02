@@ -12,6 +12,14 @@ function write(name: string, source: string) {
   return path;
 }
 
+test('sessions reject batch-only settings before checking files', async () => {
+  const session = createVerificationSession();
+  for (const options of [{ modular: true }, { workers: 4 }, { onModuleBatch: () => {} }])
+    await expect(session.verify([], options)).rejects.toThrow('Use verify for modular checks or workers');
+  const file = write('serial.ts', 'export function one(): bigint { return 1n; }');
+  await expect(session.verify([file], { modular: false, workers: 1 })).resolves.toMatchObject({ checked: 1 });
+});
+
 function edits(...files: string[]) {
   const session = createVerificationSession();
   return async (checked: number, reused: number, options: Options = {}) => {

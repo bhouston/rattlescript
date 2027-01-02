@@ -217,7 +217,17 @@ export const command = defineCommand({
       },
       watch: {
         type: 'boolean',
-        conflicts: ['json', 'evidence', 'assumptions', 'review', 'review-changes', 'gen-tests', 'format'],
+        conflicts: [
+          'json',
+          'evidence',
+          'assumptions',
+          'review',
+          'review-changes',
+          'gen-tests',
+          'format',
+          'modular',
+          'workers',
+        ],
         describe: 'Check again whenever an input or a file it imports changes',
       },
     } as const),
