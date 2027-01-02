@@ -29,7 +29,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import ts from 'typescript';
 import { hasContractTag, trustedBodies } from './contract-expression.js';
 import { declarationIndex, collectAssumptions, numericAssumptions, type Assumptions } from './assumptions.js';
-import { aliasProblem } from './project.js';
+import { aliasProblem, workspaceExport, workspaceSettings } from './project.js';
 import { libraryImports, type LibraryImports } from './library-imports.js';
 import {
   assetDeclaration,
@@ -80,6 +80,7 @@ import { declaresType, importsHelper, leaveCallers, wordsOf } from './isolated.j
 import {
   acceptedErrors,
   fileSuppression,
+  suppresses,
   uncheckedFile,
   visibleErrors,
   wrongTypes,
@@ -502,10 +503,24 @@ function checkTypes(
     if (uncheckedFile(source) >= 0) diagnostics.push(fileSuppression(source));
     const importProblems = source.statements.flatMap((node) => {
       const specifier = moduleSpecifier(node);
-      if (!specifier || loadsNothing(node, verbatim)) return [];
+      if (!specifier) return [];
       const target = checker.getSymbolAtLocation(specifier)?.declarations?.find(ts.isSourceFile);
       if (!target) return [];
+      const workspace =
+        implementation(target) && !relativePath(specifier.text) && workspaceExport(specifier, target.fileName, host);
+      if (!workspace && loadsNothing(node, verbatim)) return [];
       let message: string | undefined;
+      if (workspace) {
+        let reason = workspaceSettings(workspace, target.fileName, options);
+        if (!reason) {
+          const error = typeErrors(program, target).at(0);
+          if (error) {
+            const problem = typeError(error, parsedSource(target.fileName));
+            reason = `Line ${problem.line}. ${problem.message}`;
+          } else if (suppresses(target)) reason = 'A type error may be suppressed';
+        }
+        if (reason) message = `Cannot check ${node.getText()} from ${workspace} (${target.fileName}). ${reason}`;
+      }
       if (target.flags & ts.NodeFlags.JsonFile) {
         // TypeScript also accepts JSON with comments or trailing commas and recovers from syntax errors.
         // A data import must load before any function in the module can run.

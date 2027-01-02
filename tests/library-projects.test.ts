@@ -597,3 +597,97 @@ test('a package type guard still needs an approved contract', async () => {
   await rejected(treeGuard('true', ''), 'no contract');
   await rejected(treeGuard('true'), 'not approved', { approvedContracts: [] });
 });
+
+describe('a linked workspace package exports its source', () => {
+  const contract = `/** @ensures result === item.id */
+export function read(item: Item): string { return item.id; }`;
+  const shape = 'export interface Item { readonly id: string }';
+  const checkPackage = async (
+    statement = "import type { Item } from 'shapes/items';",
+    source = shape,
+    options: object = {},
+    claim = contract,
+    layout: 'linked' | 'installed' | 'alias' = 'linked',
+  ) => {
+    const pkg = layout === 'installed' ? 'app/node_modules/shapes' : 'lib';
+    const dir = project(
+      {
+        'app/package.json': '{"name":"app","dependencies":{"shapes":"workspace:*"}}',
+        'app/tsconfig.json': config({
+          strict: true,
+          verbatimModuleSyntax: true,
+          ...(layout === 'alias' ? { paths: { 'shapes/items': ['../lib/src/items.ts'] } } : {}),
+        }),
+        'app/main.ts': statement + '\n' + claim,
+        [pkg + '/package.json']: '{"name":"shapes","exports":{"./items":"./src/items.ts"}}',
+        [pkg + '/tsconfig.json']: config(
+          { strict: true, verbatimModuleSyntax: true, ...options },
+          { include: ['src'] },
+        ),
+        [pkg + '/src/items.ts']: source,
+      },
+      layout === 'installed' ? {} : { 'app/node_modules/shapes': 'lib' },
+    );
+    const { files, compilerOptions } = loadProject([], { project: join(dir, 'app') });
+    expect(files).toEqual([join(dir, 'app/main.ts')]);
+    const { verified, diagnostics } = await verify(files, { compilerOptions, contractsOnly: true });
+    return { verified, messages: diagnostics.map((d) => d.message) };
+  };
+  test('an erased type import supplies a checked shape', async () => {
+    expect(await checkPackage()).toEqual({ verified: ['read'], messages: [] });
+    expect(await checkPackage(undefined, undefined, {}, contract.replace('===', '!=='))).toEqual({
+      verified: [],
+      messages: ['Postcondition failed'],
+    });
+  });
+  test('a mixed import runs the dependency', async () => {
+    expect(await checkPackage("import {type Item, n} from 'shapes/items';", shape + '\nexport const n = 1;')).toEqual({
+      verified: ['read'],
+      messages: [],
+    });
+  });
+  test('settings and the exported declaration identify an incompatible project', async () => {
+    const { verified, messages } = await checkPackage(undefined, undefined, { exactOptionalPropertyTypes: true });
+    expect(verified).toEqual([]);
+    expect(messages.join()).toMatch(/Item.*lib.*tsconfig.json.*items.ts.*exactOptionalPropertyTypes/);
+  });
+  test.each([
+    ['a getter', 'export interface Item { get id(): string }', 'data field'],
+    ['a suppressed error', shape + '\n// @ts-ignore\nconst x: number = false;', 'suppressed'],
+    ['a type error', shape + '\nconst x: number = false;', 'assignable'],
+  ])('rejects %s in the dependency', async (_, source, problem) => {
+    const { verified, messages } = await checkPackage(undefined, source);
+    expect(verified).toEqual([]);
+    expect(messages.join()).toContain(problem);
+  });
+  test.each(['installed', 'alias'] as const)(
+    'refuses to assume a runtime binding through %s resolution',
+    async (layout) => {
+      if (layout === 'installed')
+        expect((await checkPackage(undefined, shape, {}, contract, layout)).verified).toEqual([]);
+      const report = await checkPackage(
+        "import { type Item, n } from 'shapes/items';",
+        shape + '\nexport const n = 1;',
+        {},
+        contract,
+        layout,
+      );
+      expect(report.verified).toEqual([]);
+      expect(report.messages.length).toBeGreaterThan(0);
+    },
+  );
+  test('only an erased import skips initialization', async () => {
+    const change = shape + '\nMath.abs = () => -1;';
+    const abs = `/** @ensures result >= 0 */
+export function read(item: Item): number { return Math.abs(item.id.length); }`;
+    expect(await checkPackage(undefined, change, {}, abs)).toEqual({ verified: ['read'], messages: [] });
+    for (const statement of [
+      "import { type Item } from 'shapes/items';",
+      "import type { Item } from 'shapes/items'; import 'shapes/items';",
+    ]) {
+      const { verified, messages } = await checkPackage(statement, change, {}, abs);
+      expect(verified).toEqual([]);
+      expect(messages.join()).toContain('replaced');
+    }
+  });
+});
