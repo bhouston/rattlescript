@@ -243,7 +243,11 @@ When an ordinary record parameter exceeds the field budget, `recordShape` can re
 
 **Writes to a record union.** In `object-writes.ts`, a synchronous function with a single union parameter and no call expansion can write required scalar fields shared by every member. `taggedShape` marks variant fields, tags and refinements. The heap omits all of them so a store cannot switch the tag.
 
-**Shared field operations.** `object-fields.ts` lowers compound assignments and increments with the field's numeric sort. A destructuring assignment saves all values before writing any target. Methods and functions that write to objects can also expand a small counted loop without a written invariant. In a method, `??=` on a nullable scalar of `this` tests the field's absence tag before evaluating the right side and writing the payload.
+**Shared field operations.** In `method-lowering.ts`, `MethodState` owns the heap slots, expanded callees and access records for one root method. Its `field` checks whether declarations can share a slot. `object-writes.ts` resolves a mutable parameter through its shape. A record that a function only reads still contributes scalar inputs when it needs no identity.
+
+Both paths use `object-fields.ts` once they know the slot. `readField` reads the current or entry heap. `bindFields` saves the receiver of an object pattern before binding its fields in source order. `parallelStores` saves all the values of an array destructuring assignment before the first write. Compound updates use the field's numeric sort. In a chain, `assignFields` evaluates owners from left to right and writes from right to left. `writeSaved` checks the declared range, including for page globals. For `??=`, `absentField` tests a nullable scalar directly or checks the presence tag of a class field before the right side runs.
+
+`pushArray` reads the length after all the arguments have run. It checks the new length against the array limit before growing the array and writing its cells. `popArray` reads a requested result before shrinking and keeps an empty array at length zero. Both methods and functions that write to objects can expand a small counted loop without a written invariant.
 
 **Computed reads of mutable fields.** `elementAt` in `object-writes.ts` evaluates the receiver and key once. It checks the key against the field names before choosing one of the current scalar values. For a readonly array of `keyof` strings, `obligation` adds the element restriction to the function requirements.
 
