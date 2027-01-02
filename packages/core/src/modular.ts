@@ -49,13 +49,14 @@ function independent(path: string) {
 }
 
 const size = 16;
+const releasePrograms = () => new Promise<void>((done) => setTimeout(done, 0));
 export interface Plan {
   batches: string[][];
   names: Map<string, Set<string>>;
 }
 
 /** Index only paths and names. Do not retain checker objects, symbols or source trees across batches. */
-export function planModules(paths: string[], settings: Settings): Plan | undefined {
+export async function planModules(paths: string[], settings: Settings): Promise<Plan | undefined> {
   if (settings.otherFiles?.length || settings.strictStores) return;
   const roots = [...new Set(paths.map((p) => resolve(p)))];
   const ambient = roots.filter((p) => declarationFile.test(p));
@@ -79,6 +80,9 @@ export function planModules(paths: string[], settings: Settings): Plan | undefin
       end[start] = Math.max(end[start]!, from, to);
       return true;
     });
+    // MethodSources holds weak references to linked TypeScript programs. V8 keeps
+    // their targets alive until this job ends. A microtask alone does not end it.
+    await releasePrograms();
     if (inputs === undefined || (declarations !== undefined && declarations !== inputs)) return;
     declarations = inputs;
   }
@@ -133,6 +137,7 @@ export async function checkBatches(plan: Plan, check: (files: string[]) => Promi
   const result: CompileReport = { verified: [], diagnostics: [], outputs: [] };
   for (const files of plan.batches) {
     const part = await check(files);
+    await releasePrograms();
     result.verified.push(...part.verified);
     result.diagnostics.push(...part.diagnostics);
     if (part.proofLevels) (result.proofLevels ??= []).push(...part.proofLevels);

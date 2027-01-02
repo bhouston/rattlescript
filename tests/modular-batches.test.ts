@@ -1,3 +1,5 @@
+import { planModules } from '../packages/core/src/modular.js';
+import { checkSettings } from '../packages/core/src/settings.js';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -91,4 +93,18 @@ test('bare CLI can combine opt-ins and disable them individually', () => {
   expect(strict.moduleBatches).toBeUndefined();
   expect(strict.proofLevels[0].reasons).toEqual(['isolated declarations and field types hold at runtime']);
   expect(strict.verified).toEqual(result.verified);
+});
+
+test('give the runtime a turn to release linked programs while planning', async () => {
+  let advanced = false;
+  const timer = setTimeout(() => {
+    advanced = true;
+  }, 0);
+  try {
+    const plan = await planModules(sources(true), checkSettings({ isolated: true }));
+    expect(plan?.batches).toHaveLength(2);
+    expect(advanced).toBe(true);
+  } finally {
+    clearTimeout(timer);
+  }
 });
