@@ -15,6 +15,7 @@ import {
   isConstant,
   isNewObject,
   memberKey,
+  namedWrites,
   reflected,
   storing,
   unwrap,
@@ -1954,6 +1955,53 @@ function undoneChecks(node: ts.Node, value: ts.Expression, target: ts.Type, chec
   return found;
 }
 
+/** A key in a local Map cannot supply a stored value when the only reads are Map.get. */
+function privateMapKeys(receiver: ts.Expression, checker: ts.TypeChecker) {
+  if (!ts.isIdentifier(receiver)) return false;
+  const name = bindingOf(receiver);
+  const declaration = name?.parent;
+  if (
+    !name ||
+    !declaration ||
+    !ts.isVariableDeclaration(declaration) ||
+    !isConstant(declaration) ||
+    !ts.findAncestor(declaration, ts.isFunctionLike)
+  )
+    return false;
+  const made = declaration.initializer;
+  if (
+    !made ||
+    !ts.isNewExpression(made) ||
+    !ts.isIdentifier(made.expression) ||
+    made.expression.text !== 'Map' ||
+    !builtIn(checker.getSymbolAtLocation(made.expression)?.valueDeclaration)
+  )
+    return false;
+  const writes = namedWrites(receiver.getSourceFile());
+  if (
+    writes.text ||
+    writes.changesPrototype ||
+    writes.unnamed.length ||
+    writes.properties.has('get') ||
+    writes.properties.has('set')
+  )
+    return false;
+  return namesOf(receiver.getSourceFile())
+    .get(receiver.text)
+    ?.every((use) => {
+      if (use === name || bindingOf(use) !== name) return true;
+      const method = use.parent;
+      if (!ts.isPropertyAccessExpression(method) || method.expression !== use) return false;
+      const call = method.parent;
+      return (
+        ts.isCallExpression(call) &&
+        call.expression === method &&
+        builtIn(checker.getResolvedSignature(call)?.declaration) &&
+        (method.name.text === 'get' || (method.name.text === 'set' && ts.isExpressionStatement(call.parent)))
+      );
+    });
+}
+
 /**
  * The stores that can be wrong without a type error there. TypeScript keeps what a check says about a field, although
  * a call that follows can change the field, and it takes the declared result of a function for the one that it returns.
@@ -2046,7 +2094,18 @@ export function hiddenMisfits(file: ts.SourceFile, context: Context) {
       store(node, value, wanted);
     };
     if (write) {
-      if (map) item(write.key, types[0]);
+      if (map) {
+        const start = found.length;
+        item(write.key, types[0]);
+        // Keep direct type errors and every value check. A stale key can only turn a
+        // lookup into a miss, already covered by the undefined alternative of Map.get.
+        if (
+          found.length > start &&
+          found.slice(start).every((problem) => problem.by) &&
+          privateMapKeys(write.receiver, checker)
+        )
+          found.length = start;
+      }
       if (map && types.length && write.unknownResult)
         found.push({
           store: node,

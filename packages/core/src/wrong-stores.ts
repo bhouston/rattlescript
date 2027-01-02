@@ -35,6 +35,9 @@ import {
   browserAttribute,
   classPlace,
   fieldRead,
+  userCollectionMethod,
+  directCollectionCall,
+  setObservation,
   readsOnly,
   misfitOf,
   type ClassRef,
@@ -2041,6 +2044,18 @@ export function wrongStores(
     // `xs.splice(i, 1)` adds nothing.
     const insertion = insertionAt(changedElement(store).node);
     if (insertion?.values.length === 0 && !insertion.unknownResult) return;
+    if (
+      insertion &&
+      directCollectionCall(store.node) &&
+      userCollectionMethod(
+        partsOf(typeAt(insertion.receiver, checker)).map((t) => {
+          const d = t.symbol?.valueDeclaration;
+          return d && ts.isClassLike(d) ? d : undefined;
+        }),
+        insertion.name,
+      )
+    )
+      return;
     const source = store.node.getSourceFile();
     const value = isApart.has(source) ? placeValue(store) : undefined;
     const misfits = misfitsIn(source);
@@ -3195,8 +3210,18 @@ export function wrongStores(
         checker
           .getTypeArguments(wanted as ts.TypeReference)
           .every((t) => t.isTypeParameter() && !checker.getBaseConstraintOfType(t));
+      const opaqueSet =
+        problem &&
+        !problem.invalidated &&
+        cls &&
+        !path &&
+        directCollectionCall(store.node)?.name === 'add' &&
+        setObservation(cls, asking, key, () => {
+          const base = owner.isClass() && checker.getBaseTypes(owner)[0]?.symbol?.valueDeclaration;
+          return base && ts.isClassDeclaration(base) ? base : undefined;
+        });
       const wrong: { message: string; start?: number; passed?: boolean } | undefined =
-        (openMap ? undefined : problem) ??
+        (openMap || opaqueSet ? undefined : problem) ??
         (target && !generic ? widerStore(store, key, target, !!indexType) : undefined);
       const hidden =
         target &&
@@ -3251,6 +3276,13 @@ export function wrongStores(
       const copy =
         !named ||
         observed === 'cleared' ||
+        (!from &&
+          cls &&
+          asking &&
+          target?.symbol?.name === 'Map' &&
+          target.symbol.declarations?.some(builtIn) &&
+          directCollectionCall(store.node)?.name === 'set' &&
+          readsOnly(asking, key, (n) => n === 'size')) ||
         (observed === 'length' && target && checker.isArrayType(target) && elementWrite())
           ? undefined
           : sameKey(store)
