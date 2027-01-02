@@ -952,6 +952,16 @@ function digitsOf(text: Seq): NonNullable<fp.FloatTerm['digits']> {
   return { when: text.ctx.InRe(text, regexTerm(text.ctx, parseRegex('/^[0-9]{1,15}$/'))), z: text.toInt() };
 }
 
+interface DomainOptions {
+  /** An input or an existing value whose text length is known to fit. */
+  given?: boolean;
+  /** A callback parameter has a bounded length but is not a top-level input. */
+  callback?: boolean;
+  /** Avoid a solver term for an unread float32 input. */
+  skipRounding?: boolean;
+  field?: boolean;
+}
+
 // Analyze one function at a time. A path formula records exactly when a
 // subexpression is evaluated, including short-circuiting in contracts.
 class Execution {
@@ -1356,15 +1366,11 @@ class Execution {
       // It has to give a value of its type for every argument, because the callee was proved for such a function.
       let domain = path;
       const args = value.params.map(({ sort }) => {
-        const name = 'argument' + this.fresh++;
-        if (isMixed(sort)) {
-          const { term, domain: admitted } = this.arbitrary(sort, name);
-          domain = domain.and(admitted);
-          return term;
-        }
-        const term = this.symbol(this.termSort(sort), name);
-        if (term.sort === 'number') domain = domain.and(safe(term.z));
-        if (term.sort === 'string') domain = domain.and(lengthBound(term));
+        const { term, domain: admitted } = this.arbitrary(sort, 'argument' + this.fresh++, {
+          callback: true,
+          skipRounding: true,
+        });
+        if (admitted) domain = domain.and(admitted);
         return term;
       });
       this.computed(own, args, domain, e.loc);
@@ -1512,9 +1518,26 @@ class Execution {
       : term.sort === (sort === 'float32' ? 'float64' : sort);
   }
 
+  /** Make a symbolic value and only the facts its type supplies. The caller decides where those facts hold. */
+  private arbitrary(type: Mixed, name: string, options?: DomainOptions): { term: AnyTerm; domain: Bool };
+  private arbitrary(type: Sort, name: string, options?: DomainOptions): { term: AnyTerm; domain?: Bool };
+  private arbitrary(type: Sort, name: string, options: DomainOptions = {}): { term: AnyTerm; domain?: Bool } {
+    if (isMixed(type)) return this.mixedValue(type, name, options.given);
+    const term = this.symbol(this.termSort(type), name);
+    return { term, domain: this.scalarDomain(type, term, options) };
+  }
+
+  /** A callee result can already have a term from its effects or an exact integer postcondition. */
+  private scalarDomain(type: Sort, term: AnyTerm, options: DomainOptions = {}): Bool | undefined {
+    if (term.sort === 'number') return safe(term.z);
+    if (term.sort === 'string' && !options.field)
+      return options.given ? this.give(term) : options.callback ? lengthBound(term) : this.sized(term);
+    if (type === 'float32' && term.sort === 'float64' && !options.skipRounding) return term.z.eq(fp.fround(term.z));
+    return undefined;
+  }
+
   /** An arbitrary value of a sort that has no single encoding, and what the sort says about it. */
-  private arbitrary(type: Mixed, name: string, given = false): { term: AnyTerm; domain: Bool } {
-    const bound = (string: StringTerm) => (given ? this.give(string) : this.sized(string));
+  private mixedValue(type: Mixed, name: string, given = false): { term: AnyTerm; domain: Bool } {
     if (type === 'unknown') {
       const tag = this.ctx.Int.const(name);
       const string = this.symbol('string', name + 'string') as StringTerm;
@@ -1532,7 +1555,7 @@ class Execution {
         wholeTimes: this.wholeTimes,
       };
       // Nothing reads the string of another type, so its length can have the limit too, which the solver finds simpler.
-      const domain = this.ctx.And(tag.ge(0), tag.lt(tags.length), bound(string));
+      const domain = this.ctx.And(tag.ge(0), tag.lt(tags.length), this.scalarDomain('string', string, { given })!);
       return { term, domain };
     }
     const { base, ...nil } = sortParts(type);
@@ -1558,9 +1581,8 @@ class Execution {
       value,
     };
     const facts = [term.null.and(term.undefined).not()];
-    if (value.sort === 'number') facts.push(safe(value.z));
-    if (value.sort === 'string') facts.push(bound(value));
-    if (base === 'float32') facts.push((value.z as FP).eq(fp.fround(value.z as FP)));
+    const fact = this.scalarDomain(base, value, { given });
+    if (fact) facts.push(fact);
     return { term, domain: this.ctx.And(...facts) };
   }
 
@@ -6378,12 +6400,13 @@ class Execution {
         env.set(name, { ...fp.floating(fp.promote(integer.z, integer.negativeZero)), integer });
         continue;
       }
-      const fresh = time ? this.someTime() : this.symbol(old.sort, symbol);
-      if (fresh.sort === 'number') path = path.and(safe(fresh.z));
+      const { term: fresh, domain } = time
+        ? { term: this.someTime(), domain: undefined }
+        : this.arbitrary(old.sort, symbol);
+      if (domain) path = path.and(domain);
       // A step such as `i + 1` never gives -0, so only the value before the loop can be one.
       if (fresh.sort === 'number' && old.sort === 'number' && [...statements(body)].every((s) => steps(s, name)))
         fresh.negativeZero = old.negativeZero && fresh.negativeZero?.and(old.negativeZero);
-      if (fresh.sort === 'string') path = path.and(this.sized(fresh));
       env.set(name, fresh);
     }
     for (const s of statements(body))
@@ -6758,14 +6781,6 @@ class Execution {
     return this.dateField(name.replace(/^.*get(UTC)?/, ''), { valid: invalid.not(), z: some(ctx.Int.sort()) as Arith });
   }
 
-  /** A value that a schema gives. Its string exists, like that of a parameter, so its length is a safe integer. */
-  private anything(sort: Mixed, name: string, path: Bool): AnyTerm {
-    const { term, domain } = this.arbitrary(sort, 'external' + this.fresh, true);
-    this.parsed.push(term);
-    this.queries.push({ source: { kind: 'external', name }, assume: path.implies(domain) });
-    return term;
-  }
-
   private checkFunctionEffect(loc: Location, callback = false) {
     if (!this.executing || !this.converting.get(this.executing.name)?.callback)
       throw new Unsupported(
@@ -6832,7 +6847,7 @@ class Execution {
     if (abstractMath) this.hasExpensiveMath = true;
     const time = call.date && (this.expr(call.date, caller, path) as fp.FloatTerm);
     const invalid = time && fp.classify('isNaN', time);
-    const result = invalid
+    const special = invalid
       ? this.getter(call, time, invalid)
       : abstractMath
         ? fp.abstractMath(
@@ -6842,22 +6857,16 @@ class Execution {
           )
         : spec.name === 'DateConstructor.now' || spec.name === 'DateConstructor.UTC'
           ? this.someTime()
-          : isMixed(spec.sort as Sort)
-            ? this.anything(spec.sort as Mixed, spec.name, path)
-            : this.symbol(this.termSort(spec.sort as Sort), 'external' + this.fresh);
+          : undefined;
+    const type = spec.sort as Sort;
+    const { term: result, domain } = special
+      ? { term: special, domain: this.scalarDomain(type, special) }
+      : this.arbitrary(type, 'external' + this.fresh, {
+          given: isMixed(type) || !!(spec.declaration && !spec.calculated),
+        });
     this.fresh++;
-    if (result.sort === 'number')
-      this.queries.push({ source: { kind: 'external', name: spec.name }, assume: path.implies(safe(result.z)) });
-    if (result.sort === 'string')
-      this.queries.push({
-        source: { kind: 'external', name: spec.name },
-        assume: path.implies(spec.declaration && !spec.calculated ? this.give(result) : this.sized(result)),
-      });
-    if (spec.sort === 'float32' && result.sort === 'float64')
-      this.queries.push({
-        source: { kind: 'external', name: spec.name },
-        assume: path.implies(result.z.eq(fp.fround(result.z))),
-      });
+    if (isMixed(type)) this.parsed.push(result);
+    if (domain) this.queries.push({ source: { kind: 'external', name: spec.name }, assume: path.implies(domain) });
     if (
       this.options.smallAngleTrigImplementation &&
       abstractMath &&
@@ -7195,16 +7204,8 @@ class Execution {
       const source = { kind: 'callee', name: fn.relies?.[0] ?? fn.name } as const;
       const holds = this.proved(fn, args, path);
       for (const field of fn.fields ?? []) {
-        if (isMixed(field.sort)) {
-          const { term, domain } = this.arbitrary(field.sort, 'field' + this.fresh++);
-          this.queries.push({ assume: holds.implies(domain) });
-          output.push(term);
-          continue;
-        }
-        const term = this.symbol(this.termSort(field.sort), 'field' + this.fresh++);
-        if (term.sort === 'number') this.queries.push({ assume: holds.implies(safe(term.z)) });
-        if (field.sort === 'float32' && term.sort === 'float64')
-          this.queries.push({ assume: holds.implies(term.z.eq(fp.fround(term.z))) });
+        const { term, domain } = this.arbitrary(field.sort, 'field' + this.fresh++, { field: true });
+        if (domain) this.queries.push({ assume: holds.implies(domain) });
         output.push(term);
       }
       const symbol = 'result' + this.fresh++;
@@ -7248,17 +7249,9 @@ class Execution {
         const least = one && !fn.recordResult!.optional ? 1 : 0;
         this.queries.push({ assume: z.ge(least).and(holds.implies(z.le(one ? 1 : 0xffffffff))) });
       }
-      if (fn.sort === 'float32' && result.sort === 'float64')
-        this.queries.push({
-          source,
-          assume: holds.implies(result.z.eq(fp.fround(result.z))),
-        });
-      if (result.sort === 'number') this.queries.push({ source, assume: holds.implies(safe(result.z)) });
-      if (result.sort === 'string')
-        this.queries.push({
-          source,
-          assume: this.sized(result),
-        });
+      // Refine the final term after integer substitution, keeping the assumptions in query order.
+      const domain = this.scalarDomain(fn.sort, result);
+      if (domain) this.queries.push({ source, assume: result.sort === 'string' ? domain : holds.implies(domain) });
       const facts = promises.map((post) => {
         const scope = postScope(post.result, result);
         return predicate(this.clause(post.expr, scope, this.ctx.Bool.val(false)), post.expr.loc);
@@ -7751,7 +7744,7 @@ class Execution {
     const args = fn.params.map(({ name, sort, range, class: type, set, typed, nullable }, i): AnyTerm | Coll => {
       const symbol = 'p' + i;
       if (isMixed(sort)) {
-        const { term, domain } = this.arbitrary(sort, symbol, true);
+        const { term, domain } = this.arbitrary(sort, symbol, { given: true });
         if (sortParts(sort).base === 'float32') rounding.push(symbol);
         if (read.has(name) || sortParts(sort).base !== 'float32') narrow(domain);
         return term;
@@ -7783,19 +7776,20 @@ class Execution {
         return { ...fp.floating(fp.promote(integer.z, integer.negativeZero)), integer };
       }
       if (sort === 'float64' || sort === 'float32') {
-        const z = this.ctx.Float.const(symbol, this.ctx.Float.sort64());
-        if (sort === 'float32' && read.has(name)) {
+        const { term, domain } = this.arbitrary(sort, symbol, { skipRounding: !read.has(name) });
+        if (domain) {
           rounding.push(symbol);
-          narrow(z.eq(fp.fround(z)));
+          narrow(domain);
         }
-        return { ...fp.floating(z), binary32: sort === 'float32' };
+        return { ...(term as fp.FloatTerm), binary32: sort === 'float32' };
       }
       if (sort === 'boolean') return bool(this.ctx.Bool.const(symbol));
       // A field with one possible value, such as gl.TRIANGLES, is a constant.
       // Evidence keeps the variable so that support can name the trusted field.
       if (!evidence && range && range.min === range.max) return { sort: 'number', z: this.ctx.Int.val(range.min) };
       const z = this.ctx.Int.const(symbol);
-      if (sort === 'number') narrow(safe(z));
+      // Keep the input bounds ahead of the optional minus-zero symbol in the solver context.
+      if (sort === 'number') narrow(this.scalarDomain(sort, { sort, z })!);
       if (range) {
         const bounds = z.ge(range.min).and(z.le(range.max));
         if (evidence) {
@@ -7821,8 +7815,9 @@ class Execution {
         path = path.and(length.ge(0)).and(length.le(set || typed ? Number.MAX_SAFE_INTEGER : 0xffffffff));
         return { sort: 'number', z: length };
       }
-      const term = this.symbol(sort, symbol);
-      if (term.sort === 'string') narrow(this.give(term));
+      if (sort === 'number') return this.symbol(sort, symbol);
+      const { term, domain } = this.arbitrary(sort, symbol, { given: true });
+      if (domain) narrow(domain);
       return term;
     });
     const keys = fn.records?.flatMap(({ name, map }) => (map ? [name + '[].key'] : [])) ?? [];
