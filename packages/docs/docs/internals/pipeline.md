@@ -1366,6 +1366,8 @@ For `number | string` method inputs, `annotated` and `obligation` both use `numb
 
 The class pass keeps both ends of an import on the projection path, including dynamic and type-only imports. When a class needs additional declarations or rewritten syntax, including imported classes and parameter properties, `classesAsJavaScript` prepares the JavaScript projection and `checkClasses` maps its results back to TypeScript. Isolated JavaScript keeps its own projection.
 
+`ClassInputs` carries the ordinary program to the class loader. There, `classScope` resolves each class to its declaration in that program for inheritance checks, reflective writes, writes in other modules and stores to static members. All static checks share the same list of project files.
+
 For typed trees, `sourceClasses` matches each field, parameter and return annotation with its declaration in the ordinary program. It resolves primitive aliases by symbol and checks that collection names refer to platform declarations. Inserted clauses use the offset map to find the same annotations after their statements move. A name such as `Map` declared by user code cannot select a platform collection.
 
 For method parameters and results, `annotation` in `ts-classes.ts` resolves a direct type alias for `number` or `string` at its use in the original TypeScript program. It writes the primitive into the projected JSDoc, including when an alias named `int` means any number.
