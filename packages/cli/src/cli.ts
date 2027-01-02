@@ -14,7 +14,7 @@ const launch = (heap?: HeapRequest) => {
   const child = fork(worker, process.argv.slice(2), {
     // The supervisor owns piped stdin. Windows cannot attach two readers to the same pipe.
     stdio: [process.platform === 'win32' && !process.stdin.isTTY ? 'ignore' : 'inherit', 'inherit', 'inherit', 'ipc'],
-    execArgv: configured ? process.execArgv : [...process.execArgv, `--max-heap-size=${heap?.heapSizeMb ?? 1024}`],
+    execArgv: configured ? process.execArgv : [...process.execArgv, `--max-heap-size=${heap?.limitMiB ?? 1024}`],
   });
   child.send({ fixedHeap: configured || !!heap, settings: heap?.settings });
   return child;
@@ -24,7 +24,7 @@ let error: string | undefined;
 let json: boolean | undefined;
 let child = launch();
 function receive(update: Update) {
-  if ('heapSizeMb' in update) {
+  if ('limitMiB' in update) {
     request = update;
     return;
   }

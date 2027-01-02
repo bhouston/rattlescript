@@ -1,3 +1,4 @@
+import { heapMiB } from '../packages/cli/src/heap.js';
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -264,15 +265,33 @@ test('solver attempts default to ten seconds and CLI timeouts override the proje
 
 test('resolve the worker heap before checking and evaluate config only once', () => {
   const { write, run } = fixture();
-  write('verify.config.js', "console.error('read once');export default {heapSizeMb: 1536, files:['discount.js']};");
+  write('verify.config.js', "console.error('read once');export default {heapSize: '1.5GB', files:['discount.js']};");
   for (const [args, mb] of [
     [[], 1536],
-    [['--heap-size-mb', '2048'], 2048],
+    [['--heap-size', '2048m'], 2048],
   ] as const) {
     const result = run('--json', '--study-metrics', ...args);
     expect(result.status, result.stderr).toBe(0);
     expect(result.stderr.match(/read once/g)).toHaveLength(1);
     expect(JSON.parse(result.stdout).metrics.heapLimitBytes).toBe(mb * 2 ** 20);
   }
-  for (const n of ['0', '-1', '1.3', 'abc']) expect(run('--heap-size-mb', n).status).toBe(2);
+  for (const n of ['0', '-1', '1.3tb', 'abc']) expect(run('--heap-size', n).status).toBe(2);
 }, 60000);
+
+test('heap units are case insensitive and unsuffixed amounts are bytes', () => {
+  for (const input of [
+    1610612736,
+    '1610612736',
+    '1610612736B',
+    '1572864k',
+    '1572864Kb',
+    '1536M',
+    '1536mb',
+    '1.5g',
+    '1.5GB',
+  ])
+    expect(heapMiB(input)).toBe(1536);
+  expect(heapMiB('0.5G')).toBe(512);
+  expect(heapMiB('1.01m')).toBe(2);
+  for (const invalid of ['1gbb', '-1', 'NaN', '0', '1e2', '2 tb']) expect(() => heapMiB(invalid)).toThrow();
+});

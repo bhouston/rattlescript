@@ -1,3 +1,4 @@
+import { heapMiB } from '../heap.js';
 import { appendFileSync, writeFileSync } from 'node:fs';
 import { relative, resolve } from 'node:path';
 import { defineCommand } from 'yargs-file-commands';
@@ -36,10 +37,10 @@ export const command = defineCommand({
       parser,
       'JavaScript, TypeScript or .vts files, or globs such as "src/**/*.ts". Without files, check the project of the nearest tsconfig.json',
     ).options({
-      'heap-size-mb': {
-        type: 'number',
+      'heap-size': {
+        type: 'string',
         requiresArg: true,
-        describe: 'V8 heap per verifier process in MiB (default 1024, explicit Node limits take precedence)',
+        describe: 'Heap per process, e.g. 1.5gb or 512m (default 1g, bare numbers are bytes)',
       },
       workers: {
         type: 'number',
@@ -212,14 +213,13 @@ export const command = defineCommand({
       },
     } as const),
   async handler(args) {
-    const heapSizeMb = args.heapSizeMb;
-    if (heapSizeMb !== undefined) {
-      if (!Number.isSafeInteger(heapSizeMb) || heapSizeMb < 1 || heapSizeMb > 2147483647)
-        throw new Error('Expected heap-size-mb to be a positive integer from 1 to 2147483647');
-      if (!recovery.startup) throw new Error('Setting heap-size-mb requires the vsc executable');
+    const heapSize = args.heapSize;
+    if (heapSize !== undefined) {
+      const limitMiB = heapMiB(heapSize);
+      if (!recovery.startup) throw new Error('Setting heap-size requires the vsc executable');
       // V8 reads the limit at startup. Hand off the resolved config before loading any project files.
-      if (!recovery.startup.fixedHeap && heapSizeMb !== 1024) {
-        recovery.send!({ heapSizeMb, settings: recovery.startup.settings! });
+      if (!recovery.startup.fixedHeap && limitMiB !== 1024) {
+        recovery.send!({ limitMiB, settings: recovery.startup.settings! });
         return;
       }
     }
