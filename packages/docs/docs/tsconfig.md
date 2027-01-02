@@ -266,7 +266,7 @@ All other options have no effect:
 - **Editor and build speed,** such as `incremental`, `plugins` and `watchOptions`.
 
 - **`strictNullChecks`.** In a project without it, `tsc` accepts `null` for a parameter or a field `x: number`, and no proof covers such a call or store. The report ends with a warning if the project sets `strictNullChecks` or `strict` to `false`. Turn the option on, or use [`--checked-exports`](jsdoc.md#check-calls-at-run-time), which tests the arguments.
-- **`noUncheckedIndexedAccess`.** In code and contracts, `list[0]` has the type of an element, and VerifyScript proves that the element exists. A type that TypeScript infers from such a read, as in `x: typeof first` after `const first = list[0]`, is rejected without the option. Declare the type there.
+- **`noUncheckedIndexedAccess`.** In code and contracts, `list[0]` has the type of an element, and VerifyScript proves that the element exists. VerifyScript compares the types TypeScript infers with and without the option. It accepts a difference in the order of distinct readonly fields in a record. If an indexed read changes the inferred type, as in `x: typeof first` after `const first = list[0]`, declare the possibility of a missing element explicitly, for example `const first: string | undefined = list[0]` for a string array.
 - **`target`.** As in `tsc`, `bigint` literals such as `1n` need ES2020 or later.
 - **`--isolated` and class checks** use the contracts that `lib` and `types` select, with ES2022 types, and no other project option. Import a class of the checked files by its relative path there.
 

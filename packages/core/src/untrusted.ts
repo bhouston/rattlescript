@@ -658,52 +658,51 @@ const unknownType = (reason: () => string): Distrust =>
     { last: true as const },
   );
 
-function canonicalInferredType(type: string) {
-  const file = ts.createSourceFile('type.ts', 'type T = ' + type, ts.ScriptTarget.Latest);
-  const ranges: [number, number, string][] = [];
-  visitAll(file, (node) => {
-    // A mapped type such as { readonly [K in Keys]: K } can expose the same
-    // permutation as its keys. Never reorder overloads or computed properties.
+// The two checkers can enumerate a schema's properties in different orders.
+// Sort complete signatures only. A duplicate name, overload, computed key or
+// index signature makes the order significant for this comparison.
+function readonlyRecord(node: ts.TypeLiteralNode) {
+  const names = new Set<string>();
+  for (const member of node.members) {
     if (
-      ts.isTypeLiteralNode(node) &&
-      node.members.length > 1 &&
-      node.members.every(
-        (member) =>
-          ts.isPropertySignature(member) &&
-          !member.questionToken &&
-          member.modifiers?.some((m) => m.kind === ts.SyntaxKind.ReadonlyKeyword) &&
-          (ts.isIdentifier(member.name) || ts.isStringLiteral(member.name)) &&
-          member.type &&
-          ts.isLiteralTypeNode(member.type) &&
-          ts.isStringLiteral(member.type.literal) &&
-          member.name.text === member.type.literal.text,
-      )
+      !ts.isPropertySignature(member) ||
+      !member.type ||
+      !member.modifiers?.some((m) => m.kind === ts.SyntaxKind.ReadonlyKeyword) ||
+      !(ts.isIdentifier(member.name) || ts.isStringLiteral(member.name)) ||
+      names.has(member.name.text)
     )
-      ranges.push([
-        node.getStart(file),
-        node.end,
-        '{ ' +
-          node.members
-            .map((m) => m.getText(file))
-            .toSorted()
-            .join(' ') +
-          ' }',
-      ]);
-    if (ts.isUnionTypeNode(node) && node.types.every(ts.isLiteralTypeNode))
-      ranges.push([
-        node.getStart(file),
-        node.end,
-        node.types
-          .map((t) => t.getText(file))
-          .toSorted()
-          .join(' | '),
-      ]);
-  });
-  return ranges.toReversed().reduce((s, [start, end, union]) => s.slice(0, start) + union + s.slice(end), file.text);
+      return false;
+    names.add(member.name.text);
+  }
+  return names.size > 1;
 }
 
-// Independent checkers can intern literals in different orders. Normalize only
-// literal unions and readonly key maps, preserving a possible undefined.
+function canonicalInferredType(type: string) {
+  const file = ts.createSourceFile('type.ts', 'type T = ' + type, ts.ScriptTarget.Latest);
+  const { parseDiagnostics } = file as ts.SourceFile & { parseDiagnostics: readonly ts.Diagnostic[] };
+  if (parseDiagnostics.length || file.statements.length !== 1) return type;
+  // Normalize children first so sorting a record cannot undo the comparison
+  // of a literal union or a nested record in one of its fields.
+  function canonical(node: ts.Node): string {
+    if (ts.isTypeLiteralNode(node) && readonlyRecord(node))
+      return '{ ' + node.members.map(canonical).toSorted().join(' ') + ' }';
+    if (ts.isUnionTypeNode(node) && node.types.every(ts.isLiteralTypeNode))
+      return node.types
+        .map((t) => t.getText(file))
+        .toSorted()
+        .join(' | ');
+    let start = node.getStart(file);
+    let text = '';
+    ts.forEachChild(node, (child) => {
+      text += file.text.slice(start, child.getStart(file)) + canonical(child);
+      start = child.end;
+    });
+    return text + file.text.slice(start, node.end);
+  }
+  return canonical(file);
+}
+
+// Keep optionality, undefined and every field's type attached to its name.
 export function sameInferredType(a: string, b: string | undefined): boolean {
   if (a === b) return true;
   if (!b || a.length !== b.length || !(/[|{]/.test(a) && /[|{]/.test(b))) return false;
