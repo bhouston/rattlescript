@@ -530,24 +530,14 @@ function rewriteProgram(
     (path) => (dirname(path) === libraryFolder ? readLibrary(basename(path)) : read(path, ts.ScriptTarget.ES2022)),
     // The diagnostics come from the load of the whole program.
     () => (libs ??= loadContracts(readPacks(), packs).libs),
-    classes?.generated,
-    classes?.wrongStore,
-    classes?.seenAs,
-    classes?.unsetField ?? unsetField,
-    classes?.running ?? inputs.files,
-    classes?.otherMap,
-    classes?.replaced,
-    classes?.overridden,
-    classes?.mayDerive,
-    classes?.indirectStores,
-    classes?.mayWrite,
-    classes?.linked,
-    classes?.statics,
-    classes?.browserObject,
-    classes?.replacedNames,
-    config.useFrames ? config : undefined,
-    projected && !classes && inputs.others.length ? [...inputs.files, ...inputs.others] : undefined,
-    () => (written ??= sourceProgram(inputs.files, options, sourceHost)),
+    {
+      classes,
+      unsetField: classes?.unsetField ?? unsetField,
+      inputs: classes?.running ?? inputs.files,
+      frames: config.useFrames ? config : undefined,
+      auditInputs: projected && !classes && inputs.others.length ? [...inputs.files, ...inputs.others] : undefined,
+      written: () => (written ??= sourceProgram(inputs.files, options, sourceHost)),
+    },
   );
   // Functions that contracts call by name. Native clauses read only `implies` that way.
   const calls = new Set(native.size ? ['implies'] : []);
@@ -636,18 +626,15 @@ function rewriteProgram(
       if (untrusted && original.statements.some((node) => ts.isClassDeclaration(node) && hasContractTag(node)))
         for (const early of readsEarly(path)) untrusted.set(early.node.name!.text, early);
       if (!projected && inputs.files.includes(path)) proof = checkedImport(original, inputs.loadProof);
-      let annotated = annotate(
-        path,
-        proof?.text ?? original.text,
-        projected,
+      let annotated = annotate(path, proof?.text ?? original.text, {
+        project: projected,
         float64,
-        fields,
-        packTypes(),
-        false,
-        classes?.distrusted.get(path) ?? (untrusted && new Set(untrusted.keys())),
+        usage: fields,
+        packTypes: packTypes(),
+        untrusted: classes?.distrusted.get(path) ?? (untrusted && new Set(untrusted.keys())),
         methodSources,
         classesOnly,
-      );
+      });
       if (moved && annotated) annotated = remapAnnotation(annotated, moved.back);
       const found = projected && annotated && !('message' in annotated) ? literalInstance(path, original) : undefined;
       if (found) {

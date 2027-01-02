@@ -16,6 +16,8 @@ Every step is driven by `analyze` in [pipeline.ts](https://github.com/bhouston/v
 | `checkProgram` maps results to the original file | 6           |
 | `emitOutputs`, only for a build                  | 6           |
 
+The table in `option-policy.ts` covers every key of `Options`. It selects flags that the CLI can copy directly, settings allowed by the editor plugin and values sent to solver processes. A session compares proof settings before reusing results, takes fresh callbacks on each run and rejects batch modes that cannot share its cache.
+
 With `assumeNoExternalAliasing`, `outsideStores.holds` excludes potential aliases through parameters of an unrelated module when the parameter does not name a class. The current import group still checks its own writes. Every proof records this premise.
 
 With `assumeStableGlobals`, `lower` discounts potential built-in replacements through parameters of unrelated modules. Named writes and writes in the current group still count. The checker records the assumption on every proof and separates session caches by this option.

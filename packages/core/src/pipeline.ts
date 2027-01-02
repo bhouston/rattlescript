@@ -738,21 +738,18 @@ async function checkGroup(
   });
   let stores: ReturnType<typeof outsideStores> | undefined;
   const lowerAll = (all: ts.SourceFile[], statementsOnly?: boolean) =>
-    lower(
-      all,
-      checker,
-      libs,
-      config.float64,
-      config.mixed,
-      names,
-      config.projected,
+    lower(all, checker, libs, {
+      float64: config.float64,
+      forceMixed: config.mixed,
+      allNames: names,
+      projected: config.projected,
       library,
       untrusted,
       statementsOnly,
-      others,
+      loaded: others,
       elsewhere,
       trustedElsewhere,
-      (object, cls) =>
+      mayBe: (object, cls) =>
         elsewhere.has(object.getSourceFile())
           ? (stores ??= outsideStores(
               [...all, ...others],
@@ -764,15 +761,15 @@ async function checkGroup(
               config.assumeNoExternalAliasing,
             )).holds(object, cls)
           : mayBe(object, cls),
-      config.contractsOnly && !config.projected,
-      program.getCompilerOptions(),
-      !config.projected && config.closedRegexImports,
-      !config.projected && config.closedCollectionImports,
-      browserArguments,
-      (file) => !!parsedSource(file)?.replacesText,
-      !config.projected && config.closedHelperImports,
-      config.assumeStableGlobals,
-    );
+      contractsOnly: config.contractsOnly && !config.projected,
+      options: program.getCompilerOptions(),
+      closedRegexImports: !config.projected && config.closedRegexImports,
+      closedCollectionImports: !config.projected && config.closedCollectionImports,
+      argumentsOfBrowser: browserArguments,
+      replacesText: (file) => !!parsedSource(file)?.replacesText,
+      closedHelperImports: !config.projected && config.closedHelperImports,
+      assumeStableGlobals: config.assumeStableGlobals,
+    });
   if (sources.length !== files.length) {
     // The other problems of the modules, so that one run lists them all.
     if (!config.projected) {
