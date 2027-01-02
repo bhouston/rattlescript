@@ -5,15 +5,13 @@ sidebar_label: OpenCode
 
 # Formal Verification of OpenCode
 
-[OpenCode](https://github.com/anomalyco/opencode) is an AI coding agent for the terminal. We verified contracts on **217 of 2,252 functions and methods** in five of its folders and found that inline formulas lose the parentheses of a fraction, that patches change the line endings of Windows files, and that some languages select the wrong translation.
+[OpenCode](https://github.com/anomalyco/opencode) is an AI coding agent for the terminal. We previously verified contracts on **217 of 2,252 functions and methods** in five of its folders and found that inline formulas lose the parentheses of a fraction, that patches change the line endings of Windows files, and that some languages select the wrong translation.
 
 [Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 217 study proofs
 
 | Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
 | ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
-|  118 |                49 |                61 |              2 |    92 |        12 |      50 |
-
-50 study proofs have no matching result in the review run.
+|  102 |                45 |                54 |              2 |    79 |        12 |      70 |
 
 ## Run it yourself
 
@@ -24,7 +22,7 @@ bun install --frozen-lockfile
 bun run verify
 ```
 
-The check verifies 217 functions. Last checked with VerifyScript 0.0.24.
+The batch review reproduced 147 of the 217 contract proofs and left 70 unmatched.
 
 ## Example contract
 
@@ -199,3 +197,7 @@ The branch rewrites some code without a change in behavior:
 We ran the tests of the studied folders before and after these changes, with the same results: all 249 tests of `packages/util`, 5 of `packages/locale`, 144 of `packages/latex` and 504 of `packages/merman`, and the 121 tests in `test/util` and `test/highlights.test.ts` of `packages/tui`. We did not run the other tests of the project. The type checks of the five packages pass too.
 
 [`verifyscript.test.mjs`](https://github.com/bhouston/opencode/blob/verifyscript-contracts/verifyscript.test.mjs) calls 35 properties with generated inputs, mostly for functions that VerifyScript cannot verify. It finds no failure, which proves nothing.
+
+## Comparing check settings
+
+The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258978411) verified 147 contracts in each of five runs on the same inputs. Modular checking kept each invocation in one batch. Either extra assumption made all 102 core proofs conditional. The client and study configurations differ in several options. Aligning the JavaScript target and module setting exposed a mismatch in typeRoots and recovered no proofs. See [#4259](https://github.com/bhouston/verifyscript/issues/4259). See [how to interpret these checks](index.md#comparing-check-settings).

@@ -15,7 +15,7 @@ if (mode !== undefined && !['--strict-stores', '--frames', '--identity'].include
 const here = import.meta.dirname;
 const projects = JSON.parse(readFileSync(join(here, 'projects.json'), 'utf8'));
 if (!Object.hasOwn(projects, name) || !directory) throw new Error('Expected a study name and a disposable checkout');
-const { manager, setup, args, moreArgs = [], added, strip } = projects[name];
+const { manager, setup, args, moreArgs = [], strip } = projects[name];
 const cli = resolve(here, '../../packages/cli/dist/cli.js');
 const cwd = realpathSync(directory);
 
@@ -32,9 +32,6 @@ function applyPatch(file) {
 for (const file of ['annotations.patch', 'predicates.patch']) {
   if (existsSync(join(here, name, file))) applyPatch(file);
 }
-
-// The date-fns core project does not use the Deno documentation generator.
-if (name === 'date-fns') applyPatch('lockfile.patch');
 
 if (manager === 'npm') run('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund']);
 else if (manager?.startsWith('bun@'))
@@ -61,18 +58,7 @@ function verify(label, params = args, executable = cli) {
   const nodeArgs = ['hono', 'motion', 'react-three-fiber'].includes(name) ? ['--max-old-space-size=8192'] : [];
   if (name === 'date-fns') nodeArgs.push('--max-old-space-size=4096');
   // Temporary headroom for #4225. Pinned comparison CLIs predate --heap-size.
-  const large = [
-    'pixijs',
-    'recharts',
-    'engine',
-    'openlayers',
-    'opencode',
-    'worldmonitor',
-    'TradingAgents',
-    't3code',
-    'pi',
-    'tla-ts',
-  ];
+  const large = ['pixijs', 'recharts', 'opencode', 'worldmonitor', 'TradingAgents', 'pi', 'tla-ts'];
   const limits = executable === cli && large.includes(name) ? ['--heap-size', '4g'] : [];
   const modular = process.env.MODULAR === 'true' && !mode ? ['--modular'] : [];
   const report = runCheck(
@@ -87,12 +73,7 @@ function verify(label, params = args, executable = cli) {
   return report;
 }
 
-function expand() {
-  applyPatch('expanded.patch');
-}
-
 if (mode === '--frames' || mode === '--identity') {
-  if (added) expand();
   const checks = [args, ...moreArgs];
   const flags = mode === '--identity' ? ['--strict-stores'] : [];
   // Compare with the last version that supported disabling these checks.
@@ -116,7 +97,6 @@ if (mode === '--frames' || mode === '--identity') {
     'sites',
   );
 } else if (mode === '--strict-stores') {
-  if (projects[name].added) expand();
   const checks = [args, ...moreArgs];
   const baseline = checks.map((params, i) => verify('default' + i, params));
   const strict = checks.map((params, i) => verify('strict' + i, ['--strict-stores', '--study-metrics', ...params]));
@@ -161,28 +141,7 @@ if (mode === '--frames' || mode === '--identity') {
     deepStrictEqual(writes.verified.toSorted(), projects[name].writes.toSorted());
   }
 } else {
-  const baseline = verify('baseline');
-  expand();
-  const [report] = review('expanded');
-  // Names can repeat in different modules. Preserve their multiplicity.
-  // Leave out the file: another function of the same name can make its path longer.
-  const plain = (proofs) => proofs.map((proof) => proof.replace(/ \(.*\)$/, ''));
-  const remaining = plain(report.verified);
-  for (const proof of plain([...baseline.verified, ...added])) {
-    const index = remaining.indexOf(proof);
-    if (index === -1) throw new Error('Missing proof for ' + proof);
-    remaining.splice(index, 1);
-  }
-  const known = {
-    pixijs: /^Rectangle\.containsRect may be replaced by code in init\.ts$/,
-    recharts: /^TypeScript diagnostic suppressions are unsupported in code that RechartsAnimation uses\. /,
-  };
-  for (const diagnostic of report.diagnostics) {
-    const accepted =
-      known[name]?.test(diagnostic.message) &&
-      baseline.diagnostics.some((d) => d.file === diagnostic.file && d.message === diagnostic.message);
-    if (!accepted) throw new Error('Unexpected diagnostic in ' + diagnostic.file);
-  }
+  throw new Error('No study inventory for ' + name);
 }
 
 function review(label) {

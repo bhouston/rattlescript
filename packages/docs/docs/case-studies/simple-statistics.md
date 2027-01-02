@@ -22,7 +22,7 @@ pnpm install --frozen-lockfile
 pnpm verify
 ```
 
-The check verifies 75 functions. Last checked with VerifyScript 0.0.24.
+The batch review reproduced all 75 contract proofs.
 
 ## Example contract
 
@@ -157,3 +157,7 @@ We tried every function in `src`. The contracts cover the extremes of a sample, 
 Many verified functions are calculations that the branch moves out of a larger function, such as the [squared deviations](https://github.com/bhouston/simple-statistics/blob/verifyscript-contracts/src/sum_nth_power_deviations.js) behind the variance. The public functions call them. The 382 tests of the project pass before and after these changes.
 
 Most contracts state part of the behavior, such as a range, a sign or a fixed point, and not the full formula. They assume finite numbers where the formula needs them, and samples of at most 1,000,000 values. The contracts of `logAverage` cover samples whose values all lie on one side of 1. A contract for a bug often looks at the calculation with two or three values, because VerifyScript cannot decide it for samples of any length. We called the original function with an input for each one.
+
+## Comparing check settings
+
+The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258249073) verified 75 contracts in each of five runs on the same inputs. Modular checking split the work into separate batches. Assuming stable globals or no external aliases added no coverage. See [how to interpret these checks](index.md#comparing-check-settings).

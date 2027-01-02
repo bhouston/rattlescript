@@ -5,15 +5,13 @@ sidebar_label: fflate
 
 # Formal Verification of fflate
 
-[fflate](https://github.com/101arrowz/fflate) compresses and decompresses GZIP, Zlib, DEFLATE and ZIP data. We verified contracts on **47 of 232 functions and methods** and found that some file names make a GZIP file unreadable, and that dates from 2044 on come back 128 years too early.
+[fflate](https://github.com/101arrowz/fflate) compresses and decompresses GZIP, Zlib, DEFLATE and ZIP data. We previously verified contracts on **47 of 232 functions and methods** and found that some file names make a GZIP file unreadable, and that dates from 2044 on come back 128 years too early.
 
 [Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 47 study proofs
 
 | Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
 | ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
-|   35 |                11 |                17 |              1 |    28 |         0 |       1 |
-
-One study proof has no matching result in the review run.
+|   35 |                10 |                17 |              1 |    25 |         2 |       2 |
 
 ## Run it yourself
 
@@ -24,7 +22,7 @@ npm ci
 npm run verify
 ```
 
-The check verifies 47 functions and reports 1 diagnostic because of [#2299](https://github.com/bhouston/verifyscript/issues/2299) in VerifyScript 0.0.24. Release 0.0.22 verifies 47 functions without diagnostics.
+The batch review reproduced 45 of the 47 contract proofs and left 2 unmatched (`gzhe`, `gzhl`). The checker flagged an indexed write to the filename field and ran out of processor time on a loop invariant. See [#3853](https://github.com/bhouston/verifyscript/issues/3853) and [#4226](https://github.com/bhouston/verifyscript/issues/4226).
 
 ## Example contract
 
@@ -135,3 +133,7 @@ We tried every function in `src`. The contracts cover the bit readers, the symbo
 Of the verified functions, 34 are calculations that the branch moves out of larger functions, which now call them. They stay in `index.ts`, because the library copies its functions by name into web workers. The project's tests for compression and sizes pass before and after the changes, all 15 of them, on Node.js 24. On Node.js 26, two of them fail in the original code. We did not run the project's benchmark.
 
 Most contracts state part of the behavior. A `@requires` that is narrower than the documentation names a known limit, such as the dates before 2044. For the bugs, a contract looks at the calculation alone, and for the finished ZIP at a small model of it. We called the original library with an input for each one.
+
+## Comparing check settings
+
+The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258249073) verified 45 contracts in each of five runs on the same inputs. Modular checking kept each invocation in one batch. Either extra assumption made all 35 core proofs conditional. See [how to interpret these checks](index.md#comparing-check-settings).

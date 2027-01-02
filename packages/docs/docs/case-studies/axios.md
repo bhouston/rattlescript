@@ -22,7 +22,7 @@ npm ci
 npm run verify
 ```
 
-The check verifies 43 functions. Last checked with VerifyScript 0.0.24.
+The batch review reproduced all 43 contract proofs.
 
 ## Example contract
 
@@ -94,3 +94,7 @@ The [query encoder](https://github.com/bhouston/axios/blob/verifyscript-contract
 In the [proxy bypass](https://github.com/bhouston/axios/blob/verifyscript-contracts/lib/helpers/shouldBypassProxy.js), `isInSubnet` accepts every address for a prefix of 0 bits. If it accepts an address, all whole bytes of the prefix are equal. The contract leaves the remaining bits unchecked.
 
 [`vsc check --review`](../ai-agents.md#review-the-contract) finds that 15 of the 43 contracts allow only one result for each permitted input, and 3 of these repeat the body of the function. Another 26 allow more than one result for some input. The review gives no answer for the other 2.
+
+## Comparing check settings
+
+The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258249073) compared the same inputs with five settings. Regular checking verified 42 contracts. Modular checking verified 43 contracts. Modular checking with no external aliases verified 43 contracts. Modular checking with stable globals verified 43 contracts. Modular checking with both assumptions verified 43 contracts. The regular run hit the solver time limit on an array bound. Both checks verified all 43 functions on a repeat run. The study uses modular checking without either extra assumption. See [how to interpret these checks](index.md#comparing-check-settings).

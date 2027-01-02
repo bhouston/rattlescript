@@ -22,7 +22,7 @@ npm ci
 npm run verify
 ```
 
-The check verifies 45 functions. Last checked with VerifyScript 0.0.24.
+The batch review reproduced all 45 contract proofs.
 
 ## Example contract
 
@@ -98,3 +98,7 @@ Other limitations narrow what the contracts cover:
 The original inventory included 188 functions and methods. The branch moves the 31 fixed easing formulas from object literals into named functions, splits nested assignments into statements and uses three additional helpers for the configurable power curves. A separate [comparison script](https://github.com/bhouston/tween.js/blob/verifyscript-contracts/verifyscript-equivalence.mjs) matched 109,021 results against the original source, including signed zero, infinities and random inputs. This compares numeric behavior only. Moving functions changes their JavaScript names.
 
 [`vsc check --review`](../ai-agents.md#review-the-contract) finds that 4 of the 45 contracts allow only one result for each permitted input, by repeating the body of the function. Another 38 allow more than one result for some input. The review gives no answer for the other 3.
+
+## Comparing check settings
+
+The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258249073) verified 45 contracts in each of five runs on the same inputs. Modular checking kept each invocation in one batch. Either extra assumption made all 23 core proofs conditional. Adding four Tween accessors to the project brought in suppressed TypeScript errors in Tween and Group. That also blocked existing TimeScaler checks. The study keeps the original scope. See [how to interpret these checks](index.md#comparing-check-settings).

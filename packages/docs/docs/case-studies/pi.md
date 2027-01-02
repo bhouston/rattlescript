@@ -5,15 +5,13 @@ sidebar_label: pi
 
 # Formal Verification of pi
 
-[pi](https://github.com/earendil-works/pi) is an AI coding agent for the terminal. We verified contracts on **191 of 2,004 functions and methods** in five of its folders and found that the edit tool refuses text that is unique in a file, that panels of equal weight get very different sizes, and that inline formulas join a number and a fraction.
+[pi](https://github.com/earendil-works/pi) is an AI coding agent for the terminal. We previously verified contracts on **191 of 2,004 functions and methods** in five of its folders and found that the edit tool refuses text that is unique in a file, that panels of equal weight get very different sizes, and that inline formulas join a number and a fraction.
 
 [Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 191 study proofs
 
 | Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
 | ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
-|  104 |                75 |                15 |              5 |   111 |        48 |      12 |
-
-12 study proofs have no matching result in the review run.
+|  100 |                56 |                13 |              5 |   109 |        29 |      35 |
 
 ## Run it yourself
 
@@ -24,7 +22,7 @@ npm ci --ignore-scripts
 npm run verify
 ```
 
-The check reports 192 verified functions. One of them, `decodeForValidation`, has no contract of its own, so the total above is 191. Last checked with VerifyScript 0.0.24.
+The batch review reproduced 156 of the 191 contract proofs and left 35 unmatched.
 
 ## Example contract
 
@@ -235,3 +233,7 @@ The branch rewrites some code without a change in behavior:
 We ran the tests of the three packages before and after these changes, with the same results. In `packages/tui`, 1,224 tests pass and one is skipped. In `packages/ai`, 1,205 tests pass and 9 fail, and in `packages/coding-agent`, 1,313 pass and 44 fail. In these two packages, 113 and 214 test files also fail without our changes, because we did not build the project and its model data is not in the repository. The type check of the files with contracts passes.
 
 [`verifyscript.test.mjs`](https://github.com/bhouston/pi/blob/verifyscript-contracts/verifyscript.test.mjs) calls 31 properties with generated inputs, mostly for functions that VerifyScript cannot verify. It finds no failure, which proves nothing.
+
+## Comparing check settings
+
+The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258978411) verified 156 contracts in each of five runs on the same inputs. Modular checking kept each invocation in one batch. Either extra assumption made all 100 core proofs conditional. See [how to interpret these checks](index.md#comparing-check-settings).

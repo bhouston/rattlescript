@@ -22,7 +22,7 @@ pnpm install --frozen-lockfile
 pnpm verify
 ```
 
-The check verifies 27 functions. Last checked with VerifyScript 0.0.24.
+The batch review reproduced all 27 contract proofs.
 
 ## Example contract
 
@@ -102,3 +102,7 @@ The original source has 139 functions, including 42 nested functions and callbac
 The [comparison script](https://github.com/bhouston/d3-array/blob/verifyscript-contracts/verifyscript-equivalence.mjs) checked 32,425 results against the unmodified source, using arrays, typed arrays, sets, accessor callbacks, missing values and numeric edge cases.
 
 [`vsc check --review`](../ai-agents.md#review-the-contract) finds that 12 of the 27 contracts allow only one result for each permitted input, and 3 of these repeat the body of the function. Another 8 allow more than one result for some input. The review gives no answer for the other 7.
+
+## Comparing check settings
+
+The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258249073) verified 27 contracts in each of five runs on the same inputs. Modular checking split the work into separate batches. Assuming stable globals or no external aliases added no coverage. See [how to interpret these checks](index.md#comparing-check-settings).

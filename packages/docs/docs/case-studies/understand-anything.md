@@ -5,24 +5,25 @@ sidebar_label: Understand-Anything
 
 # Formal Verification of Understand-Anything
 
-[Understand-Anything](https://github.com/KnowifyLab/Understand-Anything) turns a codebase into a graph of its files, functions and concepts, and shows it in a dashboard. We verified contracts on **112 of 1,125 functions and methods** in the core package, the helpers of the dashboard and the source of the plugin. We found 56 bugs. For example, steps of two flows that have the same name become one step in the graph.
+[Understand-Anything](https://github.com/KnowifyLab/Understand-Anything) turns a codebase into a graph of its files, functions and concepts, and shows it in a dashboard. We verified contracts on **114 of 1,126 functions and methods** in the core package, the helpers of the dashboard and the source of the plugin. We found 56 bugs. For example, steps of two flows that have the same name become one step in the graph.
 
-[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 112 study proofs
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 114 study proofs
 
 | Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
 | ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
-|   85 |                27 |                21 |              3 |    59 |        29 |       0 |
+|   85 |                29 |                22 |              3 |    60 |        29 |       0 |
 
 ## Run it yourself
 
 ```sh
 git clone --branch verifyscript-contracts https://github.com/bhouston/Understand-Anything.git
 cd Understand-Anything
-pnpm install --frozen-lockfile
+pnpm install --ignore-scripts --frozen-lockfile
 pnpm verify
+node --test verifyscript.test.mjs
 ```
 
-The check verifies 112 functions. Last checked with VerifyScript 0.0.25. Run `node --test verifyscript.test.mjs` after verification to check generated inputs. Six checks expect a counterexample and fail if the parser starts meeting the property.
+The check verifies 114 functions. Last checked with VerifyScript 0.0.26. Six checks expect a counterexample and fail if the parser starts meeting the property.
 
 ## Example contract
 
@@ -215,7 +216,7 @@ None of these names is in the graph of `pkg`.
 
 Most functions here read a syntax tree. They get a node of the package `web-tree-sitter`, and VerifyScript cannot follow a method of a package that gives another object. Support for it would extend the coverage the most. After that come class methods with lists of records, which are the parsers, the search and the builder of the graph.
 
-The table lists all 1,013 functions that are not verified. Many have more than one blocker, and the table counts them once.
+The table lists all 1,012 functions that are not verified. Many have more than one blocker, and the table counts them once.
 
 | Limitation                                                                                                                                                                                                         | Functions | Example                     | Issue                                                                                                                                                                                                                                                                                                                     |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -233,13 +234,12 @@ The table lists all 1,013 functions that are not verified. Many have more than o
 | Functions that call a function parameter which can change something, or that are written inside a call                                                                                                             | 10        | `startForceLayoutTask`      | [#491](https://github.com/bhouston/verifyscript/issues/491)                                                                                                                                                                                                                                                               |
 | Default values that are a new object, a list or a settings object                                                                                                                                                  | 7         | `classifyUpdate`            | [#2647](https://github.com/bhouston/verifyscript/issues/2647), [#2532](https://github.com/bhouston/verifyscript/issues/2532), [#2760](https://github.com/bhouston/verifyscript/issues/2760)                                                                                                                               |
 | Built-in objects such as `Buffer`, and lists of the nodes of `@xyflow/react`                                                                                                                                       | 7         | `contentHash`               | [#2358](https://github.com/bhouston/verifyscript/issues/2358), [#2868](https://github.com/bhouston/verifyscript/issues/2868), [#3001](https://github.com/bhouston/verifyscript/issues/3001)                                                                                                                               |
-| Texts that are read character by character or as a list of matches                                                                                                                                                 | 6         | `estimateTokens`            | [#2464](https://github.com/bhouston/verifyscript/issues/2464), [#2764](https://github.com/bhouston/verifyscript/issues/2764), [#2796](https://github.com/bhouston/verifyscript/issues/2796)                                                                                                                               |
+| Texts read character by character or as lists of matches                                                                                                                                                           | 5         | `normalizeName`             | [String operations](../strings.md#visit-each-character)                                                                                                                                                                                                                                                                   |
 | Types from another package of the same repository                                                                                                                                                                  | 5         | `buildOnboardingGuide`      | [#2204](https://github.com/bhouston/verifyscript/issues/2204)                                                                                                                                                                                                                                                             |
 
 Other limitations made us rewrite code or drop a claim:
 
 - An array callback cannot call most functions of the project ([#2419](https://github.com/bhouston/verifyscript/issues/2419), [#2576](https://github.com/bhouston/verifyscript/issues/2576)), so the contract of `buildLayerDetectionPrompt` says nothing about the list of files.
-- The flag `u` in a regular expression ([#2415](https://github.com/bhouston/verifyscript/issues/2415)) and a module variable that changes stop the functions that split a text into words for the search.
 - A class with a parameter property is [refused on purpose](../unsupported.md#parameter-properties). `GraphIndex`, `GraphCache`, `QuerySession` and `FigmaApiSource` have one. Without it, their methods stop at a limitation of the table.
 
 ## Scope
@@ -252,9 +252,13 @@ For example, [`lineNumber`](https://github.com/bhouston/Understand-Anything/blob
 
 In Markdown, a link on the first line gets line number one, and every link gets a positive line number at most its offset plus one. For shell references, unquoted paths stay unchanged and stripping quotes removes exactly two characters. The solver cannot prove that the extracted text occurs inside the quotes ([#4142](https://github.com/bhouston/verifyscript/issues/4142)). Generated inputs check the actual paths.
 
-Of the 112 contracts, 24 allow only one result, and 3 of those repeat the body. Another 59 allow more than one result. The review is inconclusive for 3 and does not support the other 26.
+In [the context formatter](https://github.com/bhouston/Understand-Anything/blob/verifyscript-contracts/understand-anything-plugin/src/context-format.ts), `estimateTokens` gives a nonnegative result and returns zero for empty input. These claims would also allow a constant zero. Generated tests check that nonempty input costs at least one token, that the estimate stays within the UTF-16 length and that ASCII and CJK weights round up correctly. The proof needs a tighter bound on the weighted sum in the loop ([#4253](https://github.com/bhouston/verifyscript/issues/4253)).
 
-The study checks three TypeScript projects. Their file lists cover [the first group](https://github.com/bhouston/Understand-Anything/blob/verifyscript-contracts/verify.base.json), [the second group](https://github.com/bhouston/Understand-Anything/blob/verifyscript-contracts/verify.extra.json) and [the loops](https://github.com/bhouston/Understand-Anything/blob/verifyscript-contracts/verify.loops.json). This separates unrelated writes to fields with the same name, such as the graph’s list of nodes and the search engine’s map ([#4148](https://github.com/bhouston/verifyscript/issues/4148)). Each check assumes that the code outside its project respects the declared types. Run `pnpm verify` for all three groups. Bare `vsc` checks only the first.
+The two budget searches share an extracted `upperMidpoint` helper. For nonnegative safe integers with `low < high` and a safe sum, the midpoint advances past `low`, stays at or below `high` and splits the range into halves that differ by at most one. Both this proof and the estimate rely on the contract of `Math.ceil`. The calls from the searches are unchecked.
+
+Of the 114 contracts, 25 allow only one result, and 3 of those repeat the body. Another 60 allow more than one result. The review leaves 29 undecided.
+
+The study checks three TypeScript projects. Their file lists cover [the first group](https://github.com/bhouston/Understand-Anything/blob/verifyscript-contracts/verify.base.json), [the second group](https://github.com/bhouston/Understand-Anything/blob/verifyscript-contracts/verify.extra.json) and [the loops](https://github.com/bhouston/Understand-Anything/blob/verifyscript-contracts/verify.loops.json). Each check assumes that the code outside its project respects the declared types. Run `pnpm verify` for all three groups. Bare `vsc` checks only the first.
 
 The branch rewrites some code so that VerifyScript can check it:
 
@@ -264,6 +268,10 @@ The branch rewrites some code so that VerifyScript can check it:
 - The layer prompt names the [filtered list](https://github.com/bhouston/verifyscript/issues/3119) before mapping it. The layer parser reads the description into a local variable before checking its type. The graph freshness check uses a [string-keyed dictionary](https://github.com/bhouston/verifyscript/issues/4147) for its local results.
 - Some constant lists are frozen, and some values that can be missing have a default.
 
-All 1,398 tests in the core package pass. The root test run has 1,428 passes, 15 skips, 7 failures and 3 test files that do not load. All 7 failures and all 3 load errors also occur before the edits.
+All 1,398 tests in the core package pass. After building the core package and the plugin, we ran the root suite with Corepack on the path. It passed 1,468 tests and skipped 15. The core package declares its own development dependency on `@verifyscript/core` so that it can also build outside the workspace.
 
-[Generated inputs](https://github.com/bhouston/Understand-Anything/blob/verifyscript-contracts/verifyscript.test.mjs) check 41 properties and reproduce six failures across five parser bugs on both the original code and the study branch. These samples do not count as proofs.
+[Generated inputs](https://github.com/bhouston/Understand-Anything/blob/verifyscript-contracts/verifyscript.test.mjs) check 43 properties and reproduce six failures across five parser bugs. These samples do not count as proofs.
+
+## Comparing check settings
+
+The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258158011) verified 112 contracts in each of five runs on the same inputs. Modular checking kept each invocation in one batch. Either extra assumption made all 85 core proofs conditional. The trial predates the token estimator and the extracted midpoint helper. The three final groups verify all 114 functions in the study. See [how to interpret these checks](index.md#comparing-check-settings).

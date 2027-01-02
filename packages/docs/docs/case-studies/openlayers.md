@@ -5,15 +5,13 @@ sidebar_label: OpenLayers
 
 # Formal Verification of OpenLayers
 
-[OpenLayers](https://github.com/openlayers/openlayers) shows interactive maps on web pages and reads many geographic file formats. We verified contracts on **406 of 4,186 functions and methods** and found eleven bugs. For example, the interior point of a polygon can lie outside it, simplifying a polygon with heights can give only `NaN`, and the distance to a circle is measured to its center.
+[OpenLayers](https://github.com/openlayers/openlayers) shows interactive maps on web pages and reads many geographic file formats. We previously verified contracts on **406 of 4,186 functions and methods** and found eleven bugs. For example, the interior point of a polygon can lie outside it, simplifying a polygon with heights can give only `NaN`, and the distance to a circle is measured to its center.
 
 [Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 406 study proofs
 
 | Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
 | ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
 |    0 |               346 |                 6 |              8 |    63 |       269 |      60 |
-
-60 study proofs have no matching result in the review run.
 
 ## Run it yourself
 
@@ -24,7 +22,7 @@ npm ci
 npm run verify
 ```
 
-The check verifies 201 functions and reports 84 diagnostics, nearly all because of [#2349](https://github.com/bhouston/verifyscript/issues/2349) in VerifyScript 0.0.24. Release 0.0.22 verifies 406 functions without diagnostics.
+The batch review reproduced 346 of the 406 contract proofs and left 60 unmatched.
 
 ## Example contract
 
@@ -254,3 +252,7 @@ The contracts cover extents, math on numbers and angles, easing, rings in flat c
 The counterexamples above come from contracts on the calculations inside the functions. Where a function on the branch has a contract, a `@requires` clause excludes the input. We confirmed every bug by calling the original code, in a browser where it needs one.
 
 All 2,286 Node tests and 3,183 browser tests of the project pass with and without our changes, the browser tests in Chromium with hardware rendering. We did not run the tests that compare images of rendered maps.
+
+## Comparing check settings
+
+The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258978411) verified 346 contracts in each of five runs on the same inputs. Modular checking split the work into separate batches. Assuming stable globals or no external aliases added no coverage. The regular run peaked at 2,135 MiB and the nine-batch run at 5,457 MiB on the same runner. The study keeps regular checking. See [how to interpret these checks](index.md#comparing-check-settings).

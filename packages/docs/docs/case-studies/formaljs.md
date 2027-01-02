@@ -22,7 +22,7 @@ pnpm install --frozen-lockfile
 pnpm verify
 ```
 
-The check verifies 22 functions. Last checked with VerifyScript 0.0.24.
+The batch review reproduced all 22 contract proofs.
 
 ## Example contract
 
@@ -165,3 +165,7 @@ The total covers the `src` folder of the website, the script `verify.ts` and the
 The contracts cover the words, the order, the status and the rows of the search, the light, the size and the labels of the bugs, the bug below the pointer, the speed of the animation, and how the script recognizes proofs and axioms. All verified functions are calculations. The branch moves them out of larger functions or into files without imports, and the original code calls them. The project has no unit tests. Its format, lint, type, build and model checks pass before and after these changes.
 
 Some contracts state only a part of the behavior, such as a range. We confirmed each bug on the original code, with the built website in Chrome and with the original script in a folder with the files above.
+
+## Comparing check settings
+
+The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258249073) verified 22 contracts in each of five runs on the same inputs. Modular checking kept each invocation in one batch. Either extra assumption made all 12 core proofs conditional. See [how to interpret these checks](index.md#comparing-check-settings).

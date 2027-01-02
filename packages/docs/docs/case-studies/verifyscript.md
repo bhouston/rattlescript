@@ -96,3 +96,7 @@ The contracts cover individual helpers. They leave the behavior of the underlyin
 ## Scope
 
 The count covers the packages `ir`, `core` and `cli`, with 547, 1,866 and 49 declarations. It includes top-level functions with a name, class methods, getters and setters. It leaves out constructors, functions inside other functions, arrow functions and declaration files.
+
+## How the review runs
+
+The [self-check](https://github.com/bhouston/verifyscript/actions/runs/53252270744) reviewed the modules separately. All 43 contracts matched the inventory, including 19 core proofs. A project-wide no-aliasing or stable-globals assumption would make those proofs conditional. The self-check keeps its per-module settings.

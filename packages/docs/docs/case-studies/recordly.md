@@ -5,7 +5,7 @@ sidebar_label: Recordly
 
 # Formal Verification of Recordly
 
-[Recordly](https://github.com/webadderallorg/Recordly) records the screen and turns the recording into a video with zooms, captions and cursor effects. We verified contracts on **205 of 2,827 functions and methods** in its export, preview, timeline, caption and cursor code and found that Chinese captions get spaces between their words, that the timeline shows wrong times when zoomed in, and that a GIF that should play once plays twice.
+[Recordly](https://github.com/webadderallorg/Recordly) records the screen and turns the recording into a video with zooms, captions and cursor effects. We previously verified contracts on **205 of 2,827 functions and methods** in its export, preview, timeline, caption and cursor code. We found that Chinese captions get spaces between their words, that the timeline shows wrong times when zoomed in, and that a GIF that should play once plays twice.
 
 [Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 205 study proofs
 
@@ -24,7 +24,7 @@ npm ci --ignore-scripts
 npm run verify
 ```
 
-The check verifies 205 functions. Last checked with VerifyScript 0.0.24.
+The full check stops during store analysis. All 42 generated checks passed separately. The table retains the most recent complete review.
 
 ## Example contract
 
@@ -175,3 +175,7 @@ The branch rewrites some functions without a change of behavior. It names the ty
 [`src/verifyscript.test.mjs`](https://github.com/bhouston/Recordly/blob/verifyscript-contracts/src/verifyscript.test.mjs) states 42 properties of functions that VerifyScript does not prove, such as the parsers of captions and the conversion between cuts and clips. VerifyScript generates the inputs, and all properties hold for them.
 
 We wrote each contract for a bug on the function itself or on a small model of its calculation. VerifyScript refuted it, and we confirmed each bug by calling the original function. For the box of an italic caption we recorded the calls on the canvas.
+
+## Comparing check settings
+
+All five checks stopped before the full report was available. The [store analysis profile](https://github.com/bhouston/verifyscript/issues/4157#issuecomment-8302693477) traces most of the work to checking copied values. Removing ambient declarations would change the type graph and omit targets.

@@ -30,7 +30,7 @@ npm ci
 npm run verify
 ```
 
-The check verifies 138 functions. Last checked with VerifyScript 0.0.24.
+The batch review reproduced all 138 contract proofs.
 
 ## Example contract
 
@@ -167,3 +167,7 @@ Several contracts limit the size of the input, for example to angles of at most 
 `src/verifyscript.test.mjs` tests 68 properties with the generated inputs of VerifyScript, also for functions without a contract. These are tests and not proofs.
 
 We did not run the application and did not call any live service. All inputs on this page are made up. The project asks for Node 24, and we used Node 26. There, 25,776 of its 25,788 tests pass with and without our changes, 8 are skipped, and 4 fail with and without them. The 4 tests measure how much memory V8 allocates.
+
+## Comparing check settings
+
+The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258978411) compared the same inputs with five settings. Regular checking verified 138 contracts. Modular checking verified 138 contracts. Modular checking with no external aliases verified 138 contracts. Modular checking with stable globals verified 137 contracts. Modular checking with both assumptions verified 138 contracts. The solver reached the time limit on a postcondition in viewCodec.js in the stable-globals run. The study keeps the ordinary check. See [how to interpret these checks](index.md#comparing-check-settings).

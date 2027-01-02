@@ -5,15 +5,13 @@ sidebar_label: HDRify
 
 # Formal Verification of HDRify
 
-[HDRify](https://github.com/bhouston/hdrify) reads, writes and converts high dynamic range images such as OpenEXR and Radiance HDR in JavaScript. We verified contracts on **46 of 580 functions** and found that the PIZ codec lost half the bytes of a UINT channel.
+[HDRify](https://github.com/bhouston/hdrify) reads, writes and converts high dynamic range images such as OpenEXR and Radiance HDR in JavaScript. We verified contracts on **48 of 581 functions** and found that the PIZ codec lost half the bytes of a UINT channel.
 
-[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 46 study proofs
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the review of 48 study proofs
 
 | Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
 | ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
-|   25 |                19 |                14 |              3 |    25 |         2 |       2 |
-
-2 study proofs have no matching result in the review run.
+|   27 |                21 |                15 |              3 |    27 |         3 |       0 |
 
 ## Run it yourself
 
@@ -24,7 +22,7 @@ pnpm install --frozen-lockfile
 pnpm verify
 ```
 
-The check verifies 46 functions. The project uses VerifyScript 0.0.21. VerifyScript 0.0.24 verifies the same functions, but its check fails, because it also reports an error for the claim about all elements of a typed array in the contract of `hasPrefix`. Last checked with VerifyScript 0.0.24.
+The repository’s [CI checks](https://github.com/bhouston/hdrify/pull/314) run this command on pull requests and verify 48 functions.
 
 ## Example contract
 
@@ -54,21 +52,25 @@ The first clause limits `wordsPerSample` to two possible answers. The second sel
 
 ## How it was integrated
 
-We wrote the contracts in JSDoc and installed `verifyscript` as a development dependency. The `verify` script runs `vsc --safe-integer` against `packages/hdrify`. GitHub Actions checks pull requests.
+We wrote the contracts in JSDoc and installed `verifyscript` as a development dependency. The `verify` script runs `vsc --safe-integer` against `packages/hdrify`.
 
 The contracts ([#297](https://github.com/bhouston/hdrify/pull/297/files), [#301](https://github.com/bhouston/hdrify/pull/301)) cover PIZ sample widths, EXR block counts, Radiance run-length markers and three JPEG XL helpers. For example, reflecting a coordinate just outside an image maps `-1` to `0` and the width to the last column. The permutation context must reach 7 starting at 64, and lowering the cap to 6 fails for input 64.
 
-The [study contracts](https://github.com/bhouston/hdrify/tree/main/packages/hdrify/src) check the central values of the sinc, Lanczos and triangle kernels, the support of the latter two, pixel limits, rectangle bounds and the endpoints of byte quantization.
+The [source contracts](https://github.com/bhouston/hdrify/tree/main/packages/hdrify/src) check the central values of the sinc, Lanczos and triangle kernels, the support of the latter two, pixel limits, rectangle bounds and the endpoints of byte quantization.
+
+For finite RGB values the [Radiance encoder](https://github.com/bhouston/hdrify/blob/main/packages/hdrify/src/hdr/writeHdr.ts) keeps each color channel between 0 and 255 and sets the exponent to zero or a value from 128 through 255. Black maps to four zero bytes. With a positive scale, `toMantissa` preserves zero and cannot turn a finite value into `NaN`. These floating-point proofs rely on the contracts for the JavaScript math functions.
+
+The [JPEG XL encoder](https://github.com/bhouston/hdrify/blob/main/packages/hdrify/src/jxl/writeJxl.ts) checks that the transfer name is one of four supported strings before passing it into the header code. This matters because a dictionary of decoder metadata can satisfy the optional options type even when it contains an unsupported transfer name ([#3857](https://github.com/bhouston/verifyscript/issues/3857)).
 
 ## Why coverage stops here
 
 Most of HDRify works on typed arrays. VerifyScript checks many functions that read or fill a typed array parameter, but none that uses a typed array in a field of an object, in a list or in a union. The JPEG XL code also passes a bit reader or a bit writer to nearly every function that parses or writes a header, and VerifyScript cannot check a function that calls a method of such a parameter. Support for both would extend coverage the most.
 
-The table lists all 534 functions and methods that are not verified. Some have more than one blocker, and the table counts them once.
+The table lists all 533 functions and methods that are not verified. Some have more than one blocker, and the table counts them once.
 
 | Limitation                                                                                                                                                                             | Functions | Example                   | Issue                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| No limitation: VerifyScript can check these functions, some of them with a precondition or a loop invariant, and they have no contract yet                                             | 78        | `floatToRGBE`             | None                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| Helpers without contracts, including the validation of transfer names                                                                                                                  | 77        | `encoderTransfer`         | None                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | A `JxlBitReader`, a `JxlBitWriter` or another instance of a class as a parameter, and `new` or a static method of such a class                                                         | 76        | `readPasses`              | [#2594](https://github.com/bhouston/verifyscript/issues/2594), [#2635](https://github.com/bhouston/verifyscript/issues/2635), [#2646](https://github.com/bhouston/verifyscript/issues/2646)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | A typed array in a field that the function uses, in a list or a tuple, or in a union, also with `null`                                                                                 | 53        | `concatUint8Arrays`       | [#2689](https://github.com/bhouston/verifyscript/issues/2689), [#2768](https://github.com/bhouston/verifyscript/issues/2768), [#3017](https://github.com/bhouston/verifyscript/issues/3017), [#3018](https://github.com/bhouston/verifyscript/issues/3018), [#3019](https://github.com/bhouston/verifyscript/issues/3019)                                                                                                                                                                                                                                                                                                                                                                                           |
 | A function that fills a typed array or changes an object, and returns a new object or has a parameter that is a list of objects, an `ArrayLike` or an object with the same field names | 53        | `compressPxr24Block`      | [#2411](https://github.com/bhouston/verifyscript/issues/2411), [#2780](https://github.com/bhouston/verifyscript/issues/2780), [#2978](https://github.com/bhouston/verifyscript/issues/2978), [#3020](https://github.com/bhouston/verifyscript/issues/3020)                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
@@ -88,8 +90,12 @@ The table lists all 534 functions and methods that are not verified. Some have m
 
 ## Scope
 
-The total of 580 counts top-level functions, methods, getters and setters. It leaves out about 280 functions inside another function, callbacks and constructors. Most of them need support for closures ([#491](https://github.com/bhouston/verifyscript/issues/491)).
+The total of 581 counts top-level functions, methods, getters and setters. It leaves out about 280 functions inside another function, callbacks and constructors. Most of them need support for closures ([#491](https://github.com/bhouston/verifyscript/issues/491)).
 
 The contracts cover individual encoding steps. A complete image round trip also depends on channel order, row alignment and compression.
 
-[`vsc check --review`](../ai-agents.md#review-the-contract) finds that 16 of the 46 contracts allow only one result for each permitted input, and 4 of these repeat the body of the function. Another 24 allow more than one result for some input. The review gives no answer for the other 6.
+The review flags 90 uses outside verified code. For example, the resize routine can select [`lanczosKernel`](https://github.com/bhouston/hdrify/blob/main/packages/hdrify/src/resize.ts#L57) as a callback. Its contract assumes a finite argument, which the caller must supply.
+
+## Comparing check settings
+
+The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258158011) verified 44 contracts in each of five runs on the same inputs. Modular checking kept each invocation in one batch. Either extra assumption made all 25 core proofs conditional. See [how to interpret these checks](index.md#comparing-check-settings).

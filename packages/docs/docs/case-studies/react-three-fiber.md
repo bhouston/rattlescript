@@ -5,7 +5,7 @@ sidebar_label: React Three Fiber
 
 # Formal Verification of React Three Fiber
 
-[React Three Fiber](https://github.com/pmndrs/react-three-fiber) is a React renderer for three.js. We verified contracts on **32 of 514 functions and methods** and found that the size of the viewport ignores the zoom of a perspective camera, that removing a prop of a light sets it to 0 instead of its default, and that an object with a pointer capture can get each event twice.
+[React Three Fiber](https://github.com/pmndrs/react-three-fiber) is a React renderer for three.js. We previously verified contracts on **32 of 514 functions and methods** and found that the size of the viewport ignores the zoom of a perspective camera, that removing a prop of a light sets it to 0 instead of its default, and that an object with a pointer capture can get each event twice.
 
 [Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 32 study proofs
 
@@ -26,7 +26,7 @@ yarn install --frozen-lockfile
 yarn verify
 ```
 
-The fork pins VerifyScript 0.0.24. Expect `9 verified, 23 diagnostics` and exit code 1. The bundled React reconciler temporarily sets `Error.prepareStackTrace` in `packages/fiber/react-reconciler/index.js`. The verifier treats that write as a possible change to unrelated built-ins, including `Number.isSafeInteger`. Those diagnostics block proofs. They do not show that React Three Fiber replaced `Number`. With [the fix for #2218](https://github.com/bhouston/verifyscript/pull/2338), the same contracts give `32 verified, 0 diagnostics`.
+The batch check did not finish. The table retains the previous review. The bundled React reconciler temporarily sets Error.prepareStackTrace. The study keeps this code in scope.
 
 ### Reproduce the lost frame delta
 

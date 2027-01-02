@@ -7,7 +7,7 @@ sidebar_label: fastify-file-router
 
 [fastify-file-router](https://github.com/bhouston/fastify-file-router) registers Fastify routes from files and directories, so a file’s location determines the URL of its handler. We verified contracts on **9 of 30 functions** and found that the router could serve excluded files and change a file name.
 
-[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 9 study proofs
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the review of 9 study proofs
 
 | Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
 | ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
@@ -22,7 +22,7 @@ pnpm install --frozen-lockfile
 pnpm verify
 ```
 
-The check verifies 9 functions. Last checked with VerifyScript 0.0.24.
+The repository’s [CI checks](https://github.com/bhouston/fastify-file-router/pull/128) run this command on pull requests and verify 9 functions.
 
 ## Example contract
 
@@ -59,9 +59,9 @@ The router never passes such a name, so users cannot reach the error. The [fix a
 
 ## How it was integrated
 
-We wrote the [contracts](https://github.com/bhouston/fastify-file-router/pull/114/files) in JSDoc and installed `verifyscript` as a development dependency. The `verify` script runs `vsc` against `packages/fastify-file-router`. GitHub Actions checks pull requests.
+We wrote the [contracts](https://github.com/bhouston/fastify-file-router/pull/114/files) in JSDoc and installed `verifyscript` as a development dependency. The `verify` script runs `vsc` against `packages/fastify-file-router`.
 
-The [study contracts](https://github.com/bhouston/fastify-file-router/tree/main/packages/fastify-file-router/src) check the component prefix of schema errors and require an empty list of path segments to stay empty when merging literal dots.
+The [source contracts](https://github.com/bhouston/fastify-file-router/tree/main/packages/fastify-file-router/src) check the component prefix of schema errors and require an empty list of path segments to stay empty when merging literal dots.
 
 ## Why coverage stops here
 
@@ -89,4 +89,6 @@ The table lists all 21 functions that are not verified. Some have more than one 
 
 The contracts cover path construction. Registration also depends on the files on disk and the Fastify instance.
 
-[`vsc check --review`](../ai-agents.md#review-the-contract) finds that 4 of the 9 contracts allow only one result for each permitted input, and 1 of these repeats the body of the function. Another 2 allow more than one result for some input. The review gives no answer for the other 3.
+## Comparing check settings
+
+The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258249073) verified 9 contracts in each of five runs on the same inputs. Modular checking kept each invocation in one batch. Either extra assumption made all 7 core proofs conditional. See [how to interpret these checks](index.md#comparing-check-settings).

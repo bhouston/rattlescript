@@ -5,7 +5,7 @@ sidebar_label: Astryx
 
 # Formal Verification of Astryx
 
-[Astryx](https://github.com/meta/astryx) is a design system with React components, charts and a Markdown renderer. We verified contracts on **188 of 2,470 functions and methods** in the code for charts, dates, tables, Markdown and similar calculations. We found 11 bugs. For example, while a Markdown text streams in, everything after `a[0]` disappears from the line, and a list item that starts with `*` shows an extra star at its end.
+[Astryx](https://github.com/meta/astryx) is a design system with React components, charts and a Markdown renderer. We previously verified contracts on **188 of 2,470 functions and methods** in the code for charts, dates, tables, Markdown and similar calculations. We found 11 bugs. For example, while a Markdown text streams in, everything after `a[0]` disappears from the line, and a list item that starts with `*` shows an extra star at its end.
 
 [Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 188 study proofs
 
@@ -26,7 +26,7 @@ pnpm verify
 
 If you install without scripts, run `pnpm generate:i18n-runtime` before the check. It writes the message files that the code imports.
 
-The check verifies 188 functions. The command reports 189, because it also checks a function without a contract that one of them calls. Last checked with VerifyScript 0.0.24.
+The batch check did not finish. The table retains the previous review.
 
 ## Example contract
 

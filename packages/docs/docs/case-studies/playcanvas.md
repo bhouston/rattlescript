@@ -5,15 +5,13 @@ sidebar_label: PlayCanvas
 
 # Formal Verification of PlayCanvas
 
-[PlayCanvas](https://github.com/playcanvas/engine) is a 3D engine for the web with rendering, animation, physics, sound and input. We verified contracts on **437 of 10,452 functions and methods** and found that an animation can miss its exit time and loop forever, that a character can freeze if its speed is above the last point of a blend tree, and that the exporters can write a texture without rows.
+[PlayCanvas](https://github.com/playcanvas/engine) is a 3D engine for the web with rendering, animation, physics, sound and input. We previously verified contracts on **437 of 10,452 functions and methods** and found that an animation can miss its exit time and loop forever, that a character can freeze if its speed is above the last point of a blend tree, and that the exporters can write a texture without rows.
 
 [Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 437 study proofs
 
 | Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
 | ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
 |    0 |               383 |                 9 |              4 |    64 |       306 |      54 |
-
-54 study proofs have no matching result in the review run.
 
 ## Run it yourself
 
@@ -24,7 +22,7 @@ npm ci
 npm run verify
 ```
 
-The check verifies 437 functions. Last checked with VerifyScript 0.0.24.
+The batch review reproduced 383 of the 437 contract proofs and left 54 unmatched.
 
 ## Example contract
 
@@ -249,3 +247,7 @@ The contracts cover vectors, colors, curves, quaternions, boxes, spheres, planes
 A `@requires` clause that is narrower than the documentation names a limit from the table of bugs, or a range in which the solver can decide the claim. We confirmed every bug by calling the original code through the public API.
 
 The project's Node tests pass as before: 5,617 pass and 78 are skipped. We did not run the tests that need a browser or a GPU.
+
+## Comparing check settings
+
+The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258978411) verified 383 contracts in each of five runs on the same inputs. Modular checking kept each invocation in one batch. Assuming stable globals or no external aliases added no coverage. All 155 files stayed together. The regular run used 2,650 MiB at peak and finished in 714 seconds. Modular checking used 7,662 MiB and took 997 seconds. The study keeps regular checking. See [how to interpret these checks](index.md#comparing-check-settings).

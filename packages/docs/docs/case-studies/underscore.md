@@ -22,7 +22,7 @@ npm ci
 npm run verify
 ```
 
-The check verifies 7 functions. Last checked with VerifyScript 0.0.24.
+The batch review reproduced all 7 contract proofs.
 
 ## Example contract
 
@@ -98,3 +98,7 @@ Other limitations narrow what the contracts cover:
 - For `tap`, the proof assumes that the callback changes nothing, always returns and gives the same result for the same argument.
 
 [`vsc check --review`](../ai-agents.md#review-the-contract) finds that 6 of the 7 contracts allow only one result for each permitted input, and 3 of these repeat the body of the function. One more allows more than one result for some input.
+
+## Comparing check settings
+
+The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258249073) verified 7 contracts in each of five runs on the same inputs. Modular checking kept each invocation in one batch. Assuming stable globals or no external aliases added no coverage. See [how to interpret these checks](index.md#comparing-check-settings).

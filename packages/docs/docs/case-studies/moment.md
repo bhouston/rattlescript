@@ -22,7 +22,7 @@ pnpm install --frozen-lockfile
 pnpm verify
 ```
 
-The check verifies 393 functions. Last checked with VerifyScript 0.0.24.
+The batch review reproduced all 393 contract proofs.
 
 ## Example contract
 
@@ -201,3 +201,7 @@ Other limitations made us rewrite code or drop a claim:
 - Some contracts name limits that callers can exceed, such as an hour from 1 to 12 for `meridiemHour`. Without these limits, the check reports the bugs described above. [VERIFYSCRIPT.md](https://github.com/bhouston/moment/blob/verifyscript-contracts/VERIFYSCRIPT.md) lists them.
 - Checked callbacks and methods are named functions on the branch, and some calculations and tables are declarations of their own. The project's 3,944 tests pass before and after these changes, with the time zone UTC.
 - The study covers the folder `src` without its tests.
+
+## Comparing check settings
+
+The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258249073) verified 393 contracts in each of five runs on the same inputs. Modular checking split the work into separate batches. Assuming stable globals or no external aliases added no coverage. See [how to interpret these checks](index.md#comparing-check-settings).

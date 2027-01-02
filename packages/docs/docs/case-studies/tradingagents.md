@@ -5,15 +5,13 @@ sidebar_label: TradingAgents
 
 # Formal Verification of TradingAgents
 
-[TradingAgents](https://github.com/TauricResearch/TradingAgents) lets AI agents research a stock and calculate returns, risk and indicators from its prices. We verified contracts on **136 of 3,156 functions and methods** and found that it cannot combine a currency pair and a stock in dollars, that Bollinger bands show a position for prices that do not move, and that a citation such as `[e7-e7]` makes the program hang.
+[TradingAgents](https://github.com/TauricResearch/TradingAgents) lets AI agents research a stock and calculate returns, risk and indicators from its prices. We previously verified contracts on **136 of 3,156 functions and methods** and found that it cannot combine a currency pair and a stock in dollars, that Bollinger bands show a position for prices that do not move, and that a citation such as `[e7-e7]` makes the program hang.
 
 [Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 136 study proofs
 
 | Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
 | ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
 |   43 |                49 |                 4 |              3 |    73 |        12 |      44 |
-
-44 study proofs have no matching result in the review run.
 
 ## Run it yourself
 
@@ -24,7 +22,7 @@ npm ci --ignore-scripts
 npm run verify
 ```
 
-The check verifies 136 functions. Last checked with VerifyScript 0.0.24.
+The batch review reproduced 92 of the 136 contract proofs and left 44 unmatched.
 
 ## Example contract
 
@@ -211,3 +209,7 @@ The contracts cover calculations for returns, drawdowns, quantiles, indicators a
 [Another file](https://github.com/bhouston/TradingAgents/blob/verifyscript-contracts/verifyscript.test.mjs) checks 46 properties with generated inputs, mostly for functions without a proof. We do not count these functions as verified. The project has no tests of its own. Its build, type check and linter pass on the branch.
 
 Some functions are split or rewritten on the branch, so that VerifyScript can check them. They behave as before, and the bugs are not repaired. Where a bug breaks a contract, a precondition excludes its inputs.
+
+## Comparing check settings
+
+The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258978411) verified 92 contracts in each of five runs on the same inputs. Modular checking kept each invocation in one batch. Either extra assumption made all 43 core proofs conditional. See [how to interpret these checks](index.md#comparing-check-settings).

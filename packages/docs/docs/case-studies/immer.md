@@ -22,7 +22,7 @@ yarn install --frozen-lockfile
 yarn verify
 ```
 
-The check verifies 13 functions. Last checked with VerifyScript 0.0.24.
+The batch review reproduced all 13 contract proofs.
 
 ## Example contract
 
@@ -122,3 +122,7 @@ Many of these functions also compare with `ArchType`, an enum. VerifyScript leav
 ## Scope
 
 [`vsc check --review`](../ai-agents.md#review-the-contract) finds that 7 of the 13 contracts allow only one result for each permitted input, and 4 of these repeat the body of the function. Another 2 allow more than one result for some input. The review gives no answer for the other 4.
+
+## Comparing check settings
+
+The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53259409430) verified 13 contracts in each of five runs on the same inputs. Modular checking kept each invocation in one batch. Assuming stable globals or no external aliases added no coverage. See [how to interpret these checks](index.md#comparing-check-settings).

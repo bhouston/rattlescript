@@ -7,13 +7,11 @@ sidebar_label: clidoc
 
 [clidoc](https://github.com/bhouston/clidoc) generates command-line reference documentation for Docusaurus from the same command definitions that produce `--help`. We verified contracts on **15 of 49 functions** and found no bugs.
 
-[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 15 study proofs
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the review of 15 study proofs
 
 | Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
 | ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
-|   11 |                 0 |                 0 |              0 |    11 |         0 |       4 |
-
-4 study proofs have no matching result in the review run.
+|   13 |                 2 |                 0 |              1 |    14 |         0 |       0 |
 
 ## Run it yourself
 
@@ -24,7 +22,7 @@ pnpm install --frozen-lockfile
 pnpm verify
 ```
 
-The check verifies 15 functions. Last checked with VerifyScript 0.0.24.
+The repository’s [CI checks](https://github.com/bhouston/clidoc/pull/262) run this command on pull requests and verify 15 functions.
 
 ## Example contract
 
@@ -45,11 +43,13 @@ We found no bugs.
 
 ## How it was integrated
 
-We wrote the contracts in JSDoc and installed `verifyscript` as a development dependency. The `verify` script runs `vsc` against `packages/core`. GitHub Actions checks pull requests.
+We wrote the contracts in JSDoc and installed `verifyscript` as a development dependency. The `verify` script runs `vsc` against `packages/core`.
 
 The [contracts](https://github.com/bhouston/clidoc/pull/246/files) check that usage text keeps the flag name and that readable route names stay within the length and character limits. The [contract for `unscopedName`](https://github.com/bhouston/clidoc/pull/250/files) checks that the default executable name is a suffix of the package name and that a name without a slash survives unchanged.
 
-The [study contracts](https://github.com/bhouston/clidoc/tree/main/packages/core/src) check that Markdown headings start with a hash and that stripping a package scope leaves unscoped names intact.
+The [source contracts](https://github.com/bhouston/clidoc/tree/main/packages/core/src) check that Markdown headings start with a hash and that stripping a package scope leaves unscoped names intact.
+
+The [object test](https://github.com/bhouston/clidoc/blob/main/packages/core/src/merge.ts) returns true exactly for non-null objects other than arrays. It returns a boolean. A false result cannot rule out every value that TypeScript can treat as a dictionary.
 
 ## Why coverage stops here
 
@@ -71,5 +71,3 @@ The table lists all 34 functions that are not verified. Some have more than one 
 ## Scope
 
 The fallback hash of a route and the validation against the schema are outside the contracts.
-
-[`vsc check --review`](../ai-agents.md#review-the-contract) finds that 1 of the 15 contracts allows only one result for each permitted input, and it repeats the body of the function. Another 11 allow more than one result for some input. The review gives no answer for the other 3.

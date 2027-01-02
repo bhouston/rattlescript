@@ -21,6 +21,29 @@ export default defineConfig({
 
 `project` accepts a folder or a [TypeScript project file](tsconfig.md), which still supplies the compiler settings. The check covers the functions with a contract and the code their proofs depend on. Use `all: true` to include the other functions too.
 
+### Choose how to check a large project
+
+Start with the regular check. Try modular checking on the same files with `npx vsc check --modular --json`. If the report shows several entries in `moduleBatches`, compare the proof names, diagnostics and peak memory with the regular run. One entry means the inputs stayed together. The extra pass can cost time even when no files split off.
+
+To keep modular checking as the project default, add `modular: true` to the existing config. If the process ran out of heap, you can also set a worker budget. For example, this project gives each worker up to 4 GiB of JavaScript heap.
+
+```ts
+import { defineConfig } from 'verifyscript/config';
+
+export default defineConfig({
+  project: './tsconfig.json',
+  modular: true,
+  heapSize: '4g',
+});
+```
+
+Neither setting changes what the proof assumes. Two further options change what you must establish outside the verifier.
+
+- `assumeStableGlobals: true` assumes writes through parameters in unrelated modules leave globals and built-ins intact.
+- `assumeNoExternalAliasing: true` assumes unrelated modules cannot use another reference to mutate a checked instance. Check objects passed to callbacks or shared through caches before relying on this.
+
+Either option makes **all proofs in the run conditional**, including callers. `--require-core` rejects them. If only one group needs an assumption, use a separate config for that group and document why it holds. The [case studies](case-studies/index.md#comparing-check-settings) compare the settings on the same inputs.
+
 ### Trace a write across files
 
 A field diagnostic can start at a reader and end in a different package. Follow each location in order before changing the project. In [#4148](https://github.com/bhouston/verifyscript/issues/4148), the last write stores a Map. The question is whether the object at the first read can receive it.

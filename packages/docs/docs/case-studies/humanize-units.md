@@ -7,7 +7,7 @@ sidebar_label: humanize-units
 
 [humanize-units](https://github.com/bhouston/humanize-units) formats numbers with a unit chosen from a table of thresholds, so 1,500 with kilometres at 1,000 and metres at 1 becomes `1.5km`. We verified contracts on **2 of 5 functions**, `selectUnit` and `scaleValue`, and found that conversions lost signs, used linear scales for areas and volumes, and put two prefixes on kilograms.
 
-[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 2 study proofs
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the review of 2 study proofs
 
 | Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
 | ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
@@ -22,7 +22,7 @@ pnpm install --frozen-lockfile
 pnpm verify
 ```
 
-The check verifies 2 functions. Last checked with VerifyScript 0.0.24.
+The repository’s [CI checks](https://github.com/bhouston/humanize-units/pull/92) run this command on pull requests and verify 2 functions.
 
 ## Example contract
 
@@ -122,12 +122,16 @@ The table lists all 3 functions that are not verified. Some have more than one b
 
 ## How it was integrated
 
-We wrote the contracts in JSDoc and installed `verifyscript` as a development dependency. The `verify` script runs `vsc` against the root TypeScript project. GitHub Actions checks pull requests.
+We wrote the contracts in JSDoc and installed `verifyscript` as a development dependency. The `verify` script runs `vsc` against the root TypeScript project.
 
-The [study contracts](https://github.com/bhouston/humanize-units/blob/main/src/humanizeUnit.ts) require a scale of one to preserve the value, including the sign of zero. They also check that scaling NaN produces NaN.
+The [source contracts](https://github.com/bhouston/humanize-units/blob/main/src/humanizeUnit.ts) require a scale of one to preserve the value, including the sign of zero. They also check that scaling NaN produces NaN.
 
 ## Scope
 
 The total counts the functions in `src`. The helpers for each quantity, such as `humanizeArea`, are results of `createHelper` and do not count as functions of their own. The total leaves out callbacks and functions inside other functions.
 
-[`vsc check --review`](../ai-agents.md#review-the-contract) finds that 1 of the 2 contracts allows only one result for each permitted input. The review gives no answer for the last one.
+The review flags three uses outside verified code. For example, the caller of [`selectUnit`](https://github.com/bhouston/humanize-units/blob/main/src/humanizeUnit.ts#L137) must supply at least one unit. The contract does not establish that the caller builds a nonempty table.
+
+## Comparing check settings
+
+The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258249073) verified 2 contracts in each of five runs on the same inputs. Modular checking kept each invocation in one batch. Assuming stable globals or no external aliases added no coverage. See [how to interpret these checks](index.md#comparing-check-settings).

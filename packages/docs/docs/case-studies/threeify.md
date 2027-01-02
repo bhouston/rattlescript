@@ -5,13 +5,13 @@ sidebar_label: Threeify
 
 # Formal Verification of Threeify
 
-[Threeify](https://github.com/bhouston/threeify) provides TypeScript math and rendering tools for 3D graphics. We verified contracts on **8 of 16 functions and methods** in the scalar math and number formatting code. A single small number can turn into two values when the library reads its own output.
+[Threeify](https://github.com/bhouston/threeify) provides TypeScript math and rendering tools for 3D graphics. We verified contracts on **10 of 16 functions and methods** in the scalar math and number formatting code. A single small number can turn into two values when the library reads its own output.
 
-[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 8 study proofs
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the review of 10 study proofs
 
 | Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
 | ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
-|    0 |                 8 |                 3 |              0 |     5 |         0 |       0 |
+|    2 |                 8 |                 3 |              0 |     7 |         0 |       0 |
 
 ## Run it yourself
 
@@ -23,7 +23,7 @@ pnpm verify
 node --test verifyscript.test.mjs
 ```
 
-The [CI checks](https://github.com/bhouston/threeify/pull/327) verify 8 functions and run generated inputs separately. We last checked with VerifyScript 0.0.24 and Node 26.
+The [CI checks](https://github.com/bhouston/threeify/pull/329) verify 10 functions and run generated inputs separately.
 
 ## Example contract
 
@@ -108,6 +108,8 @@ positiveModulo(2, Number.MAX_SAFE_INTEGER); // 1
 
 ## Why coverage stops here
 
+The contract for `toSafeString` proves that the text starts with `[`, ends with `]` and equals `[]` for an empty list. Generated tests also count the fields in the output. The model of numeric joins leaves open whether a nonempty list can produce empty text or lose a separator ([#4249](https://github.com/bhouston/verifyscript/issues/4249)).
+
 The list parser filters tokens with `Boolean` and calls the scalar parser inside a callback. The inventory counts that callback separately.
 
 | Limitation                                          | Functions | Example                 | Issue                                                                                                                        |
@@ -115,11 +117,9 @@ The list parser filters tokens with `Boolean` and calls the scalar parser inside
 | Filtering tokens and parsing them inside a callback |         2 | `parseSafeFloats`       | [#2243](https://github.com/bhouston/verifyscript/issues/2243), [#2413](https://github.com/bhouston/verifyscript/issues/2413) |
 | Rounding a logarithm can break the proposed bound   |         2 | `ceilPow2`, `floorPow2` | [#3406](https://github.com/bhouston/verifyscript/issues/3406)                                                                |
 | Invalid text breaks the fallback promise            |         1 | `parseSafeFloat`        | See the fallback example above                                                                                               |
-| Joining a numeric array as text                     |         1 | `toSafeString`          | [#3405](https://github.com/bhouston/verifyscript/issues/3405)                                                                |
-| The bit test truncates inputs to 32 bits            |         1 | `isPow2`                | [#3407](https://github.com/bhouston/verifyscript/issues/3407)                                                                |
 | Bounding a floating-point remainder                 |         1 | `positiveModulo`        | [#2552](https://github.com/bhouston/verifyscript/issues/2552)                                                                |
 
-For an unsigned 32-bit integer, VerifyScript proves that `isPow2` rejects every odd value above one. That proof excludes `2 ** 32 + 1`, which the public function accepts as a `number`.
+For unsigned 32-bit integers, `isPow2` rejects zero, accepts one and rejects every odd value above one. This leaves open which positive even numbers it accepts. The [32-bit conversion](https://github.com/bhouston/verifyscript/issues/3407) also puts the failing example `2 ** 32 + 1` outside the proof.
 
 ### Rounding near powers of two
 
@@ -134,4 +134,8 @@ floorPow2(7.999999999999999); // 8
 
 ## Scope
 
-We studied [Functions.ts](https://github.com/bhouston/threeify/blob/main/packages/math/src/Functions.ts). The rest of the repository is outside this study. Of the 8 verified contracts, 3 determine a single result, none repeat the body and 5 allow multiple results. For example, the angle contracts check signs, zero, one unit and a half turn. The [generated tests](https://github.com/bhouston/threeify/blob/main/verifyscript.test.mjs) also check round trips at other angles.
+We studied [Functions.ts](https://github.com/bhouston/threeify/blob/main/packages/math/src/Functions.ts). The rest of the repository is outside this study. For example, the angle contracts check signs, zero, one unit and a half turn. The [generated tests](https://github.com/bhouston/threeify/blob/main/verifyscript.test.mjs) also check round trips at other angles.
+
+## Comparing check settings
+
+The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258249073) verified 8 contracts in each of five runs on the same inputs. Modular checking kept each invocation in one batch. Assuming stable globals or no external aliases added no coverage. See [how to interpret these checks](index.md#comparing-check-settings).

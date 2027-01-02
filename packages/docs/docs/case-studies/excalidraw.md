@@ -5,7 +5,7 @@ sidebar_label: Excalidraw
 
 # Formal Verification of Excalidraw
 
-[Excalidraw](https://github.com/excalidraw/excalidraw) is a whiteboard for drawings with a hand-drawn look, as an app and as a React component. We verified contracts on **259 of 6,685 functions and methods** and found that the resize cursor disappears over some rotated elements, that a cell without digits puts `NaN` into a chart, and that two different objects can count as equal.
+[Excalidraw](https://github.com/excalidraw/excalidraw) is a whiteboard for drawings with a hand-drawn look, as an app and as a React component. We previously verified contracts on **259 of 6,685 functions and methods** and found that the resize cursor disappears over some rotated elements, that a cell without digits puts `NaN` into a chart, and that two different objects can count as equal.
 
 [Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 259 study proofs
 
@@ -24,7 +24,7 @@ pnpm install --frozen-lockfile
 pnpm verify
 ```
 
-The check verifies 259 functions. Last checked with VerifyScript 0.0.22.
+The batch check did not finish. The table retains the previous review.
 
 ## Example contract
 

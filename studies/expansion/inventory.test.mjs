@@ -83,6 +83,12 @@ test('fork manifests, reports, index and homepage agree', () => {
         ?.slice(1)
         .find(Boolean);
       if (!repo) continue;
+      if (repo === 'three.js') {
+        // The Three.js regression inventory runs in scripts/extra-reviews.ts.
+        expect(slug).toBe('threejs');
+        expect(body).toContain('**903 of 3,909 eligible declarations**');
+        continue;
+      }
       checked.push(repo);
       const project = projects[repo];
       const coverage = project.proofs.length + ' of ' + project.total.toLocaleString('en-US');

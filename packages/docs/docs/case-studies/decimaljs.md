@@ -22,7 +22,7 @@ npm install
 npm run verify
 ```
 
-The check verifies 40 functions and reports 1 diagnostic because of [#2300](https://github.com/bhouston/verifyscript/issues/2300) in VerifyScript 0.0.24. Release 0.0.22 verifies 41 functions without diagnostics.
+The batch review reproduced all 41 contract proofs.
 
 ## Example contract
 
@@ -101,3 +101,7 @@ The contracts cover calculations that the public methods use: sums and products 
 Several contracts state a range or a special case and not the exact result. For example, the product of two arrays has words in the valid range, the right length and the right last word. The proof also shows that every sum of products in it stays a safe integer. Some contracts limit the size of a number, such as 7 million digits for the shorter factor of a product.
 
 All 30,066 tests of the project pass with and without our changes. So do its 1,467 slow tests, and its comparison of 24 operations with exact results, with 10,000 random inputs for each operation.
+
+## Comparing check settings
+
+The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258249073) verified 41 contracts in each of five runs on the same inputs. Modular checking kept each invocation in one batch. Assuming stable globals or no external aliases added no coverage. See [how to interpret these checks](index.md#comparing-check-settings).

@@ -22,7 +22,7 @@ npm install
 npm run verify
 ```
 
-The check verifies 28 functions. Last checked with VerifyScript 0.0.24.
+The batch review reproduced all 28 contract proofs.
 
 ## Example contract
 
@@ -118,3 +118,7 @@ Other limitations made us rewrite code or drop a claim:
 The study branch also spells out two coordinate reads and compares missing values directly with `null`. The [comparison script](https://github.com/bhouston/color.js/blob/verifyscript-contracts/verifyscript-equivalence.mjs) checked 10,284 results against the original source. The proofs assume ordinary number inputs and arrays with standard iteration. The contract of `constrain` covers angles that are safe integers. The proofs leave the full conversion pipeline and the rounding scale in `toPrecision` unchecked.
 
 [`vsc check --review`](../ai-agents.md#review-the-contract) finds that 5 of the 28 contracts allow only one result for each permitted input, and 1 of these repeats the body of the function. Another 20 allow more than one result for some input. The review gives no answer for the other 3.
+
+## Comparing check settings
+
+The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258249073) verified 28 contracts in each of five runs on the same inputs. Modular checking kept each invocation in one batch. Assuming stable globals or no external aliases added no coverage. See [how to interpret these checks](index.md#comparing-check-settings).

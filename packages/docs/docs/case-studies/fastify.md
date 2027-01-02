@@ -22,7 +22,7 @@ npm ci
 npm run verify
 ```
 
-The check verifies 20 functions. Last checked with VerifyScript 0.0.24.
+The batch review reproduced all 20 contract proofs.
 
 ## Example contract
 
@@ -112,3 +112,7 @@ Seven checked functions exist in the original code. We extracted the other thirt
 The caller checks for a missing error before passing it to `chooseErrorStatus`. On a required record, `err?.statusCode` reads the same field as `err.statusCode`. A missing error still needs a separate case.
 
 [`vsc check --review`](../ai-agents.md#review-the-contract) finds that 13 of the 20 contracts allow only one result for each permitted input, and 4 of these repeat the body of the function. Another 6 allow more than one result for some input. The review gives no answer for the other one.
+
+## Comparing check settings
+
+The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258249073) verified 20 contracts in each of five runs on the same inputs. Modular checking kept each invocation in one batch. Assuming stable globals or no external aliases added no coverage. See [how to interpret these checks](index.md#comparing-check-settings).

@@ -22,7 +22,7 @@ npm ci
 npm run verify
 ```
 
-The check verifies 97 functions. Last checked with VerifyScript 0.0.24.
+The batch review reproduced all 97 contract proofs.
 
 ## Example contract
 
@@ -145,3 +145,7 @@ The study covers all functions under `src`. We tried a contract on every top-lev
 - The duration formatter checks the sign of integer components and omits zero components. The big integer plugin checks the primitive type.
 
 [`vsc check --review`](../ai-agents.md#review-the-contract) finds that 60 of the 97 contracts allow only one result for each permitted input, and 7 of these repeat the body of the function. Another 35 allow more than one result for some input. The review gives no answer for the other 2.
+
+## Comparing check settings
+
+The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258249073) verified 97 contracts in each of five runs on the same inputs. Modular checking split the work into separate batches. Assuming stable globals or no external aliases added no coverage. See [how to interpret these checks](index.md#comparing-check-settings).

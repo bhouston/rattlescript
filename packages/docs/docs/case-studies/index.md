@@ -104,6 +104,16 @@ These 15 projects check their contracts in CI. We found **40 bugs in 13 of them*
 | [yargs-file-commands](yargs-file-commands.md) |    6 | Hidden files and test fixtures became commands, and array exports lost handlers.         |
 | [zstdify](zstdify.md)                         |    2 | A 64-byte dictionary limit allowed 256 bytes and `NaN` options were accepted.            |
 
+## Comparing check settings
+
+Each trial starts with the same source files and contracts. We compare regular checking with modular checking, then try modular checking with each of two assumptions and with both together. The trials use the contracts available before the project-specific expansions. The study tables include the reviewed additions. An incomplete check supplies no proof count.
+
+Modular checking can split independent modules into batches. A single batch keeps all files together. `assumeStableGlobals` rules out changes to globals and built-ins through parameters in unrelated modules. `assumeNoExternalAliasing` rules out mutation of checked instances through external aliases in unrelated modules. Either assumption makes every proof in that run conditional, including callers. See [CLI configuration](../config.md).
+
+Of the 73 projects with complete five-way results in CI, 11 split into multiple batches. Modular checking recovered one proof on Axios. The regular check also proved it on a retry. Using both assumptions together gave the same proof count as modular checking alone and moved all 2,069 core proofs to the conditional level. The single-assumption runs varied by one solver timeout each on glMatrix and God’s Eye View.
+
+The studies use `modular: true` for [Leaflet](leaflet.md), [Matter.js](matterjs.md) and [Axios](axios.md). Leaflet and Matter.js used less peak memory. Axios avoided a timeout in the first comparison. We leave both extra assumptions off. A library can accept two references to the same object even when its own code never creates an alias.
+
 ## Proof levels and contract strength
 
 The two [proof levels](../verification.md#proof-levels) describe what a proof relies on. **Core** counts proofs without extra assumptions. **Under assumptions** includes isolated checks and proofs that depend on trusted contracts.
@@ -112,7 +122,7 @@ The two [proof levels](../verification.md#proof-levels) describe what a proof re
 
 These tables use the batch review of the study inventories. Individual project reviews in the scope sections can cover different sets of functions, including helpers. Read the two breakdowns separately. Each counts the same functions with nontrivial postconditions once. **Missing** counts study proofs without a matching result in the review run. Add it to either breakdown to recover the study total. A missing proof can reflect a failed check or an incomplete run.
 
-The [follow-up review](https://github.com/bhouston/verifyscript/actions/runs/53212340173) supplied the counts for Hono, ies-tools, jest-gpu, OpenLayers, PlayCanvas, T3 Code, tanstack-router-ga4, Three.js, Understand-Anything and vitest-gpu. For the remaining projects we used the [study reports](https://github.com/bhouston/verifyscript/actions/runs/53178070493) and earlier reports for [Motion](https://github.com/bhouston/verifyscript/actions/runs/53158508470), [React Three Fiber](https://github.com/bhouston/verifyscript/actions/runs/53110515966) and [eight other studies](https://github.com/bhouston/verifyscript/actions/runs/53094924795).
+When a review does not finish, the table retains the previous measurement.
 
 | Project             | Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
 | ------------------- | ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
@@ -126,29 +136,29 @@ The [follow-up review](https://github.com/bhouston/verifyscript/actions/runs/532
 | cron-parser         |   21 |                31 |                19 |              1 |    20 |        12 |       0 |
 | D3 Array            |    0 |                27 |                 9 |              4 |     8 |         6 |       0 |
 | D3 Ease             |   17 |                 9 |                 0 |              1 |    25 |         0 |       0 |
-| date-fns            |    3 |               144 |                11 |              0 |   134 |         2 |       0 |
+| date-fns            |    9 |               153 |                14 |              3 |   143 |         2 |       0 |
 | Day.js              |    0 |                97 |                53 |              7 |    36 |         1 |       0 |
 | decimal.js          |    0 |                41 |                10 |              0 |    23 |         8 |       0 |
 | DeepSeek Harness    |   65 |                23 |                22 |              4 |    45 |        17 |       9 |
-| es-toolkit          |  132 |                46 |                32 |             38 |    88 |        20 |       0 |
+| es-toolkit          |  143 |                49 |                33 |             38 |   101 |        20 |       0 |
 | Excalidraw          |  101 |                61 |                23 |             60 |    76 |         3 |      97 |
 | Express             |    0 |                15 |                 8 |              2 |     5 |         0 |       0 |
 | Fabric.js           |   60 |               124 |                23 |              9 |   131 |        21 |       0 |
 | Fastify             |    0 |                20 |                13 |              1 |     6 |         0 |       0 |
-| fflate              |   35 |                11 |                17 |              1 |    28 |         0 |       1 |
+| fflate              |   35 |                10 |                17 |              1 |    25 |         2 |       2 |
 | Floating UI         |   32 |                21 |                14 |              3 |    32 |         4 |      18 |
 | Formal JavaScript   |   12 |                10 |                 3 |              1 |    17 |         1 |       0 |
 | Fuse.js             |   32 |                16 |                15 |              5 |    20 |         8 |       1 |
 | glMatrix            |    0 |               237 |                 3 |              8 |    45 |       181 |       0 |
 | gltf-progressive    |   25 |                 9 |                 5 |              0 |    28 |         1 |       2 |
 | God's Eye View      |    0 |               138 |                10 |              2 |   121 |         5 |       0 |
-| Hono                |   41 |                 3 |                 9 |              3 |    29 |         3 |       0 |
+| Hono                |   42 |                 3 |                 9 |              3 |    30 |         3 |       0 |
 | HyperFrames         |  253 |               164 |                22 |             26 |   341 |        28 |      63 |
 | Immer               |    0 |                13 |                 3 |              4 |     2 |         4 |       0 |
 | jsdiff              |   35 |                19 |                21 |              1 |    24 |         8 |       0 |
 | Koa                 |   12 |                 1 |                 5 |              4 |     4 |         0 |       0 |
 | Leaflet             |    0 |                67 |                17 |              1 |    46 |         3 |       0 |
-| lodash              |   40 |                73 |                30 |             12 |    49 |        22 |       0 |
+| lodash              |   41 |                73 |                31 |             12 |    49 |        22 |       0 |
 | Luxon               |    0 |                67 |                15 |              3 |    24 |        25 |       7 |
 | Math.js             |    0 |               160 |                21 |             11 |   109 |        19 |       0 |
 | Matter.js           |    0 |                76 |                20 |              2 |    28 |        26 |       0 |
@@ -156,45 +166,45 @@ The [follow-up review](https://github.com/bhouston/verifyscript/actions/runs/532
 | Motion              |   34 |                26 |                 2 |              6 |    50 |         2 |      55 |
 | node-semver         |    0 |                19 |                11 |              4 |     3 |         1 |       0 |
 | nodemon             |    0 |                15 |                12 |              0 |     3 |         0 |       0 |
-| OpenClaw            |  142 |                67 |                39 |             21 |   137 |        12 |      41 |
-| OpenCode            |  118 |                49 |                61 |              2 |    92 |        12 |      50 |
+| OpenClaw            |  115 |                63 |                34 |             17 |   119 |         8 |      72 |
+| OpenCode            |  102 |                45 |                54 |              2 |    79 |        12 |      70 |
 | OpenLayers          |    0 |               346 |                 6 |              8 |    63 |       269 |      60 |
-| OpenSpec            |   93 |                39 |                15 |              0 |    73 |        44 |       9 |
-| Orca                |  132 |                76 |                26 |             15 |   147 |        20 |       1 |
-| pi                  |  104 |                75 |                15 |              5 |   111 |        48 |      12 |
-| PixiJS              |   21 |                 8 |                 9 |              3 |    13 |         4 |      76 |
+| OpenSpec            |   87 |                36 |                15 |              0 |    69 |        39 |      18 |
+| Orca                |  116 |                65 |                26 |             12 |   128 |        15 |      28 |
+| pi                  |  100 |                56 |                13 |              5 |   109 |        29 |      35 |
+| PixiJS              |   22 |                 8 |                 9 |              3 |    14 |         4 |      76 |
 | PlayCanvas          |    0 |               383 |                 9 |              4 |    64 |       306 |      54 |
 | Pretext             |   31 |                37 |                17 |              3 |    44 |         4 |       0 |
-| qs                  |    0 |                30 |                17 |              1 |    12 |         0 |       0 |
+| qs                  |    0 |                29 |                16 |              1 |    12 |         0 |       1 |
 | Ramda               |    0 |                72 |                33 |             15 |    17 |         7 |       0 |
-| React               |    0 |               293 |                39 |             76 |   135 |        43 |       5 |
+| React               |    0 |               305 |                39 |             76 |   145 |        45 |       0 |
 | React Three Fiber   |    0 |                 0 |                 0 |              0 |     0 |         0 |      32 |
 | Recharts            |   77 |                30 |                34 |             35 |    33 |         5 |      95 |
 | Recordly            |   66 |               120 |                25 |              6 |   144 |        11 |      19 |
 | Simple Statistics   |    0 |                75 |                 6 |              0 |    63 |         6 |       0 |
-| T3 Code             |  178 |                81 |                30 |             12 |   197 |        20 |       0 |
+| T3 Code             |  182 |                83 |                32 |             12 |   201 |        20 |       0 |
 | Three.js            |    0 |               688 |                23 |             18 |     5 |       642 |     215 |
 | TLA-ts              |  132 |               198 |                96 |              4 |   215 |        15 |       0 |
 | TradingAgents       |   43 |                49 |                 4 |              3 |    73 |        12 |      44 |
 | Turf                |   36 |                20 |                15 |             18 |    15 |         8 |      10 |
 | tween.js            |   23 |                22 |                 0 |              4 |    38 |         3 |       0 |
 | Underscore          |    0 |                 7 |                 3 |              3 |     1 |         0 |       0 |
-| Understand-Anything |   85 |                27 |                21 |              3 |    59 |        29 |       0 |
+| Understand-Anything |   85 |                29 |                22 |              3 |    60 |        29 |       0 |
 | uuid                |   21 |                10 |                16 |              0 |     8 |         7 |       0 |
-| validator.js        |  212 |                64 |               102 |             15 |   152 |         7 |       4 |
+| validator.js        |  207 |                64 |               102 |             15 |   147 |         7 |       9 |
 | World Monitor       |  171 |               122 |                24 |              7 |   241 |        21 |      21 |
 | axios-eventsource   |    3 |                 4 |                 4 |              0 |     3 |         0 |       0 |
-| Behave-Graph        |    0 |                 5 |                 2 |              0 |     3 |         0 |       0 |
-| clidoc              |   11 |                 0 |                 0 |              0 |    11 |         0 |       4 |
+| Behave-Graph        |    1 |                 5 |                 2 |              0 |     4 |         0 |       0 |
+| clidoc              |   13 |                 2 |                 0 |              1 |    14 |         0 |       0 |
 | fastify-file-router |    7 |                 2 |                 3 |              1 |     2 |         3 |       0 |
-| HDRify              |   25 |                19 |                14 |              3 |    25 |         2 |       2 |
+| HDRify              |   27 |                21 |                15 |              3 |    27 |         3 |       0 |
 | humanize-units      |    0 |                 2 |                 2 |              0 |     0 |         0 |       0 |
 | ies-tools           |   14 |                24 |                 8 |              5 |    19 |         6 |       0 |
 | jest-gpu            |    2 |                 4 |                 2 |              0 |     0 |         4 |       0 |
 | node-prewarm        |    2 |                 6 |                 5 |              0 |     3 |         0 |       0 |
 | tanstack-router-ga4 |    4 |                 1 |                 3 |              0 |     1 |         1 |       0 |
-| Threeify            |    0 |                 8 |                 3 |              0 |     5 |         0 |       0 |
+| Threeify            |    2 |                 8 |                 3 |              0 |     7 |         0 |       0 |
 | VerifyScript        |   19 |                24 |                27 |              1 |     8 |         7 |       0 |
 | vitest-gpu          |    2 |                 4 |                 2 |              0 |     0 |         4 |       0 |
 | yargs-file-commands |    5 |                 0 |                 2 |              1 |     0 |         2 |       0 |
-| zstdify             |    5 |                 6 |                 6 |              0 |     4 |         1 |       0 |
+| zstdify             |    8 |                 7 |                 8 |              0 |     6 |         1 |       0 |

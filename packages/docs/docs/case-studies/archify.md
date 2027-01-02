@@ -22,7 +22,7 @@ pnpm install --frozen-lockfile
 pnpm verify
 ```
 
-The check verifies 128 functions. Last checked with VerifyScript 0.0.24.
+The batch review reproduced all 128 contract proofs.
 
 ## Example contract
 
@@ -153,3 +153,7 @@ The total covers the folder `archify/renderers/shared`, which all renderers use.
 The branch moves small functions out of larger ones where they use no variables of the outer function, and the original code calls them. The tests of the project give the same results before and after these changes: 6,538 pass, 258 browser tests are skipped, and one test fails on our computer with the original code too.
 
 The file `verifyscript.test.mjs` on the branch states 52 more properties, most of them of functions that `vsc check` cannot verify yet, and checks them with generated inputs from VerifyScript. They do not add to the number of verified functions.
+
+## Comparing check settings
+
+The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258978411) verified 128 contracts in each of five runs on the same inputs. Modular checking kept each invocation in one batch. Assuming stable globals or no external aliases added no coverage. See [how to interpret these checks](index.md#comparing-check-settings).
