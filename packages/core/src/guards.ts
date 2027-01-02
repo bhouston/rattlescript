@@ -1,14 +1,10 @@
 import {
-  errorChecks,
-  arrayName,
   children,
   declaredName,
-  elementName,
   elementSort,
   excluded,
   isArray,
   isCollection,
-  isConversion,
   isGeneric,
   isNullable,
   nullable,
@@ -29,6 +25,7 @@ import {
 } from '@verifyscript/ir';
 import { basename } from 'node:path';
 import ts from 'typescript';
+import { javascriptExpression } from './javascript-expression.js';
 import { rowSort } from './lower-records.js';
 import { collectionFields, maybeOf, unreadFields } from './records.js';
 import { present } from './tagged-unions.js';
@@ -65,155 +62,20 @@ function scalar(name: string, sort: string): string {
   }
 }
 
-/** Whether an expression reads an array of records by a name that a callback around it gives to something else. */
-const hidesRecords = (e: Expr, names: (string | undefined)[]): boolean =>
-  (e.kind === 'index' && e.name.includes('[]') && names.some((n) => n && sourceNames(n) === arrayName(e.name))) ||
-  children(e).some((child) => hidesRecords(child, names));
-
 /** A name as a guard writes it. The names with # are those of the result and of the position in `numericRefinement`. */
 const written = (name: string) =>
   sourceNames(name)
     .replace(/^#return\b/, returned)
     .replace(/^#element$/, '__verifyscript_i');
 
-// Emit only the executable fragment. In particular, a verified specification
-// call cannot be retained because its definition is erased from the module.
-function predicate(e: Expr): string | undefined {
-  // oxlint-disable-next-line typescript/switch-exhaustiveness-check -- the other cases fall through; an empty default only adds a branch
-  switch (e.kind) {
-    case 'literal':
-      if (e.value === -Infinity) return '(-globalThis.Infinity)';
-      if (typeof e.value === 'number' && !Number.isFinite(e.value)) return `globalThis.${e.value}`;
-      if (Object.is(e.value, -0)) return '(-0)';
-      if (typeof e.value === 'string') return JSON.stringify(e.value);
-      return String(e.value) + (typeof e.value === 'bigint' ? 'n' : '');
-    case 'apply':
-      return /^#function-field ([a-zA-Z_$][\w$]*\.[a-zA-Z_$][\w$]*)$/.exec(e.name)?.[1];
-    case 'var':
-      return written(e.name);
-    case 'array':
-      return e.of || e.name.includes('[]') ? undefined : written(e.name);
-    case 'length':
-      return written(arrayName(e.name)) + '.length';
-    case 'count': {
-      const array = predicate(e.array);
-      return array && array + '.length';
-    }
-    case 'index': {
-      const i = predicate(e.index);
-      return i && elementName(written(e.name), i);
-    }
-    case 'quantifier': {
-      // The type of the elements of an array. The checks before this one have found that each is there.
-      const body = e.name === '#element' && e.upper.kind === 'length' && predicate(e.body);
-      if (!body) return;
-      const array = written(arrayName((e.upper as Expr & { kind: 'length' }).name));
-      return `globalThis.Array.prototype.every.call(${array}, (__verifyscript_cell, __verifyscript_i) => ${body})`;
-    }
-    case 'convert':
-      return predicate(e.operand);
-    case 'coerce': {
-      const value = predicate(e.operand);
-      return value && `globalThis.${e.to === 'string' ? 'String' : 'Number'}(${value})`;
-    }
-    case 'test': {
-      if (!e.operand) return `(typeof ${e.of} !== "undefined")`;
-      const value = predicate(e.operand);
-      if (!value) return;
-      if (e.test === 'typeof') return `(typeof ${value} === ${JSON.stringify(e.of)})`;
-      if (e.test === 'isView') return `globalThis.ArrayBuffer.isView(${value})`;
-      return e.test === 'isArray' ? `globalThis.Array.isArray(${value})` : `(${value} instanceof globalThis.${e.of})`;
-    }
-    case 'lengthOf': {
-      const value = predicate(e.operand);
-      return value && `(${value}).length`;
-    }
-    case 'elementOf': {
-      const value = predicate(e.operand);
-      const index = predicate(e.index);
-      return value && index && `(${value})[${index}]`;
-    }
-    case 'date': {
-      if (e.of !== 'time' && e.of !== 'new') return;
-      const value = predicate(e.operand);
-      return (
-        value && `globalThis.Date.prototype.getTime.call(${e.of === 'new' ? `new globalThis.Date(${value})` : value})`
-      );
-    }
-    case 'unary': {
-      const value = predicate(e.operand);
-      return value && `(${e.op}(${value}))`;
-    }
-    case 'binary': {
-      const a = predicate(e.left);
-      const b = predicate(e.right);
-      if (!a || !b) return;
-      return e.op === 'is' ? `globalThis.Object.is(${a}, ${b})` : `(${a} ${e.op} ${b})`;
-    }
-    case 'conditional': {
-      const a = predicate(e.test);
-      const b = predicate(e.yes);
-      const c = predicate(e.else);
-      return a && b && c && `(${a} ? ${b} : ${c})`;
-    }
-    case 'binding': {
-      const value = predicate(e.value);
-      const body = predicate(e.body);
-      return value && body && `((${e.name}) => ${body})(${value})`;
-    }
-    case 'string': {
-      const [receiver, ...args] = e.args.map(predicate);
-      if (!receiver || args.includes(undefined)) return;
-      if (e.method === 'test') return `${e.regex}.test(${receiver})`;
-      // A replacement with a callback, whose text is not here.
-      if (args.length > 2 || /^replace(?:Capture|By|AllBy)$/.test(e.method)) return;
-      if (e.regex) args[0] = e.regex + (e.method === 'replaceAll' ? 'g' : '');
-      if (['encodeURIComponent', 'decodeURIComponent', 'match', 'afterMatch'].includes(e.method)) return;
-      if (e.method === 'radixText') return `(${receiver}).toString(${args[0]})`;
-      if (e.method === 'fromCharCode' || e.method === 'fromCodePoint')
-        return `globalThis.String.${e.method}(${[receiver, ...args].join(', ')})`;
-      if (e.method === 'String') return `globalThis.String(${receiver})`;
-      if (e.method === 'quote') return `globalThis.JSON.stringify(${receiver})`;
-      if (e.method === 'length') return `${receiver}.length`;
-      if (e.method === 'index') return `${receiver}[${args[0]}]`;
-      if (e.method === 'split') return `${receiver}.split(${args[0]})${args[1] === '-1' ? '.pop()' : `[${args[1]}]`}`;
-      if (e.method === 'split().length') return `${receiver}.split(${args[0]}).length`;
-      return `${receiver}.${e.method}(${args.join(', ')})`;
-    }
-    case 'parts': {
-      const [text, separator, limit] = [e.operand, e.separator, e.limit].map((x) => x && predicate(x));
-      if (!text || !separator || (e.limit && !limit)) return;
-      return `${text}.split(${e.regex ?? separator}${limit ? ', ' + limit : ''})`;
-    }
-    case 'iterate': {
-      // Call the intrinsic, never a method an argument could override.
-      const body = predicate(e.body);
-      if (!body || e.method === 'map' || e.method === 'flatMap' || hidesRecords(e.body, [e.element, e.position]))
-        return;
-      // Each field of an array of objects is an array of its own.
-      const field = /\[\]\.(\w+)$/.exec(e.name)?.[1];
-      const element = field ? `{ ${field}: ${e.element} }` : e.element;
-      const params = e.position ? `${element}, ${e.position}` : element;
-      // The clause nests its scopes in the same way, so each name can shadow again.
-      return (
-        sourceNames(`globalThis.Array.prototype.${e.method}.call(${arrayName(e.name)}, (${params}) => `) + `${body})`
-      );
-    }
-    case 'slice': {
-      const args = [e.from, e.to].flatMap((x) => (x ? [predicate(x)] : []));
-      if (args.includes(undefined)) return;
-      return `globalThis.Array.prototype.slice.call(${[written(arrayName(e.name)), ...args].join(', ')})`;
-    }
-    case 'math': {
-      if (e.spread || errorChecks.includes(e.method)) return;
-      const args = e.args.map(predicate);
-      if (args.includes(undefined)) return;
-      if (isConversion(e.method)) return `globalThis.${e.method}(${args.join(', ')})`;
-      const owner = e.method.startsWith('is') ? 'Number' : 'Math';
-      return `globalThis.${owner}.${e.method}(${args.join(', ')})`;
-    }
-  }
-}
+const predicate = javascriptExpression(
+  {
+    read: written,
+    arrays: 'records',
+    local: (name) => sourceNames(name),
+  },
+  'globalThis.',
+);
 
 /** Whether the tag of an object says that it has a field. */
 const selected = (path: string, when: When) =>
