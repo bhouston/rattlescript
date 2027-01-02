@@ -1864,6 +1864,8 @@ export function untrustedStatements(
   indexed?: ts.TypeChecker,
   /** The checker with the null checks of the project. */
   own: () => ts.TypeChecker = () => program.getTypeChecker(),
+  /** All the implementation files selected for lowering. Without them, compare every statement. */
+  connected?: readonly string[],
 ): { untrusted: Untrusted; errorsBehind: ErrorsBehind } {
   const checker = program.getTypeChecker();
   // What can be wrong: the statement itself, the types that it declares, or anything that its names lead to.
@@ -1971,39 +1973,6 @@ export function untrustedStatements(
           }
       });
   }
-  for (const statement of indexed ? files.flatMap((file) => [...file.statements]) : []) {
-    const types = givenTypes(statement, checker);
-    const wrong = givenTypes(statement, indexed!).flatMap(([node, type], k) =>
-      sameInferredType(type, types[k]?.[1]) ? [] : [node],
-    );
-    if (!wrong.length) continue;
-    const distrust: Distrust = (name) => ({
-      ...location(wrong[0]!),
-      message: `${name} depends on a type that TypeScript infers here from a read by index, which can be undefined with noUncheckedIndexedAccess. Declare the type`,
-    });
-    // The code still does what it says. Only a proof that starts from the type is wrong.
-    if (wrong.some(ts.isTypeQueryNode) || (ts.isClassDeclaration(statement) && hasContractTag(statement)))
-      add(statement, distrust, distrust);
-    const { types: declared, reach } = partsOf(statement);
-    for (const part of [declared, reach]) mark(part, distrust, distrust);
-  }
-  const names = new Set([...overloads].map((d) => (d as ts.MethodSignature).name.getText()));
-  for (const source of overloads.size ? files : [])
-    for (const statement of [...source.statements, source.endOfFileToken])
-      visitAll(
-        statement,
-        (node) => {
-          if ((!ts.isIdentifier(node) && !ts.isStringLiteralLike(node)) || !names.has(node.text)) return;
-          if (!usesOverload(node, symbolOf(node), checker, overloads)) return;
-          const place = [...overloads].find((d) => (d as ts.MethodSignature).name.getText() === node.text)!;
-          const why = `the overload of ${node.text} in ${relative(process.cwd(), place.getSourceFile().fileName)}. ${noReplacement}`;
-          const report =
-            (text: string): Distrust =>
-            (name) => ({ ...location(node), message: name + text + why });
-          add(statement, report(' depends on '), report(' uses code that depends on '));
-        },
-        unreadCode(statement),
-      );
   const users = new Map<Part, Set<Part>>();
   const edge = (from: Part, to: Part) => users.set(from, (users.get(from) ?? new Set()).add(to));
   // The statements that each statement or member of a class names.
@@ -2175,6 +2144,90 @@ export function untrustedStatements(
       [...unreadCode(user), ...(separate.get(user) ?? [])],
     );
   }
+  // The same use that adds an edge to users or holders also records its declaration in named.
+  // Follow names from the whole statement, including all class members, before printing inferred
+  // types. The two checkers can otherwise expand an unrelated library type to megabytes of text.
+  const indexedDependencies = () => {
+    if (!connected) return;
+    const roots = new Set<ts.SourceFile>();
+    for (const path of [...inputs, ...connected]) {
+      const source = program.getSourceFile(path);
+      if (!source) return; // No complete selection. Compare the whole program.
+      roots.add(source);
+    }
+    const needed = new Set<ts.Node>(globals);
+    for (const source of roots) {
+      for (const statement of source.statements) needed.add(statement);
+      needed.add(source.endOfFileToken);
+    }
+    for (const file of files)
+      if (!roots.has(file))
+        for (const statement of file.statements)
+          if (ts.isModuleDeclaration(statement) || hasContractTag(statement)) needed.add(statement);
+    // A bad store can reach a checked class without a name linking the two.
+    for (const stores of fields.values()) for (const store of stores) needed.add(store);
+    for (const part of wrongValues.keys()) {
+      if ('kind' in part) needed.add(part);
+      else if ('types' in part) needed.add(part.types);
+      else if ('reach' in part) needed.add(part.reach);
+    }
+    // Each name enters the set once, even through a cycle of re-exports.
+    for (const node of needed) {
+      for (const inner of innerTypes(node)) needed.add(inner);
+      for (const used of named.get(node) ?? []) needed.add(used);
+    }
+    return needed;
+  };
+  const needed = indexed && indexedDependencies();
+  if (indexed) {
+    for (const statement of files.flatMap((file) => [...file.statements])) {
+      if (needed && !needed.has(statement)) {
+        // Fail closed if a later dependency reaches an unexamined type. Only a type query
+        // can invalidate the statement itself here, since every contracted class is a root.
+        const deferred: Distrust = (name) => ({
+          ...location(statement),
+          message: `${name} depends on an inferred type outside the checked files. Include ${statement.getSourceFile().fileName} in the check`,
+        });
+        visitAll(statement, (node) => {
+          if (ts.isTypeQueryNode(node)) mark(statement, deferred, deferred);
+        });
+        const { types, reach } = partsOf(statement);
+        for (const part of [types, reach]) mark(part, deferred, deferred);
+        continue;
+      }
+      const types = givenTypes(statement, checker);
+      const wrong = givenTypes(statement, indexed).flatMap(([node, type], k) =>
+        sameInferredType(type, types[k]?.[1]) ? [] : [node],
+      );
+      if (!wrong.length) continue;
+      const distrust: Distrust = (name) => ({
+        ...location(wrong[0]!),
+        message: `${name} depends on a type that TypeScript infers here from a read by index, which can be undefined with noUncheckedIndexedAccess. Declare the type`,
+      });
+      // The code still does what it says. Only a proof that starts from the type is wrong.
+      if (wrong.some(ts.isTypeQueryNode) || (ts.isClassDeclaration(statement) && hasContractTag(statement)))
+        add(statement, distrust, distrust);
+      const { types: declared, reach } = partsOf(statement);
+      for (const part of [declared, reach]) mark(part, distrust, distrust);
+    }
+  }
+  const names = new Set([...overloads].map((d) => (d as ts.MethodSignature).name.getText()));
+  for (const source of overloads.size ? files : [])
+    for (const statement of [...source.statements, source.endOfFileToken])
+      visitAll(
+        statement,
+        (node) => {
+          if ((!ts.isIdentifier(node) && !ts.isStringLiteralLike(node)) || !names.has(node.text)) return;
+          if (!usesOverload(node, symbolOf(node), checker, overloads)) return;
+          const place = [...overloads].find((d) => (d as ts.MethodSignature).name.getText() === node.text)!;
+          const why = `the overload of ${node.text} in ${relative(process.cwd(), place.getSourceFile().fileName)}. ${noReplacement}`;
+          const report =
+            (text: string): Distrust =>
+            (name) => ({ ...location(node), message: name + text + why });
+          add(statement, report(' depends on '), report(' uses code that depends on '));
+        },
+        unreadCode(statement),
+      );
   // Code that runs with a wrong value can put it in every object that it can reach through names: in the objects of each
   // class, and in an object that both the code and a class get from the same variable. A class assumes the types of its
   // fields, so then no proof of the class holds. A function assumes nothing about a variable that other code can change.

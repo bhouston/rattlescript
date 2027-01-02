@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path';
 import { afterAll, expect, test, vi } from 'vitest';
 import ts from 'typescript';
 import { loadProject, type ProjectSettings } from '../packages/core/src/project.js';
+import { untrustedStatements } from '../packages/core/src/untrusted.js';
 import { expectProofPair } from './proof-pair.js';
 import { verify, type Options } from '../packages/core/src/verify.js';
 
@@ -193,6 +194,85 @@ export function element(xs: readonly { v: bigint }[]): bigint { return xs[0]!.v;
   expect((await check({ ...files, 'tsconfig.json': config() })).verified).toEqual(
     expect.arrayContaining(['alias_', 'direct_']),
   );
+});
+
+test('noUncheckedIndexedAccess follows type-only aliases across re-exports', async () => {
+  const result = await check(
+    {
+      'tsconfig.json': config({ strict: true, noUncheckedIndexedAccess: true }),
+      'values.ts': `const xs: readonly bigint[] = [];
+export const absent = xs[0];
+export const present = xs[0] ?? 0n;
+export type Missing = typeof absent;
+export type Safe = typeof present;`,
+      'aliases.ts': "export type { Missing as First, Safe as Second } from './values.js';",
+      'a.ts': `import type { First as Item, Second as Default } from './aliases.js';
+/** @ensures typeof result === 'bigint' */
+export function unsafe(x: Item): bigint { return x!; }
+/** @ensures result === x */
+export function safe(x: Default): bigint { return x; }
+/** @ensures result !== x */
+export function wrong(x: Default): bigint { return x; }`,
+    },
+    {},
+    { contractsOnly: true },
+  );
+  expect(result.verified).toEqual(['safe']);
+  expect(result.messages).toContainEqual(expect.stringContaining('unsafe depends on a type that TypeScript infers'));
+  expect(result.messages).toContain('Postcondition failed');
+});
+
+test('noUncheckedIndexedAccess checks global augmentations outside the connected files', async () => {
+  const result = await check(
+    {
+      'tsconfig.json': config({ strict: true, noUncheckedIndexedAccess: true }),
+      'globals.ts': `export {};
+const xs: readonly bigint[] = [];
+const first = xs[0];
+declare global { interface Row { value: typeof first } }`,
+      'a.ts': `/** @ensures typeof result === 'bigint' */
+export function unsafe(x: Row): bigint { return x.value!; }`,
+    },
+    {},
+    { contractsOnly: true },
+  );
+  expect(result.verified).toEqual([]);
+  expect(result.messages).toContainEqual(expect.stringContaining('infers here from a read by index'));
+});
+
+test('noUncheckedIndexedAccess prints connected declarations once and leaves unused types unexpanded', () => {
+  const dir = write({
+    'main.ts': "import type { Used } from './types'; export const root: Used = 1n;",
+    'types.ts': 'export const used = 1n; export type Used = typeof used; export const unused = 0n;',
+    'connected.ts': 'export const connected = 2n;',
+  });
+  const paths = ['main.ts', 'types.ts', 'connected.ts'].map((file) => join(dir, file));
+  const options = { target: ts.ScriptTarget.ES2022, strict: true, types: [] };
+  const program = ts.createProgram(paths, options);
+  const indexed = ts
+    .createProgram(
+      paths,
+      { ...options, noUncheckedIndexedAccess: true },
+      {
+        ...ts.createCompilerHost(options),
+        getSourceFile: (path) => program.getSourceFile(path),
+      },
+    )
+    .getTypeChecker();
+  using printed = vi.spyOn(indexed, 'typeToString');
+  const compare = (files?: string[]) => {
+    printed.mockClear();
+    untrustedStatements(program, [paths[0]!], new Set(), new Map(), () => false, indexed, undefined, files);
+    return printed.mock.calls.flatMap(([, node]) =>
+      node && ts.isVariableDeclaration(node) ? [node.name.getText()] : [],
+    );
+  };
+  const selected = compare([paths[2]!]);
+  expect(selected.filter((name) => name === 'used')).toHaveLength(1);
+  expect(selected).toContain('connected');
+  expect(selected).not.toContain('unused');
+  expect(compare([join(dir, 'missing.ts')])).toContain('unused');
+  expect(compare()).toContain('unused');
 });
 
 test('noUncheckedIndexedAccess rejects a class method that relies on such a field', async () => {

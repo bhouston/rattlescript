@@ -152,8 +152,8 @@ interface LoadRequest {
   trackFields?: boolean;
   /** Keep the text of isolated files for generated tests. */
   keepOriginals?: boolean;
-  /** Runs before the search for code that no proof may rely on. */
-  acceptErrors?: (program: ts.Program, files: string[], own: () => ts.TypeChecker) => void;
+  /** Runs before the search for code that no proof may rely on. Returns all implementation files selected for lowering, when known. */
+  acceptErrors?: (program: ts.Program, files: string[], own: () => ts.TypeChecker) => string[] | undefined;
 }
 
 /** A program with rewritten contracts, which TypeScript has bound but not yet checked. */
@@ -804,7 +804,7 @@ function inspectProgram(
         ...diagnostic(error),
         ...(!error.file && options.configFilePath && { file: options.configFilePath as string }),
       });
-  if (!problems.length) acceptErrors?.(program, files, own);
+  const connected = problems.length ? undefined : acceptErrors?.(program, files, own);
   const walked = projected ? undefined : earlyReads(program.getSourceFiles(), program.getTypeChecker());
   if (walked) registerMissing(program.getTypeChecker(), walked);
   const { untrusted, errorsBehind } = untrustedStatements(
@@ -815,6 +815,7 @@ function inspectProgram(
     schemaDeclarationException,
     indexed,
     own,
+    connected,
   );
   const fields = new Set(walked?.early.values());
   // An augmentation changes the types of other files, so every proof may depend on it. A field without a value does not

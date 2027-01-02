@@ -1279,11 +1279,11 @@ async function checkProgram(
     keepOriginals: !!tests || !!collectors.replay,
     ...(!config.projected && {
       acceptErrors: (program, files, own) => {
-        if (config.contractsOnly) {
-          connection = connect(program, files);
-          acceptErrors(program, connection.groups.flat());
-        }
+        if (config.contractsOnly) connection = connect(program, files);
+        const connected = connection?.groups.flat();
+        if (connected) acceptErrors(program, connected);
         followErrors(program, own);
+        return connected;
       },
     }),
   });

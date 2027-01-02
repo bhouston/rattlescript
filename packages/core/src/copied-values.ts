@@ -816,7 +816,7 @@ export function copiedValues(
     type.isUnionOrIntersection()
       ? type.types.some(holdsElements)
       : isOpen(type) || !!checker.getIndexInfosOfType(type).length || collection.test(type.symbol?.name);
-  const rootsByNode = new Map<ts.Node, Set<ts.Node>>();
+  const rootsByNode = new Map<ts.Node, ts.Node[]>();
   /** The variables, the fields and the new objects that an expression can name. */
   const rootsOf = (expression: ts.Node) => {
     // All the mentions of a variable name the same objects.
@@ -829,8 +829,10 @@ export function copiedValues(
       const own = variableOf(name);
       found.add(own ?? (origin.kind === ts.SyntaxKind.ThisKeyword ? thisOf(origin) : origin));
     }
-    rootsByNode.set(node, found);
-    return found;
+    // After deduplication we only iterate these roots. Keep the entries without the hash table.
+    const roots = [...found];
+    rootsByNode.set(node, roots);
+    return roots;
   };
   const thisOf = (node: ts.Node) => ts.findAncestor(node, ts.isClassLike) ?? node;
   const limits = new Map<ts.Node, ts.Type>();
@@ -893,11 +895,20 @@ export function copiedValues(
     let roots = storesByRoot.get(list);
     if (!roots) storesByRoot.set(list, (roots = { open: indexRoots(list, true) }));
     const index = open ? (roots.all ??= indexRoots(list, false)) : roots.open;
-    const byRoot = index.size
-      ? [...rootsOf(node)].flatMap((root) => (index.has(root) && first(root) ? index.get(root)! : []))
-      : [];
+    // A store can have thousands of roots in common with a read. Merge positions as we
+    // visit each root, keeping the union bounded by the number of stores in the list.
+    let matches: Set<number> | undefined;
+    if (index.size) {
+      for (const root of rootsOf(node)) {
+        const positions = index.get(root);
+        if (!positions || !first(root)) continue;
+        matches ??= new Set();
+        for (const i of positions) matches.add(i);
+      }
+    }
     const byType = open || !first(own) ? [] : storesByType(own, list);
-    const places = byRoot.length ? [...new Set([...byType, ...byRoot])].sort((a, b) => a - b) : byType;
+    if (matches) for (const i of byType) matches.add(i);
+    const places = matches ? [...matches].sort((a, b) => a - b) : byType;
     return places.map((i) => list[i]!);
   };
   const noStores: MemberStore[] = [];

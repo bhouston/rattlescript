@@ -514,3 +514,104 @@ export function unchecked(input: typeof Unclear.Type): number {return input.n;}`
   expect(disabled.verified).toEqual([]);
   expect(disabled.messages.join()).toContain('plugin is disabled');
 });
+
+// These fixtures model the TypeScript output of Struct only. No Effect 4 decoder is trusted.
+function structuralFixture(optional = false) {
+  const folder = optional ? 'effect-optional' : 'effect-structural';
+  fixture(
+    JSON.stringify({ name: 'effect', version: '4.2.2', types: 'Schema.d.ts' }),
+    folder + '/node_modules/effect/package.json',
+  );
+  fixture(
+    `export interface Schema<A> { readonly Type: A }
+export declare const Int: Schema<number>, Text: Schema<string>, Flag: Schema<boolean>, Choice: Schema<'a'|'b'>, Words: Schema<readonly string[]>;
+export declare function Struct<F extends Record<string, Schema<any>>>(f: F): Schema<{ readonly [K in keyof F]${optional ? '?' : ''}: F[K]['Type'] }>;`,
+    folder + '/node_modules/effect/Schema.d.ts',
+  );
+  return (text: string, options: Options = {}) =>
+    check(`import * as Schema from 'effect';\n` + text, options, folder + '/test' + count++ + '.ts');
+}
+
+test('Effect 4 checks Pick, a disjoint readonly extension and nested fields without filter facts', async () => {
+  const run = structuralFixture();
+  const source = `
+const Job = Schema.Struct({ id: Schema.Text, attempts: Schema.Int, kind: Schema.Choice, words: Schema.Words });
+type Job = typeof Job.Type;
+const Group = Schema.Struct({ job: Job });
+type Info = Pick<Job, 'id'> & { readonly name?: string | null | undefined };
+/** @ensures result === group.job.id */
+export function nested(group: typeof Group.Type): string { return group.job.id; }
+/** @ensures result === job.id */
+export function projected(job: Pick<Job, 'id'>): string { return job.id; }
+/** @ensures info.name !== undefined || result === info.id */
+export function label(info: Info): string { return info.name ?? info.id; }
+/** @ensures info.name !== undefined || result !== info.id */
+export function wrong(info: Info): string { return info.name ?? info.id; }
+/** @ensures Number.isInteger(result) */
+export function integer(job: Pick<Job, 'attempts'>): number { return job.attempts; }
+/** @ensures result >= 0 */
+export function unsupported(job: Job): number { return job.words.length; }`;
+  const report = await run(source);
+  expect(report.verified, JSON.stringify(report.messages)).toEqual(['label', 'nested', 'projected']);
+  expect(report.messages.filter((m) => m === 'Postcondition failed')).toHaveLength(2);
+  expect(report.messages.join()).toContain('cannot read its array fields');
+  expect((await run(source, { schemaPlugins: [] })).verified).toEqual([]);
+});
+
+test('Effect 4 audits the original projected and nested fields before accepting a proof', async () => {
+  const run = structuralFixture();
+  const source = `
+const Job = Schema.Struct({ count: Schema.Int });
+type Job = typeof Job.Type;
+const Group = Schema.Struct({ job: Job });
+/** @ensures typeof result === 'number' */
+export function read(j: Pick<Job, 'count'>): number { return j.count; }
+/** @ensures typeof result === 'number' */
+export function nested(g: typeof Group.Type): number {return g.job.count;}
+`;
+  for (const [extra, reason] of [
+    ['let i=0;const bad: Job={get count(){return ++i}};read(bad);nested({job:bad});', 'getter or a setter'],
+    ['function unsafe(x:Job){const other:{count:number|string}=x;other.count="bad";}', 'given a value of another type'],
+    [
+      'export class Empty { count:number;constructor(){read(this);this.count=1;}}',
+      'expose count before initialization',
+    ],
+  ] as const) {
+    const report = await run(source + extra);
+    expect(report.verified, JSON.stringify(report.messages)).toEqual([]);
+    expect(report.messages.join()).toContain(reason);
+  }
+});
+
+test('Effect 4 optional fields cannot mask inherited members', async () => {
+  const run = structuralFixture(true);
+  const report = await run(`
+const Job = Schema.Struct({ name: Schema.Text });
+const Bad = Schema.Struct({ toString: Schema.Text });
+type Extra = Pick<typeof Job.Type, 'name'> & { readonly valueOf?: string };
+/** @ensures result === (job.name !== undefined) */
+export function normal(job: typeof Job.Type):boolean { return job.name !== undefined; }
+/** @ensures result */
+export function direct(j: typeof Bad.Type):boolean { return j.toString === undefined || typeof j.toString === "string"; }
+/** @ensures result */
+export function extension(j: Extra):boolean { return j.valueOf === undefined || typeof j.valueOf === "string"; }`);
+  expect(report.verified, JSON.stringify(report.messages)).toEqual(['normal']);
+  expect(report.messages.join()).toContain('member toString');
+  expect(report.messages.join()).toContain('member valueOf');
+});
+
+test('Effect 4 extensions must be disjoint readonly scalar fields', async () => {
+  const run = structuralFixture();
+  const report = await run(`
+const Job = Schema.Struct({ name: Schema.Text });
+type Job = typeof Job.Type;
+/** @ensures result === job.name */
+export function overlap(job: Job & { readonly name: string }): string {return job.name;}
+/** @ensures result === job.name */
+export function writable(job: Job & { label: string }): string {return job.name;}
+/** @ensures result === job.name */
+export function accessor(job: Job & { get label(): string }): string {return job.name;}
+/** @ensures result === job.name */
+export function indexed(job: Job & { readonly [key:string]:string }): string {return job.name;}`);
+  expect(report.verified, JSON.stringify(report.messages)).toEqual([]);
+});
