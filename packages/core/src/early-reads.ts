@@ -9,16 +9,8 @@ import type { Diagnostic } from '@verifyscript/ir';
 import { lostStatementType } from './jsdoc-numeric.js';
 import { platformFile } from './library.js';
 import { classInvariants, fieldMixin, isStaticMember } from './methods.js';
-import {
-  instanceClass,
-  writeAt,
-  isPattern,
-  isAccess,
-  reflected,
-  literalKey,
-  memberKey,
-  wrapper,
-} from './module-writes.js';
+import { instanceClass, isAccess, reflected, literalKey, memberKey, wrapper } from './module-writes.js';
+import { writesOf as syntaxWrites } from './write-index.js';
 import { resolveSymbol } from './module-scope.js';
 import { reachedCode, platformResizeObserver, type FieldRead } from './reached-code.js';
 import { isGlobal, isVoidZero, namesOf } from './scopes.js';
@@ -579,11 +571,12 @@ interface Write {
  */
 type Writes = Map<ts.Symbol | string, Write[]> & { mixed?: Set<string> };
 const written = new WeakMap<ts.TypeChecker, Map<ts.SourceFile, Writes>>();
-function writesOf(file: ts.SourceFile, checker: ts.TypeChecker): Writes {
+export function writesOf(file: ts.SourceFile, checker: ts.TypeChecker): Writes {
   const files = written.get(checker) ?? new Map<ts.SourceFile, Writes>();
   written.set(checker, files);
   const cached = files.get(file);
   if (cached) return cached;
+  const { targets } = syntaxWrites(file);
   const writes: Writes = new Map();
   const mixed = (writes.mixed = new Set<string>());
   files.set(file, writes);
@@ -655,14 +648,14 @@ function writesOf(file: ts.SourceFile, checker: ts.TypeChecker): Writes {
       }
     }
     if (!ts.isIdentifier(node) && !isAccess(node)) return;
-    const write = writeAt(node);
+    const write = targets.get(node);
     if (!write || write.kind === 'delete') return;
     const parent = write.target.parent;
     const plain =
       write.kind === 'assignment' &&
       ts.isBinaryExpression(parent) &&
       parent.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-      !isPattern(parent) &&
+      write.leaves[0] === node &&
       !ts.isArrayLiteralExpression(write.target) &&
       !ts.isObjectLiteralExpression(write.target);
     const value = plain ? write.value : undefined;
