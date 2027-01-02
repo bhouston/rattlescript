@@ -123,8 +123,7 @@ test('checks intrinsic arity and rejects bindings that shadow builtins in mixed 
       true,
     ),
     undefined,
-    false,
-    true,
+    { forceMixed: true },
   );
   expect(report.diagnostics.map((d) => d.message)).toEqual([
     'Expected two operands for Object.is',
@@ -213,8 +212,7 @@ test('ES contract dispatch checks external calls and intrinsic operand sorts', (
       true,
     ),
     libs,
-    false,
-    true,
+    { forceMixed: true },
   );
   expect(result.diagnostics.map((d) => d.message)).toEqual([
     'Static intrinsic objects cannot be parameters',
@@ -331,7 +329,7 @@ test('reports both declaration and use of an unresolved refinement', () => {
 });
 
 test('declines automatic integer loop inference for floating point counters', () => {
-  const result = lower(...checked('function scan(x:number):void{while(x<5){x=x+1;}}'), undefined, true);
+  const result = lower(...checked('function scan(x:number):void{while(x<5){x=x+1;}}'), undefined, { float64: true });
   expect(result.diagnostics).toEqual([
     expect.objectContaining({ message: expect.stringContaining('Unsupported loop') }),
   ]);

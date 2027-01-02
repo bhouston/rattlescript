@@ -79,7 +79,19 @@ import { platformFile, platformGlobal } from './library.js';
 import { parameterType } from './signature-types.js';
 import { isObjectKeys } from './lower-records.js';
 import { pairShape, reading, recordShape, refuseKey } from './records.js';
-import { binary, compoundOperator, numeric, type ObjectType, type Typed } from './scalar.js';
+import {
+  assignFields,
+  type FieldAssignment,
+  absentField,
+  isNil,
+  bindFields,
+  readField,
+  writeSaved,
+  combined,
+  parallelStores,
+  unroll,
+} from './object-fields.js';
+import { compoundOperator, type ObjectType, type Typed } from './scalar.js';
 import { arrowBinding, declarations, functionBinding, inertArrowBinding, resolveSymbol } from './module-scope.js';
 import {
   afterWait,
@@ -1604,6 +1616,7 @@ export class ObjectWrites {
 
   private forms(known: Map<string, ObjectType>): ObjectForms {
     const { checker } = this;
+    const counters = new Map<ts.Symbol, number>();
     const shapeOf = (value: Typed) => (value.object as Reference | undefined)?.shape;
 
     const entryOf = (node: ts.Expression) =>
@@ -1627,13 +1640,7 @@ export class ObjectWrites {
       if (scope.get(name) !== 'object' || !object?.nil || (nil && object.nil !== nil)) return;
       const loc = location(node);
       const value: Expr = { kind: 'var', name, loc };
-      const compare = (op: '===' | '!=='): Expr => ({
-        kind: 'binary',
-        op,
-        left: value,
-        right: { kind: 'null', loc },
-        loc,
-      });
+      const compare = (op: '===' | '!=='): Expr => isNil(op, value);
       return { value, compare, object, loc };
     };
 
@@ -1738,33 +1745,26 @@ export class ObjectWrites {
       const field = this.field(shape, key, node);
       if (field.shape && !field.dense && !field.view) this.refuseClass(node, checker.getTypeAtLocation(node));
       const loc = location(node);
-      const expr: Expr = { kind: 'field', loc, object: value.expr, field: key, ...(mode.entry && { entry: true }) };
+      const result = readField(value, key, field.sort, loc, {
+        entry: mode.entry,
+        object: field.shape
+          ? ({
+              shape: field.shape,
+              dense: field.dense,
+              view: field.view,
+              ...(field.optional && { nil: 'undefined' }),
+            } as Reference)
+          : undefined,
+      });
+      const { expr } = result;
       if (field.view && field.optional && !testing) {
         return once(lowering, { sort: 'object', expr }, ({ expr }) => ({
           sort: 'object',
           object: { shape: [], view: field.view } as Reference,
-          expr: checked(
-            lowering.freshCallbackBinding(),
-            expr,
-            { kind: 'binary', op: '!==', left: expr, right: { kind: 'null', loc }, loc },
-            key + ' can be undefined',
-            loc,
-          ),
+          expr: checked(lowering.freshCallbackBinding(), expr, isNil('!==', expr, loc), key + ' can be undefined', loc),
         }));
       }
-      return {
-        sort: field.sort,
-        expr,
-        ...(field.shape && {
-          object: {
-            shape: field.shape,
-            dense: field.dense,
-            view: field.view,
-            ...(field.optional && { nil: 'undefined' }),
-            path: value.object?.path + '.' + key,
-          } as Reference,
-        }),
-      };
+      return result;
     };
 
     /** `every` and `some` of typed arrays and dense array contracts, quantified over the visible cells. */
@@ -1923,79 +1923,6 @@ export class ObjectWrites {
         object: target.methods?.result,
         expr: { kind: 'call', loc: location(node), name: target.fn.name, args },
       };
-    };
-
-    /** `[r[0], r[1]] = [r[1], r[0]]`: all values on the right, and then one store after the other. */
-    const stores = (
-      lowering: Lowering,
-      update: ts.BinaryExpression,
-      { elements: targets }: ts.ArrayLiteralExpression,
-      scope: Scope,
-      returning: boolean,
-    ): Stmt[] | undefined => {
-      const right = unwrap(update.right);
-      const isField = (node: ts.Expression) => {
-        const at = unwrap(node);
-        return (
-          (ts.isPropertyAccessExpression(at) || ts.isElementAccessExpression(at)) &&
-          refers(lowering, at.expression, scope)
-        );
-      };
-      if (returning || !ts.isArrayLiteralExpression(right) || right.elements.length !== targets.length) return;
-      if (!targets.length || !targets.every(isField)) return;
-      if (right.elements.some((node) => ts.isSpreadElement(node) || ts.isOmittedExpression(node))) return;
-      const values = right.elements.map((node): Stmt => {
-        const name = '#part' + this.temporaries++;
-        const value = lowering.expression(node, scope, {});
-        lowering.updates.set(node, { ...value, expr: { kind: 'var', name, loc: location(node) } });
-        return { kind: 'const', name, expr: value.expr, loc: location(node) };
-      });
-      const writes = targets.flatMap((node, i) =>
-        store(lowering, update, scope, false, { target: unwrap(node), value: right.elements[i]! })!,
-      );
-      for (const node of right.elements) lowering.updates.delete(node);
-      return [...values, ...writes];
-    };
-
-    /** The new value of `target` in an update such as `target += 1` or `target++`. */
-    const combined = (
-      lowering: Lowering,
-      update: ts.Expression,
-      scope: Scope,
-      target: ts.Expression,
-      sort: Sort,
-      operand?: Typed,
-    ): Typed => {
-      const loc = location(update);
-      // Exactly the lowering of `a.x = a.x op e`, so every obligation of the long form applies.
-      const assignment = ts.isBinaryExpression(update) ? update : undefined;
-      const step = assignment ? undefined : (update as ts.PrefixUnaryExpression | ts.PostfixUnaryExpression);
-      const op = compoundOperator(assignment ? assignment.operatorToken.kind : step!.operator);
-      if (!op) return fail(update, 'Unsupported assignment to a field');
-      const { float64, mixed } = lowering;
-      const one: Typed =
-        sortParts(sort).base === 'bigint'
-          ? { sort: 'bigint', expr: { loc, kind: 'literal', value: 1n } }
-          : {
-              sort: float64 && !mixed ? 'float64' : 'number',
-              expr: { loc, kind: 'literal', value: 1, floating: float64 && !mixed },
-            };
-      const right = assignment ? assignment.right : target;
-      const value = binary(
-        update,
-        loc,
-        op,
-        target,
-        operand ?? lowering.expression(target, scope, {}),
-        right,
-        assignment ? lowering.expression(right, scope, {}) : one,
-        float64,
-        mixed,
-        fail,
-      );
-      // `+` joins a string, but `++` makes a number of it.
-      if (step && !numeric(value.sort) && value.sort !== 'bigint') fail(step, 'Expected a number');
-      return value;
     };
 
     /** Bind each value of a statement where JavaScript evaluates it. */
@@ -2352,7 +2279,7 @@ export class ObjectWrites {
           return fail(item, 'Write each field of the returned record once with its declared name');
         const key = item.name.text;
         const field = this.field(shape, key, item);
-        if (field.optional || (field.shape && !field.view))
+        if (field.optional || (field.sort === 'object' && !field.view))
           return fail(item, 'Return required scalar and typed array fields');
         const source = ts.isPropertyAssignment(item) ? item.initializer : item.name;
         const saved = '#member' + this.temporaries++;
@@ -2377,17 +2304,25 @@ export class ObjectWrites {
     };
 
     /** An assignment to a field, also `a.x += 1` and `a.x++` as statements. */
-    const store = (
+    const prepareStore = (
       lowering: Lowering,
       update: ts.Expression,
       scope: Scope,
       returning: boolean | { name: string; sort: Sort } = false,
       part?: { target: ts.Expression; value: ts.Expression },
-    ): Stmt[] | undefined => {
+    ): Stmt[] | { targets: FieldAssignment[] } | undefined => {
       const target = part?.target ?? written(update);
       if (!target) return;
-      if (ts.isArrayLiteralExpression(target)) {
-        const all = stores(lowering, update as ts.BinaryExpression, target, scope, !!returning);
+      if (ts.isArrayLiteralExpression(target) && ts.isBinaryExpression(update) && !returning) {
+        const all = parallelStores(
+          lowering,
+          scope,
+          target,
+          update.right,
+          (receiver) => refers(lowering, receiver, scope),
+          () => this.temporaries++,
+          (target, value) => store(lowering, update, scope, false, { target, value })!,
+        );
         if (all) return all;
       }
       if (
@@ -2517,6 +2452,7 @@ export class ObjectWrites {
       }
       const nullish =
         ts.isBinaryExpression(update) && update.operatorToken.kind === ts.SyntaxKind.QuestionQuestionEqualsToken;
+      let nested: FieldAssignment[] = [];
       let stored: Typed;
       if (nullish) {
         if (field.shape || place) fail(target, 'Use ??= on a named scalar field');
@@ -2539,9 +2475,9 @@ export class ObjectWrites {
           ) {
             if (waitsToStore(right)) return fail(right, 'Give the awaited value a name first, then assign the fields');
             const result = { name: '#assigned' + id, sort: field.sort };
-            const inner = store(lowering, right, scope, result);
-            if (!inner) return fail(right, 'Write each field in a separate statement');
-            before.push(...inner);
+            const inner = prepareStore(lowering, right, scope, result);
+            if (!inner || Array.isArray(inner)) return fail(right, 'Write each field in a separate statement');
+            nested = inner.targets;
             stored = { sort: field.sort, expr: name('#assigned') };
           } else stored = { sort: field.sort, expr: lowering.expected(from, scope, {}, field.sort) };
         }
@@ -2564,25 +2500,19 @@ export class ObjectWrites {
         owner.expr.kind === 'var' &&
         !owner.expr.guard &&
         owner.expr.name;
-      const write = (key: string, refinement: string | undefined, test?: Expr): Stmt[] => {
-        const domain = refinement ? numericRefinement(refinement, '#stored' + id, loc, false, field.sort) : undefined;
-        const other: Expr = { kind: 'field', object: name('#owner'), field: key, loc };
-        const expr =
-          domain && test
-            ? { kind: 'binary', op: '||', left: { kind: 'unary', op: '!', operand: test, loc }, right: domain, loc }
-            : domain;
-        return [
-          ...(expr ? [{ kind: 'assert', expr, refinement: refinement!, loc } as Stmt] : []),
+      const write = (key: string, refinement: string | undefined, test?: Expr) =>
+        writeSaved(
           {
-            kind: 'write',
             object: name('#owner'),
-            field: key,
-            value: test ? { kind: 'conditional', test, yes: name('#stored'), else: other, loc } : name('#stored'),
-            loc,
-            ...(direct && { objectParameter: direct }),
+            key,
+            sort: field.sort,
+            refinement,
+            test,
+            objectParameter: direct || undefined,
           },
-        ];
-      };
+          '#stored' + id,
+          loc,
+        );
       const writes: Stmt[] = [
         { kind: 'const', name: '#stored' + id, expr: stored.expr, loc },
         ...(place
@@ -2599,16 +2529,15 @@ export class ObjectWrites {
       }
       if (nullish) {
         // Only the owner and field read run unconditionally. Keep calls and range checks inside the branch.
-        const test: Expr = {
-          kind: 'binary',
-          op: '==',
-          loc,
-          left: { kind: 'field', object: name('#owner'), field: key, loc },
-          right: { kind: 'literal', value: null, loc },
-        };
+        const test = absentField({ kind: 'field', object: name('#owner'), field: key, loc }, loc);
         return [...before, { kind: 'if', test, yes: writes, else: [], loc }];
       }
-      return [...before, ...writes];
+      return { targets: [{ before, writes }, ...nested] };
+    };
+
+    const store = (...args: Parameters<typeof prepareStore>): Stmt[] | undefined => {
+      const result = prepareStore(...args);
+      return !result || Array.isArray(result) ? result : assignFields(result.targets);
     };
 
     return {
@@ -2617,6 +2546,16 @@ export class ObjectWrites {
       nullable: true,
       refers,
       expression: (lowering, node, scope, mode) => {
+        if (counters.size && ts.isIdentifier(node)) {
+          const value = counters.get(checker.getSymbolAtLocation(node)!);
+          if (value !== undefined) {
+            const floating = lowering.float64 && !lowering.mixed;
+            return {
+              sort: floating ? 'float64' : 'number',
+              expr: { kind: 'literal', value, floating, loc: location(node) },
+            };
+          }
+        }
         if (
           ts.isPropertyAccessExpression(node) &&
           node.name.text === 'length' &&
@@ -2671,7 +2610,7 @@ export class ObjectWrites {
                 const loc = location(node);
                 return {
                   sort: 'boolean',
-                  expr: { kind: 'binary', op, left: value.expr, right: { kind: 'null', loc }, loc },
+                  expr: isNil(op, value.expr, loc),
                 };
               }
             }
@@ -2731,6 +2670,24 @@ export class ObjectWrites {
         }
       },
       statement: (lowering, node, scope) => {
+        // Keep scans and nested loops on the invariant path. Independent stores to
+        // fields under small literal bounds can use the same expansion as methods.
+        if (
+          ts.isForStatement(node) &&
+          node.initializer &&
+          ts.isVariableDeclarationList(node.initializer) &&
+          node.initializer.flags & ts.NodeFlags.Let &&
+          !some(node.statement, (n) => ts.isIterationStatement(n, false)) &&
+          some(node.statement, (n) => {
+            const target = written(n);
+            return !!target && ts.isPropertyAccessExpression(target) && refers(lowering, target.expression, scope);
+          })
+        ) {
+          const fixed = (node: ts.Expression) =>
+            ts.isNumericLiteral(node) && Number.isSafeInteger(Number(node.text)) ? Number(node.text) : undefined;
+          const body = unroll(lowering, node, scope, { checker, counters, fixed });
+          if (body) return body;
+        }
         const reset = resetStore(node, checker);
         if (reset && reset.parameter.parent === lowering.declaration) {
           const ref = known.get(lowering.irName(reset.array)) as Reference | undefined;
@@ -2750,20 +2707,23 @@ export class ObjectWrites {
           refers(lowering, first.initializer, scope)
         ) {
           const { value, shape } = object(lowering, first.initializer, scope, {});
-          if (shape.some((field) => field.sort === 'object' && viewNamed(field.refinement))) {
-            return first.name.elements.map((part) => {
-              const key = part.propertyName ?? part.name;
-              if (part.initializer || part.dotDotDotToken || !ts.isIdentifier(part.name) || !ts.isIdentifier(key))
-                return fail(part, 'Use named fields without defaults in a typed array record pattern');
-              const field = this.field(shape, key.text, part);
-              if (field.optional || (field.shape && !field.view))
-                return fail(part, 'Destructure only scalar and required typed array fields');
-              const name = lowering.introduce(part.name, scope, true);
-              scope.set(name, field.sort);
-              if (field.view) known.set(name, { shape: [], view: field.view } as Reference);
-              const loc = location(part);
-              return { kind: 'const', name, expr: { kind: 'field', object: value.expr, field: key.text, loc }, loc };
-            });
+          if (shape.length) {
+            return bindFields(
+              lowering,
+              scope,
+              first.name,
+              value,
+              '#pattern' + this.temporaries++,
+              (saved, key, part) => {
+                const field = this.field(shape, key, part);
+                if (field.optional || (field.sort === 'object' && !field.view))
+                  return fail(part, 'Destructure only scalar and required typed array fields');
+                return readField(saved, key, field.sort, location(part), {
+                  object: field.view ? ({ shape: [], view: field.view } as Reference) : undefined,
+                });
+              },
+              true,
+            );
           }
         }
         const made = first?.initializer && unwrap(first.initializer);

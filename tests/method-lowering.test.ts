@@ -3015,7 +3015,11 @@ test('a switch that selects a field', async () => {
   expect((await check(source('true', 'i === 0 || i === 2'), 'P.get'))?.message).toBe('Assertion failed');
   expect((await check(source('true', 'i === 0 || i === 2'), 'P.set'))?.message).toBe('Assertion failed');
   expect((await check(source('true'), 'P.use'))?.message).toBe('Precondition failed calling P.get');
-  await expect(check(source('true', undefined, ''), 'P.set')).rejects.toThrow('Expected one field assignment');
+  // Without the first break both cases write y.
+  expect(await check(source('Object.is(this.y, v)', undefined, ''), 'P.set')).toBeUndefined();
+  expect((await check(source('Object.is(this.y, i === 0 ? old(this.y) : v)', undefined, ''), 'P.set'))?.message).toBe(
+    'Postcondition failed',
+  );
 });
 
 test('without a result type a method returns a number on every path', async () => {

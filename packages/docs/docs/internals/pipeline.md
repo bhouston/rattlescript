@@ -16,6 +16,8 @@ Every step is driven by `analyze` in [pipeline.ts](https://github.com/bhouston/v
 | `checkProgram` maps results to the original file | 6           |
 | `emitOutputs`, only for a build                  | 6           |
 
+The table in `option-policy.ts` covers every key of `Options`. It selects flags that the CLI can copy directly, settings allowed by the editor plugin and values sent to solver processes. A session compares proof settings before reusing results, takes fresh callbacks on each run and rejects batch modes that cannot share its cache.
+
 With `assumeNoExternalAliasing`, `outsideStores.holds` excludes potential aliases through parameters of an unrelated module when the parameter does not name a class. The current import group still checks its own writes. Every proof records this premise.
 
 With `assumeStableGlobals`, `lower` discounts potential built-in replacements through parameters of unrelated modules. Named writes and writes in the current group still count. The checker records the assumption on every proof and separates session caches by this option.
@@ -53,6 +55,8 @@ clamp.js:7:22  Postcondition failed [inRange]
 ```
 
 ## 1. Rewrite contracts as calls
+
+`text-edits.ts` maps UTF-16 offsets in rewritten text to the input. `applyEdits` handles replacements and insertions. `TextBuilder` also assembles fragments out of order for isolated declarations, copied methods and class projections. A copied range preserves relative offsets, while generated syntax can point to a single tag. Nested maps compose from the last rewrite to the first. The parser retains clause labels and construction errors alongside these positions.
 
 Before the type and proof passes, `contractSpelling` joins adjacent comments containing only `@requires` and `@ensures` clauses to the final JSDoc of a top-level function or bound arrow. Only that final JSDoc can supply type tags. A standalone line or block comment also works. Each additional clause in a block must begin on a separate line. The rewrite preserves line and column positions and leaves ambiguous markers for diagnostics.
 
@@ -244,6 +248,12 @@ A readonly, nullable link back to the same record type can be followed while `re
 When an ordinary record parameter exceeds the field budget, `recordShape` can retry with only the field paths in `readKeys`. The retry has the same budget. Mutable shapes and inputs that must describe every field cannot use this projection.
 
 **Writes to a record union.** In `object-writes.ts`, a synchronous function with a single union parameter and no call expansion can write required scalar fields shared by every member. `taggedShape` marks variant fields, tags and refinements. The heap omits all of them so a store cannot switch the tag.
+
+**Shared field operations.** In `method-lowering.ts`, `MethodState` owns the heap slots, expanded callees and access records for one root method. Its `field` checks whether declarations can share a slot. `object-writes.ts` resolves a mutable parameter through its shape. A record that a function only reads still contributes scalar inputs when it needs no identity.
+
+Both paths use `object-fields.ts` once they know the slot. `readField` reads the current or entry heap. `bindFields` saves the receiver of an object pattern before binding its fields in source order. `parallelStores` saves all the values of an array destructuring assignment before the first write. Compound updates use the field's numeric sort. In a chain, `assignFields` evaluates owners from left to right and writes from right to left. `writeSaved` checks the declared range, including for page globals. For `??=`, `absentField` tests a nullable scalar directly or checks the presence tag of a class field before the right side runs.
+
+`pushArray` reads the length after all the arguments have run. It checks the new length against the array limit before growing the array and writing its cells. `popArray` reads a requested result before shrinking and keeps an empty array at length zero. Both methods and functions that write to objects can expand a small counted loop without a written invariant.
 
 **Computed reads of mutable fields.** `elementAt` in `object-writes.ts` evaluates the receiver and key once. It checks the key against the field names before choosing one of the current scalar values. For a readonly array of `keyof` strings, `obligation` adds the element restriction to the function requirements.
 
@@ -1350,7 +1360,7 @@ A method’s type parameter constrained to `object` projects to an opaque object
 
 The projection represents optional properties of an interface as fields whose type includes `undefined`. For a diagnostic on a constructor parameter, `valueAt` in `method-source.ts` recovers its literal default. `leavesOutUndefined` checks the supplied values and permits only omissions that admit `undefined`.
 
-**Branches and assignments in methods.** In `method-lowering.ts`, `initializeEither` saves the condition once when both arms initialize several scalar locals in the same order. It then lowers each pair of assignments to one conditional initializer. A `return (this.field = value)` saves the right side before `store` checks the write, then returns the saved value. A switch on a receiver field uses `switchStatement` when its default does not throw. A throwing component default keeps its check that callers cannot reach it.
+**Branches and assignments in methods.** In `method-lowering.ts`, `initializeEither` saves the condition once when both arms initialize several scalar locals in the same order. It then lowers each pair of assignments to one conditional initializer. A `return (this.field = value)` saves the right side before `store` checks the write, then returns the saved value. Methods and functions use `switchStatement` in `lower-switch.ts` for all selectors. A direct throw in the default clause of an object operation adds an assertion that callers cannot reach it.
 
 **Typed arrays in linked calls.** For a direct field argument to a verified function with the matching integer typed array parameter, `linkedCall` supplies an array input constrained to the field length and the element range. Its element values are independent of heap reads. The method cannot replace that field or write through a view that could share its storage.
 

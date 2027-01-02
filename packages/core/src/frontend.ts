@@ -2504,7 +2504,7 @@ function plainStatement(lowering: Lowering, node: ts.Statement, scope: Scope): S
   if (error) return error;
   if (ts.isFunctionDeclaration(node) && innerDeclaration(lowering, node, scope)) return [];
   if (ts.isTryStatement(node)) return [attempt(lowering, node, scope)];
-  if (ts.isSwitchStatement(node) && !methods) return switchStatement(lowering, node, scope);
+  if (ts.isSwitchStatement(node)) return switchStatement(lowering, node, scope);
   // A plain block runs once. Its own scope keeps shadowing locals apart.
   if (ts.isBlock(node))
     return [
@@ -3883,39 +3883,61 @@ export function lower(
   source: ts.SourceFile | ts.SourceFile[],
   checker: ts.TypeChecker,
   libs: Libraries = new Map(),
-  float64 = false,
-  // 'arrays' is the float64 mode of a projection. Array indices and lengths are integers,
-  // so a top-level function with a readonly array or a library object needs mixed mode. Projected
-  // methods, whose names contain $, keep float64 mode.
-  // With 'results', a function that returns an object with an array needs it too, and one with a loop to count.
-  forceMixed: boolean | 'arrays' | 'results' = false,
-  allNames = functionNames(Array.isArray(source) ? source : [source]),
-  // The sources are projections of isolated mode.
-  projected = false,
-  library?: LibraryImports,
-  // Statements that no proof may rely on.
-  untrusted: Untrusted = new Map(),
-  // Only list what is wrong outside the functions, because the sources have other errors.
-  statementsOnly = false,
-  // Files outside the check that run when it does, because an import that only names types loads them.
-  loaded: readonly ts.SourceFile[] = [],
-  // The other files of the program, which no import of these leads to: those of other groups and those without a contract.
-  elsewhere: ReadonlySet<ts.SourceFile> = new Set(),
-  // The bodies with `@trusted` in those of them that this run checks.
-  trustedElsewhere: readonly ts.Node[] = [],
-  // Whether an expression in any file can have an object of a class as its value.
-  mayBe: (object: ts.Expression, cls: ts.ClassDeclaration) => boolean = () => true,
-  // Lower only the functions with a contract and what they use. Any other code counts as code that no check reads.
-  contractsOnly = false,
-  options: ts.CompilerOptions = {},
-  closedRegexImports = false,
-  closedCollectionImports = false,
-  // Where the code gives a browser object the type of an object that a function changes.
-  argumentsOfBrowser: typeof browserArguments = () => [],
-  // Whether the original of a projection writes to a method that the text of an array calls.
-  replacesText: (file: string) => boolean = () => false,
-  closedHelperImports = false,
-  assumeStableGlobals = false,
+  {
+    float64 = false,
+    forceMixed = false,
+    allNames = functionNames(Array.isArray(source) ? source : [source]),
+    projected = false,
+    library,
+    untrusted = new Map(),
+    statementsOnly = false,
+    loaded = [],
+    elsewhere = new Set(),
+    trustedElsewhere = [],
+    mayBe = () => true,
+    contractsOnly = false,
+    options = {},
+    closedRegexImports = false,
+    closedCollectionImports = false,
+    argumentsOfBrowser = () => [],
+    replacesText = () => false,
+    closedHelperImports = false,
+    assumeStableGlobals = false,
+  }: {
+    float64?: boolean;
+    // 'arrays' is the float64 mode of a projection. Array indices and lengths are integers,
+    // so a top-level function with a readonly array or a library object needs mixed mode. Projected
+    // methods, whose names contain $, keep float64 mode.
+    // With 'results', a function that returns an object with an array needs it too, and one with a loop to count.
+    forceMixed?: boolean | 'arrays' | 'results';
+    allNames?: ReturnType<typeof functionNames>;
+    // The sources are projections of isolated mode.
+    projected?: boolean;
+    library?: LibraryImports;
+    // Statements that no proof may rely on.
+    untrusted?: Untrusted;
+    // Only list what is wrong outside the functions, because the sources have other errors.
+    statementsOnly?: boolean;
+    // Files outside the check that run when it does, because an import that only names types loads them.
+    loaded?: readonly ts.SourceFile[];
+    // The other files of the program, which no import of these leads to: those of other groups and those without a contract.
+    elsewhere?: ReadonlySet<ts.SourceFile>;
+    // The bodies with `@trusted` in those of them that this run checks.
+    trustedElsewhere?: readonly ts.Node[];
+    // Whether an expression in any file can have an object of a class as its value.
+    mayBe?: (object: ts.Expression, cls: ts.ClassDeclaration) => boolean;
+    // Lower only the functions with a contract and what they use. Any other code counts as code that no check reads.
+    contractsOnly?: boolean;
+    options?: ts.CompilerOptions;
+    closedRegexImports?: boolean;
+    closedCollectionImports?: boolean;
+    // Where the code gives a browser object the type of an object that a function changes.
+    argumentsOfBrowser?: typeof browserArguments;
+    // Whether the original of a projection writes to a method that the text of an array calls.
+    replacesText?: (file: string) => boolean;
+    closedHelperImports?: boolean;
+    assumeStableGlobals?: boolean;
+  } = {},
 ): {
   functions: Fn[];
   diagnostics: Diagnostic[];

@@ -41,7 +41,7 @@ test('distinguishes detached markers from text in comments and strings', () => {
   expect(annotate('f.js', '/** @requires true */ function f(__verifyscript_js_arg) {}')).toMatchObject({
     message: 'Reserved JSDoc helper identifier',
   });
-  expect(annotate('f.js', 'function f( {', true)).toMatchObject({
+  expect(annotate('f.js', 'function f( {', { project: true })).toMatchObject({
     line: 1,
     message: expect.stringContaining('expected'),
   });

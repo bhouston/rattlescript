@@ -1,4 +1,19 @@
-import { validLoopCount, validMatrixIndex } from './verified-es.js';
+import {
+  assignFields,
+  type FieldAssignment,
+  arrayLength,
+  popArray,
+  pushArray,
+  absentField,
+  isNil,
+  bindFields,
+  readField,
+  writeSaved,
+  combined,
+  parallelStores,
+  unroll,
+} from './object-fields.js';
+import { validMatrixIndex } from './verified-es.js';
 // Describes a method and its callees to lowerBody of frontend.ts, and lowers the forms that use objects:
 // `this`, fields, references and method calls. The design is in docs/design/object-ir.md. A method with
 // anything unsupported here is reported and not checked.
@@ -9,8 +24,6 @@ import { written as isWritten } from './array-reads.js';
 import { checkEntryValue } from './entry-value.js';
 import { builtIn } from './extensions.js';
 import { isScalar } from './local-functions.js';
-import { switchStatement } from './lower-switch.js';
-import { componentSwitch } from './component-switch.js';
 import {
   isDate,
   arraySort,
@@ -768,6 +781,138 @@ function withContract(sources: MethodSources, method: Callable) {
   return { declaration, checker, file };
 }
 
+interface Body {
+  method: Callable;
+  /** What the caller knows of array lengths and arguments, if the body depends on it. */
+  sizes: string;
+  initialized?: string;
+  fn: Fn;
+  type: ClassRef;
+  copy: Callable;
+  file: ts.SourceFile;
+  views: Views;
+  result?: Declared;
+  part?: Part;
+  /** The names of the parameters that a constructor only keeps. See `keptIn`. */
+  kept: Set<string>;
+}
+type Frame = NonNullable<Fn['callFrame']>;
+/** A checked frame, a call that can run an override, or a proof of an override (`runs`). */
+type Part = { overrides: Overridable[]; frame?: Frame } | { runs: Overridable };
+
+/** One heap and one set of observations for a root method and all the callees it expands. */
+class MethodState {
+  constructor(private readonly methods: Methods) {}
+  readonly contractHelpers: NonNullable<LoweredMethod['contractHelpers']> = [];
+  readonly linkedFunctions: CheckedSignature[] = [];
+  readonly accessed = new Map<Fn, Access[]>();
+  /** The fields of browser objects that each body and its contract use. */
+  readonly pages = new Map<Fn, PageFields>();
+  readonly heap: HeapField[] = [];
+  /** The fields that keep an argument of which nothing is known. See `keptIn`. */
+  readonly keptFields = new Map<string, ts.Node>();
+  readonly omittedNumbers = new Set<ts.ParameterDeclaration>();
+  readonly undefinedFields = new Set<string>();
+  /** A read of the size of an object without a known class, which can be a map. */
+  sized: ts.Node | undefined;
+  /** Whether the method changes a map in a field or makes one. */
+  changesMap = false;
+  readonly lowered: Body[] = [];
+  readonly graphicsInputs: Libraries = new Map();
+  readonly active = new Set<ts.Node>();
+  /** Every class in use that has invariants, by its name in the clauses. */
+  readonly invariant = new Map<ts.ClassDeclaration, { name: string; known?: true }>();
+  readonly invariants: NonNullable<Fn['invariants']> = [];
+  readonly globals: NonNullable<Fn['globals']> = [];
+  readonly scratch = new Scratch();
+  // Only the immediate result of the fluent call carries this fact.
+  readonly scratchFields = new WeakMap<Expr, string | undefined>();
+  readonly expandedGetters = new Set<ts.Node>();
+  /** The numeric types of array elements, which an alias can name outside the method. */
+  readonly elementTypes = new Set<string>();
+  /** The callees that need not be the standard methods with their names. */
+  readonly own = new Set<ts.Node>();
+  /** The fields that a write gives another object, so a path through one need not lead to the object at entry. */
+  readonly replaced = new Set<string>();
+  /** The fields without a type that a precondition says are null. */
+  readonly absent = new Map<string, ts.Node>();
+  /** An `async` method or function that runs. Any code can run at its `await`. */
+  waiting: Callable | undefined;
+  /** The classes of the objects that the checked method makes for omitted arguments. */
+  readonly newDefaults: ClassRef[] = [];
+  readsCell: ts.Node | undefined;
+  indexedCell: ts.Node | undefined;
+  fixedCell: ts.Node | undefined;
+  storesCell: ts.Node | undefined;
+  /** What the method does to an array whose new elements the model does not have. */
+  unknownCells: string | undefined;
+  resizes: ts.Node | undefined;
+  scansInstances = false;
+  notified: ts.Node | undefined;
+  /**
+   * The fields of the plain objects in arrays that the method reads as values, and the fields with these arrays. A write
+   * to one of them, through any object, could change such a value.
+   */
+  readonly stableKeys = new Set<string>();
+  readonly optionalReceivers = new Set<string>();
+  optionalTuple: ts.ElementAccessExpression | undefined;
+  // Direct resets update the heap and the scalar array parameter together.
+  // A write through an alias, even one in a callee, cannot update the parameter.
+  readonly scalarKeys = new Set<string>();
+  readonly resets = new Set<Access>();
+  readonly recordUpdates = new Set<Access>();
+
+  // Imported helpers can be parsed more than once. Detect a cycle before trying to infer
+  // the result of another call from its first return.
+  readonly inferring = new Set<string>();
+  selfCall: ts.Node | undefined;
+  // Two unrelated classes may declare the same scalar field with different
+  // types. Only split read-only slots with explicit, disjoint owners.
+  private readonly owners = new Map<string, Map<Sort, Set<ClassRef | undefined>>>();
+  nonArrayLength = false;
+  field(name: string, declared: Declared | Omit<HeapField, 'name'>, node: ts.Node, owner?: ClassRef) {
+    if (name === 'length' && declared !== lengthField) this.nonArrayLength = true;
+    const byType = this.owners.get(name) ?? new Map<Sort, Set<ClassRef | undefined>>();
+    this.owners.set(name, byType);
+    const classes = byType.get(declared.sort) ?? new Set<ClassRef | undefined>();
+    byType.set(declared.sort, classes.add(owner));
+    if (byType.size > 1) {
+      for (const [other, refs] of byType)
+        if (other !== declared.sort && [...refs].some((ref) => this.methods.mayBeSame(ref, owner)))
+          fail(node, 'Conflicting declared types for the field ' + name);
+    }
+    const slot = byType.keys().next().value === declared.sort ? name : '#' + declared.sort + '.' + name;
+    const { sort, refinement, nullable, class: type } = declared;
+    const keys = 'keys' in declared && declared.keys;
+    const known = this.heap.find((other) => other.name === slot);
+    // One method can use the length of an array and that of a typed array, which can be greater.
+    if (
+      known &&
+      name === 'length' &&
+      known.sort === sort &&
+      [known.refinement, refinement].includes(viewLength.refinement)
+    )
+      known.refinement = viewLength.refinement;
+    else if (!known)
+      this.heap.push({
+        name: slot,
+        sort,
+        ...(refinement && { refinement }),
+        ...(nullable && { nullable }),
+        ...(type && { class: type }),
+        ...(keys && { keys }),
+      });
+    else if (
+      known.sort !== sort ||
+      known.refinement !== refinement ||
+      !!known.nullable !== !!nullable ||
+      known.class !== type
+    )
+      fail(node, 'Conflicting declared types for the field ' + name);
+    return slot;
+  }
+}
+
 function lowerWith(
   source: ts.SourceFile,
   name: string,
@@ -779,93 +924,48 @@ function lowerWith(
   numbers: Numbers,
   base?: Overridable,
 ) {
-  const contractHelpers: NonNullable<LoweredMethod['contractHelpers']> = [];
-  const linkedFunctions: CheckedSignature[] = [];
+  const context = new MethodState(methods);
+  const field = context.field.bind(context);
+  const {
+    contractHelpers,
+    linkedFunctions,
+    accessed,
+    pages,
+    heap,
+    keptFields,
+    omittedNumbers,
+    undefinedFields,
+    lowered,
+    graphicsInputs,
+    active,
+    invariant,
+    invariants,
+    globals,
+    scratch,
+    scratchFields,
+    expandedGetters,
+    elementTypes,
+    own,
+    replaced,
+    absent,
+    newDefaults,
+    stableKeys,
+    optionalReceivers,
+    scalarKeys,
+    resets,
+    recordUpdates,
+    inferring,
+  } = context;
   const plainSort: 'number' | 'float64' = integers ? 'number' : 'float64';
   const number: Declared = { sort: plainSort };
   /** A type that says nothing about the value but that it is a number. */
   const isPlain = (declared?: Declared) => declared?.sort === plainSort && !declared.refinement;
-  const accessed = new Map<Fn, Access[]>();
-  /** The fields of browser objects that each body and its contract use. */
-  const pages = new Map<Fn, PageFields>();
-  const heap: HeapField[] = [];
-  /** The fields that keep an argument of which nothing is known. See `keptIn`. */
-  const keptFields = new Map<string, ts.Node>();
-  const omittedNumbers = new Set<ts.ParameterDeclaration>();
-  const undefinedFields = new Set<string>();
-  /** A read of the size of an object without a known class, which can be a map. */
-  let sized: ts.Node | undefined;
-  /** Whether the method changes a map in a field or makes one. */
-  let changesMap = false;
-  interface Body {
-    method: Callable;
-    /** What the caller knows of array lengths and arguments, if the body depends on it. */
-    sizes: string;
-    initialized?: string;
-    fn: Fn;
-    type: ClassRef;
-    copy: Callable;
-    file: ts.SourceFile;
-    views: Views;
-    result?: Declared;
-    part?: Part;
-    /** The names of the parameters that a constructor only keeps. See `keptIn`. */
-    kept: Set<string>;
-  }
-  type Frame = NonNullable<Fn['callFrame']>;
-  /** A checked frame, a call that can run an override, or a proof of an override (`runs`). */
-  type Part = { overrides: Overridable[]; frame?: Frame } | { runs: Overridable };
   const same = (a: Part | undefined, b: Part | undefined) =>
     (a && 'overrides' in a) === (b && 'overrides' in b) &&
     !!(a && 'overrides' in a && a.frame) === !!(b && 'overrides' in b && b.frame);
-  const lowered: Body[] = [];
-  const graphicsInputs: Libraries = new Map();
-  const active = new Set<ts.Node>();
-  /** Every class in use that has invariants, by its name in the clauses. */
-  const invariant = new Map<ts.ClassDeclaration, { name: string; known?: true }>();
-  const invariants: NonNullable<Fn['invariants']> = [];
-  const globals: NonNullable<Fn['globals']> = [];
-  const scratch = new Scratch();
-  // Only the immediate result of the fluent call carries this fact.
-  const scratchFields = new WeakMap<Expr, string | undefined>();
-  const expandedGetters = new Set<ts.Node>();
-  /** The numeric types of array elements, which an alias can name outside the method. */
-  const elementTypes = new Set<string>();
-  /** The callees that need not be the standard methods with their names. */
-  const own = new Set<ts.Node>();
-  /** The fields that a write gives another object, so a path through one need not lead to the object at entry. */
-  const replaced = new Set<string>();
-  /** The fields without a type that a precondition says are null. */
-  const absent = new Map<string, ts.Node>();
-  /** An `async` method or function that runs. Any code can run at its `await`. */
-  let waiting: Callable | undefined;
   /** Whether a field is the length of an object that can be an array: any object but one of a class. */
   const sizesArray = (key: string, type?: ClassRef) =>
     key === 'length' && typeof (type && methods.kindOfName(type)) !== 'object';
-  /** The classes of the objects that the checked method makes for omitted arguments. */
-  const newDefaults: ClassRef[] = [];
-  let readsCell: ts.Node | undefined;
-  let indexedCell: ts.Node | undefined;
-  let fixedCell: ts.Node | undefined;
-  let storesCell: ts.Node | undefined;
-  /** What the method does to an array whose new elements the model does not have. */
-  let unknownCells: string | undefined;
-  let resizes: ts.Node | undefined;
-  let scansInstances = false;
-  let notified: ts.Node | undefined;
-  /**
-   * The fields of the plain objects in arrays that the method reads as values, and the fields with these arrays. A write
-   * to one of them, through any object, could change such a value.
-   */
-  const stableKeys = new Set<string>();
-  const optionalReceivers = new Set<string>();
-  let optionalTuple: ts.ElementAccessExpression | undefined;
-  // Direct resets update the heap and the scalar array parameter together.
-  // A write through an alias, even one in a callee, cannot update the parameter.
-  const scalarKeys = new Set<string>();
-  const resets = new Set<Access>();
-  const recordUpdates = new Set<Access>();
-
   /** What the name of a numeric type says. */
   function numericType(refinement: string, node: ts.Node): Declared {
     found.numeric = true;
@@ -874,7 +974,8 @@ function lowerWith(
     return { sort: numericSort(refinement)!, numeric: true, ...(domain && { refinement }) };
   }
 
-  function scalarField({ numeric, text }: NullableDomain, node: ts.Node): Declared | undefined {
+  function scalarField({ numeric, text, bigint }: NullableDomain, node: ts.Node): Declared | undefined {
+    if (bigint) return { sort: 'bigint' };
     if (text) return { sort: 'string', ...(text !== true && { refinement: text }) };
     if (numeric) return numeric === 'number' ? number : numericType(numeric, node);
   }
@@ -1408,52 +1509,6 @@ function lowerWith(
     return sequencePaths((copy.members.at(-1) as ts.MethodDeclaration).body!, checker);
   }
 
-  // Two unrelated classes may declare the same scalar field with different
-  // types. Only split read-only slots with explicit, disjoint owners.
-  const owners = new Map<string, Map<Sort, Set<ClassRef | undefined>>>();
-  let nonArrayLength = false;
-  function field(name: string, declared: Declared | Omit<HeapField, 'name'>, node: ts.Node, owner?: ClassRef) {
-    if (name === 'length' && declared !== lengthField) nonArrayLength = true;
-    const byType = owners.get(name) ?? new Map<Sort, Set<ClassRef | undefined>>();
-    owners.set(name, byType);
-    const classes = byType.get(declared.sort) ?? new Set<ClassRef | undefined>();
-    byType.set(declared.sort, classes.add(owner));
-    if (byType.size > 1) {
-      for (const [other, refs] of byType)
-        if (other !== declared.sort && [...refs].some((ref) => methods.mayBeSame(ref, owner)))
-          fail(node, 'Conflicting declared types for the field ' + name);
-    }
-    const slot = byType.keys().next().value === declared.sort ? name : '#' + declared.sort + '.' + name;
-    const { sort, refinement, nullable, class: type } = declared;
-    const keys = 'keys' in declared && declared.keys;
-    const known = heap.find((other) => other.name === slot);
-    // One method can use the length of an array and that of a typed array, which can be greater.
-    if (
-      known &&
-      name === 'length' &&
-      known.sort === sort &&
-      [known.refinement, refinement].includes(viewLength.refinement)
-    )
-      known.refinement = viewLength.refinement;
-    else if (!known)
-      heap.push({
-        name: slot,
-        sort,
-        ...(refinement && { refinement }),
-        ...(nullable && { nullable }),
-        ...(type && { class: type }),
-        ...(keys && { keys }),
-      });
-    else if (
-      known.sort !== sort ||
-      known.refinement !== refinement ||
-      !!known.nullable !== !!nullable ||
-      known.class !== type
-    )
-      fail(node, 'Conflicting declared types for the field ' + name);
-    return slot;
-  }
-
   function needsValue(cls: ClassRef, key: string, node: ts.Node) {
     const problem = methods.unset(cls, key);
     if (problem) fail(node, problem);
@@ -1481,7 +1536,7 @@ function lowerWith(
       return all.every(isPlain) ? number : fail(node, 'Expected a number in each class of a union');
     }
     const holder = cls ?? (from && container(from));
-    if (key === 'size' && !(holder && !holder.record && methods.classDeclaration(holder))) sized ??= node;
+    if (key === 'size' && !(holder && !holder.record && methods.classDeclaration(holder))) context.sized ??= node;
     const layouts: Partial<Record<Stated, Declared>> = {
       view: { sort: 'object', view: 'Float64Array' },
       flag: { sort: 'boolean' },
@@ -1626,9 +1681,6 @@ function lowerWith(
     return value.expr;
   }
 
-  // Imported helpers can be parsed more than once. Detect a cycle before trying to infer
-  // the result of another call from its first return.
-  const inferring = new Set<string>();
   function resultOf(type: ClassRef, method: Callable, declaration: Callable, checker: ts.TypeChecker): Declared {
     const key = proofKey(method);
     if (inferring.has(key)) fail(method, 'Recursive calls need a declared result type');
@@ -1867,7 +1919,6 @@ function lowerWith(
     if (frame.reads.every(direct) && frame.writes.every(direct)) return frame;
   }
 
-  let selfCall: ts.Node | undefined;
   function lowerCallable(
     type: ClassRef,
     method: Callable,
@@ -1937,7 +1988,7 @@ function lowerWith(
       checkAsync(declaration, checker, false, isInstance, objects);
       if (part)
         fail(method, 'An async method that a subclass overrides, or that overrides another one, is unsupported');
-      if (waits) waiting ??= method;
+      if (waits) context.waiting ??= method;
     }
     const fixedView = method.parameters.some((param) => viewType(commentType(param)) === 'Float64Array');
     const views = viewPaths(declaration.body!, checker, fixedView, caller);
@@ -2988,7 +3039,6 @@ function lowerWith(
       index?: Expr,
     ): Typed {
       const { sort } = declared;
-      const path = object.object?.path && object.object.path + '.' + key;
       const when = object.object?.type?.tagged?.find((f) => f.name === key)?.when;
       if (when) {
         const tag = field(when.tag, { sort: when.sort }, method);
@@ -3004,11 +3054,11 @@ function lowerWith(
           ),
         };
       }
-      return {
-        sort,
-        expr: { kind: 'field', loc, object: object.expr, field: key, ...(index && { index }), ...(entry && { entry }) },
-        ...(sort === 'object' && { object: { ...reference(declared), path } }),
-      };
+      return readField(object, key, sort, loc, {
+        entry,
+        index,
+        object: sort === 'object' ? reference(declared) : undefined,
+      });
     }
 
     /** The field that a path such as `this.min.x` in `@preserves` or `@writes` names. */
@@ -3045,11 +3095,6 @@ function lowerWith(
         nil: bothMissing.has(name) ? 'null or undefined' : nil,
       };
     }
-
-    const isNil = (op: '===' | '!==', left: Expr): Expr => {
-      const { loc } = left;
-      return { kind: 'binary', op, left, right: { kind: 'null', loc }, loc };
-    };
 
     /** The same object, where it is there. */
     const there = (lowering: Lowering, value: Typed, message: string): Typed => ({
@@ -3636,8 +3681,16 @@ function lowerWith(
       }
       const object = lowering.expression(node.expression, scope, mode);
       const path = object.object?.path;
-      if (ts.isPropertyAccessExpression(node)) {
-        const key = node.name.text;
+      const literal =
+        ts.isElementAccessExpression(node) &&
+        ts.isStringLiteralLike(node.argumentExpression) &&
+        !node.argumentExpression.text.startsWith('#') &&
+        object.object?.type &&
+        methods.fieldTypeNode(object.object.type, node.argumentExpression.text)
+          ? node.argumentExpression.text
+          : undefined;
+      if (ts.isPropertyAccessExpression(node) || literal !== undefined) {
+        const key = ts.isPropertyAccessExpression(node) ? node.name.text : literal!;
         const type = object.object?.type;
         if (kind === 'write' && key === 'length' && type && isContainer(type))
           fail(node, 'A write to the length of an array parameter is unsupported');
@@ -3830,8 +3883,8 @@ function lowerWith(
         );
       if (!dynamic && (width === undefined || index === undefined || !validMatrixIndex(index, width)))
         return fail(node, 'Expected a constant index below a length that a precondition states');
-      readsCell = node;
-      if (kind === 'write') storesCell = node;
+      context.readsCell = node;
+      if (kind === 'write') context.storesCell = node;
       const invariantClass = type && classOf(type, node);
       const declared: Declared = type
         ? { sort: 'object', type, ...(invariantClass && { class: invariantClass }) }
@@ -3841,7 +3894,7 @@ function lowerWith(
             ? { sort: elementSort(scalar) }
             : number;
       if (dynamic) {
-        indexedCell = node;
+        context.indexedCell = node;
         if (scalar) methods.checkContainer(arrayField!.owner, arrayField!.key!, 'Array');
         const { sort, expr: at } = lowering.expression(node.argumentExpression, scope, mode);
         if (sort !== 'number') fail(node.argumentExpression, 'Expected a whole number as an index, such as an int');
@@ -3851,7 +3904,7 @@ function lowerWith(
         if (!mode.inContract || inLoop(node)) accesses.push({ root: path, key, kind, array: { field: arrayField } });
         return { object, key, declared, index: at };
       }
-      fixedCell = node;
+      context.fixedCell = node;
       const key = String(index);
       field(key, declared, node);
       onPage(object, key, node);
@@ -3993,10 +4046,10 @@ function lowerWith(
       if (!object?.sequence && !(known && inField(target))) return;
       if (name !== 'length' && moduleWrites(file).properties.has(name))
         fail(array, 'The array method ' + name + ' may be replaced in this file');
-      resizes = array;
+      context.resizes = array;
       accesses.push({ root: object!.path, key: 'length', kind: 'write', array: { field: object!.field } });
       if (!object!.sequence) return name === 'pop' ? pop(array, target) : push(lowering, array, target, args, scope);
-      unknownCells = 'changes an array of records. Its elements are unknown';
+      context.unknownCells = 'changes an array of records. Its elements are unknown';
       return sequenceEffect(lowering, array.parent as ts.Expression, target, name, args, scope, slot(array));
     }
 
@@ -4011,36 +4064,28 @@ function lowerWith(
       methods.checkContainer(owner, key!, 'Array');
       const name = '#array' + temporaries++;
       const array: Expr = { kind: 'var', name, loc };
-      const size: Expr = { kind: 'field', object: array, field: field('length', lengthField, node), loc };
-      const number = (value: number): Expr => ({ kind: 'literal', value, loc });
-      const value: Expr = {
-        kind: 'conditional',
-        test: { kind: 'binary', op: '>', left: size, right: number(0), loc },
-        yes: { kind: 'binary', op: '-', left: size, right: number(1), loc },
-        else: number(0),
-        loc,
-      };
-      const statements: Stmt[] = [{ kind: 'const', name, expr: target.expr, loc }];
-      if (result) {
-        readsCell = indexedCell = node;
-        const key = field(cellsOf(result.element), { sort: result.element }, node);
-        onPage(target, key, node);
-        accesses.push({ root: target.object!.path, key, kind: 'read', array: { field: target.object!.field } });
-        const last: Typed = {
-          sort: result.element,
-          expr: { kind: 'field', object: array, field: key, index: value.yes, loc },
-        };
-        const expr: Expr = {
-          kind: 'conditional',
-          test: value.test,
-          loc,
-          yes: narrowTo(last, result.sort).expr,
-          else: narrowTo(nothing(undefined, loc), result.sort).expr,
-        };
-        statements.push({ kind: 'const', name: result.name, expr, loc });
-      }
-      statements.push({ kind: 'write', object: array, field: 'length', value, loc });
-      return statements;
+      const size = arrayLength(array, false, field('length', lengthField, node));
+      const last =
+        result &&
+        ((test: Expr, index: Expr): Stmt => {
+          context.readsCell = context.indexedCell = node;
+          const key = field(cellsOf(result.element), { sort: result.element }, node);
+          onPage(target, key, node);
+          accesses.push({ root: target.object!.path, key, kind: 'read', array: { field: target.object!.field } });
+          const last: Typed = {
+            sort: result.element,
+            expr: { kind: 'field', object: array, field: key, index, loc },
+          };
+          const expr: Expr = {
+            kind: 'conditional',
+            test,
+            loc,
+            yes: narrowTo(last, result.sort).expr,
+            else: narrowTo(nothing(undefined, loc), result.sort).expr,
+          };
+          return { kind: 'const', name: result.name, expr, loc };
+        });
+      return [{ kind: 'const', name, expr: target.expr, loc }, ...popArray(array, size, last)];
     }
 
     /** Add elements to an array in a field. The model has the new length, and the new elements if they are scalars. */
@@ -4059,7 +4104,7 @@ function lowerWith(
       const scalar = annotation && storedScalars(annotation, plainSort);
       const cls = elements && realClass(elements, file) ? elements : undefined;
       if (!scalar && args.length)
-        unknownCells =
+        context.unknownCells =
           'adds elements to an array that are no plain numbers, strings, booleans or bigints. The new elements are unknown';
       const keep = (expr: Expr, at: ts.Node) => ({
         kind: 'const' as const,
@@ -4095,17 +4140,8 @@ function lowerWith(
       // JavaScript reads the field first, and the length after the arguments.
       const name = '#array' + temporaries++;
       const array: Expr = { kind: 'var', name, loc };
-      const read: Expr = { kind: 'field', object: array, field: field('length', lengthField, node), loc };
+      const read = arrayLength(array, false, field('length', lengthField, node));
       const size = '#length' + temporaries++;
-      const end: Expr = { kind: 'var', name: size, loc };
-      const after = (i: number): Expr => ({
-        kind: 'binary',
-        op: '+',
-        left: end,
-        right: { kind: 'literal', value: i, loc },
-        loc,
-      });
-      const longer = after(args.length);
       const tuple = tupleElement(annotation);
       const values = args.map((arg) => {
         if (!tuple || !ts.isArrayLiteralExpression(arg)) return evaluated(arg);
@@ -4118,33 +4154,14 @@ function lowerWith(
         // Evaluate each argument in order, but grow the array by only one per tuple.
         return arg.elements.flatMap((element, i) => evaluated(element, jsdocNumericName(tuple.elements[i])));
       });
-      const limit: Expr = { kind: 'literal', value: 0xffffffff, loc };
+      const cells = scalar ? cellsOf(elementSort(scalar)) : undefined;
+      const elementsSaved = values.map(([value]): Expr | undefined =>
+        value?.kind === 'const' ? { kind: 'var', name: value.name, loc } : undefined,
+      );
       return [
         { kind: 'const', name, expr: target.expr, loc },
         ...values.flat(),
-        { kind: 'const', name: size, expr: read, loc },
-        {
-          kind: 'assert',
-          expr: { kind: 'binary', op: '<=', left: longer, right: limit, loc },
-          refinement: 'uint32',
-          loc,
-        },
-        { kind: 'write', object: array, field: 'length', value: longer, loc },
-        // The engine leaves these out if nothing reads an element.
-        ...values.flatMap(([value], i): Stmt[] =>
-          scalar && value?.kind === 'const'
-            ? [
-                {
-                  kind: 'write',
-                  object: array,
-                  field: cellsOf(elementSort(scalar)),
-                  index: after(i),
-                  value: { kind: 'var', name: value.name, loc },
-                  loc,
-                },
-              ]
-            : [],
-        ),
+        ...pushArray(array, read, size, cells, elementsSaved, 'uint32'),
       ];
     }
 
@@ -4514,11 +4531,13 @@ function lowerWith(
           ? test('&&', not(is(side, 0n)), not(is(side, 1n)))
           : not(is(side, domain!.null ? 0n : 1n));
       const comparedSort =
-        a?.domain?.boolean || b?.domain?.boolean
-          ? 'boolean'
-          : a?.domain?.text || b?.domain?.text
-            ? 'string'
-            : plainSort;
+        a?.domain?.bigint || b?.domain?.bigint
+          ? 'bigint'
+          : a?.domain?.boolean || b?.domain?.boolean
+            ? 'boolean'
+            : a?.domain?.text || b?.domain?.text
+              ? 'string'
+              : plainSort;
       const payload = (value: Typed | undefined, side: ts.Expression) =>
         value
           ? convert(value, comparedSort, side)
@@ -4808,7 +4827,7 @@ function lowerWith(
             const annotation = from?.owner && methods.fieldTypeNode(from.owner, from.key);
             if (from?.owner && annotation && storedScalars(annotation, plainSort) === sort) {
               methods.checkContainer(from.owner, from.key, 'Array');
-              readsCell = indexedCell = arg;
+              context.readsCell = context.indexedCell = arg;
               const element = elementSort(sort);
               const cells = field(cellsOf(element), { sort: element }, arg);
               field('length', lengthField, arg);
@@ -4880,7 +4899,7 @@ function lowerWith(
       const type = receiver.object!.elements!;
       const loc = location(node);
       found.numeric = true;
-      readsCell = indexedCell = node;
+      context.readsCell = context.indexedCell = node;
       const invariant = classOf(type, node);
       const declared: Declared = { sort: 'object', type, ...(invariant && { class: invariant }) };
       const key = field(cellsOf('object'), declared, node);
@@ -5216,7 +5235,7 @@ function lowerWith(
           callee.expression.kind !== ts.SyntaxKind.ThisKeyword
         )
           fail(node, 'Recursive method call');
-        selfCall = node;
+        context.selfCall = node;
       }
       if (ts.isFunctionDeclaration(root) && active.has(target)) fail(node, 'Recursive function call');
       if (isAsync(target)) refuseUnawaited(lowering, node as ts.CallExpression);
@@ -5557,7 +5576,7 @@ function lowerWith(
           if (!Number.isInteger(index) || index >= tuple.elements.length) fail(node, 'Expected a valid tuple index');
           const state = nullableField(self, key, node.expression, mode);
           if (state?.domain?.undefined && !state.domain.null) {
-            optionalTuple = node;
+            context.optionalTuple = node;
             const name = field('#tuple.' + key + '.' + index, number, node);
             const value = load(self, name, number, loc, mode.entry);
             const test: Expr = {
@@ -5942,7 +5961,38 @@ function lowerWith(
       let right = assignment ? node.right : left;
       const operator = assignment ? node.operatorToken.kind : node.operator;
       const op = compoundOperator(operator);
+      if (
+        operator === ts.SyntaxKind.QuestionQuestionEqualsToken &&
+        ts.isPropertyAccessExpression(left) &&
+        left.expression.kind === ts.SyntaxKind.ThisKeyword &&
+        isMethod
+      ) {
+        const target = nullish(lowering, left, scope, {}, 'write');
+        if (!target?.domain || !target.declared) return;
+        const loc = location(node);
+        access(self, left.name.text, 'read', left, {});
+        const test = absentField(target.kind, loc, target.domain);
+        return [{ kind: 'if', test, yes: storeNullish(lowering, target, left.getText(), right, scope), else: [], loc }];
+      }
       if (!op && operator !== ts.SyntaxKind.EqualsToken) return;
+      if (!op && ts.isArrayLiteralExpression(left)) {
+        return parallelStores(
+          lowering,
+          scope,
+          left,
+          right,
+          (receiver) => refers(lowering, receiver, scope, {}),
+          () => temporaries++,
+          (target, value) => {
+            const { object, key, index, declared } = place(lowering, target, scope, {}, 'write');
+            if (index || declared.sort === 'object' || sizesArray(key, object.object?.type))
+              fail(target, 'Write each field separately');
+            const part = { object: object.expr, key, declared, id: temporaries++ };
+            const lower = (node: ts.Expression) => lowering.expression(node, scope, {});
+            return assign([part], () => lower(value), value, lower);
+          },
+        );
+      }
       // Static registry contents are opaque. Only a standalone method can
       // write the registry, so no caller can assume that it stays unchanged.
       if (
@@ -6004,10 +6054,7 @@ function lowerWith(
       const value = () => {
         if (!op) return lowering.expression(right, scope, {});
         const old = lowering.expression(left, scope, {});
-        // `++` makes a number of a string, but `+=` joins it.
-        if (!assignment && old.sort === 'string') fail(node, 'Expected a number');
-        const operand = assignment ? lowering.expression(right, scope, {}) : integer(1, loc);
-        return binary(node, loc, op, left, old, right, operand, !integers, policy.mixed, fail);
+        return combined(lowering, node, scope, left, old.sort, old);
       };
       if (ts.isIdentifier(left)) {
         const binding = checker.getSymbolAtLocation(left)?.valueDeclaration;
@@ -6296,7 +6343,7 @@ function lowerWith(
         if (places.length > 1) fail(right, `Expected a new ${map.name} for each field`);
         const { object, key: field, id } = first!;
         const local = name(id, '#new');
-        changesMap = true;
+        context.changesMap = true;
         return [
           ...newMap(checker, right, map, '#new' + id, slot(right)),
           { kind: 'write', object, field, value: local, loc },
@@ -6331,29 +6378,30 @@ function lowerWith(
             loc,
           },
         ];
-      const statements = places.map(({ object, id }): Stmt => ({
-        kind: 'const',
-        name: '#owner' + id,
-        expr: object,
-        loc,
-      }));
+      const rhs: Stmt[] = [];
       if (places.length > 1) {
         const shared = '#value' + temporaries++;
-        statements.push({ kind: 'const', name: shared, expr: stored.expr, loc });
+        rhs.push({ kind: 'const', name: shared, expr: stored.expr, loc });
         stored = { ...stored, expr: { kind: 'var', name: shared, loc } };
       }
-      for (const { key, declared, id, resizes: array } of places.toReversed()) {
-        statements.push({ kind: 'const', name: '#stored' + id, expr: assigned(stored, declared, right), loc });
-        const { sort, refinement } = declared;
-        const domain = refinement && numericRefinement(refinement, '#stored' + id, loc, false, sort);
-        if (domain) statements.push({ kind: 'assert', expr: domain, refinement: declared.refinement!, loc });
-        const object = name(id, '#owner');
-        const next = name(id, '#stored');
-        const old: Expr = { kind: 'field', object, field: key, loc };
-        const value = array ? shorter('#shorter' + id, next, old) : next;
-        statements.push({ kind: 'write', object, field: key, value, loc });
-      }
-      return statements;
+      const targets = places.map(({ object, key, declared, id, resizes }): FieldAssignment => ({
+        before: [{ kind: 'const', name: '#owner' + id, expr: object, loc }],
+        writes: [
+          { kind: 'const', name: '#stored' + id, expr: assigned(stored, declared, right), loc },
+          ...writeSaved(
+            {
+              key,
+              object: name(id, '#owner'),
+              sort: declared.sort,
+              refinement: declared.refinement,
+              resize: resizes ? (next, old) => shorter('#shorter' + id, next, old) : undefined,
+            },
+            '#stored' + id,
+            loc,
+          ),
+        ],
+      }));
+      return assignFields(targets, rhs);
     }
 
     /** The fields that a class declares with a value. Parameters are not in scope there. */
@@ -6376,45 +6424,6 @@ function lowerWith(
         const lower = (part: ts.Expression) => lowering.expression(part, new Map(), {});
         return assign([place], () => lower(initializer), initializer, lower);
       });
-    }
-
-    /** Repeat the body of `for (let i = 0; i < n; i++)`, where n is a number or has an upper bound in a precondition. */
-    function unroll(lowering: Lowering, node: ts.ForStatement, scope: Scope): Stmt[] | undefined {
-      const { initializer: init, condition: test, incrementor: update, statement: body } = node;
-      const [counter, other] = init && ts.isVariableDeclarationList(init) ? init.declarations : [];
-      const isCounter = (x: ts.Node) => x.getText() === counter?.name.getText();
-      if (!counter?.initializer || other || !test || !ts.isBinaryExpression(test)) return;
-      const up = test.operatorToken.kind === ts.SyntaxKind.LessThanToken;
-      if (!up && test.operatorToken.kind !== ts.SyntaxKind.ExclamationEqualsEqualsToken) return;
-      if (!update || !(ts.isPostfixUnaryExpression(update) || ts.isPrefixUnaryExpression(update))) return;
-      const step = { [ts.SyntaxKind.PlusPlusToken]: 1, [ts.SyntaxKind.MinusMinusToken]: up ? 0 : -1 }[
-        update.operator as number
-      ];
-      if (!step || ![test.left, update.operand].every(isCounter)) return;
-      if (some(body, (x) => ts.isBreakStatement(x) || ts.isContinueStatement(x))) return;
-      const start = fixed(counter.initializer);
-      const stated = fixed(test.right, true);
-      const end = stated ?? (up ? bounds.get(test.right.getText()) : undefined);
-      if (start === undefined || end === undefined || !validLoopCount((end - start) * step)) return;
-      const loc = location(test);
-      const assert = (expr: Expr): Stmt => ({ kind: 'assert', expr, loc });
-      // An assignment to the counter does not lower, because the counter is not in scope.
-      const iterate = (value: number): Stmt[] =>
-        lowering.withCalls(test, () => {
-          counters.set(checker.getSymbolAtLocation(counter.name)!, value);
-          // The value of a field at entry need not be its value here.
-          const expr = ts.isNumericLiteral(test.right) ? undefined : lowering.expected(test, scope, {}, 'boolean');
-          if (value === end) return expr ? [assert({ kind: 'unary', op: '!', operand: expr, loc })] : [];
-          const inner = new Map(scope);
-          const statements = (ts.isBlock(body) ? body.statements : [body]).flatMap((s) => lowering.statement(s, inner));
-          const all = [...statements, ...iterate(value + step)];
-          if (stated !== undefined) return expr ? [assert(expr), ...all] : all;
-          return [{ kind: 'if', test: expr!, yes: all, else: [], loc }];
-        });
-      const statements = iterate(start);
-      // Another loop can have a var of the name, with the same symbol.
-      counters.delete(checker.getSymbolAtLocation(counter.name)!);
-      return statements;
     }
 
     /** The first assignment to `let x;` declares it. Until then it is not in scope, so nothing can read it. */
@@ -6440,33 +6449,21 @@ function lowerWith(
       const owner = object.object?.type;
       if (!owner || object.object?.union || object.object?.nil || !pattern.elements.length)
         return fail(init, 'Expected an object of a known class with fields to read');
-      const loc = location(init);
-      const name = '#pattern' + temporaries++;
-      const saved: Typed = { ...object, expr: { kind: 'var', name, loc } };
-      const result: Stmt[] = [{ kind: 'const', name, expr: object.expr, loc }];
-      for (const item of pattern.elements) {
-        const key = item.propertyName ?? item.name;
-        if (!ts.isIdentifier(key) || !ts.isIdentifier(item.name) || item.dotDotDotToken || item.initializer)
-          fail(item, 'Name each field separately, as in const { x, y } = point');
+      return bindFields(lowering, scope, pattern, object, '#pattern' + temporaries++, (saved, key, item) => {
         const predicates =
-          init.kind === ts.SyntaxKind.ThisKeyword && pattern.elements.length === 1 && predicateKeys(key.text);
+          init.kind === ts.SyntaxKind.ThisKeyword && pattern.elements.length === 1 && predicateKeys(key);
         if (predicates) {
           callbackRecords.set(item, predicates);
-          continue;
+          return;
         }
-        const declared = data(object, key.text, item, undefined, views);
+        const declared = data(object, key, item, undefined, views);
         const instance = declared.type && methods.classDeclaration(declared.type);
         if ((declared.sort === 'object' && !instance && !declared.view) || declared.nullable || declared.missing)
           fail(item, 'Declare this field in a separate const');
-        const slot = field(key.text, declared, item, owner);
-        access(object, key.text, 'read', item, {});
-        const id = lowering.introduce(item.name, scope);
-        scope.set(id, declared.sort);
-        const value = load(saved, slot, declared, location(item));
-        if (value.object) lowering.methods!.known.set(id, value.object);
-        result.push({ kind: 'const', name: id, expr: value.expr, loc });
-      }
-      return result;
+        const slot = field(key, declared, item, owner);
+        access(object, key, 'read', item, {});
+        return load(saved, slot, declared, location(item));
+      });
     }
 
     /** Each arm initializes the same open lets, in the same order. */
@@ -6732,7 +6729,7 @@ function lowerWith(
         return;
       if (map && moduleWrites(file).properties.has('map'))
         fail(map, 'The array method map may be replaced in this file');
-      scansInstances = found.loop = true;
+      context.scansInstances = found.loop = true;
       const loc = location(node);
       const inner = new Map(scope);
       const item = lowering.introduce(binder.name, inner);
@@ -6996,10 +6993,9 @@ function lowerWith(
         return [{ kind: 'lemma', loc, expr: { kind: 'call', name, args, loc } }];
       }
       if (ts.isIterationStatement(node, false)) {
-        const first = ts.isBlock(node.statement) ? node.statement.statements[0] : undefined;
-        const annotation = first && ts.isExpressionStatement(first) ? first.expression : undefined;
-        const annotated = annotation && ts.isCallExpression(annotation) && marker(checker, annotation) === 'invariant';
-        const unrolled = !annotated && ts.isForStatement(node) ? unroll(lowering, node, scope) : undefined;
+        const unrolled = ts.isForStatement(node)
+          ? unroll(lowering, node, scope, { checker, counters, fixed, bounds })
+          : undefined;
         if (unrolled) return unrolled;
         found.loop = true;
         return;
@@ -7190,56 +7186,6 @@ function lowerWith(
         if (test === undefined) return;
         return taken ? lowering.statement(taken, scope) : [];
       }
-      if (
-        ts.isSwitchStatement(node) &&
-        ts.isMethodDeclaration(method) &&
-        ts.isPropertyAccessExpression(node.expression)
-      ) {
-        const selector = node.expression;
-        const source = selector.expression;
-        // A throwing component default is an obligation on the caller. Keep its dedicated check.
-        const throwing = node.caseBlock.clauses.some(
-          (clause) => ts.isDefaultClause(clause) && clause.statements.some(ts.isThrowStatement),
-        );
-        if (source.kind === ts.SyntaxKind.ThisKeyword && !throwing) return switchStatement(lowering, node, scope);
-        const tagged = ts.isIdentifier(source) && lowering.recordParams.get(checker.getSymbolAtLocation(source)!);
-        if (
-          tagged &&
-          typeof tagged.sort !== 'string' &&
-          tagged.sort.some((field) => field.tag && field.name === selector.name.text)
-        )
-          return switchStatement(lowering, node, scope);
-      }
-      if (ts.isSwitchStatement(node) && ts.isMethodDeclaration(method) && ts.isIdentifier(node.expression)) {
-        const selector = node.expression;
-        const parameter = method.parameters.find((p) => p.name.getText() === selector.text);
-        const type = parameter && commentType(parameter);
-        if (type && ts.isUnionTypeNode(type) && type.types.every(ts.isLiteralTypeNode))
-          return switchStatement(lowering, node, scope);
-      }
-      if (ts.isSwitchStatement(node) && ts.isMethodDeclaration(method) && componentSwitch(method)) {
-        const selector = lowering.expression(node.expression, scope, {});
-        return node.caseBlock.clauses.reduceRight<Stmt[]>((rest, clause) => {
-          // The default throws, so no call may reach it.
-          if (ts.isDefaultClause(clause))
-            return [{ kind: 'assert', expr: { kind: 'literal', value: false, loc: location(clause) }, loc }];
-          const label = lowering.expression(clause.expression, scope, {});
-          const { expr: test } = binary(
-            node,
-            loc,
-            '===',
-            node.expression,
-            selector,
-            clause.expression,
-            label,
-            !integers,
-            policy.mixed,
-            fail,
-          );
-          const body = clause.statements.filter((s) => !ts.isBreakStatement(s));
-          return [{ kind: 'if', test, yes: body.flatMap((s) => lowering.statement(s, scope)), else: rest, loc }];
-        }, []);
-      }
       if (ts.isVariableStatement(node) && node.declarationList.declarations.every(isOpen)) {
         for (const { name } of node.declarationList.declarations)
           lowering.introduce(name as ts.Identifier, scope, true);
@@ -7383,7 +7329,7 @@ function lowerWith(
       if (resized) return resized;
       if (placeholder && isNotification((node.parent as ts.Block).statements, node, placeholder.name)) {
         // The application can replace it, and the contract says what the replacement keeps.
-        notified = node;
+        context.notified = node;
         own.add(effect.expression);
         const key = placeholder.field;
         if (!key) return [];
@@ -7492,7 +7438,7 @@ function lowerWith(
     function changeMap(lowering: Lowering, node: ts.CallExpression, map: Typed, scope: Scope, result?: string): Stmt[] {
       const [, root, key] = /^(.+)\.(#?\w+)$/.exec(map.object!.path ?? '') ?? [];
       accesses.push({ root, key: key ?? '#map entries', kind: 'write', element: true });
-      changesMap = true;
+      context.changesMap = true;
       return mapUpdate(mapUse(lowering, scope, node), node, map, temporaries++, result);
     }
 
@@ -7517,7 +7463,7 @@ function lowerWith(
         const scalar = annotation && storedScalars(annotation, plainSort);
         if (!scalar) return;
         if (moduleWrites(file).properties.has('pop')) fail(array, 'The array method pop may be replaced in this file');
-        resizes = array;
+        context.resizes = array;
         accesses.push({
           root: target.object!.path,
           key: 'length',
@@ -7882,9 +7828,10 @@ function lowerWith(
     undefined,
     base && { runs: member as Overridable },
   ).fn;
-  if (indexedCell && fixedCell)
-    fail(indexedCell, 'Use only variable indices or only fixed indices to read array fields in one method');
-  if (replaced.size && readsCell) fail(readsCell, 'Array elements in a method that stores a reference are unsupported');
+  if (context.indexedCell && context.fixedCell)
+    fail(context.indexedCell, 'Use only variable indices or only fixed indices to read array fields in one method');
+  if (replaced.size && context.readsCell)
+    fail(context.readsCell, 'Array elements in a method that stores a reference are unsupported');
   // A number that is stored in the field would leave it null.
   for (const [key, node] of absent)
     if (heap.some(({ name: other }) => other === key))
@@ -7898,7 +7845,7 @@ function lowerWith(
           : `The array in the field ${key} is unknown after the constructor, and the check uses it`,
       );
   // Other code can store another object there during an `await`.
-  if (waiting) for (const { name: key, sort } of heap) if (sort === 'object') replaced.add(key);
+  if (context.waiting) for (const { name: key, sort } of heap) if (sort === 'object') replaced.add(key);
   for (const { method, fn, part } of lowered)
     if (!part || 'runs' in part) checkAccess(method, accessed.get(fn)!, replaced, part?.runs);
   refuseStaleReads(pages);
@@ -7908,8 +7855,8 @@ function lowerWith(
     lowered.some(({ copy, fn }) => !fn.trusted && some(copy.body!, ts.isTryStatement))
   )
     fail(root, 'A call to a @trusted method that may throw is unsupported with try');
-  if (notified && lowered.some(({ copy }) => some(copy.body!, ts.isTryStatement)))
-    fail(notified, 'A notification that the application can replace is unsupported with try');
+  if (context.notified && lowered.some(({ copy }) => some(copy.body!, ts.isTryStatement)))
+    fail(context.notified, 'A notification that the application can replace is unsupported with try');
   const written = new Set(lowered.flatMap(({ file }) => [...moduleWrites(file).properties]));
   const elsewhere = sources.replacedNames?.(root.getSourceFile().fileName);
   // An assignment cannot replace an accessor such as the size of a set.
@@ -7974,39 +7921,44 @@ function lowerWith(
     delete checked.preserves;
     checked.params = checked.params.filter(({ sort }) => sort !== 'object');
   } else if (
-    (storesCell || resizes || setsLength) &&
+    (context.storesCell || context.resizes || setsLength) &&
     bodies.some(({ fn }) => fn.params.some(({ sort }) => isArray(sort)))
   )
     // A readonly array can be the array of a field.
-    fail(storesCell ?? resizes ?? root, 'A write to an array is unsupported in a method with a readonly array');
-  if (sized && changesMap)
     fail(
-      sized,
-      `${sized.getText()} can be the size of a map in a field. Declare the type of the object as a class or a map`,
+      context.storesCell ?? context.resizes ?? root,
+      'A write to an array is unsupported in a method with a readonly array',
+    );
+  if (context.sized && context.changesMap)
+    fail(
+      context.sized,
+      `${context.sized.getText()} can be the size of a map in a field. Declare the type of the object as a class or a map`,
     );
   // The parameter is a value here, and it can be the map of a field.
-  if (changesMap && bodies.some(({ fn }) => fn.params.some(({ sort }) => isCollection(sort))))
+  if (context.changesMap && bodies.some(({ fn }) => fn.params.some(({ sort }) => isCollection(sort))))
     fail(
       root,
       'A map in a field is unsupported in a method with a Map or a Set as a parameter, because both can be the same object. Use the field in a method without this parameter',
     );
-  if (readsCell && unknownCells) fail(readsCell, 'An element of an array is read here, but the method ' + unknownCells);
-  if (scansInstances && (resizes || setsLength))
-    fail(resizes ?? root, 'Changing array lengths during a scan of class instances is unsupported');
+  if (context.readsCell && context.unknownCells)
+    fail(context.readsCell, 'An element of an array is read here, but the method ' + context.unknownCells);
+  if (context.scansInstances && (context.resizes || setsLength))
+    fail(context.resizes ?? root, 'Changing array lengths during a scan of class instances is unsupported');
   // Whether an element with a fixed index is there was checked with the length at entry.
-  if (fixedCell && (resizes || setsLength))
+  if (context.fixedCell && (context.resizes || setsLength))
     fail(
-      fixedCell,
+      context.fixedCell,
       'An element at a constant index is read or written here, and the method changes the length of an array. State a limit of the length in @requires, such as >= 2 instead of === 2',
     );
   const change = used.find(({ root: path, kind }) => kind === 'write' && path !== fresh && !isMade(path));
-  if (optionalTuple && (change || notified))
-    fail(optionalTuple, 'An optional tuple field needs a method without writes');
+  if (context.optionalTuple && (change || context.notified))
+    fail(context.optionalTuple, 'An optional tuple field needs a method without writes');
   // No object that exists before the call is the one that a constructor makes.
   const made = ts.isConstructorDeclaration(root) ? ['this', fresh] : [fresh];
   if (
     optionalReceivers.size &&
-    (notified || used.some(({ key, kind }) => kind === 'write' && (key === 'any field' || optionalReceivers.has(key))))
+    (context.notified ||
+      used.some(({ key, kind }) => kind === 'write' && (key === 'any field' || optionalReceivers.has(key))))
   )
     fail(root, 'A method that calls an optional receiver must leave the receiver field unchanged');
   const shared = used.find((access) => {
@@ -8021,26 +7973,26 @@ function lowerWith(
       root,
       `${labelOf(root)} changes ${shared.root ?? 'an object'}.${shared.key} and reads an array of objects with ${shared.element ? 'size' : shared.key}. The changed object can be in the array, or be the array, so this is unsupported`,
     );
-  if (notified && stableKeys.size)
-    fail(notified, 'A notification that the application can replace is unsupported with an array of objects');
+  if (context.notified && stableKeys.size)
+    fail(context.notified, 'A notification that the application can replace is unsupported with an array of objects');
   const getter = ts.isGetAccessorDeclaration(root);
   if (change && !base && (getter || ts.isMethodDeclaration(root)) && !permissionOf(root, 'writes'))
     checked.unlisted = `${labelOf(root)} changes ${change.root ?? 'an object'}.${change.key}, and a subclass overrides it. ${getter ? 'A getter that a subclass overrides cannot change a field' : 'List what it changes in @writes'}`;
   if (base) checked.overrides = proofKey(member);
-  if (waiting) {
+  if (context.waiting) {
     if (
       absent.size ||
       lowered.some(({ views }) => views.views.size) ||
       // Array lengths are heap fields, but a fixed index can rely on a precondition invalidated by a wait.
-      nonArrayLength ||
+      context.nonArrayLength ||
       heap.some((f) => !isMapSlot(f.name) && (f.keys || isHidden(f.name) || /^\d+$/.test(f.name)))
     )
       fail(
-        waiting,
+        context.waiting,
         'An async method can use fields with numbers, bigints, booleans, strings, maps, sets or objects of classes. Reading an array element, a field with the name length on a non-array, and a field without a type that a precondition says is null, are unsupported there',
       );
   }
-  if (found.loop || waiting) {
+  if (found.loop || context.waiting) {
     // At the end the engine knows the parameters and the objects that were read from fields as they were at
     // entry, but not every object that an iteration reached. So a loop cannot break an invariant of those. During an
     // `await`, any field with an object can get another one.
@@ -8049,7 +8001,7 @@ function lowerWith(
     // changes only together with its length.
     const visible = (key: string) => [key.replace('.kind', ''), ...(key.startsWith('#') ? ['length'] : [])];
     const relevant = new Set(invariants.flatMap(({ expr }) => fieldsRead(expr).flatMap(visible)));
-    if (waiting) for (const key of replaced) stored.add(key);
+    if (context.waiting) for (const key of replaced) stored.add(key);
     const fixed = (path?: string) =>
       !path?.startsWith(local) && path?.split('.').every((key, i) => !i || !stored.has(key));
     if (used.some(({ root: path, key, kind }) => kind === 'write' && relevant.has(key) && !fixed(path)))
@@ -8065,7 +8017,7 @@ function lowerWith(
     else if (path && !path.startsWith('#')) accesses.add(path, key, kind);
     else accesses.unsupported();
   const functions = bodies.map(({ fn }) => fn);
-  if (selfCall) {
+  if (context.selfCall) {
     if (
       !checked.decreases ||
       bodies.length !== 1 ||
@@ -8077,7 +8029,7 @@ function lowerWith(
       checked.functions ||
       checked.params.slice(1).some((p) => !isScalar(p.sort))
     )
-      fail(selfCall, 'A recursive method needs a measure, scalar arguments and a scalar result');
+      fail(context.selfCall, 'A recursive method needs a measure, scalar arguments and a scalar result');
     // Connect the induction hypothesis to this proof. The engine forgets writes
     // in the copied body and checks the rank before using its postconditions.
     functions.push({
@@ -8116,7 +8068,7 @@ function lowerWith(
     ...(graphicsInputs.size && { graphics: graphicsInputs }),
     contractHelpers,
     linkedFunctions,
-    callees: [...bodies.map(({ method }) => method), ...(selfCall ? [root] : []), ...expandedGetters],
+    callees: [...bodies.map(({ method }) => method), ...(context.selfCall ? [root] : []), ...expandedGetters],
     returnsVoid: ts.isConstructorDeclaration(root) || isVoid(root),
     accesses,
   };

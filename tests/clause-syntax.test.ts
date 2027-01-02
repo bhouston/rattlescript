@@ -34,7 +34,7 @@ test('a projected clause is parsed once across name checks, validation and rewri
   const input = `/** @requires ${expression} */\nexport function f(x: number) { return x; }`;
   const parser = vi.mocked(ts.createSourceFile);
   parser.mockClear();
-  const parsed = annotate('f.ts', input, false, false, undefined, new Set(), true);
+  const parsed = annotate('f.ts', input, { projected: true });
   expect(parsed).toHaveProperty('text', expect.stringContaining('2147483647'));
   expect(parser.mock.calls.filter(([, text]) => text === '(' + expression + ')')).toHaveLength(1);
 });
