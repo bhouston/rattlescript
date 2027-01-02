@@ -530,3 +530,21 @@ test('widened integer comparisons agree in both directions under a safe-integer 
   });
   expect(await solve([candidate])).toEqual({ verified: ['example'], diagnostics: [] });
 });
+
+test.each(['float32', 'float64'] as const)('a %s callback input must survive a conversion to float32', async (sort) => {
+  const callee = fn(zero, { name: 'run', functions: { f: { params: [sort], sort: 'float32' } } });
+  const body: Expr = { kind: 'convert', target: 'float32', operand: variable, loc };
+  const caller = fn({
+    kind: 'call',
+    name: 'run',
+    args: [],
+    functions: { f: { params: [{ name: 'x', sort }], body } },
+    loc,
+  });
+  const report = await solve([callee, caller]);
+  if (sort === 'float32') expect(report).toEqual({ verified: ['run', 'example'], diagnostics: [] });
+  else
+    expect(report.diagnostics).toMatchObject([
+      { ...loc, message: 'Conversion to float32 loses precision. Use Math.fround' },
+    ]);
+});
