@@ -1,4 +1,15 @@
-import { absentField, bindFields, readField, writeSaved, combined, parallelStores, unroll } from './object-fields.js';
+import {
+  arrayLength,
+  popArray,
+  pushArray,
+  absentField,
+  bindFields,
+  readField,
+  writeSaved,
+  combined,
+  parallelStores,
+  unroll,
+} from './object-fields.js';
 import { validMatrixIndex } from './verified-es.js';
 // Describes a method and its callees to lowerBody of frontend.ts, and lowers the forms that use objects:
 // `this`, fields, references and method calls. The design is in docs/design/object-ir.md. A method with
@@ -4057,36 +4068,28 @@ function lowerWith(
       methods.checkContainer(owner, key!, 'Array');
       const name = '#array' + temporaries++;
       const array: Expr = { kind: 'var', name, loc };
-      const size: Expr = { kind: 'field', object: array, field: field('length', lengthField, node), loc };
-      const number = (value: number): Expr => ({ kind: 'literal', value, loc });
-      const value: Expr = {
-        kind: 'conditional',
-        test: { kind: 'binary', op: '>', left: size, right: number(0), loc },
-        yes: { kind: 'binary', op: '-', left: size, right: number(1), loc },
-        else: number(0),
-        loc,
-      };
-      const statements: Stmt[] = [{ kind: 'const', name, expr: target.expr, loc }];
-      if (result) {
-        context.readsCell = context.indexedCell = node;
-        const key = field(cellsOf(result.element), { sort: result.element }, node);
-        onPage(target, key, node);
-        accesses.push({ root: target.object!.path, key, kind: 'read', array: { field: target.object!.field } });
-        const last: Typed = {
-          sort: result.element,
-          expr: { kind: 'field', object: array, field: key, index: value.yes, loc },
-        };
-        const expr: Expr = {
-          kind: 'conditional',
-          test: value.test,
-          loc,
-          yes: narrowTo(last, result.sort).expr,
-          else: narrowTo(nothing(undefined, loc), result.sort).expr,
-        };
-        statements.push({ kind: 'const', name: result.name, expr, loc });
-      }
-      statements.push({ kind: 'write', object: array, field: 'length', value, loc });
-      return statements;
+      const size = arrayLength(array, false, field('length', lengthField, node));
+      const last =
+        result &&
+        ((test: Expr, index: Expr): Stmt => {
+          context.readsCell = context.indexedCell = node;
+          const key = field(cellsOf(result.element), { sort: result.element }, node);
+          onPage(target, key, node);
+          accesses.push({ root: target.object!.path, key, kind: 'read', array: { field: target.object!.field } });
+          const last: Typed = {
+            sort: result.element,
+            expr: { kind: 'field', object: array, field: key, index, loc },
+          };
+          const expr: Expr = {
+            kind: 'conditional',
+            test,
+            loc,
+            yes: narrowTo(last, result.sort).expr,
+            else: narrowTo(nothing(undefined, loc), result.sort).expr,
+          };
+          return { kind: 'const', name: result.name, expr, loc };
+        });
+      return [{ kind: 'const', name, expr: target.expr, loc }, ...popArray(array, size, last)];
     }
 
     /** Add elements to an array in a field. The model has the new length, and the new elements if they are scalars. */
@@ -4141,17 +4144,8 @@ function lowerWith(
       // JavaScript reads the field first, and the length after the arguments.
       const name = '#array' + temporaries++;
       const array: Expr = { kind: 'var', name, loc };
-      const read: Expr = { kind: 'field', object: array, field: field('length', lengthField, node), loc };
+      const read = arrayLength(array, false, field('length', lengthField, node));
       const size = '#length' + temporaries++;
-      const end: Expr = { kind: 'var', name: size, loc };
-      const after = (i: number): Expr => ({
-        kind: 'binary',
-        op: '+',
-        left: end,
-        right: { kind: 'literal', value: i, loc },
-        loc,
-      });
-      const longer = after(args.length);
       const tuple = tupleElement(annotation);
       const values = args.map((arg) => {
         if (!tuple || !ts.isArrayLiteralExpression(arg)) return evaluated(arg);
@@ -4164,33 +4158,14 @@ function lowerWith(
         // Evaluate each argument in order, but grow the array by only one per tuple.
         return arg.elements.flatMap((element, i) => evaluated(element, jsdocNumericName(tuple.elements[i])));
       });
-      const limit: Expr = { kind: 'literal', value: 0xffffffff, loc };
+      const cells = scalar ? cellsOf(elementSort(scalar)) : undefined;
+      const elementsSaved = values.map(([value]): Expr | undefined =>
+        value?.kind === 'const' ? { kind: 'var', name: value.name, loc } : undefined,
+      );
       return [
         { kind: 'const', name, expr: target.expr, loc },
         ...values.flat(),
-        { kind: 'const', name: size, expr: read, loc },
-        {
-          kind: 'assert',
-          expr: { kind: 'binary', op: '<=', left: longer, right: limit, loc },
-          refinement: 'uint32',
-          loc,
-        },
-        { kind: 'write', object: array, field: 'length', value: longer, loc },
-        // The engine leaves these out if nothing reads an element.
-        ...values.flatMap(([value], i): Stmt[] =>
-          scalar && value?.kind === 'const'
-            ? [
-                {
-                  kind: 'write',
-                  object: array,
-                  field: cellsOf(elementSort(scalar)),
-                  index: after(i),
-                  value: { kind: 'var', name: value.name, loc },
-                  loc,
-                },
-              ]
-            : [],
-        ),
+        ...pushArray(array, read, size, cells, elementsSaved, 'uint32'),
       ];
     }
 

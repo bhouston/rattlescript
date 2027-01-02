@@ -2,6 +2,7 @@
 // Length is a field of the array, so aliases share it. The elements form a map
 // keyed by array identity and integer index. Only in-bounds keys can be read.
 import ts from 'typescript';
+import { arrayLength as size, popArray, pushArray } from './object-fields.js';
 import { isGeneric, type Expr, type HeapField, type Shape, type Sort, type Stmt } from '@verifyscript/ir';
 import { sortedNumbers } from './comparators.js';
 import type { Scope } from './loop-inference.js';
@@ -24,13 +25,6 @@ const op = (operator: string, left: Expr, right: Expr): Expr => ({
   loc: left.loc,
 });
 const number = (value: number, at: Expr): Expr => ({ kind: 'literal', value, loc: at.loc });
-const size = (object: Expr, entry = false): Expr => ({
-  kind: 'field',
-  object,
-  field: 'length',
-  entry,
-  loc: object.loc,
-});
 const inside = (index: Expr, length: Expr) => op('&&', op('>=', index, number(0, index)), op('<', index, length));
 
 /** Arrays can alias even across different parameter names and object paths. */
@@ -133,10 +127,7 @@ export function moveElements(
   const choose = (test: Expr, yes: Expr, no: Expr): Expr => ({ kind: 'conditional', test, yes, else: no, loc });
   if (arrayChange(call) === 'pop') {
     if (call.arguments.length) fail(call, 'Call pop without arguments');
-    const length = size(array);
-    const value = choose(op('>', length, zero), op('-', length, number(1, array)), zero);
-    statements.push({ kind: 'write', object: array, field: 'length', value, loc });
-    return statements;
+    return [...statements, ...popArray(array, size(array))];
   }
   if (arrayChange(call) === 'sort') {
     const comparator = call.arguments[0];
@@ -273,6 +264,15 @@ export function writeArray(
       : save(lowering.expected(arg, scope, {}, sort));
   });
   if (!values.length) return before;
+  if (!at) {
+    // projectedRecords admits exactly one push per input record.
+    const source = lowering.fn.records?.find((record) => record.array);
+    const refinement =
+      source && object.kind === 'var'
+        ? `uint32. To push one value per record, prove ${object.name}.length + ${source.name}.length <= 4294967295 before the loop`
+        : `uint32. Before push, prove that the array length is at most ${0xffffffff - values.length}`;
+    return [...before, ...pushArray(array, size(array), lowering.freshCallbackBinding(), item, values, refinement)];
+  }
   const length = save(size(array));
   const next = op('+', length, number(values.length, length));
   // In xs[xs.length] = rhs the key is computed before rhs, unlike push.
@@ -280,15 +280,9 @@ export function writeArray(
     before.push({ kind: 'assert', expr: op('===', key, length), refinement: 'unchanged array length', loc });
   const overwrite = !append && key;
   const test = overwrite ? inside(overwrite, length) : op('<=', next, number(0xffffffff, length));
-  // projectedRecords admits exactly one push per input record.
-  const source = !at && lowering.fn.records?.find((record) => record.array);
   const refinement = overwrite
     ? 'array index in bounds'
-    : append
-      ? 'uint32. To append at the length, prove that the array length is less than 4294967295'
-      : source && object.kind === 'var'
-        ? `uint32. To push one value per record, prove ${object.name}.length + ${source.name}.length <= 4294967295 before the loop`
-        : `uint32. Before push, prove that the array length is at most ${0xffffffff - values.length}`;
+    : 'uint32. To append at the length, prove that the array length is less than 4294967295';
   before.push({ kind: 'assert', expr: test, refinement, loc });
   values.forEach((value, i) => {
     const index = key ?? (i ? op('+', length, number(i, length)) : length);

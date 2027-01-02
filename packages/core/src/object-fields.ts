@@ -233,3 +233,53 @@ export function writeSaved(slot: Slot, name: string, loc: Expr['loc']): Stmt[] {
   result.push({ kind: 'write', object, field: key, value, loc, ...(objectParameter && { objectParameter }) });
   return result;
 }
+
+export function arrayLength(object: Expr, entry = false, field = 'length'): Expr {
+  return { kind: 'field', object, field, entry, loc: object.loc };
+}
+
+/** Read the last cell, if requested, before shrinking. Empty arrays keep length zero. */
+export function popArray(array: Expr, length: Expr, last?: (present: Expr, index: Expr) => Stmt): Stmt[] {
+  const { loc } = array;
+  const zero: Expr = { kind: 'literal', value: 0, loc };
+  const present: Expr = { kind: 'binary', op: '>', left: length, right: zero, loc };
+  const index: Expr = { kind: 'binary', op: '-', left: length, right: { kind: 'literal', value: 1, loc }, loc };
+  const value: Expr = { kind: 'conditional', test: present, yes: index, else: zero, loc };
+  return [...(last ? [last(present, index)] : []), { kind: 'write', object: array, field: 'length', value, loc }];
+}
+
+/** The caller saves the array and arguments in source order. Only then does push read
+ * the length. Grow first so every write is in bounds, including the last one. A
+ * record or tuple can occupy a position without a readable scalar value. */
+export function pushArray(
+  array: Expr,
+  length: Expr,
+  name: string,
+  cells: string | undefined,
+  values: readonly (Expr | undefined)[],
+  refinement: string,
+): Stmt[] {
+  const { loc } = array;
+  const end: Expr = { kind: 'var', name, loc };
+  const after = (i: number): Expr => ({
+    kind: 'binary',
+    op: '+',
+    left: end,
+    right: { kind: 'literal', value: i, loc },
+    loc,
+  });
+  const next = after(values.length);
+  return [
+    { kind: 'const', name, expr: length, loc },
+    {
+      kind: 'assert',
+      expr: { kind: 'binary', op: '<=', left: next, right: { kind: 'literal', value: 0xffffffff, loc }, loc },
+      refinement,
+      loc,
+    },
+    { kind: 'write', object: array, field: 'length', value: next, loc },
+    ...values.flatMap((value, i): Stmt[] =>
+      cells && value ? [{ kind: 'write', object: array, field: cells, index: i ? after(i) : end, value, loc }] : [],
+    ),
+  ];
+}
