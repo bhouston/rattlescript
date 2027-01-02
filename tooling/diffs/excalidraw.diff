@@ -19,21 +19,6 @@ index 0ed317a..8d29b31 100644
 +    "verify": "vsc check --heap-size 4g -p verifyscript.tsconfig.json"
    }
  }
-diff --git a/packages/laser-pointer/src/math.ts b/packages/laser-pointer/src/math.ts
-index 5328317..934c4cd 100644
---- a/packages/laser-pointer/src/math.ts
-+++ b/packages/laser-pointer/src/math.ts
-@@ -68,6 +68,10 @@ export function angle(p: Point, p1: Point, p2: Point): number {
-   );
- }
- 
-+/**
-+ * @requires Number.isFinite(a)
-+ * @ensures -Math.PI <= result && result <= Math.PI
-+ */
- export function normAngle(a: number): number {
-   return Math.atan2(Math.sin(a), Math.cos(a));
- }
 diff --git a/pnpm-lock.yaml b/pnpm-lock.yaml
 index 26db6b4..114a9bd 100644
 --- a/pnpm-lock.yaml
