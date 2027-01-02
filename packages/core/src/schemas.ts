@@ -1,6 +1,6 @@
 import { basename } from 'node:path';
 import ts from 'typescript';
-import { hasStoreChecks, shapeStore } from './class-fields.js';
+import { hasStoreChecks, shapeStore, uninitializedKey } from './class-fields.js';
 import type { TrustedDeclaration, Expr, Location, Nullable, Param, Scalar, Shape, Sort } from '@verifyscript/ir';
 import {
   isNullable,
@@ -362,6 +362,10 @@ function schemaOfType(
         if (record && agrees(record, value, checker)) {
           requireProvider(provider, checker, type);
           for (const key of record.fields!.keys()) {
+            // A mapped property can lack a valueDeclaration. The ordinary
+            // missingMember lookup needs one, so conservatively check by key.
+            const missing = uninitializedKey(key, checker);
+            if (missing) fail(type, `A class can expose ${key} before initialization. ${missing}`);
             const problem = shapeStore(value, key, checker);
             if (problem) fail(type, problem);
           }

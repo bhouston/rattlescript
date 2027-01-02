@@ -1031,7 +1031,7 @@ export function earlyReads(files: Iterable<ts.SourceFile>, checker: ts.TypeCheck
       member.named(file, cls, key)
     );
   };
-  return { early: found, unset, member: member.of };
+  return { early: found, unset, member: member.of, uninitialized: member.uninitialized };
 }
 
 // A derived class can copy an unset field into one of its own fields without changing
@@ -1139,7 +1139,7 @@ function missingMembers(
   checker: ts.TypeChecker,
   left: ReadonlyMap<ts.ClassLikeDeclaration, ReadonlyMap<string, string>>,
 ) {
-  const keys = new Set([...left.values()].flatMap((fields) => [...fields.keys()]));
+  const keys = new Map([...left.values()].flatMap((fields) => [...fields]));
   let missing: Map<ts.Node, string> | undefined;
   const find = () => {
     const found = new Map<ts.Node, string>();
@@ -1178,7 +1178,7 @@ function missingMembers(
     for (let size = -1; size !== found.size;) {
       size = found.size;
       for (const [from, types] of uses)
-        for (const key of keys) {
+        for (const key of keys.keys()) {
           const message = why(from, key);
           if (!message) continue;
           for (const to of types) {
@@ -1209,7 +1209,7 @@ function missingMembers(
     const declaration = symbol && checker.getDeclaredTypeOfSymbol(symbol).getProperty(key)?.valueDeclaration;
     return declaration && of(declaration);
   };
-  return { of, named };
+  return { of, named, uninitialized: keys };
 }
 
 /**

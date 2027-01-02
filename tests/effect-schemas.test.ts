@@ -474,6 +474,19 @@ started(x);`,
   );
   expect(getter.verified).toEqual([]);
   expect(getter.messages.join()).toContain('getter or a setter');
+  const early = await check(
+    imported +
+      `/** @ensures typeof result === 'number' */
+  export function read(job: Job): number { return job.attempts; }
+  export class Early {
+    id=''; ready=true; attempts: number;
+    constructor(){ read(this); this.attempts=1; }
+  }`,
+    {},
+    folder + '/early.ts',
+  );
+  expect(early.verified).toEqual([]);
+  expect(early.messages.join()).toContain('expose attempts before initialization');
   const alias = await run(
     'alias',
     `function change(x: Job) { const wider: {attempts: number|string}=x; wider.attempts='bad'; }`,

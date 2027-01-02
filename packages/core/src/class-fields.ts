@@ -42,6 +42,8 @@ export const registerClasses = (program: ts.Program) => programs.set(program.get
 interface MissingValues {
   /** For a field of a class at the top level of a file. */
   unset: (file: string, cls: string, key: string) => string | undefined;
+  /** Class fields read before initialization, by key for mapped types without a property signature. */
+  uninitialized: ReadonlyMap<string, string>;
   /** For a member of an interface or of a type such as `{ x: number }`. */
   member: (declaration: ts.Node) => string | undefined;
 }
@@ -55,12 +57,15 @@ type FieldQuestion = (
 const wrongValues = new WeakMap<ts.TypeChecker, FieldQuestion>();
 /** Give what finds the code of a program that stores a value of another type in a field of a class. */
 export const registerWrong = (checker: ts.TypeChecker, found: FieldQuestion) => wrongValues.set(checker, found);
-export const hasStoreChecks = (checker: ts.TypeChecker) => wrongValues.has(checker);
+
 export const shapeStore = (type: ts.Type, key: string, checker: ts.TypeChecker, explicitResult = false) =>
   wrongValues.get(checker)?.(type, key, false, explicitResult);
 const missingValues = new WeakMap<ts.TypeChecker, MissingValues>();
 /** Give what the constructors of a program leave without a value. */
 export const registerMissing = (checker: ts.TypeChecker, found: MissingValues) => missingValues.set(checker, found);
+export const hasStoreChecks = (checker: ts.TypeChecker) => wrongValues.has(checker) && missingValues.has(checker);
+export const uninitializedKey = (key: string, checker: ts.TypeChecker) =>
+  missingValues.get(checker)?.uninitialized.get(key);
 export const missingMember = (declaration: ts.Node, checker: ts.TypeChecker) =>
   missingValues.get(checker)?.member(declaration);
 
