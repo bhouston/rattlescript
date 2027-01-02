@@ -16,6 +16,8 @@ Every step is driven by `analyze` in [pipeline.ts](https://github.com/bhouston/v
 | `checkProgram` maps results to the original file | 6           |
 | `emitOutputs`, only for a build                  | 6           |
 
+With `assumeStableGlobals`, `lower` discounts potential built-in replacements through parameters of unrelated modules. Named writes and writes in the current group still count. The checker records the assumption on every proof and separates session caches by this option.
+
 With `workers` above one, `checkProgram` uses `parallelGroups` to schedule independent groups from `connectedFiles`. The coordinator owns the TypeScript program and checks stores across the whole project. Each solver process gets one complete lowered group at a time, including its callees and policy decisions. Node's advanced IPC serialization preserves shared IR objects, maps and big integers. Each process has a private Z3 module, and its proofs have the same trust as local solver results. If numeric widening needs the original source, the coordinator discards that attempt and solves the group locally. Reports and summaries follow group order. A worker failure stops the check. Modes that need a live proof cache, evidence, replay or clause identities stay sequential.
 
 The explicit `vsc test` command starts outside this pipeline. In the CLI, `test-plan.ts` reads parameter types and JSDoc clauses from syntax. It uses the same `implies` rewrite as the verifier so the second argument runs only when the first holds. A separate Node process runs `test-worker.ts` to generate, execute and reduce calls. The CLI can consult `verify` after a failure to flag a possible wrong proof. No test observation is evidence for a proof.

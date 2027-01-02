@@ -761,6 +761,7 @@ async function checkGroup(
       browserArguments,
       (file) => !!parsedSource(file)?.replacesText,
       !config.projected && config.closedHelperImports,
+      config.assumeStableGlobals,
     );
   if (sources.length !== files.length) {
     // The other problems of the modules, so that one run lists them all.
@@ -1082,6 +1083,8 @@ function proofLevel(item: Assumptions): NonNullable<CompileReport['proofLevels']
   if (item.closedCollectionImports) reasons.push('all readonly set and map imports are known');
   if (item.closedRegexImports) reasons.push('all regular expression imports are known');
   if (item.closedHelperImports) reasons.push('all default helper imports are known');
+  if (item.assumeStableGlobals)
+    reasons.push('writes through parameters in unrelated modules leave globals and built-ins unchanged');
   if (item.inverseTrig) reasons.push('inverse trigonometric accuracy of ' + item.inverseTrig.implementation);
   if (item.smallAngleTrig) reasons.push('trigonometric accuracy of ' + item.smallAngleTrig.implementation);
   if (item.instanceFields)
@@ -1110,6 +1113,7 @@ function describeProofs(
       ...(config.closedCollectionImports && !config.projected && { closedCollectionImports: true as const }),
       ...(config.closedRegexImports && !config.projected && { closedRegexImports: true as const }),
       ...(config.closedHelperImports && !config.projected && { closedHelperImports: true as const }),
+      ...(config.assumeStableGlobals && { assumeStableGlobals: true as const }),
       ...(config.inverseTrigImplementation &&
         item.trusted.some(({ name }) => name === 'Math.asin' || name === 'Math.acos') && {
           inverseTrig: { implementation: config.inverseTrigImplementation, maxAbsError: 2 ** -40 },
@@ -2230,7 +2234,7 @@ function validate(paths: string[], build: boolean, config: Options) {
 export async function analyze(
   paths: string[],
   build: boolean,
-  config: CompileOptions,
+  options: CompileOptions,
   // `kinds` keeps the kind of each solver failure in the report.
   {
     source: proposal,
@@ -2239,6 +2243,7 @@ export async function analyze(
     ...collectors
   }: Collectors & { source?: string; kinds?: boolean; useFrames?: boolean } = {},
 ): Promise<CompileReport> {
+  const config = options.assumeStableGlobals ? { ...options, proofLevels: true } : options;
   validate(paths, build, config);
   const settings = { ...checkSettings(config), useFrames };
   const {

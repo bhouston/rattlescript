@@ -108,6 +108,8 @@ export interface Options {
   inverseTrigImplementation?: string;
   /** Expand direct calls to verified functions without a decreases measure. */
   inlineCalls?: boolean;
+  /** Assume other modules cannot replace built-ins through their parameters. */
+  assumeStableGlobals?: boolean;
   /** Assume all consumers of exported regular expressions are supplied and use static ES module imports. */
   closedRegexImports?: boolean;
   /** Assume every consumer of exported readonly sets and maps is supplied and uses static ES imports. */
@@ -354,6 +356,7 @@ export function createVerificationSession() {
         closedRegexImports: config.closedRegexImports,
         closedCollectionImports: config.closedCollectionImports,
         closedHelperImports: config.closedHelperImports,
+        assumeStableGlobals: config.assumeStableGlobals,
         strictStores: config.strictStores,
         requireCertificates: config.requireCertificates,
         failFast: config.failFast,

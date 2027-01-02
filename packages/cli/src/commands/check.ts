@@ -68,6 +68,10 @@ export const command = defineCommand({
         conflicts: ['watch', 'review', 'review-changes', 'gen-tests', 'evidence', 'assumptions', 'isolated'],
         describe: 'Check loop annotations from a separate JSON file together with one TypeScript file',
       },
+      'assume-stable-globals': {
+        type: 'boolean',
+        describe: 'Assume other modules cannot replace built-ins through their parameters',
+      },
       'strict-stores': {
         type: 'boolean',
         describe: 'Experimentally reject field proofs when the checker cannot account for writes to the field',
@@ -223,6 +227,7 @@ export const command = defineCommand({
     options.workers = args.workers;
     options.proofLevels = true;
     options.isolated = args.isolated;
+    options.assumeStableGlobals = args.assumeStableGlobals;
     options.strictStores = args.strictStores;
     options.closedRegexImports = args.closedRegexImports;
     options.closedCollectionImports = args.closedCollectionImports;

@@ -48,6 +48,7 @@ export const schema = z
     json: flag,
     all: flag,
     contractsOnly: flag,
+    assumeStableGlobals: flag,
     strictStores: flag,
     closedRegexImports: flag,
     closedCollectionImports: flag,
