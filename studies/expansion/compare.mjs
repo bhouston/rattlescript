@@ -1,21 +1,23 @@
 import { deepStrictEqual } from 'node:assert';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
-import { assurance } from './assurance.mjs';
+import { measure } from './measurement.mjs';
 import { check as runCheck } from './check.mjs';
 import { checkInventory } from './inventory.mjs';
 import { compareEffects, compareStores } from './strict-stores.mjs';
 
 const [name, directory, mode] = process.argv.slice(2);
-if (mode !== undefined && !['--strict-stores', '--frames', '--identity'].includes(mode))
+if (mode !== undefined && !['--strict-stores', '--frames', '--identity', '--publication'].includes(mode))
   throw new Error('Unknown study mode ' + mode);
 const here = import.meta.dirname;
 const projects = JSON.parse(readFileSync(join(here, 'projects.json'), 'utf8'));
 if (!Object.hasOwn(projects, name) || !directory) throw new Error('Expected a study name and a disposable checkout');
 const { manager, setup } = projects[name];
 const cli = resolve(here, '../../packages/cli/dist/cli.js');
+const measurement = 'study-results/measurement.json';
+rmSync(measurement, { force: true });
 const cwd = realpathSync(directory);
 
 function run(command, params, from = cwd) {
@@ -84,16 +86,21 @@ if (mode === '--frames' || mode === '--identity') {
     comparison.gained.length,
     'gained',
   );
-} else if (projects[name].upstreamProofs) {
-  const report = review('upstream');
-  deepStrictEqual(report.diagnostics, []);
-  deepStrictEqual(report.verified.toSorted(), projects[name].upstreamProofs.toSorted());
-  const contracted = report.summaries.filter((s) => s.postconditions > s.trivialPostconditions);
-  deepStrictEqual(contracted.map((s) => s.name).toSorted(), projects[name].upstreamProofs.toSorted());
-} else if (projects[name].proofs) {
-  checkInventory(cwd, projects[name], review('fork'));
 } else {
-  throw new Error('No study inventory for ' + name);
+  const project = projects[name];
+  const report = review(project.upstreamProofs ? 'upstream' : 'fork');
+  const result = measure(name, project, cwd, report, process.env.MODULAR === 'true' && !mode ? 'modular' : 'default');
+  writeFileSync('study-results/assurance.json', JSON.stringify(result.assurance, null, 2) + '\n');
+  if (mode === '--publication') {
+    if (project.upstreamProofs) {
+      deepStrictEqual(report.diagnostics, []);
+      deepStrictEqual(report.verified.toSorted(), project.upstreamProofs.toSorted());
+      const contracted = report.summaries.filter((s) => s.postconditions > s.trivialPostconditions);
+      deepStrictEqual(contracted.map((s) => s.name).toSorted(), project.upstreamProofs.toSorted());
+    } else checkInventory(cwd, project, report);
+  }
+  console.log(result.proofs.length, 'contracted proofs,', result.counterexamples.length, 'counterexample sites');
+  writeFileSync(measurement, JSON.stringify(result, null, 2) + '\n');
 }
 
 function review(label) {
@@ -101,8 +108,7 @@ function review(label) {
   // summaries, strengths and metrics count each result in the appropriate scope.
   const report = verify(label, ['--review']);
   copyFileSync('study-results/' + label + '.json', 'study-results/strength.json');
-  writeFileSync('study-results/assurance.json', JSON.stringify(assurance([report]), null, 2) + '\n');
-  const { strength } = report;
+  const { strength = [] } = report;
   const counts = Object.groupBy(strength, ({ status }) => status);
   const restated = strength.filter((item) => item.status === 'exact' && item.restated).length;
   console.log(

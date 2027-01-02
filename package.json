@@ -9,6 +9,7 @@
   },
   "type": "module",
   "scripts": {
+    "studies": "node studies/integration/run.mjs",
     "build": "pnpm --filter verifyscript... --filter @verifyscript/typescript-plugin run build",
     "test": "pnpm build && vitest run",
     "check": "tsx packages/cli/src/cli.ts check",

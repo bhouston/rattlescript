@@ -5,6 +5,7 @@ import { afterAll, expect, test } from 'vitest';
 import { assurance } from './assurance.mjs';
 import { check } from './check.mjs';
 import { checkInventory } from './inventory.mjs';
+import { measure } from './measurement.mjs';
 import { reviewCounts } from './review-counts.mjs';
 import { compareEffects } from './strict-stores.mjs';
 
@@ -58,6 +59,7 @@ test('one root config merges overlapping group reviews and retains all worker me
   const inventory = { roots: ['a.ts', 'b.ts'], total: 2, proofs: ['a.ts#same', 'b.ts#same'] };
   expect(reviewed.groups.map((g) => g.verified)).toEqual([2, 1]);
   checkInventory(target, inventory, reviewed);
+  expect(measure('example', { ref: 'commit' }, target, reviewed).proofs).toEqual(inventory.proofs);
   expect(assurance([reviewed]).functional).toMatchObject({ total: 2, conditional: 2 });
   expect(reviewCounts([reviewed], inventory)).toMatchObject({ conditional: 2, missing: 0 });
   const measured = check(target, join(cwd, 'metrics'), cli, ['--study-metrics']);

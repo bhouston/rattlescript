@@ -1,0 +1,73 @@
+{
+  "d3-array": {
+    "ref": "0cd010131fc2fbc71523646e6179523b02ea89eb",
+    "expectations": [
+      {
+        "target": "src/every.js#everyValues",
+        "feature": "arrays",
+        "expect": "verified"
+      },
+      {
+        "target": "src/ascending.js#ascending",
+        "feature": "comparisons",
+        "expect": "verified"
+      }
+    ],
+    "args": ["--isolated", "--mixed"]
+  },
+  "d3-ease": {
+    "ref": "2d5e0e8821c8339b5b85d4242ba53b067058d364",
+    "expectations": [
+      {
+        "target": "src/linear.js#linear",
+        "feature": "numbers",
+        "expect": "verified"
+      }
+    ],
+    "args": []
+  },
+  "simple-statistics": {
+    "ref": "ad3a0ebff8a77a73c3da77e596ca54ae6c894f85",
+    "expectations": [
+      {
+        "target": "src/chunk.js#slices",
+        "clause": "bounded",
+        "feature": "arrays",
+        "expect": "verified"
+      }
+    ],
+    "args": ["--isolated"]
+  },
+  "ramda": {
+    "ref": "2b9121410671fb1533469c48bafc72f127fdcc50",
+    "expectations": [
+      {
+        "target": "source/adjust.js#adjustIndex",
+        "feature": "arrays",
+        "expect": "verified"
+      },
+      {
+        "target": "source/applyTo.js#applyToValue",
+        "feature": "callbacks",
+        "expect": "verified"
+      }
+    ],
+    "args": ["--isolated"]
+  },
+  "underscore": {
+    "ref": "8a8d9930ea2b408335baff121b64fd2368f9d659",
+    "expectations": [
+      {
+        "target": "modules/isNull.js#isNull",
+        "feature": "narrowing",
+        "expect": "verified"
+      },
+      {
+        "target": "modules/isUndefined.js#isUndefined",
+        "feature": "narrowing",
+        "expect": "verified"
+      }
+    ],
+    "args": ["--isolated"]
+  }
+}

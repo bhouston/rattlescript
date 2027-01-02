@@ -2,6 +2,12 @@
 
 A reader should be able to clone a project, install its dependencies and run one command to see what VerifyScript proves and which contracts fail.
 
+## When to revisit a study
+
+Publish once and keep the evidence for that release. Revisit a study to correct a factual error, repair a broken reproduction or report a new investigation. A new VerifyScript release, a changed diagnostic or a different proof count in a survey creates no obligation to refresh it.
+
+Use the [CI strategy](CI_CASE_STUDY_STRATEGY.md) to protect a verifier feature. Test pins, options and expectations live separately. A published study needs no integration entry, and adding a regression test requires no edits to the reader's branch or page.
+
 ## Publication requirements
 
 ### 1. Prepare the branch
@@ -29,7 +35,7 @@ Use the same command and source files in the project’s own CI. Never require p
 
 ### 3. Check the contracts and findings
 
-- Start with documented behavior. Cover boundary values, mutation, aliasing and error cases. Preserve the original behavior and existing proofs. Keep valid failing examples in the normal run. Never narrow a precondition just to make a failure disappear.
+- Start with documented behavior. Cover boundary values, mutation, aliasing and error cases. Preserve the original behavior and intended guarantees. Investigate changed proofs and document any genuine loss of coverage. Keep valid failing examples in the normal run. Never narrow a precondition just to make a failure disappear.
 - Use only VerifyScript’s contract review, replay and [generated inputs](packages/docs/docs/generated-inputs.md) to challenge the claims. Test discovery with a new annotated file and confirm that a deliberately false claim fails. Remove that temporary control before committing.
 - Count a bug once per mistake, even when it affects several functions. Confirm it through the original public API and check that the project did not intend the behavior. Count only findings made during the study. Keep uncertain cases separate.
 - Reproduce verifier bugs, confusing diagnostics and coverage blockers on the release and current main. Search open and closed issues first. File new cases in [VerifyScript](https://github.com/bhouston/verifyscript/issues) with a minimal example, command, actual and expected results, affected scope and appropriate labels. Prioritize false proofs and label them `bug` and `soundness`.
@@ -58,6 +64,8 @@ Omit proof-level tables, shared-input tutorials, integration history, locations 
 
 ### 5. Publish and verify
 
-Reproduce the page from a clean checkout. Compare exact declarations and diagnostics with the prior inventory. See [what case-study CI checks](CI_CASE_STUDY_STRATEGY.md). Count each eligible production implementation with a verified nontrivial postcondition once. Extra clauses, aliases and generated helpers add no coverage. Keep interrupted results out of completed totals.
+Reproduce the page from a clean checkout with the locked dependencies and the reader's command. Record the source revision, published verifier version, command, exit status and findings with the study evidence. If the project has moved since publication, use that recorded revision to reproduce the original result. On a deliberate refresh, explain changed outcomes from the actual reports. A development build's survey cannot substitute for this check.
+
+Count each eligible production implementation with a verified nontrivial postcondition once. Extra clauses, aliases and generated helpers add no coverage. Keep interrupted results out of completed totals.
 
 Update the [manifest](studies/expansion/projects.json), [review evidence](studies/expansion/PROOF_REVIEW.md), page, index, homepage and sidebar as applicable. Follow [AGENTS.md](AGENTS.md) for counts, CI and promotion. Run the inventory tests, submit a draft PR against `next`, and check the live page after promotion and deployment.

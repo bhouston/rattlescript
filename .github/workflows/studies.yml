@@ -1,5 +1,7 @@
 name: Study coverage
 on:
+  schedule:
+    - cron: '23 5 * * *'
   workflow_dispatch:
     inputs:
       studies:
@@ -44,6 +46,7 @@ jobs:
     timeout-minutes: ${{ (matrix.name == 'motion' || matrix.name == 'react-three-fiber') && 120 || 60 }}
     strategy:
       fail-fast: false
+      max-parallel: 6
       matrix:
         include: ${{ fromJSON(needs.list.outputs.targets) }}
     name: ${{ matrix.name }}
@@ -53,13 +56,13 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup
       - uses: actions/checkout@v7
-        if: inputs.effects != 'off'
+        if: inputs.effects && inputs.effects != 'off'
         with:
           ref: 8c485c92530067e957ef8b96ab590355a590349f
           path: baseline
           persist-credentials: false
       - name: Build the comparison verifier
-        if: inputs.effects != 'off'
+        if: inputs.effects && inputs.effects != 'off'
         working-directory: baseline
         run: |
           pnpm install --frozen-lockfile
@@ -71,7 +74,7 @@ jobs:
           path: target
           persist-credentials: false
       - env:
-          MODULAR: ${{ inputs.modular && inputs.effects == 'off' && !inputs.strict_stores }}
+          MODULAR: ${{ inputs.modular && (!inputs.effects || inputs.effects == 'off') && !inputs.strict_stores }}
         run: node studies/expansion/compare.mjs "${{ matrix.name }}" target ${{ inputs.effects == 'frames' && '--frames' || inputs.effects == 'identity' && '--identity' || inputs.strict_stores && '--strict-stores' || '' }}
       - uses: actions/upload-artifact@v7
         if: always()
@@ -79,8 +82,53 @@ jobs:
           name: ${{ matrix.name }}
           path: study-results/
           if-no-files-found: ignore
+      - uses: actions/upload-artifact@v7
+        if: success() && (!inputs.effects || inputs.effects == 'off') && !inputs.strict_stores
+        with:
+          name: measurement-${{ matrix.name }}
+          path: study-results/measurement.json
+          if-no-files-found: error
+          retention-days: 2
+          overwrite: true
+  summary:
+    needs: [list, study]
+    if: always() && needs.list.result == 'success' && (!inputs.effects || inputs.effects == 'off') && !inputs.strict_stores
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: '.nvmrc'
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: measurement-*
+          path: measurements
+      - name: Find the previous full survey on next
+        if: ${{ !inputs.modular }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          previous=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=study-history&per_page=100" \
+            --jq ".artifacts | map(select(.expired == false and .workflow_run.head_branch == \"next\" and .workflow_run.id < $GITHUB_RUN_ID)) | max_by(.workflow_run.id).workflow_run.id // empty")
+          if [ -n "$previous" ]; then
+            gh run download "$previous" -n study-history -D previous
+          fi
+      - name: Summarize complete measurements and identify missing projects
+        env:
+          TARGETS: ${{ needs.list.outputs.targets }}
+        run: node studies/expansion/history.mjs
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ github.ref == 'refs/heads/next' && !inputs.studies && !inputs.modular && 'study-history' || 'study-comparison' }}
+          path: survey/
+          overwrite: true
   reviews:
-    if: inputs.studies == '' && inputs.effects == 'off' && !inputs.strict_stores
+    if: inputs.studies == '' && (!inputs.effects || inputs.effects == 'off') && !inputs.strict_stores
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
