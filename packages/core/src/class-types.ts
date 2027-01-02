@@ -733,6 +733,8 @@ export function standInForClass(
           ? `this must be that class or one that extends it, not ${type}`
           : `${literal || partsOf(given, checker).includes(own) ? 'this' : 'what this holds or returns'} must be an object made with new, not ${literal ? 'an object literal' : 'a value of type ' + type}`;
         const unseen = classesOf(own, checker).map((c) => {
+          // JavaScript constructor functions can have a class type, without a class declaration's members.
+          if (!ts.isClassLike(c)) return '. Its constructor is not declared as a class';
           const other = replaced(c);
           return other ? '. ' + other : unseenBase(c, checker);
         });
