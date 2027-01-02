@@ -20,7 +20,7 @@ The workflow reads [projects.json](studies/expansion/projects.json), checks out 
 
 The [report reader](studies/expansion/check.mjs) accepts a complete report from exit code 0 or 1 so that a failed proof can be inspected. A crash, incomplete report, malformed output or other exit code fails the job. The subsequent assertions require **zero diagnostics** for either manifest format.
 
-- **66 study forks** use `proofs`. The [inventory check](studies/expansion/inventory.mjs) recounts function bodies under the production roots and requires the recorded total. It compares the exact set of source paths and function names with verified, nontrivial postconditions. It rejects duplicate proofs, proofs outside the inventory and summaries without matching verified names.
+- **66 study forks** use `proofs`. The [inventory check](studies/expansion/inventory.mjs) recounts function bodies under the production roots and requires the recorded total. It compares the exact set of source paths and function names with verified, nontrivial postconditions. Each counted summary needs a matching verified name. Duplicate proofs and proofs outside the inventory fail the check. Additional verified names without qualifying postconditions do not count.
 - **14 projects with their own contracts** use `upstreamProofs`. Both the verified names and the names with nontrivial postconditions must match the saved list. These checks do not compare a separate production total.
 
 For example, if the inventory expects `parse` and `format`, proving `parse` and `print` still fails. Proving all three also fails. Proof levels, contract strength and assurance measurements are saved for review. The default inventory check does not require those measurements to remain identical.
@@ -36,4 +36,14 @@ A full ordinary run also calls [extra-reviews.ts](scripts/extra-reviews.ts) for 
 
 Check the failing step first. Installation failures, job timeouts, incomplete reports, diagnostics and inventory differences can all turn a job red. A red job alone cannot establish that the verifier regressed. A green job cannot establish that a known bug was reproduced or that every proof is sound.
 
-Open the project artifact to inspect the JSON report, diagnostics and recorded proofs. A stopped check may leave only a partial report. Missing output provides no coverage measurement. The optional modular, strict-store and effects runs answer different comparison questions. See the [study tooling guide](studies/expansion/README.md) for commands and artifacts.
+Open the project artifact to inspect the JSON report, diagnostics and recorded proofs. A stopped check may leave only a partial report. Missing output provides no coverage measurement. See the [study tooling guide](studies/expansion/README.md) for commands and artifacts.
+
+## Which runs are comparable?
+
+Selecting study names limits the manifest jobs and skips both extra reviews. The optional workflow inputs also change what the results mean.
+
+- **Modular** adds `--modular` to the ordinary manifest checks. The same inventory assertions apply.
+- **Strict stores** compares the current build with and without `--strict-stores` and reports gained and lost proofs.
+- **Effects** compares the current build with an older pinned verifier that could disable checked frames or store identity tracking. Other differences between those builds can affect the result.
+
+Strict-store and effects comparisons skip both the ordinary inventory assertions and the extra reviews.

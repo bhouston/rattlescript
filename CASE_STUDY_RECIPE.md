@@ -25,7 +25,7 @@ export default {
 
 A TypeScript `project` already discovers annotated files. Use named `checks` in the same config for groups that need different settings. Choose `isolated` only when its assumptions hold. In isolated checks, `batchSize` controls worker lifetime. Changing it must preserve proof identities, levels and diagnostics. Report differences as bugs. See [configuration](packages/docs/docs/config.md) for these options and resource limits.
 
-Use the same command and source files in CI. Never require patches, rewritten copies, custom runners, file lists maintained by readers or a baseline comparison. A real failure must print the diagnostic and retain the exit status. If the built-in command cannot handle the study, file a VerifyScript issue.
+Use the same command and source files in the project’s own CI. Never require patches, rewritten copies, custom runners, file lists maintained by readers or a baseline comparison. A real failure must print the diagnostic and retain the exit status. If the built-in command cannot handle the study, file a VerifyScript issue.
 
 ### 3. Check the contracts and findings
 
