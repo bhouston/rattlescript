@@ -3,6 +3,7 @@
 // absent, and `heap.ts` holds its properties, each a value that can be anything with the declared type as a fact at entry
 // and an obligation at each write. No other code may run in between, so the function calls none, and none calls it.
 import ts from 'typescript';
+import { absentField, writeSaved } from './object-fields.js';
 import { arrayUnion } from './records.js';
 import { hasError, isAny, nilOf, scalarUnion, type Policy } from './declared-sorts.js';
 import { declaredNames, isEntryCall } from './entry-value.js';
@@ -453,7 +454,6 @@ function forms(
       const op = update.operatorToken.kind;
       const loc = location(update);
       const { name, refinement } = field(target);
-      const literal = (value: null): Expr => ({ kind: 'literal', value, loc });
       const value = convert(lowering.expression(update.right, scope, {}), 'unknown', update.right);
       const before: Expr = { kind: 'field', object: object(target), field: name, loc: location(target) };
       // An assignment that keeps the value stores it again, which changes nothing in a data property.
@@ -462,7 +462,7 @@ function forms(
         [ts.SyntaxKind.EqualsToken]: () => value,
         [ts.SyntaxKind.QuestionQuestionEqualsToken]: () => ({
           kind: 'conditional',
-          test: { kind: 'binary', op: '==', left: before, right: literal(null), loc },
+          test: absentField(before, loc),
           yes: value,
           else: before,
           loc,
@@ -479,11 +479,9 @@ function forms(
       const expr = stored[op]?.() ?? fail(update, `Assign ${target.getText()} ${text}`);
       const id = '#stored' + stores++;
       // Every other function relies on the declared type.
-      const domain = refinement && numericRefinement(refinement, id, loc, false, 'unknown');
       return [
         { kind: 'const', name: id, expr, loc },
-        ...(domain ? [{ kind: 'assert', expr: domain, refinement, loc } as Stmt] : []),
-        { kind: 'write', object: object(target), field: name, value: { kind: 'var', name: id, loc }, loc },
+        ...writeSaved({ object: object(target), key: name, sort: 'unknown', refinement }, id, loc),
       ];
     },
     /** Code that is not checked here could change the properties, also the `toString` of an object. */

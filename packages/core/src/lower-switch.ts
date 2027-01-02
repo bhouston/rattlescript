@@ -56,7 +56,13 @@ export function switchStatement(lowering: Lowering, node: ts.SwitchStatement, sc
   const body = clauses.flatMap((clause, i): Stmt[] => {
     // The clauses share the names of one block. A name of another clause is not in this scope, so its use is an error.
     const inner = new Map(scope);
-    const yes = clause.statements.flatMap((s) => lowering.statement(s, inner));
+    // A caller of a component accessor must rule out the throwing default. A
+    // normal throw alone would end the path without a proof obligation.
+    const yes = clause.statements.flatMap((s): Stmt[] =>
+      lowering.methods && ts.isDefaultClause(clause) && ts.isThrowStatement(s)
+        ? [{ kind: 'assert', expr: constant(false), loc: location(s) }]
+        : lowering.statement(s, inner),
+    );
     return yes.length ? [{ kind: 'if', test: entered(i), yes, else: [], loc: location(clause) }] : [];
   });
   lowering.switches--;
