@@ -17,6 +17,7 @@ import {
   fieldChanges,
   filteredKey,
   heldField,
+  insertionAt,
   modifies,
   placesOf,
   placeValue,
@@ -782,18 +783,11 @@ function changedElement(change: Pick<FieldChange, 'node'>) {
   const keys: (string | undefined)[] = [];
   for (;;) {
     const { parent } = node;
-    if (ts.isElementAccessExpression(parent) && parent.expression === node)
+    if (ts.isElementAccessExpression(parent) && parent.expression === node && !insertionAt(node))
       keys.push(literalKey(parent.argumentExpression));
     else if (!wrapper(parent)) return { node, keys };
     node = parent;
   }
-}
-
-/** The values that a call such as `xs.push(1)` puts in an array. */
-function addedValues({ parent }: ts.Node) {
-  if (!ts.isPropertyAccessExpression(parent) || !ts.isCallExpression(parent.parent)) return;
-  const { text } = parent.name;
-  return parent.parent.arguments.slice(text === 'splice' ? 2 : 0, text === 'fill' ? 1 : undefined);
 }
 
 const lazy = [ts.SyntaxKind.BarBarToken, ts.SyntaxKind.QuestionQuestionToken, ts.SyntaxKind.AmpersandAmpersandToken];
@@ -1385,7 +1379,7 @@ export function wrongStores(
     // If the place has the type of the field, TypeScript reports a wrong value itself.
     const own = typeAt(node, checker);
     if (!type || (!holdsAny(own) && checker.isTypeAssignableTo(own, type))) return;
-    const values = addedValues(node);
+    const values = insertionAt(node)?.values;
     if (!values) return replacedBy(node, placeValue({ node, object: store.object }), type);
     const element = memberType(checker.getNonNullableType(type), undefined);
     for (const value of element ? values : []) {
@@ -1407,7 +1401,7 @@ export function wrongStores(
       path = inElement(path);
     }
     if (!type) return;
-    const added = addedValues(node);
+    const added = insertionAt(node)?.values;
     const pattern = node.parent;
     if (
       ts.isArrayLiteralExpression(pattern) &&
@@ -1444,7 +1438,7 @@ export function wrongStores(
     const value = placeValue(store);
     if (replaces(store.node)) return value ? mismatchAt(typeAt(unwrap(value), checker), target, from) : misfit;
     const { node, keys } = changedElement(store);
-    const values = addedValues(node);
+    const values = insertionAt(node)?.values;
     if (values) keys.push(undefined);
     let type: ts.Type | undefined = target;
     for (const [i, key] of keys.entries()) {
@@ -1898,7 +1892,7 @@ export function wrongStores(
   };
   /** The problem of what the code gives an element, or what a call such as `xs.push(1)` adds to an array. */
   const elementMisfit = (place: ts.Expression, target: ts.Type) => {
-    const values = ts.isElementAccessExpression(place) && replaces(place) ? undefined : addedValues(place);
+    const values = ts.isElementAccessExpression(place) && replaces(place) ? undefined : insertionAt(place)?.values;
     if (!values) return replacedBy(place, placeValue({ node: place, object: place }), target);
     const added = values.map((value) => {
       const type = typeAt(ts.isSpreadElement(value) ? value.expression : value, checker);
@@ -2045,7 +2039,7 @@ export function wrongStores(
   const localAssignments = memo((call: ts.CallExpression) => localAssignment(call, checker));
   const misfitAt = (store: FieldChange, asks: Parameters<typeof misfitOf>[2]) => {
     // `xs.splice(i, 1)` adds nothing.
-    if (addedValues(changedElement(store).node)?.length === 0) return;
+    if (insertionAt(changedElement(store).node)?.values?.length === 0) return;
     const source = store.node.getSourceFile();
     const value = isApart.has(source) ? placeValue(store) : undefined;
     const misfits = misfitsIn(source);
@@ -3230,7 +3224,7 @@ export function wrongStores(
       const elementWrite = () => {
         const { node, keys } = changedElement(store);
         return (
-          addedValues(node) !== undefined ||
+          insertionAt(node)?.values !== undefined ||
           (keys.length === 1 &&
             ts.isElementAccessExpression(node) &&
             !!(typeAt(node.argumentExpression, checker).flags & ts.TypeFlags.NumberLike))
@@ -3258,7 +3252,7 @@ export function wrongStores(
               from!,
               path.every((step) => step !== optional) && isAbout(source, misfit, [key, ...path]) ? misfit : undefined,
             ) ??
-              lostIn(value ? [value] : (addedValues(changedElement(store).node) ?? []), path) ??
+              lostIn(value ? [value] : (insertionAt(changedElement(store).node)?.values ?? []), path) ??
               misfitOf(
                 store.node,
                 misfitsIn(source).filter(
@@ -3410,7 +3404,7 @@ export function wrongStores(
       const { node } = changedElement(store);
       const value = placeValue({ node, object: store.object });
       if (value && objects.has(store.node)) return [{ store: store.node, value, from: [], member: '' }];
-      const values = addedValues(node)?.map((one) => (ts.isSpreadElement(one) ? one.expression : one));
+      const values = insertionAt(node)?.values?.map((one) => (ts.isSpreadElement(one) ? one.expression : one));
       const given = (values ?? (value ? [value] : [])).flatMap((one): (Given & { member: string })[] => [
         { value: one, from: [], member: '' },
         // The place can show an object of a class under the type of an interface.
@@ -3543,7 +3537,7 @@ export function wrongStores(
               });
           const memberErrors =
             direct &&
-            addedValues(store)?.includes(value) &&
+            insertionAt(store)?.values?.includes(value) &&
             appendedCopies(typeAt(store, checker), value, { ...context, passed: names });
           if (memberErrors) {
             for (const [key, message] of memberErrors) {

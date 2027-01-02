@@ -31,18 +31,7 @@ type Read = { owner?: ts.Type | undefined; key: string };
 type Argument = { value?: ts.Expression; type: ts.Type };
 type Reflection = { node: ts.CallExpression; name: string; given: Argument[] };
 
-const mutators = new Set([
-  ...changers,
-  'pop',
-  'shift',
-  'sort',
-  'reverse',
-  'copyWithin',
-  'set',
-  'add',
-  'delete',
-  'clear',
-]);
+const mutators = new Set([...changers, 'pop', 'shift', 'sort', 'reverse', 'copyWithin', 'delete', 'clear']);
 
 export const keyOf = (node: ts.PropertyAccessExpression | ts.ElementAccessExpression) =>
   ts.isPropertyAccessExpression(node)

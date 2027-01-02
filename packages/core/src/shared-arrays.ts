@@ -1,7 +1,7 @@
 import ts from 'typescript';
 import { beforeGuard } from './tested-casts.js';
 import { builtIn } from './extensions.js';
-import { changed, changers, modifies, placeValue, reassigned } from './field-types.js';
+import { changed, containerWrite, modifies, placeValue, reassigned } from './field-types.js';
 import { isConstant, literalKey, memberKey, reflected, unwrap, wrapper } from './module-writes.js';
 import { bindingOf, bindingsOf, namesOf } from './scopes.js';
 
@@ -41,8 +41,6 @@ const copying = new Set(
 );
 // Library methods that return the array itself.
 const returning = new Set(['copyWithin', 'fill', 'reverse', 'sort']);
-// Library methods that put their arguments in the object.
-const adding = new Set(['add', 'fill', 'push', 'set', 'splice', 'unshift']);
 
 const { StringLike, NumberLike, BigIntLike, BooleanLike, ESSymbolLike, VoidLike, Null, Never } = ts.TypeFlags;
 const plain = StringLike | NumberLike | BigIntLike | BooleanLike | ESSymbolLike | VoidLike | Null | Never;
@@ -455,6 +453,13 @@ export function sharedArrays(
       const value = ts.isSpreadElement(arg) ? arg.expression : arg;
       return { value, arrays: ts.isSpreadElement(arg) ? elementOf(valueOf(value)) : valueOf(value) };
     });
+    const write = ts.isCallExpression(node) && containerWrite(node);
+    if (write) {
+      const into = valueOf(write.receiver);
+      if (write.key) put(valueOf(write.key), into);
+      for (const value of write.values)
+        put(ts.isSpreadElement(value) ? elementOf(valueOf(value.expression)) : valueOf(value), into);
+    }
     const isCopy = copies(node);
     for (const { value, arrays } of values) {
       if (isPlain(typeAt(value))) continue;
@@ -471,7 +476,6 @@ export function sharedArrays(
           join(arrays.own, result.direct);
         }
       }
-      if (owner && value !== owner && adding.has(name)) put(arrays, valueOf(owner));
       // A callback gets the contents of the object, and can get the object itself.
       const variable = ts.isIdentifier(value) && bindingOf(value)?.parent;
       const fn = variable && ts.isVariableDeclaration(variable) && isConstant(variable) && variable.initializer;
@@ -590,24 +594,15 @@ export function sharedArrays(
         stores.push({ node, array: node.expression, index, misfit: (target) => misfitAt(node, target) });
     }
     if (!ts.isCallExpression(node)) return;
-    const callee = unwrap(node.expression);
-    if (ts.isPropertyAccessExpression(callee) && changers.has(callee.name.text)) {
-      const array = callee.expression;
-      const name = callee.name.text;
-      const values = node.arguments.slice(name === 'splice' ? 2 : 0, name === 'fill' ? 1 : undefined);
-      stores.push({ node, array, values, index: undefined, misfit: (target) => misfitAt(array, target) });
+    const write = containerWrite(node);
+    if (write) {
+      const { receiver: array, values } = write;
+      if (write.name !== 'set' && write.name !== 'add' && write.via === 'direct')
+        stores.push({ node, array, values, index: undefined, misfit: (target) => misfitAt(array, target) });
+      else if (write.via !== 'direct' || collectionsOf(typeAt(array), checker).length) explicit(node, array, values);
     }
     const [array, ...rest] = node.arguments;
     if (!array) return;
-    if (ts.isPropertyAccessExpression(callee)) {
-      const method = callee.expression;
-      if (callee.name.text === 'set' && rest[0] && collectionsOf(typeAt(method), checker).length)
-        explicit(node, method, [rest[0]]);
-      if (callee.name.text === 'call' && ts.isPropertyAccessExpression(method) && changers.has(method.name.text)) {
-        const name = method.name.text;
-        explicit(node, array, rest.slice(name === 'splice' ? 2 : 0, name === 'fill' ? 1 : undefined));
-      }
-    }
     const name = reflected(node);
     if ((name === 'set' || name === 'defineProperty') && rest[0]) {
       const index = literalKey(rest[0]);

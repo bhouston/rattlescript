@@ -2,6 +2,9 @@ import ts from 'typescript';
 import type { ViewName } from './lower-views.js';
 import { bindingName, lostSignature, lostStatementType } from './jsdoc-numeric.js';
 import {
+  accessKey,
+  constantValue,
+  isAccess,
   foreignWrites,
   isConstant,
   isPattern,
@@ -41,7 +44,7 @@ export function placesOf(file: ts.SourceFile) {
   const access = (target: ts.Expression) => {
     const node = unwrapped(target);
     if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node))
-      add(accessKey(node), target, node.expression);
+      add(accessKey(node)?.text, target, node.expression);
   };
   const visit = (node: ts.Node): void => {
     if (ts.isPropertyDeclaration(node) && !(ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Static))
@@ -63,29 +66,70 @@ export function placesOf(file: ts.SourceFile) {
   return places;
 }
 
-const accessKey = (node: ts.PropertyAccessExpression | ts.ElementAccessExpression) =>
-  ts.isPropertyAccessExpression(node)
-    ? node.name.text
-    : ts.isStringLiteralLike(node.argumentExpression)
-      ? node.argumentExpression.text
-      : undefined;
+export const changers = new Set(['push', 'unshift', 'splice', 'fill', 'set', 'add']);
 
-export const changers = new Set(['push', 'unshift', 'splice', 'fill']);
+/** Inline literal spreads only. Keep an opaque spread so callers can compare its element type. */
+function expanded(args: readonly ts.Expression[]): ts.Expression[] {
+  return args.flatMap((arg) => {
+    if (!ts.isSpreadElement(arg)) return arg;
+    const list = unwrap(arg.expression);
+    return ts.isArrayLiteralExpression(list) ? expanded(list.elements) : arg;
+  });
+}
+
+/** The receiver and values inserted by a container method, excluding keys, offsets and counts. */
+export function containerWrite(call: ts.CallExpression) {
+  let method = unwrap(call.expression);
+  let receiver: ts.Expression | undefined;
+  let args: readonly ts.Expression[] = call.arguments;
+  const key = isAccess(method) && accessKey(method)?.text;
+  let via: 'direct' | 'call' | 'apply' | 'Reflect.apply' = 'direct';
+  if (key === 'call' || key === 'apply' || reflected(call) === 'apply') {
+    via = reflected(call) === 'apply' ? 'Reflect.apply' : key === 'call' ? 'call' : 'apply';
+    const fn = via === 'Reflect.apply' ? args[0] : isAccess(method) && method.expression;
+    if (!fn) return;
+    method = constantValue(fn);
+    const at = via === 'Reflect.apply' ? 1 : 0;
+    receiver = args[at];
+    const list = args[at + 1] && unwrap(args[at + 1]!);
+    args = via === 'call' ? args.slice(1) : list && ts.isArrayLiteralExpression(list) ? list.elements : [];
+  } else if (isAccess(method)) receiver = method.expression;
+  if (!receiver || !isAccess(method)) return;
+  const name = accessKey(method)?.text;
+  if (!name || !changers.has(name) || (name === 'set' && reflected(call) === 'set')) return;
+  const given = expanded(args);
+  const start = name === 'splice' ? 2 : name === 'set' ? 1 : 0;
+  const single = name === 'fill' || name === 'set' || name === 'add';
+  return {
+    receiver,
+    name,
+    via,
+    values: given.slice(start, single ? start + 1 : undefined),
+    key: name === 'set' ? given[0] : undefined,
+  };
+}
+
+/** A mutation of this expression, including an explicit receiver argument. */
+export function insertionAt(node: ts.Node) {
+  const parent = node.parent;
+  const call = isAccess(parent) && parent.expression === node ? parent.parent : parent;
+  if (!ts.isCallExpression(call)) return;
+  const write = containerWrite(call);
+  return write?.receiver === node ? write : undefined;
+}
 
 /** Whether the code changes a variable or a field where it names it, or an element of the array in it. */
 export function changed(node: ts.Expression): boolean {
   const { parent } = node;
-  if (wrapper(parent) || (ts.isElementAccessExpression(parent) && parent.expression === node)) return changed(parent);
+  if (wrapper(parent)) return changed(parent);
+  if (ts.isElementAccessExpression(parent) && parent.expression === node) return !!insertionAt(node) || changed(parent);
   return (
     isPattern(node) ||
     (modifies(parent) && parent.left === node) ||
     ((ts.isPrefixUnaryExpression(parent) || ts.isPostfixUnaryExpression(parent)) &&
       [ts.SyntaxKind.PlusPlusToken, ts.SyntaxKind.MinusMinusToken].includes(parent.operator)) ||
     ts.isDeleteExpression(parent) ||
-    (ts.isPropertyAccessExpression(parent) &&
-      changers.has(parent.name.text) &&
-      ts.isCallExpression(parent.parent) &&
-      parent.parent.expression === parent)
+    !!insertionAt(node)
   );
 }
 
@@ -101,7 +145,7 @@ export function changedParameter(parameter: ts.ParameterDeclaration): boolean {
 export function replaces(node: ts.Node): boolean {
   const { parent } = node;
   if (wrapper(parent)) return replaces(parent);
-  return !ts.isPropertyAccessExpression(parent) && !ts.isElementAccessExpression(parent);
+  return !isAccess(parent) && !insertionAt(node);
 }
 
 /** The field whose value a variable starts with, as in `const xs = p.xs` and `const { xs } = p`. */
@@ -111,7 +155,7 @@ export function heldField(
 ): Pick<FieldChange, 'key' | 'object'> | undefined {
   if (wrapper(use)) return heldField(use.expression, seen);
   if (ts.isPropertyAccessExpression(use) || ts.isElementAccessExpression(use))
-    return { key: accessKey(use), object: use.expression };
+    return { key: accessKey(use)?.text, object: use.expression };
   if (!ts.isIdentifier(use)) return;
   const name = bindingOf(use);
   if (!name || seen.has(name)) return;
@@ -134,7 +178,7 @@ export function fieldChanges(file: ts.SourceFile): FieldChange[] {
     if (ts.isParameterPropertyDeclaration(node, node.parent))
       found.push({ key: node.name.getText(), node, object: node.parent.parent });
     if ((ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) && changed(node))
-      found.push({ key: accessKey(node), node, object: node.expression });
+      found.push({ key: accessKey(node)?.text, node, object: node.expression });
     // `const xs = p.xs; xs[0] = 1`
     if (ts.isIdentifier(node) && ts.isExpression(node.parent) && !replaces(node) && changed(node)) {
       const field = heldField(node);
