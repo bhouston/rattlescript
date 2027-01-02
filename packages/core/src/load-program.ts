@@ -145,6 +145,8 @@ export type LinkedFunctions = (
 /** What a caller of {@link loadProgram} needs besides the program itself. */
 interface LoadRequest {
   classes?: ClassInputs;
+  /** The program whose declarations and classes have already passed the ordinary checks. */
+  ordinary?: ts.Program;
   /** Text to check in place of the first root. */
   proposal?: string;
   /** Record the fields that isolated methods use. */
@@ -388,7 +390,7 @@ function rewriteProgram(
   options: ts.CompilerOptions,
   packs: Packs,
   config: Settings,
-  { classes, proposal, trackFields, keepOriginals }: LoadRequest,
+  { classes, ordinary, proposal, trackFields, keepOriginals }: LoadRequest,
 ) {
   const { native } = inputs;
   const declarations = new Set(config.projected ? [] : inputs.ambient);
@@ -555,7 +557,11 @@ function rewriteProgram(
   const rejectedSources = new Map<string, ts.SourceFile>();
   /** The projected files, with the number of functions that others wanted then. */
   const projections = new Map<string, number>();
-  host.getSourceFile = (givenPath, version, ...args) => {
+  // A class projection can consist entirely of already lowered methods. Prepare it
+  // before asking TypeScript for a program. If text remains, bind it with the
+  // compiler's actual file options and keep the method lowering from this pass.
+  const prepared = new Map<string, Parsed>();
+  const rewrite = (preparing: boolean, ...[givenPath, version, ...args]: Parameters<typeof host.getSourceFile>) => {
     let path = givenPath;
     // Keep the ES2022 syntax baseline but allow newer syntax such as ES2024 Unicode sets.
     const target = typeof version === 'number' ? version : version.languageVersion;
@@ -568,7 +574,8 @@ function rewriteProgram(
     path = resolve(path);
     if (libraryFiles.has(path)) return libraryFiles.get(path);
     if (projected && path === globalsLib) return isolatedGlobals();
-    let parsed = native.get(path);
+    let parsed = native.get(path) ?? prepared.get(path);
+    prepared.delete(path);
     let proof: ReturnType<typeof checkedImport>;
     if (!parsed) {
       // Use the proposed text in both passes, including the original class
@@ -666,6 +673,10 @@ function rewriteProgram(
       annotations.set(path, annotated);
       parsed = annotated;
     }
+    if (preparing) {
+      prepared.set(path, parsed);
+      return;
+    }
     // A comment copied into a projection must not hide an error there.
     const text = projected ? parsed.text.replace(/@ts-(?=ignore|nocheck|expect-error)/g, '@ts_') : parsed.text;
     const ast = ts.createSourceFile(path, text, format, true, parsed.flow ? ts.ScriptKind.TS : undefined);
@@ -674,6 +685,7 @@ function rewriteProgram(
     proof?.mark(source);
     return source;
   };
+  host.getSourceFile = (...args) => rewrite(false, ...args);
   // An isolated projection has only ES declarations. Give it just the logging methods, and the objects of a page and
   // the functions for timers that it names, without introducing the rest of the DOM globals. The program reads this file last, so all names are known.
   const globalsLib = resolve(libraryFolder, 'lib.verifyscript.globals.d.ts');
@@ -709,7 +721,26 @@ function rewriteProgram(
         : host,
     );
   let { others } = inputs;
-  let program = load(others);
+  const methodsOnly =
+    ordinary &&
+    classesOnly &&
+    classes &&
+    !inputs.ambient.length &&
+    inputs.files.length > 0 &&
+    inputs.files.every((file) => classes.generated.has(file)) &&
+    inputs.files.every((file) => {
+      rewrite(true, file, ts.ScriptTarget.ES2022);
+      const parsed = prepared.get(file);
+      return parsed && !parsed.text && !!parsed.methods?.length && !parsed.invalidContracts?.length;
+    }) &&
+    !methodSources.wanted.size &&
+    !classes.globals.some(({ text }) => limitName.test(text) || calls.has(text));
+  // Keep a distinct source identity for grouping and naming methods, even when
+  // an ordinary function in the same file has already been checked.
+  const methodFiles = methodsOnly
+    ? new Map(inputs.files.map((file) => [file, host.getSourceFile(file, ts.ScriptTarget.ES2022)!]))
+    : undefined;
+  let program = methodsOnly ? ordinary : load(others);
   const missing = () => (projected ? [] : missingScripts(program, [...inputs.files, ...others]));
   // The files that this adds can have such imports too.
   for (let added = missing(); added.length; added = missing()) {
@@ -741,7 +772,8 @@ function rewriteProgram(
     calls,
     originals,
     usage,
-    packSources,
+    packSources: methodsOnly ? readPacks() : packSources,
+    methodFiles,
     classFiles,
     annotations,
     annotationErrors,
@@ -936,8 +968,10 @@ export function loadProgram(paths: string[], config: Settings, request: LoadRequ
       });
   // Bind declarations before reading JSDoc contract tags.
   const checker = program.getTypeChecker();
-  configureSchemas(checker, config.schemaPlugins);
-  registerClasses(program);
+  if (!rewritten.methodFiles) {
+    configureSchemas(checker, config.schemaPlugins);
+    registerClasses(program);
+  }
   const globals = [...(classes?.globals ?? []), ...packs.globals];
   if (!config.projected)
     globals.push(
@@ -964,18 +998,22 @@ export function loadProgram(paths: string[], config: Settings, request: LoadRequ
   let loose: ts.Program | undefined;
   const withoutNullChecks =
     (strictNullChecks ?? strict) === false ? () => (loose ??= programWith({ strictNullChecks: false })) : undefined;
-  const { problems, untrusted, errorsBehind, unsetField } = inspectProgram(
-    program,
-    options,
-    files,
-    ambient,
-    packs,
-    taken,
-    config.projected,
-    indexed,
-    () => withoutNullChecks?.().getTypeChecker() ?? checker,
-    request.acceptErrors,
-  );
+  // No projected statements or declarations remain to inspect. The ordinary
+  // pass already checked the project. Keep its checker and registrations intact.
+  const { problems, untrusted, errorsBehind, unsetField }: ReturnType<typeof inspectProgram> = rewritten.methodFiles
+    ? { problems: [], untrusted: new Map(), errorsBehind: () => [], unsetField: undefined }
+    : inspectProgram(
+        program,
+        options,
+        files,
+        ambient,
+        packs,
+        taken,
+        config.projected,
+        indexed,
+        () => withoutNullChecks?.().getTypeChecker() ?? checker,
+        request.acceptErrors,
+      );
   if (problems.length)
     return { rejected: [...diagnostics, ...problems], program, errorsBehind, tagWarnings: rewritten.tagWarnings };
   const contracts = loadContracts(packSources, packs);
