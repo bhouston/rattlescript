@@ -534,19 +534,36 @@ function rewriteProgram(
     return parsedFiles.get(path);
   };
   const sourceHost = { ...host, getSourceFile: read };
-  let written: ts.Program | undefined;
+  // A skipped importer can subclass a checked class or supply an object in place of an instance.
+  // Keep it in the original program for the audits without projecting it as a proof root.
+  const auditInputs =
+    projected && !classes && inputs.others.length ? [...new Set([...inputs.files, ...inputs.others])] : undefined;
+  let auditProgram: ts.Program | undefined;
+  const asWritten = () => (auditProgram ??= sourceProgram(auditInputs ?? inputs.files, options, sourceHost));
+  let sources: ts.SourceFile[] | undefined;
+  const auditFiles = () =>
+    (sources ??= asWritten()
+      .getSourceFiles()
+      .filter((file) => !file.isDeclarationFile));
+  const uses = new Map<ts.ClassDeclaration, ReturnType<typeof usedClasses>['members']>();
+  const membersOf = (node: ts.ClassDeclaration) => {
+    const known = uses.get(node);
+    if (known) return known;
+    const members = usedClasses(node, asWritten().getTypeChecker(), auditFiles()).members;
+    uses.set(node, members);
+    return members;
+  };
   // An ordinary run has looked for these two before it checks its classes.
   let walked: ReturnType<typeof earlyReads> | undefined;
   const readsEarly = (path: string) => {
-    written ??= sourceProgram(inputs.files, options, sourceHost);
+    const written = asWritten();
     const checker = written.getTypeChecker();
-    const files = written.getSourceFiles().filter((file) => !file.isDeclarationFile);
-    const { early } = (walked ??= earlyReads(files, checker));
+    const { early } = (walked ??= earlyReads(auditFiles(), checker));
     return written.getSourceFile(path)!.statements.flatMap((node) => {
       if (!ts.isClassDeclaration(node) || !node.name || !hasContractTag(node) || !early.size) return [];
       if (early.has(node)) return blockedClass(node, early.get(node)!);
       let closed: boolean | undefined;
-      const used = usedClasses(node, checker, files).members.find(({ cls, at }) => {
+      const used = membersOf(node).find(({ cls, at }) => {
         if (!early.has(cls)) return false;
         if (
           !cls.heritageClauses &&
@@ -587,26 +604,29 @@ function rewriteProgram(
   // The class of a sibling file that only a comment names is not in the program of the inputs.
   const siblings = new Map<string, UnsetField>();
   const unsetField: UnsetField = (file, ...field) => {
-    written ??= sourceProgram(inputs.files, options, sourceHost);
+    const written = asWritten();
     if (written.getSourceFile(file))
-      return (walked ??= earlyReads(written.getSourceFiles(), written.getTypeChecker())).unset(file, ...field);
+      return (walked ??= earlyReads(auditFiles(), written.getTypeChecker())).unset(file, ...field);
     if (!siblings.has(file)) {
       const program = sourceProgram([file], options, sourceHost);
       siblings.set(file, earlyReads(program.getSourceFiles(), program.getTypeChecker()).unset);
     }
     return siblings.get(file)!(file, ...field);
   };
+  let replacements: ReturnType<typeof classStandIns> | undefined;
   const literalInstance = (path: string, { statements }: ts.SourceFile): Diagnostic | undefined => {
     if (classes || !statements.some((node) => ts.isClassDeclaration(node) && hasContractTag(node))) return;
-    written ??= sourceProgram(inputs.files, options, sourceHost);
+    const written = asWritten();
     const source = written.getSourceFile(path)!;
     const checker = written.getTypeChecker();
-    const standIns = classStandIns(source, checker, true);
+    const standIns = (replacements ??= auditFiles().flatMap((file) => classStandIns(file, checker, true)));
     if (!standIns.length) return;
-    const files = written.getSourceFiles().filter((file) => !file.isDeclarationFile);
+    // In other modules, match the actual class rather than an unrelated getter with the same name.
+    const elsewhere = new Set(auditFiles());
+    elsewhere.delete(source);
     for (const node of source.statements) {
       if (!ts.isClassDeclaration(node) || !hasContractTag(node)) continue;
-      const found = standInForClass(standIns, usedClasses(node, checker, files).members, checker);
+      const found = standInForClass(standIns, membersOf(node), checker, elsewhere);
       if (found) return { ...location(found.node), message: found.message };
     }
   };
@@ -641,8 +661,8 @@ function rewriteProgram(
     classes?.browserObject,
     classes?.replacedNames,
     config.useFrames ? config : undefined,
-    projected && !classes && inputs.others.length ? [...inputs.files, ...inputs.others] : undefined,
-    () => (written ??= sourceProgram(inputs.files, options, sourceHost)),
+    auditInputs,
+    asWritten,
     inputs.stripped,
   );
   // Functions that contracts call by name. Native clauses read only `implies` that way.
@@ -748,9 +768,10 @@ function rewriteProgram(
       if (moved && annotated) annotated = remapAnnotation(annotated, moved.back);
       const found = projected && annotated && !('message' in annotated) ? literalInstance(path, original) : undefined;
       if (found) {
-        // The file names of the problems say that their positions are those of the source.
-        const [first, ...others] = [...((annotated as Parsed).problems ?? []), found];
-        annotated = { ...first!, others };
+        // The importer may itself be projected. Its location is already in the original source.
+        placed.add(found);
+        const problems = (annotated as Parsed).problems;
+        annotated = problems?.length ? { ...problems[0]!, others: [...problems.slice(1), found] } : found;
       }
       if (untrusted?.size) {
         const checked = [...untrusted.values()].filter(({ node }) => hasContractTag(node));
