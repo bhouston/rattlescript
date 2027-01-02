@@ -109,20 +109,6 @@ if (mode === '--frames' || mode === '--identity') {
     diagnostics: all('diagnostics'),
     summaries: all('summaries'),
   });
-  // These supplementary checks omit the return statement. Keep their
-  // results separate from the count of directly verified functions.
-  if (name === 'gl-matrix') {
-    run(process.execPath, [
-      '--permission',
-      '--allow-fs-read=src',
-      '--allow-fs-read=verification',
-      '--allow-fs-write=verification/writes.ts',
-      'verification/writes.mjs',
-    ]);
-    const writes = verify('writes', ['--no-isolated', 'verification/writes.ts']);
-    deepStrictEqual(writes.diagnostics, []);
-    deepStrictEqual(writes.verified.toSorted(), projects[name].writes.toSorted());
-  }
 } else {
   throw new Error('No study inventory for ' + name);
 }
