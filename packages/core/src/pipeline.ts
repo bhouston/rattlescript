@@ -42,6 +42,7 @@ import {
   typescriptFile,
   urlPaths,
   urlScripts,
+  isImplementation,
 } from './extensions.js';
 import { contracted, createsFunction, lower, uncheckedUses } from './frontend.js';
 import { numberWarnings } from './number-warnings.js';
@@ -91,9 +92,8 @@ import {
 } from './untrusted.js';
 import { strictStores } from './strict-stores.js';
 import { checkSettings, type Settings } from './settings.js';
-import { indirectStores, outsideStores } from './outside-stores.js';
-import { namedWrites } from './module-writes.js';
-import { mayDerive, unrelatedObjects, type Overrider } from './patches.js';
+import { outsideStores } from './outside-stores.js';
+import { unrelatedObjects, type Overrider } from './patches.js';
 import { browserArguments, browserObjects, otherMaps, seenAs, wrongStores, type BuiltinWrite } from './wrong-stores.js';
 import { namesOf } from './scopes.js';
 import { boundArrow, functionNames, loadsNothing, moduleSpecifier } from './module-scope.js';
@@ -284,11 +284,6 @@ function contractSummary(signature: CheckedSignature, parsed: Parsed | undefined
     requiresPostcondition: !fn.spec && !fn.lemma && !returnsVoid,
   };
 }
-
-const isImplementation = (program: ts.Program) => (source: ts.SourceFile) =>
-  !source.isDeclarationFile &&
-  !program.isSourceFileFromExternalLibrary(source) &&
-  !/[\\/]annotations\.ts$/.test(source.fileName);
 
 // Both codes mean that a name is not defined.
 const undefinedName = ({ code }: ts.Diagnostic) => code === 2304 || code === 2552;
@@ -1264,7 +1259,6 @@ async function checkProgram(
   collectors: Collectors,
   {
     classes,
-    ordinary,
     contractHelper,
     proposal,
     kinds,
@@ -1273,7 +1267,6 @@ async function checkProgram(
   }: {
     countSkipped?: boolean;
     classes?: ClassInputs;
-    ordinary?: ts.Program;
     contractHelper?: ContractHelper;
     proposal?: string;
     kinds?: boolean;
@@ -1296,7 +1289,6 @@ async function checkProgram(
   let connection: ReturnType<typeof connect> | undefined;
   const loaded = loadProgram(paths, config, {
     classes,
-    ordinary,
     proposal,
     trackFields: describe || !!pass,
     keepOriginals: !!tests || !!collectors.replay,
@@ -1931,14 +1923,6 @@ function classInputs(
   }
   const written = (path: string) => generated.get(path)?.source.fileName ?? path;
   const sources = [...running].flatMap((file) => program.getSourceFile(file) ?? []);
-  const inProgram = ({ name, parent }: ts.ClassLikeDeclaration) =>
-    ts.isSourceFile(parent)
-      ? program
-          .getSourceFile(written(resolve(parent.fileName)))
-          ?.statements.find(
-            (s): s is ts.ClassDeclaration => ts.isClassDeclaration(s) && !!name && s.name?.text === name.text,
-          )
-      : undefined;
   const original = (loc: Location) => sourcePosition(parsedSource, loc);
   const others = apart.flatMap((file) => program.getSourceFile(file) ?? []);
   const wrongStore = wrongStores(
@@ -1952,7 +1936,6 @@ function classInputs(
     withoutNullChecks,
     assumeNoExternalAliasing,
   );
-  let staticStores: ReturnType<typeof outsideStores> | undefined;
   return {
     diagnostics,
     classes: {
@@ -1962,34 +1945,11 @@ function classInputs(
       globals,
       distrusted,
       wrongStore,
-      indirectStores: indirectStores(program),
+      ordinary: program,
+      mayBe,
       replaced: replacedMembers,
       replacedNames,
-      mayWrite: (file, cls, key, kind) => {
-        const [source, named] = [program.getSourceFile(written(resolve(file.fileName))), inProgram(cls)];
-        const objects = source && namedWrites(source)[kind].get(key);
-        return !named || !objects || objects.some((object) => mayBe(object, named));
-      },
-      statics: (cls) => {
-        const named = inProgram(cls)!;
-        const files = program.getSourceFiles().filter(isImplementation(program));
-        const derives = (other: ts.ClassLikeDeclaration) => mayDerive(other, named, checker);
-        return {
-          cls: named,
-          files,
-          derives,
-          stored: (key) =>
-            (staticStores ??= outsideStores(files, program, generated, undefined, undefined, true)).staticStore(
-              named,
-              key,
-            ),
-        };
-      },
       overridden: overriders,
-      mayDerive: (...classes) => {
-        const [cls, from] = classes.map(inProgram);
-        return !cls || !from || mayDerive(cls, from, checker);
-      },
       seenAs: seenAs(sources, checker),
       browserObject: browserObjects([...sources, ...others], checker, (file) =>
         program.getSourceFile(written(resolve(file.fileName))),
@@ -2075,7 +2035,6 @@ async function checkClasses(
       return group.trusted.includes(name) ? inSource(signature, previous.loaded) : undefined;
     },
     classes,
-    ordinary: previous.loaded.program,
     firstCase,
     kinds: kinds || !!collectors.clauses,
   });

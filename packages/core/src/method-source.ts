@@ -7,7 +7,7 @@ import { declarationFile, describedScript, javascriptFile, mapped, methodFile } 
 import { methodContracts } from './jsdoc.js';
 import { withNumericTypes } from './jsdoc-numeric.js';
 import type { Options } from './verify.js';
-import type { ClassInputs } from './load-program.js';
+import type { ClassInputs, ClassScope } from './load-program.js';
 import { libraryTypes, type Libraries } from './library.js';
 import { hiddenMisfits, lostMember, unsetNames } from './undone-checks.js';
 import { locate } from './unsupported.js';
@@ -210,12 +210,12 @@ export class MethodSources {
   /** The subclasses in other files that override a method, if an ordinary run has found that each can be checked. */
   readonly overridden?: (cls: ts.ClassDeclaration, key: string) => readonly Overrider[];
   /** Whether one class may derive from another one, if an ordinary run knows what the names in the files mean. */
-  readonly mayDerive?: ClassInputs['mayDerive'];
-  readonly indirectStores?: ClassInputs['indirectStores'];
+  readonly mayDerive?: ClassScope['mayDerive'];
+  readonly indirectStores?: ClassScope['indirectStores'];
   /** Whether a write in another file can change an object of a class, if an ordinary run knows the types there. */
-  readonly mayWrite?: ClassInputs['mayWrite'];
+  readonly mayWrite?: ClassScope['mayWrite'];
   readonly linked?: ClassInputs['linked'];
-  readonly statics?: ClassInputs['statics'];
+  readonly statics?: ClassScope['statics'];
   readonly browserObject?: ClassInputs['browserObject'];
   /** The members of built-ins that other code may replace, if an ordinary run has read that code. */
   readonly replacedNames?: (file: string) => ReadonlyMap<string, boolean> | undefined;
@@ -239,7 +239,7 @@ export class MethodSources {
       auditInputs = inputs,
       written,
     }: {
-      classes?: ClassInputs | Pick<ClassInputs, 'generated'>;
+      classes?: (ClassInputs & ClassScope) | Pick<ClassInputs, 'generated'>;
       unsetField?: UnsetField;
       inputs?: readonly string[];
       frames?: Pick<Options, 'onCheckedFrame'>;

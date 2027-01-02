@@ -30,6 +30,7 @@ import {
   sourceOfMethod,
   typescriptFile,
   urlScripts,
+  isImplementation,
 } from './extensions.js';
 import { moduleSpecifier } from './module-scope.js';
 import type { Parsed } from './syntax.js';
@@ -47,7 +48,7 @@ import {
 import type { CheckedSignature } from './lowering.js';
 import { MethodSources } from './method-source.js';
 import { confusedLimit, limitName, hasContractTag } from './contract-expression.js';
-import { contractCalls, globalValues, ownCall } from './module-writes.js';
+import { contractCalls, globalValues, ownCall, namedWrites } from './module-writes.js';
 import {
   innerTypes,
   noReplacement,
@@ -59,12 +60,12 @@ import {
 } from './untrusted.js';
 import { classStandIns, standInForClass, sourceProgram } from './class-types.js';
 import { earlyReads, type UnsetField } from './early-reads.js';
-import { derives, usedClasses, type Overrider, type StaticScope } from './patches.js';
+import { derives, mayDerive, usedClasses, type Overrider, type StaticScope } from './patches.js';
 import { location } from './unsupported.js';
 import type { Policy } from './declared-sorts.js';
 import type { Diagnostic, Location, Shape } from '@verifyscript/ir';
 import type { Settings } from './settings.js';
-import type { indirectStores } from './outside-stores.js';
+import { indirectStores, outsideStores } from './outside-stores.js';
 import { wrongStores, type BrowserObject, type OtherMap, type SeenAs, type WrongStore } from './wrong-stores.js';
 
 /** A TypeScript class module, either its typed tree or a projection with an offset map. */
@@ -91,6 +92,10 @@ export interface ClassProjection extends MappedText {
 
 /** The classes of an ordinary run, which the isolated method checker reads in a second pass. */
 export interface ClassInputs {
+  /** The program whose declarations and classes have already passed the ordinary checks. */
+  ordinary: ts.Program;
+  /** Can a write through this expression affect the class in the ordinary program? */
+  mayBe: (object: ts.Expression, cls: ts.ClassDeclaration) => boolean;
   roots: string[];
   /** Class inputs keyed by their original path or the virtual path of the generated JavaScript. */
   generated: ReadonlyMap<string, ClassProjection>;
@@ -102,25 +107,12 @@ export interface ClassInputs {
   distrusted: ReadonlyMap<string, ReadonlySet<string>>;
   /** The stores in all files of that run, since the second pass reads only the classes of a TypeScript file. */
   wrongStore: WrongStore;
-  /** Reflective stores which need the ordinary program to identify the callee. */
-  indirectStores: ReturnType<typeof indirectStores>;
   /** Why a file that no import connects can replace a method or an accessor of a class. */
   replaced: ReadonlyMap<string, string>;
   /** The members of built-ins that other code may replace, for a file, with whether it can replace an accessor. */
   replacedNames: ReadonlyMap<string, ReadonlyMap<string, boolean>>;
-  /** Whether a write of a name in another file can change an object of a class. The generated form has fewer types. */
-  mayWrite: (
-    file: ts.SourceFile,
-    cls: ts.ClassDeclaration,
-    key: string,
-    kind: 'foreign' | 'accessors' | 'redefined',
-  ) => boolean;
-  /** What can change the static members of a class, with the types of that run. */
-  statics: (cls: ts.ClassDeclaration) => StaticScope;
   /** The classes in other files that override a member of a class. */
   overridden: ReadonlyMap<string, readonly Overrider[]>;
-  /** Whether one class may derive from another one, as the names in the program say. */
-  mayDerive: (cls: ts.ClassLikeDeclaration, from: ts.ClassLikeDeclaration) => boolean;
   /** The other classes whose type the code of that run gives to an object of a class. */
   seenAs: SeenAs;
   /** Whether an object of a type that is no class can be one of the browser in that run. */
@@ -135,6 +127,64 @@ export interface ClassInputs {
   running: readonly string[];
 }
 
+/** Queries on the original declarations, shared by typed roots and JavaScript projections. */
+export interface ClassScope {
+  /** Reflective stores which need the ordinary program to identify the callee. */
+  indirectStores: ReturnType<typeof indirectStores>;
+  /** Whether a write of a name in another file can change an object of a class. The generated form has fewer types. */
+  mayWrite: (
+    file: ts.SourceFile,
+    cls: ts.ClassDeclaration,
+    key: string,
+    kind: 'foreign' | 'accessors' | 'redefined',
+  ) => boolean;
+  /** What can change the static members of a class, with the types of that run. */
+  statics: (cls: ts.ClassDeclaration) => StaticScope;
+  /** Whether one class may derive from another one, as the names in the program say. */
+  mayDerive: (cls: ts.ClassLikeDeclaration, from: ts.ClassLikeDeclaration) => boolean;
+}
+
+function classScope({ ordinary: program, generated, mayBe }: ClassInputs): ClassScope {
+  const checker = program.getTypeChecker();
+  const written = (path: string) => generated.get(path)?.source.fileName ?? path;
+  const inProgram = ({ name, parent }: ts.ClassLikeDeclaration) =>
+    ts.isSourceFile(parent)
+      ? program
+          .getSourceFile(written(resolve(parent.fileName)))
+          ?.statements.find(
+            (s): s is ts.ClassDeclaration => ts.isClassDeclaration(s) && !!name && s.name?.text === name.text,
+          )
+      : undefined;
+  let staticStores: ReturnType<typeof outsideStores> | undefined;
+  const files = program.getSourceFiles().filter(isImplementation(program));
+  return {
+    indirectStores: indirectStores(program),
+    mayWrite: (file, cls, key, kind) => {
+      const [source, named] = [program.getSourceFile(written(resolve(file.fileName))), inProgram(cls)];
+      const objects = source && namedWrites(source)[kind].get(key);
+      return !named || !objects || objects.some((object) => mayBe(object, named));
+    },
+    statics: (cls) => {
+      const named = inProgram(cls)!;
+      const derives = (other: ts.ClassLikeDeclaration) => mayDerive(other, named, checker);
+      return {
+        cls: named,
+        files,
+        derives,
+        stored: (key) =>
+          (staticStores ??= outsideStores(files, program, generated, undefined, undefined, true)).staticStore(
+            named,
+            key,
+          ),
+      };
+    },
+    mayDerive: (...classes) => {
+      const [cls, from] = classes.map(inProgram);
+      return !cls || !from || mayDerive(cls, from, checker);
+    },
+  };
+}
+
 /**
  * The signature of a function that the ordinary pass has verified, and those of the functions that its proof needs. The
  * class pass proves them again.
@@ -147,8 +197,6 @@ export type LinkedFunctions = (
 /** What a caller of {@link loadProgram} needs besides the program itself. */
 interface LoadRequest {
   classes?: ClassInputs;
-  /** The program whose declarations and classes have already passed the ordinary checks. */
-  ordinary?: ts.Program;
   /** Text to check in place of the first root. */
   proposal?: string;
   /** Record the fields that isolated methods use. */
@@ -392,7 +440,7 @@ function rewriteProgram(
   options: ts.CompilerOptions,
   packs: Packs,
   config: Settings,
-  { classes, ordinary, proposal, trackFields, keepOriginals }: LoadRequest,
+  { classes, proposal, trackFields, keepOriginals }: LoadRequest,
 ) {
   const { native } = inputs;
   const declarations = new Set(config.projected ? [] : inputs.ambient);
@@ -533,6 +581,7 @@ function rewriteProgram(
     return libraryFiles.get(path);
   };
   let libs: Libraries | undefined;
+  const ordinary = classes?.ordinary;
   const methodSources = new MethodSources(
     options,
     host,
@@ -540,7 +589,7 @@ function rewriteProgram(
     // The diagnostics come from the load of the whole program.
     () => (libs ??= loadContracts(readPacks(), packs).libs),
     {
-      classes,
+      classes: classes && { ...classes, ...classScope(classes) },
       unsetField: classes?.unsetField ?? unsetField,
       inputs: classes?.running ?? inputs.files,
       frames: config.useFrames ? config : undefined,
@@ -548,7 +597,7 @@ function rewriteProgram(
       // MethodSymbols only uses positions where the texts agree. For a typed class it can
       // query the ordinary checker directly and fall back to lexical lookup after a rewrite.
       written:
-        ordinary && inputs.files.every((path) => classes?.generated.get(path)?.typed)
+        ordinary && inputs.files.every((path) => classes.generated.get(path)?.typed)
           ? () => ordinary
           : () => (written ??= sourceProgram(inputs.files, options, sourceHost)),
     },
@@ -739,7 +788,6 @@ function rewriteProgram(
   const methodsOnly =
     ordinary &&
     classesOnly &&
-    classes &&
     !inputs.ambient.length &&
     inputs.files.length > 0 &&
     inputs.files.every((file) => classes.generated.has(file)) &&
