@@ -324,6 +324,51 @@ test.each([
   expect(result).toMatchObject({ holds: safe, verified: safe });
 });
 
+test('primitive tuple views keep user members and skip inherited library method comparisons (#4231)', () => {
+  const file = join(directory, 'tuple-views.ts');
+  writeFileSync(
+    file,
+    `
+interface Array<T> { access(): { xs: number[] }; get payload(): number[] }
+interface ReadonlyArray<T> { access(): { xs: (string | number)[] }; get payload(): (string | number)[] }
+declare const data: [1, 'two'];
+const view: readonly [1, 'two'] = data;
+view.access().xs[0] = 'wrong';
+view.payload[0] = 'wrong';
+`,
+  );
+  const program = ts.createProgram([file], { strict: true, target: ts.ScriptTarget.ES2022, types: [] });
+  const input = program.getSourceFile(file)!;
+  const checker = program.getTypeChecker();
+  const array = checker.getTypeAtLocation(input.statements[0]!);
+  const call = checker.getTypeOfSymbol(array.getProperty('access')!).getCallSignatures()[0]!;
+  const xs = call.getReturnType().getProperty('xs')!;
+  const payload = array.getProperty('payload')!;
+  const reads = vi.spyOn(checker, 'getTypeOfSymbol');
+  const find = sharedArrays([input], checker, () => ({ message: 'wrong' }));
+  expect(find(xs, checker.getTypeOfSymbol(xs))?.message).toBe('wrong');
+  expect(find(payload, checker.getTypeOfSymbol(payload))?.message).toBe('wrong');
+  expect(reads.mock.calls.some(([member]) => member.name === 'map')).toBe(false);
+});
+
+test.each([
+  [
+    'a library callback',
+    "const pair: [number[]] = [a]; const view: readonly [Wide] = pair; view.forEach(w => { w[0] = 'a'; });",
+  ],
+  ['a nested array', "const pair: [number[]] = [a]; const view: readonly [Wide] = pair; view[0][0] = 'a';"],
+  [
+    'a primitive tuple callback',
+    "const pair: [number] = a as [number]; const view: readonly [number | string] = pair; view.forEach((_x, _i, all) => { (all as Wide)[0] = 'a'; });",
+  ],
+  [
+    'a primitive tuple alias',
+    "const pair: [number] = a as [number]; const view: [number | string] = pair; view[0] = 'a';",
+  ],
+])('a store through %s still reaches the shared array (#4231)', async (_, use) => {
+  expect(await check(source('', use))).toMatchObject({ holds: false, verified: false });
+});
+
 test('the last level links distinct array fields and skips identical recursive declarations (#3133)', () => {
   const file = join(directory, 'last.ts');
   writeFileSync(

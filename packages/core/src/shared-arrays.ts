@@ -293,6 +293,13 @@ export function sharedArrays(
     }
     return false;
   };
+  const primitiveTuple = (type: ts.Type) =>
+    checker.isTupleType(type) &&
+    checker
+      .getTypeArguments(type as ts.TypeReference)
+      .every((slot) => (slot.isUnion() ? slot.types : [slot]).every((part) => !!(part.flags & plain)));
+  const libraryMethod = (field: ts.Symbol) =>
+    field.declarations?.length && field.declarations.every((d) => ts.isMethodSignature(d) && builtIn(d));
   const linked = new Map<ts.Type, Set<ts.Type>>();
   /** Joins the members of an object with those of the type through which other code uses it. */
   const link = (given: ts.Type, wanted: ts.Type | undefined, depth = 0): void => {
@@ -314,10 +321,15 @@ export function sharedArrays(
           contentsOf(a, checker).forEach((one, i) => link(one, to[i], depth + 1));
           continue;
         }
+        const plainTuples = primitiveTuple(a) && primitiveTuple(b);
         for (const field of b.getProperties()) {
           const from = a.getProperty(field.name);
           if (!from || from === field) continue;
           if (from.declarations?.[0] !== field.declarations?.[0]) flow(declared(from), declared(field));
+          // A tuple inherits Array methods but has no library symbol of its own. For primitive
+          // slots those signatures carry no user array from one element to another. Track actual
+          // calls in visitLibraryCall as for arrays. Still link overrides and augmentations.
+          if (plainTuples && libraryMethod(from) && libraryMethod(field)) continue;
           if (depth < maxDepth) link(checker.getTypeOfSymbol(from), checker.getTypeOfSymbol(field), depth + 1);
         }
       }

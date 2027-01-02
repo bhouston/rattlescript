@@ -1605,6 +1605,34 @@ export const go = (v?: number): number => {
   }
 });
 
+test('overlapping roots retain each alias store and its source order (#4231)', () => {
+  const file = join(directory, 'alias-roots.ts');
+  writeFileSync(
+    file,
+    `
+function read(c: boolean, a: any, b: any, first: number, second: number, unrelated: any) {
+  const left = c ? a : b;
+  const right = c ? b : a;
+  left.x = first;
+  unrelated.x = 0;
+  right.x = second;
+  return left.x;
+}`,
+  );
+  const program = ts.createProgram([file], { noLib: true, strict: true });
+  const input = program.getSourceFile(file)!;
+  const graph = copiedValues(
+    [input],
+    program.getTypeChecker(),
+    () => '',
+    () => undefined,
+  );
+  const fn = input.statements[0] as ts.FunctionDeclaration;
+  const result = fn.body!.statements.at(-1) as ts.ReturnStatement;
+  const values = originsOf(graph, result.expression!).map((node) => node.getText());
+  expect(values.filter((name) => ['first', 'second', '0'].includes(name))).toEqual(['first', 'second']);
+});
+
 test('searches that share a large part find the same origins as searches of their own (#3846)', () => {
   const file = join(directory, 'shared-search.ts');
   const size = 200;
