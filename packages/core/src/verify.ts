@@ -324,7 +324,8 @@ export interface SessionReport extends Report {
 }
 
 /**
- * Create an in-memory verifier for repeated checks of one project.
+ * Create an in-memory verifier for repeated checks of one project. Sessions share a live proof cache
+ * and reject module batching and parallel solving. Use {@link verify} for those modes.
  *
  * @returns A session whose `verify` method tracks how many functions were checked
  * or reused from the previous completed call. Pass all root files on every call.
@@ -348,6 +349,10 @@ export function createVerificationSession() {
      * @returns A report with counts of freshly checked and reused proofs.
      */
     async verify(paths: string[], config: Options = {}): Promise<SessionReport> {
+      if (config.modular || config.onModuleBatch || (config.workers !== undefined && config.workers !== 1))
+        throw new Error(
+          'Verification sessions require a single program and solver. Use verify for modular checks or workers.',
+        );
       // Capture the settings before the first await, including the pack list.
       const options: Options = {
         queryResourceLimit: config.queryResourceLimit,
