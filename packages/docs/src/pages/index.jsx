@@ -206,6 +206,10 @@ const featureLinks = {
   'Floating-point rounding': [
     ['Rounding near powers of two', '/docs/case-studies/threeify#rounding-near-powers-of-two'],
   ],
+  'Reads Zod and Effect 3 schemas': [
+    ['Effect 4 record inputs', '/docs/contracts#effect-4-input-records'],
+    issue(3208, 'Effect 4 schema limits'),
+  ],
   'null and undefined': [issue(2698, 'Unguarded reads with arbitrary dictionary keys')],
   'Generic functions': [issue(2767, 'Mapped results and overlapping fields')],
   Classes: [issue(3110, 'Sharing partially initialized instances'), issue(3322, 'Early reads in imported classes')],
