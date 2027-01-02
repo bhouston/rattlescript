@@ -15,14 +15,14 @@ sidebar_label: Luxon
 
 ## Run it yourself
 
+Check out the branch and run the verification:
+
 ```sh
 git clone --branch verifyscript-contracts https://github.com/bhouston/luxon.git
 cd luxon
 npm ci
 npm run verify
 ```
-
-The batch review reproduced 67 of the 74 contract proofs and left 7 unmatched.
 
 ## Example contract
 

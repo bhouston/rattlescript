@@ -1,4 +1,5 @@
 import { configureSchemas, schemaDeclarationException } from './schema-providers.js';
+import { isolatedTypeScript } from './isolated-typescript.js';
 import { entryOnly } from './entry-value.js';
 import { basename, dirname, resolve } from 'node:path';
 import { registerClasses, registerMissing, registerWrong } from './class-fields.js';
@@ -26,6 +27,8 @@ import {
   describedScript,
   implementationFile,
   javascriptFile,
+  javascriptSource,
+  erasableFile,
   sourceOfMethod,
   typescriptFile,
   urlScripts,
@@ -45,7 +48,9 @@ import {
 } from './jsdoc.js';
 import type { CheckedSignature } from './lowering.js';
 import { MethodSources } from './method-source.js';
-import { confusedLimit, limitName, hasContractTag } from './contract-expression.js';
+import { clauseSyntax } from './clause-syntax.js';
+import { isStaticMember } from './methods.js';
+import { bodyClause, confusedLimit, limitName, hasContractTag } from './contract-expression.js';
 import { contractCalls, globalValues, ownCall } from './module-writes.js';
 import {
   innerTypes,
@@ -58,7 +63,7 @@ import {
 } from './untrusted.js';
 import { classStandIns, standInForClass, sourceProgram } from './class-types.js';
 import { earlyReads, type UnsetField } from './early-reads.js';
-import { derives, usedClasses, type Overrider, type StaticScope } from './patches.js';
+import { baseOf, derives, usedClasses, type Overrider, type StaticScope } from './patches.js';
 import { location } from './unsupported.js';
 import type { Policy } from './declared-sorts.js';
 import type { Diagnostic, Location, Shape } from '@verifyscript/ir';
@@ -266,6 +271,88 @@ function selectPacks(ambient: string[], config: Settings, files: string[]) {
 }
 type Packs = ReturnType<typeof selectPacks>;
 
+// A method-only root can be marked unsafe by a subclass that reads a field too early.
+// A different class may mention this root in unverified code. Only discard that edge
+// when every checked body and every clause is closed over primitive literals and result.
+function closedMethods(user: ts.ClassDeclaration, checker: ts.TypeChecker) {
+  const checked = user.members.filter(hasContractTag);
+  if (!checked.length) return false;
+  const seen = new Set<ts.ClassDeclaration>();
+  for (let cls = user; ;) {
+    if (seen.has(cls) || /@invariant\b/.test(cls.getFullText())) return false;
+    seen.add(cls);
+    const base = baseOf(cls);
+    if (!base) break;
+    const parent = checker.getTypeAtLocation(base.expression).getConstructSignatures()[0]?.getReturnType()
+      .symbol?.valueDeclaration;
+    if (!parent || !ts.isClassDeclaration(parent)) return false;
+    // Overriding a method may add checks against a base contract.
+    for (const member of parent.members) {
+      if (!hasContractTag(member)) continue;
+      if (!member.name || !ts.isIdentifier(member.name)) return false;
+      if (checked.some((c) => c.name?.getText() === member.name!.getText())) checked.push(member);
+    }
+    cls = parent;
+  }
+  const closed = (e: ts.Expression, result: boolean): boolean => {
+    if (ts.isParenthesizedExpression(e)) return closed(e.expression, result);
+    if (ts.isBinaryExpression(e)) return closed(e.left, result) && closed(e.right, result);
+    return (
+      (result && ts.isIdentifier(e) && e.text === 'result') ||
+      ts.isNumericLiteral(e) ||
+      ts.isStringLiteral(e) ||
+      e.kind === ts.SyntaxKind.TrueKeyword ||
+      e.kind === ts.SyntaxKind.FalseKeyword
+    );
+  };
+  return checked.every((m) => {
+    if (
+      !(ts.isMethodDeclaration(m) || ts.isGetAccessor(m)) ||
+      !ts.isIdentifier(m.name) ||
+      m.asteriskToken ||
+      m.parameters.length ||
+      m.modifiers?.length ||
+      m.body?.statements.length !== 1
+    )
+      return false;
+    const line = m.body.statements.at(0);
+    if (!line || !ts.isReturnStatement(line) || !line.expression || !closed(line.expression, false)) return false;
+    const tags = ts.getJSDocTags(m).filter((t) => t.tagName.text === 'ensures');
+    if (
+      !tags.length ||
+      tags.length !== m.getFullText().match(/@(?:requires|ensures|snapshot|reads|writes|preserves)\b/g)?.length
+    )
+      return false;
+    return tags.every((tag) => {
+      const { source, diagnostics } = clauseSyntax(bodyClause(tag), tag);
+      const statement = source.statements.at(0);
+      return (
+        !diagnostics.length &&
+        source.statements.length === 1 &&
+        !!statement &&
+        ts.isExpressionStatement(statement) &&
+        closed(statement.expression, true)
+      );
+    });
+  });
+}
+
+function blockedClass(node: ts.ClassDeclaration, problem: Diagnostic) {
+  const affected = node.members.filter(hasContractTag).map((member) => {
+    const kind = ts.isGetAccessor(member) ? 'get.' : ts.isSetAccessor(member) ? 'set.' : '';
+    const shared =
+      ts.isMethodDeclaration(member) &&
+      !isStaticMember(member) &&
+      node.members.some(
+        (m) => ts.isMethodDeclaration(m) && isStaticMember(m) && m.name.getText() === member.name.getText(),
+      );
+    const name = node.name!.text + (shared ? '.prototype.' : '.') + kind + (member.name?.getText() ?? 'constructor');
+    return { ...location(member), name };
+  });
+  // The same constructor diagnostic can block several unrelated declarations.
+  return [{ node, problem: { ...problem, affected } }];
+}
+
 function independentCall(user: ts.ClassDeclaration, base: ts.ClassDeclaration, at: ts.Node, checker: ts.TypeChecker) {
   if (
     !ts.isPropertyAccessExpression(at) ||
@@ -385,6 +472,7 @@ function rewriteProgram(
     proposed?: string;
     native: ReadonlyMap<string, Parsed>;
     loadProof: (path: string) => void;
+    stripped: Map<string, string>;
   },
   options: ts.CompilerOptions,
   packs: Packs,
@@ -429,7 +517,7 @@ function rewriteProgram(
       const [parsing] = format;
       const { languageVersion, impliedNodeFormat } =
         typeof parsing === 'object' ? parsing : { languageVersion: parsing, impliedNodeFormat: undefined };
-      const generated = classes?.generated.get(path)?.text;
+      const generated = inputs.stripped.get(path) ?? classes?.generated.get(path)?.text;
       const source = () =>
         generated === undefined
           ? parse(path, ...format)
@@ -446,24 +534,48 @@ function rewriteProgram(
     return parsedFiles.get(path);
   };
   const sourceHost = { ...host, getSourceFile: read };
-  let written: ts.Program | undefined;
+  // A skipped importer can subclass a checked class or supply an object in place of an instance.
+  // Keep it in the original program for the audits without projecting it as a proof root.
+  const auditInputs =
+    projected && !classes && inputs.others.length ? [...new Set([...inputs.files, ...inputs.others])] : undefined;
+  let auditProgram: ts.Program | undefined;
+  const asWritten = () => (auditProgram ??= sourceProgram(auditInputs ?? inputs.files, options, sourceHost));
+  let sources: ts.SourceFile[] | undefined;
+  const auditFiles = () =>
+    (sources ??= asWritten()
+      .getSourceFiles()
+      .filter((file) => !file.isDeclarationFile));
+  const uses = new Map<ts.ClassDeclaration, ReturnType<typeof usedClasses>['members']>();
+  const membersOf = (node: ts.ClassDeclaration) => {
+    const known = uses.get(node);
+    if (known) return known;
+    const members = usedClasses(node, asWritten().getTypeChecker(), auditFiles()).members;
+    uses.set(node, members);
+    return members;
+  };
   // An ordinary run has looked for these two before it checks its classes.
   let walked: ReturnType<typeof earlyReads> | undefined;
   const readsEarly = (path: string) => {
-    written ??= sourceProgram(inputs.files, options, sourceHost);
+    const written = asWritten();
     const checker = written.getTypeChecker();
-    const files = written.getSourceFiles().filter((file) => !file.isDeclarationFile);
-    const { early } = (walked ??= earlyReads(files, checker));
+    const { early } = (walked ??= earlyReads(auditFiles(), checker));
     return written.getSourceFile(path)!.statements.flatMap((node) => {
       if (!ts.isClassDeclaration(node) || !node.name || !hasContractTag(node) || !early.size) return [];
-      if (early.has(node)) return [{ node, problem: early.get(node)! }];
-      const used = usedClasses(node, checker, files).members.find(({ cls, at }) => {
+      if (early.has(node)) return blockedClass(node, early.get(node)!);
+      let closed: boolean | undefined;
+      const used = membersOf(node).find(({ cls, at }) => {
         if (!early.has(cls)) return false;
+        if (
+          !cls.heritageClauses &&
+          cls.members.every(ts.isMethodDeclaration) &&
+          (closed ??= closedMethods(node, checker))
+        )
+          return false;
         // A method-only root has no initialization of its own. An early read on a sibling
         // cannot supply this receiver to a discarded call outside the checked methods.
         return !independentCall(node, cls, at, checker);
       });
-      if (used) return [{ node, problem: early.get(used.cls)! }];
+      if (used) return blockedClass(node, early.get(used.cls)!);
       // A constructor can call a function such as `make = a => new B(a).y` in another file.
       // The isolated method checker has no body for it, so look before making the projection.
       const seen = new Set<ts.Node>();
@@ -486,32 +598,35 @@ function rewriteProgram(
       const problem = node.members
         .map((m) => (ts.isConstructorDeclaration(m) || ts.isPropertyDeclaration(m) ? behind(m) : undefined))
         .find(Boolean);
-      return problem ? [{ node, problem }] : [];
+      return problem ? blockedClass(node, problem) : [];
     });
   };
   // The class of a sibling file that only a comment names is not in the program of the inputs.
   const siblings = new Map<string, UnsetField>();
   const unsetField: UnsetField = (file, ...field) => {
-    written ??= sourceProgram(inputs.files, options, sourceHost);
+    const written = asWritten();
     if (written.getSourceFile(file))
-      return (walked ??= earlyReads(written.getSourceFiles(), written.getTypeChecker())).unset(file, ...field);
+      return (walked ??= earlyReads(auditFiles(), written.getTypeChecker())).unset(file, ...field);
     if (!siblings.has(file)) {
       const program = sourceProgram([file], options, sourceHost);
       siblings.set(file, earlyReads(program.getSourceFiles(), program.getTypeChecker()).unset);
     }
     return siblings.get(file)!(file, ...field);
   };
+  let replacements: ReturnType<typeof classStandIns> | undefined;
   const literalInstance = (path: string, { statements }: ts.SourceFile): Diagnostic | undefined => {
     if (classes || !statements.some((node) => ts.isClassDeclaration(node) && hasContractTag(node))) return;
-    written ??= sourceProgram(inputs.files, options, sourceHost);
+    const written = asWritten();
     const source = written.getSourceFile(path)!;
     const checker = written.getTypeChecker();
-    const standIns = classStandIns(source, checker, true);
+    const standIns = (replacements ??= auditFiles().flatMap((file) => classStandIns(file, checker, true)));
     if (!standIns.length) return;
-    const files = written.getSourceFiles().filter((file) => !file.isDeclarationFile);
+    // In other modules, match the actual class rather than an unrelated getter with the same name.
+    const elsewhere = new Set(auditFiles());
+    elsewhere.delete(source);
     for (const node of source.statements) {
       if (!ts.isClassDeclaration(node) || !hasContractTag(node)) continue;
-      const found = standInForClass(standIns, usedClasses(node, checker, files).members, checker);
+      const found = standInForClass(standIns, membersOf(node), checker, elsewhere);
       if (found) return { ...location(found.node), message: found.message };
     }
   };
@@ -546,8 +661,9 @@ function rewriteProgram(
     classes?.browserObject,
     classes?.replacedNames,
     config.useFrames ? config : undefined,
-    projected && !classes && inputs.others.length ? [...inputs.files, ...inputs.others] : undefined,
-    () => (written ??= sourceProgram(inputs.files, options, sourceHost)),
+    auditInputs,
+    asWritten,
+    inputs.stripped,
   );
   // Functions that contracts call by name. Native clauses read only `implies` that way.
   const calls = new Set(native.size ? ['implies'] : []);
@@ -581,6 +697,7 @@ function rewriteProgram(
     if (projected && path === globalsLib) return isolatedGlobals();
     let parsed = native.get(path);
     let proof: ReturnType<typeof checkedImport>;
+    const kind = inputs.stripped.has(path) ? ts.ScriptKind.JS : undefined;
     if (!parsed) {
       // Use the proposed text in both passes, including the original class
       // declarations used to map method diagnostics back to the source.
@@ -597,7 +714,7 @@ function rewriteProgram(
         typed && !typed.isDeclarationFile && implementationFile(path)
           ? exportClauses(typed, path, declaration)
           : undefined;
-      const loaded = moved ? ts.createSourceFile(path, moved.text, format, true) : typed;
+      const loaded = moved ? ts.createSourceFile(path, moved.text, format, true, kind) : typed;
       if (loaded && definitions.includes(path)) {
         if (projectPacks.has(path)) return annotateDeclarations(packForChecker(loaded), format);
         packSources.set(path, loaded);
@@ -611,7 +728,7 @@ function rewriteProgram(
         spelling.set(path, moved ? tagWarnings(loaded).map(moved.back) : tagWarnings(loaded));
       // Read the same clauses for shadowing checks and for proof generation.
       const normalized = loaded && !loaded.isDeclarationFile && implementationFile(path) && contractSpelling(loaded);
-      const original = normalized ? ts.createSourceFile(path, normalized, format, true) : loaded;
+      const original = normalized ? ts.createSourceFile(path, normalized, format, true, kind) : loaded;
       if (
         !projected &&
         original &&
@@ -623,7 +740,7 @@ function rewriteProgram(
         classFiles.set(path, original);
       if (original?.isDeclarationFile && !platformFile(original)) return annotateDeclarations(original, format);
       if (!original || original.isDeclarationFile || !implementationFile(path)) return original;
-      if (projected && !javascriptFile.test(path)) return original;
+      if (projected && !javascriptSource(original)) return original;
       if (keepOriginals && projected) originals.set(path, original.text);
       for (const { name } of contractCalls(original, projected)) calls.add(name);
       const fields: MethodFields | undefined = usage && new Map();
@@ -651,9 +768,10 @@ function rewriteProgram(
       if (moved && annotated) annotated = remapAnnotation(annotated, moved.back);
       const found = projected && annotated && !('message' in annotated) ? literalInstance(path, original) : undefined;
       if (found) {
-        // The file names of the problems say that their positions are those of the source.
-        const [first, ...others] = [...((annotated as Parsed).problems ?? []), found];
-        annotated = { ...first!, others };
+        // The importer may itself be projected. Its location is already in the original source.
+        placed.add(found);
+        const problems = (annotated as Parsed).problems;
+        annotated = problems?.length ? { ...problems[0]!, others: [...problems.slice(1), found] } : found;
       }
       if (untrusted?.size) {
         const checked = [...untrusted.values()].filter(({ node }) => hasContractTag(node));
@@ -667,14 +785,14 @@ function rewriteProgram(
         suppressions.set(path, problems);
       }
       if (fields && (fields.size || fields.permissions || fields.dependencies)) usage?.set(path, fields);
-      if (!annotated) return javascriptFile.test(path) ? withNumericTypes(original, format) : original;
+      if (!annotated) return javascriptSource(original) ? withNumericTypes(original, format) : original;
       if ('message' in annotated) {
         annotationErrors.set(path, annotated);
         if (projected) {
           rejectedSources.set(path, original);
           return ts.createSourceFile(path, '', format, true);
         }
-        return javascriptFile.test(path) ? withNumericTypes(original, format) : original;
+        return javascriptSource(original) ? withNumericTypes(original, format) : original;
       }
       for (const name of annotated.dependencyCalls ?? []) calls.add(name);
       annotations.set(path, annotated);
@@ -682,8 +800,8 @@ function rewriteProgram(
     }
     // A comment copied into a projection must not hide an error there.
     const text = projected ? parsed.text.replace(/@ts-(?=ignore|nocheck|expect-error)/g, '@ts_') : parsed.text;
-    const ast = ts.createSourceFile(path, text, format, true, parsed.flow ? ts.ScriptKind.TS : undefined);
-    const source = !parsed.flow && javascriptFile.test(path) ? withNumericTypes(ast, format) : ast;
+    const ast = ts.createSourceFile(path, text, format, true, parsed.flow ? ts.ScriptKind.TS : kind);
+    const source = !parsed.flow && javascriptSource(ast) ? withNumericTypes(ast, format) : ast;
     parsed.bind(source);
     proof?.mark(source);
     return source;
@@ -931,10 +1049,22 @@ export function loadProgram(paths: string[], config: Settings, request: LoadRequ
   // in for the imports and local types that it leaves out.
   const { exactOptionalPropertyTypes } = config.compilerOptions ?? {};
   const options = checkerOptions(config.projected ? { exactOptionalPropertyTypes } : config.compilerOptions);
+  const stripped = new Map<string, string>();
+  if (config.projected && !classes) {
+    for (const file of files) {
+      if (!erasableFile.test(file)) continue;
+      const text = ts.sys.readFile(file);
+      if (text === undefined) continue;
+      const result = isolatedTypeScript(file, text);
+      if (typeof result === 'string') stripped.set(file, result);
+      else diagnostics.push(result);
+    }
+    if (diagnostics.length) return { rejected: diagnostics, tagWarnings: [] };
+  }
   const packs = selectPacks(ambient, config, files);
   diagnostics.push(...packs.diagnostics);
   const { program, others, calls, packSources, annotations, ...rewritten } = rewriteProgram(
-    { files, others: otherFiles, ambient, proposed: roots[0], native, loadProof },
+    { files, others: otherFiles, ambient, proposed: roots[0], native, loadProof, stripped },
     options,
     packs,
     config,

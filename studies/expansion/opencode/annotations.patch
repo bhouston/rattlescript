@@ -1,9 +1,0 @@
-diff --git a/packages/util/src/session-mention.ts b/packages/util/src/session-mention.ts
-index 6b9105db77..6021715a78 100644
---- a/packages/util/src/session-mention.ts
-+++ b/packages/util/src/session-mention.ts
-@@ -32,3 +32,3 @@ export function parseSessionID(text: string): string | undefined {
- /** @ensures result === "@session:" + mention.id */
--export function serializeSessionMention(mention: SessionMention) {
-+export function serializeSessionMention(mention: { id: string }) {
-   return `@session:${mention.id}`

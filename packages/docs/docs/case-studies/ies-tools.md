@@ -15,14 +15,14 @@ sidebar_label: ies-tools
 
 ## Run it yourself
 
+Check out the branch and run the verification:
+
 ```sh
 git clone https://github.com/bhouston/ies-tools.git
 cd ies-tools
 pnpm install --frozen-lockfile
 pnpm verify
 ```
-
-The repository’s [CI checks](https://github.com/bhouston/ies-tools/pull/220) run this command on pull requests and verify 38 functions.
 
 ## Example contract
 

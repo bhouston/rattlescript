@@ -4,7 +4,7 @@ Run [Study coverage](https://github.com/bhouston/verifyscript/actions/workflows/
 
 If the verifier exits without a usable report, the job still fails. Look for `<label>.partial.json` in the job artifact. It records the exit status or signal and the provisional outcomes saved before the interruption. A failure during project analysis can leave the list empty. The pinned comparison verifier predates progress logging and cannot supply partial outcomes. Only complete reports enter inventory checks and comparisons.
 
-When a study has `annotations.patch` or `predicates.patch` in its project directory, the job applies them in that order to the disposable checkout before installation. Both the baseline and the expanded checks use these annotations. A patch that no longer applies cleanly stops the job.
+Check the pinned source directly. The workflow must never patch a checkout before verification. Follow the [publication requirements](../../CASE_STUDY_RECIPE.md#publication-requirements).
 
 To check a single project locally, build VerifyScript with `pnpm build` and use a disposable checkout of the study fork. For example, from the VerifyScript root, run the following commands.
 
@@ -19,26 +19,13 @@ node studies/expansion/compare.mjs "$name" "$target"
 
 ## Contracts on study branches
 
-For projects with a `proofs` list, the `verifyscript-contracts` branch contains the contracts. The manifest records the upstream repository, the original commit in `base`, the fork commit in `ref` and the CLI arguments. With an empty argument list, the job uses the `verify.config.js` of the fork. The job saves `study-results/fork.json`. It checks each file and function name against the list, requires a nontrivial postcondition and rejects diagnostics. Each function counts once. The Immer check erases TypeScript types with Node before checking the same function bodies in isolation.
+For projects with a `proofs` list, the `verifyscript-contracts` branch contains the contracts. The manifest records the upstream repository, the original commit in `base` and the fork commit in `ref`. The job reads the root `verify.config.js` of the fork. The job saves `study-results/fork.json`. It checks each file and function name against the list, requires a nontrivial postcondition and rejects diagnostics. Each function counts once. The Immer check erases TypeScript types with Node before checking the same function bodies in isolation.
 
-React, Understand-Anything and T3 Code run more than one check. The first uses `args`, and each entry in `moreArgs` runs another check. The runner saves the extra reports as `fork1.json`, `fork2.json` and so on. It combines the reports before checking the inventory. Keep the lists of verified functions disjoint, including any functions reached through imports. A separate TypeScript project can leave out writes from other callers, so document the assumptions on the study page.
+React, d3-array, Understand-Anything and T3 Code still need supplemental groups pending [#4264](https://github.com/bhouston/verifyscript/issues/4264). Each entry in `moreArgs` runs an additional check after the root config. The runner saves the extra reports as `fork1.json`, `fork2.json` and so on. It combines the reports before checking the inventory. Keep the lists of verified functions disjoint, including any functions reached through imports. A separate TypeScript project can leave out writes from other callers, so document the assumptions on the study page.
 
 [The inventory](inventory.mjs) counts JavaScript and TypeScript function bodies in the production paths listed in `roots` on the fork. That includes methods, accessors, arrows, nested functions and callbacks. It excludes constructors, declarations without bodies and test files. The count includes any helpers extracted on the branch. The reports describe those changes and each proof's input assumptions. A proof of a helper leaves its callers and the rest of the library unchecked.
 
-The glMatrix job also checks the [output writes](https://github.com/bhouston/gl-matrix/blob/verifyscript-contracts/verification/writes.mjs) on dense arrays. Its separate `writes.json` records checks of typed function bodies that omit the final return. These checks do not contribute to the verified function total.
-
-## Runtime predicates on study copies
-
-A TypeScript type guard makes a claim about both branches. The following studies use `predicates.patch` to check the runtime contracts with boolean return types where the declared type does not describe exactly the accepted values. The verifier still checks both branches of every remaining type guard. These proofs do not establish the original narrowing annotations.
-
-- anime rejects `NaN`, Luxon rejects nonintegers and orca rejects strings outside a hexadecimal format. The callers in Luxon and orca repeat a `typeof` check already implied by success so TypeScript can narrow their arguments.
-- gods-eye-view checks coordinate limits that the point type does not express.
-- excalidraw, hyperframes, Recordly and worldmonitor check for finite or bounded numbers, and the Recharts study branch rejects `NaN`. The type `number` also contains the rejected values.
-- deepseek-harness, hyperframes, TradingAgents and worldmonitor have record guards that exclude functions, and most of them exclude arrays too. TypeScript can give both the type `Record<string, unknown>`, through a type such as `{ length: number }`. The callers assert the record type on values that the original guard narrowed.
-- astryx excludes blank text.
-- The es-toolkit study branch accepts some boxed primitives, excludes some numbers and checks both Blob and File. The weak collection predicates retain their type guards with the full `WeakKey` domain. The two type tests that expect a number after `isFinite` or `isSafeInteger` rely on the original annotations and do not type-check on that branch.
-
-The t3code and Understand-Anything forks carry the boolean checks directly. The first accepts only some tag names and the second requires a line range in ascending order.
+The [glMatrix contracts](https://github.com/bhouston/gl-matrix/tree/verifyscript-contracts/src) check the destination array and its returned identity together on the original JavaScript declarations. Each function has one entry in the inventory.
 
 ## Contracts on the original project
 
@@ -48,15 +35,11 @@ An `upstreamProofs` list names the verified functions on the pinned revision of 
 
 Each study uses either a file and function inventory on a study branch or an inventory from the project's own CI. The runner saves the reviewed reports as `strength.json` and numbered siblings. Keep the full inventory when a review loses proofs. The missing column records the gap. Diagnostics and missing proofs still fail the check.
 
-The [Three.js study](https://github.com/bhouston/three.js/tree/verifyscript-contracts/verification) maintains its contracts and checks the full inventory on the fork. VerifyScript checks its own helpers through `check:core` in regular CI.
-
-### Narrowing in study callers
-
-The pi, Recharts and worldmonitor study copies check runtime contracts for predicates that accept only some numbers or strings. Their callers use explicit type or null checks already implied by success. In pi, a union distinguishes the two possible cost types and lets TypeScript narrow the original object without an additional property read. Two predicates retain two-way narrowing with more precise claims. Recharts checks whether label content is a function, and worldmonitor checks exactly two campaign names.
+The [Three.js study](https://github.com/bhouston/three.js/tree/verifyscript-contracts) runs `npm run verify` from the root. The [historical inventory](three-baseline.txt) is only for maintainer comparisons. Its counts can differ from the published check because the review batches files separately. VerifyScript checks its own helpers through `verify` in regular CI.
 
 ## Measuring the effect of strict stores
 
-Select `strict_stores` in **Study coverage** or add `--strict-stores` after the target directory in the local command. For each project the runner checks the same contracted source twice, once with the default settings and once with `--strict-stores`. For projects with patches, it applies the patch before both checks. The comparison skips inventory assertions, supplementary writes and contract review. Run ordinary coverage separately to check the inventory.
+Select `strict_stores` in **Study coverage** or add `--strict-stores` after the target directory in the local command. For each project the runner checks the same contracted source twice, once with the default settings and once with `--strict-stores`. The comparison skips inventory assertions and contract review. Run ordinary coverage separately to check the inventory.
 
 Each project's artifact includes the two sets of raw reports and `strict-stores.json`. The comparison counts each file and qualified name once if its verified contract has a nontrivial postcondition. It lists losses and gains separately, records the baseline diagnostic count and includes new diagnostics with their reasons. A diagnostic can affect several proofs. Only explicit affected declarations appear under `affected`.
 

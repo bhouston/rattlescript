@@ -15,14 +15,14 @@ sidebar_label: VerifyScript
 
 ## Run it yourself
 
+Check out the branch and run the verification:
+
 ```sh
 git clone https://github.com/bhouston/verifyscript.git
 cd verifyscript
 pnpm install --frozen-lockfile
-pnpm check:core
+pnpm verify
 ```
-
-The command verifies 43 functions, counts the declarations and prints both numbers. It uses the verifier that it builds from the same checkout, and GitHub Actions runs it for each pull request.
 
 ## Example contract
 
@@ -67,7 +67,7 @@ VerifyScript is a program about programs, and most of its code handles objects o
 
 The compiler declares `Node`, `Type`, `Symbol`, `Identifier` and `SourceFile` in several parts, and VerifyScript does not read an interface of a package that has more than one declaration. That is the first blocker of 508 functions. For another 180 it is a call such as `ts.isIdentifier(node)`. Expressions and statements of the intermediate language are unions of objects with a common field, and 257 functions stop at their types. In the package for that language, the largest group is class methods, with 152 of its 535 unverified declarations.
 
-We put a trivial contract on every declaration in a copy of the code and checked it with the build of the `main` branch that also runs `pnpm check:core`. The table counts each declaration once, under the first problem that `vsc check` reports. In the copy we removed two problems that stop more than one function:
+We put a trivial contract on every declaration in a copy of the code and checked it with the build of the `main` branch that also runs `pnpm verify`. The table counts each declaration once, under the first problem that `vsc check` reports. In the copy we removed two problems that stop more than one function:
 
 - Most classes stop as a whole, because another object has a field with the name of one of their methods or because their constructor has parameter properties. Both follow from the design: methods are [found by their name](../verification.md#changes-to-built-ins-prototypes-and-methods), and [parameter properties](../unsupported.md#parameter-properties) are unsupported. The table names the problem that is left when the methods have names of their own and the fields are declared.
 - Three files of the core package name the comments `@ts-nocheck` or `@ts-ignore` in a pattern or in their documentation. `vsc` takes the first of these texts for the comment itself and stops the check of all files that imports connect to it, which is the whole package ([#3004](https://github.com/bhouston/verifyscript/issues/3004)).

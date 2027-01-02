@@ -70,6 +70,28 @@ export function swap(xs, i, j) {
 
 Each `old` expression reads the array as it was at the call. `Object.is` handles `NaN` and distinguishes negative zero from positive zero. The body can also be the statement `[xs[i], xs[j]] = [xs[j], xs[i]];`.
 
+To check both the writes and the return, declare the result type and use `result === out`. This also checks calls where the input and output are the same dense array. Saving the first element before the first write makes that case work.
+
+```js
+/**
+ * @param {number[]} out
+ * @param {readonly number[]} input
+ * @returns {number[]}
+ * @requires out.length === 2 && input.length === 2
+ * @ensures Object.is(out[0], old(input[1]))
+ * @ensures Object.is(out[1], old(input[0]))
+ * @ensures result === out
+ */
+export function flip(out, input) {
+  const first = input[0];
+  out[0] = input[1];
+  out[1] = first;
+  return out;
+}
+```
+
+Reading `input[0]` again in the second assignment would fail the second postcondition when the arrays coincide and the two entries differ. A `readonly` parameter still allows an alias to write through `out`. These declarations cover ordinary dense arrays. They exclude typed array rounding and separate views over shared storage.
+
 - To append with `target.push(value)` or `target[target.length] = value`, prove `target.length < 4294967295` first.
 - `values.reverse()` and `values.splice(start, count, ...items)` work as statements, and a contract can say where each element goes. Pass the new elements of `splice` as separate arguments.
 - Returning an array parameter keeps its identity and its updates in the caller.

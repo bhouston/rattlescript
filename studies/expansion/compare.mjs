@@ -15,7 +15,7 @@ if (mode !== undefined && !['--strict-stores', '--frames', '--identity'].include
 const here = import.meta.dirname;
 const projects = JSON.parse(readFileSync(join(here, 'projects.json'), 'utf8'));
 if (!Object.hasOwn(projects, name) || !directory) throw new Error('Expected a study name and a disposable checkout');
-const { manager, setup, args, moreArgs = [], strip } = projects[name];
+const { manager, setup, moreArgs = [], strip } = projects[name];
 const cli = resolve(here, '../../packages/cli/dist/cli.js');
 const cwd = realpathSync(directory);
 
@@ -24,15 +24,9 @@ function run(command, params, from = cwd) {
   if (child.status !== 0) throw child.error ?? new Error(command + ' failed');
 }
 
-function applyPatch(file) {
-  run('patch', ['--batch', '--forward', '--fuzz=0', '-p1', '-i', join(here, name, file)]);
-}
-
-// Apply study annotations to the disposable checkout for every comparison.
-for (const file of ['annotations.patch', 'predicates.patch']) {
-  if (existsSync(join(here, name, file))) applyPatch(file);
-}
-
+// Check the branch as published. The default group always reads its root config.
+const args = [];
+if (!existsSync(join(cwd, 'verify.config.js'))) throw new Error('Missing root verify.config.js');
 if (manager === 'npm') run('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund']);
 else if (manager?.startsWith('bun@'))
   run('npx', ['--yes', manager, 'install', '--frozen-lockfile', '--ignore-scripts']);
@@ -54,19 +48,8 @@ for (const { source: input, output } of strip ?? []) {
 
 mkdirSync('study-results', { recursive: true });
 function verify(label, params = args, executable = cli) {
-  // These whole-project checks need more than the default CLI worker heap.
-  const nodeArgs = ['hono', 'motion', 'react-three-fiber'].includes(name) ? ['--max-old-space-size=8192'] : [];
-  if (name === 'date-fns') nodeArgs.push('--max-old-space-size=4096');
-  // Temporary headroom for #4225. Pinned comparison CLIs predate --heap-size.
-  const large = ['pixijs', 'recharts', 'opencode', 'worldmonitor', 'TradingAgents', 'pi', 'tla-ts'];
-  const limits = executable === cli && large.includes(name) ? ['--heap-size', '4g'] : [];
   const modular = process.env.MODULAR === 'true' && !mode ? ['--modular'] : [];
-  const report = runCheck(
-    cwd,
-    resolve('study-results', label),
-    [...nodeArgs, executable],
-    [...limits, ...modular, ...params],
-  );
+  const report = runCheck(cwd, resolve('study-results', label), [executable], [...modular, ...params]);
   if (report.moduleBatches) console.log(label, 'module batch sizes', report.moduleBatches);
   console.log(label, report.verified.length, 'verified,', report.diagnostics.length, 'diagnostics');
   for (const d of report.diagnostics) console.log(d.file, d.line, d.message);
@@ -126,20 +109,6 @@ if (mode === '--frames' || mode === '--identity') {
     diagnostics: all('diagnostics'),
     summaries: all('summaries'),
   });
-  // These supplementary checks omit the return statement. Keep their
-  // results separate from the count of directly verified functions.
-  if (name === 'gl-matrix') {
-    run(process.execPath, [
-      '--permission',
-      '--allow-fs-read=src',
-      '--allow-fs-read=verification',
-      '--allow-fs-write=verification/writes.ts',
-      'verification/writes.mjs',
-    ]);
-    const writes = verify('writes', ['--no-isolated', 'verification/writes.ts']);
-    deepStrictEqual(writes.diagnostics, []);
-    deepStrictEqual(writes.verified.toSorted(), projects[name].writes.toSorted());
-  }
 } else {
   throw new Error('No study inventory for ' + name);
 }

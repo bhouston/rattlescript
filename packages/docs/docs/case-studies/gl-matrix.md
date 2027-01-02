@@ -5,15 +5,17 @@ sidebar_label: glMatrix
 
 # Formal Verification of glMatrix
 
-[glMatrix](https://github.com/toji/gl-matrix) supplies vector and matrix arithmetic for graphics. We verified **237 of 306 functions and methods**.
+[glMatrix](https://github.com/toji/gl-matrix) supplies vector and matrix arithmetic for graphics. We verified **240 of 306 functions and methods**.
 
-[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) in the batch review of 237 study proofs
+[Proof levels and contract strength](index.md#proof-levels-and-contract-strength) for the 237 batch-reviewed proofs and three vector scaling proofs reviewed separately
 
 | Core | Under assumptions | Independent exact | Repeated exact | Loose | Undecided | Missing |
 | ---: | ----------------: | ----------------: | -------------: | ----: | --------: | ------: |
-|    0 |               237 |                 3 |              8 |    45 |       181 |       0 |
+|    0 |               240 |                 3 |              8 |    45 |       184 |       0 |
 
 ## Run it yourself
+
+Check out the branch and run the verification:
 
 ```sh
 git clone --branch verifyscript-contracts https://github.com/bhouston/gl-matrix.git
@@ -21,8 +23,6 @@ cd gl-matrix
 npm ci
 npm run verify
 ```
-
-The batch review reproduced all 237 contract proofs.
 
 ## Example contract
 
@@ -86,7 +86,7 @@ The [common utilities](https://github.com/bhouston/gl-matrix/blob/verifyscript-c
 
 ### Functions that write to an output array
 
-Most functions of glMatrix write to an output parameter and return it. The contracts of 180 of them check that all writes are in bounds and that the function returns the array it received. For 169 of these functions, the contracts also state values of the result:
+Most functions of glMatrix write to an output parameter and return it. The contracts of 183 of them check that all writes are in bounds and that the function returns the array it received. For 172 of these functions, the contracts also state values of the result:
 
 - Each slot of a matrix product is the sum for its row and column. Each slot of a transpose is the input value from before any writes, also when the input is the output.
 - Additions, scalings, copies and interpolations match their formula for each coordinate. The interpolation checks cover the actual binary64 expression, which can miss its mathematical endpoint.
@@ -96,7 +96,7 @@ Most functions of glMatrix write to an output parameter and return it. The contr
 
 glMatrix lets callers choose the class of new arrays and the source of random numbers. Both are in module variables, and support for them would extend coverage the most. The other large group is functions such as the matrix inversions, which return the output array or `null`.
 
-The table lists all 69 functions that are not verified. Some have more than one blocker, and the table counts them once.
+The table lists all 66 functions that are not verified. Some have more than one blocker, and the table counts them once.
 
 | Limitation                                                                                                                                                | Functions | Example           | Issue                                                                                                                                                                                       |
 | --------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -105,7 +105,6 @@ The table lists all 69 functions that are not verified. Some have more than one 
 | A function that changes an array parameter and returns this array or `null`, or a list of its array parameters                                            | 8         | `mat4.invert`     | [#3008](https://github.com/bhouston/verifyscript/issues/3008)                                                                                                                               |
 | Calls of an imported function through a constant, as in `export const dot = vec4.dot`                                                                     | 5         | `quat2.normalize` | [#3009](https://github.com/bhouston/verifyscript/issues/3009)                                                                                                                               |
 | Bounds for lengths, angles and unit vectors in three and four dimensions, where the solver gives no answer                                                | 4         | `mat4.lookAt`     | [#3010](https://github.com/bhouston/verifyscript/issues/3010)                                                                                                                               |
-| A function with the same name as a parameter that another function of the file assigns                                                                    | 3         | `vec3.scale`      | [#3011](https://github.com/bhouston/verifyscript/issues/3011)                                                                                                                               |
 | A chained assignment to the elements of an array, as in `out[0] = out[1] = 0`                                                                             | 1         | `vec2.cross`      | [#2409](https://github.com/bhouston/verifyscript/issues/2409)                                                                                                                               |
 | The result of a call with an array parameter, in a function that changes an array                                                                         | 1         | `vec3.slerp`      | [#3012](https://github.com/bhouston/verifyscript/issues/3012)                                                                                                                               |
 
@@ -119,10 +118,10 @@ Other limitations made us change code or narrow a claim:
 
 The contracts describe [ordinary dense arrays](../supported/arrays.md) of exact length. They exclude the rounding of `Float32Array` and views that share a buffer. We examined the exports of all ten implementation modules. An alias such as `sub` for `subtract` adds nothing to the count.
 
-A [study script](https://github.com/bhouston/gl-matrix/blob/verifyscript-contracts/verification/writes.mjs) also copies the statements before the final `return out` of 135 routines into typed functions that return nothing, and checks the writes there. These copies are **excluded from the verified function count**. They include the three vector `scale` functions.
+For 135 functions, 820 component checks run alongside the check that `result === out` on the original JavaScript. For example, [`vec2.scale`](https://github.com/bhouston/gl-matrix/blob/verifyscript-contracts/src/vec2.js) requires `Object.is(out[0], old(a[0]) * b)` and the corresponding result for the second component. The input and output can be the same array. Run `node --test verifyscript.test.mjs` for the [runtime tests](https://github.com/bhouston/gl-matrix/blob/verifyscript-contracts/verifyscript.test.mjs), which exercise separate arrays and in-place scaling in two, three and four dimensions.
 
-[`vsc check --review`](../ai-agents.md#review-the-contract) finds that 11 of the 237 contracts allow only one result for each permitted input, and 8 of these repeat the body of the function. Another 45 allow more than one result for some input. The review gives no answer for the other 181.
+[`vsc check --review`](../ai-agents.md#review-the-contract) finds that 11 of the 240 contracts allow only one result for each permitted input, and 8 of these repeat the body of the function. Another 45 allow more than one result for some input. The review gives no answer for the other 184, including the three vector `scale` contracts.
 
 ## Comparing check settings
 
-The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258249073) compared the same inputs with five settings. Regular checking verified 236 contracts. Modular checking verified 236 contracts. Modular checking with no external aliases verified 237 contracts. Modular checking with stable globals verified 236 contracts. Modular checking with both assumptions verified 236 contracts. The solver ran out of processor time on the translation contract in mat4.js in four runs. The run with the alias assumption alone finished the proof, but combining both assumptions did not repeat it. The study keeps the ordinary check. A [repeat check](https://github.com/bhouston/verifyscript/actions/runs/53271424079) reproduced all 237 ordinary proofs. All 135 supplementary write checks passed separately. See [how to interpret these checks](index.md#comparing-check-settings).
+The [configuration trial](https://github.com/bhouston/verifyscript/actions/runs/53258249073) compared five settings on 237 functions. It excluded the three vector `scale` functions. Regular checking verified 236 contracts. Modular checking verified 236 contracts. Modular checking with no external aliases verified 237 contracts. Modular checking with stable globals verified 236 contracts. Modular checking with both assumptions verified 236 contracts. The solver ran out of processor time on the translation contract in mat4.js in four runs. The run with the alias assumption alone finished the proof, but combining both assumptions did not repeat it. The study keeps the ordinary check. A [repeat check](https://github.com/bhouston/verifyscript/actions/runs/53271424079) reproduced all 237 ordinary proofs. The ordinary check on the full inventory verified all 240 functions in a single invocation. See [how to interpret these checks](index.md#comparing-check-settings).

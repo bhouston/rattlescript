@@ -15,15 +15,14 @@ sidebar_label: React
 
 ## Run it yourself
 
+Check out the branch and run the verification:
+
 ```sh
 git clone --branch verifyscript-contracts https://github.com/bhouston/react.git
 cd react
 yarn install --ignore-scripts --frozen-lockfile
 yarn verify
-node --test verifyscript.test.mjs
 ```
-
-The check verifies 305 functions. Last checked with VerifyScript 0.0.26.
 
 ## Example contract
 

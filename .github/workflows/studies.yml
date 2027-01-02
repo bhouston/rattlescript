@@ -91,11 +91,10 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: bhouston/three.js
-          ref: c108156bb9513da9c43f152d055ce4661a3a8c9f
+          ref: d33dcb134d7d19442c614db5ec1eeaedb4d92765
           path: target
           sparse-checkout: |
             src
-            verification/scripts
           persist-credentials: false
       - run: pnpm exec tsx scripts/extra-reviews.ts
       - uses: actions/upload-artifact@v7

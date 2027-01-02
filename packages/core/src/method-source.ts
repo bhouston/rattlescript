@@ -230,6 +230,8 @@ export class MethodSources {
     readonly auditInputs: readonly string[] = inputs,
     /** The program before the class projection inserts the contracts. */
     written?: () => ts.Program,
+    /** Erased TypeScript roots, keyed by their original paths, only in isolated checks. */
+    readonly stripped: ReadonlyMap<string, string> = new Map(),
   ) {
     this.symbols = new MethodSymbols(written);
   }
@@ -255,7 +257,10 @@ export class MethodSources {
     const { shared } = this;
     if (!shared.has(path)) {
       const file = this.declarations(path);
-      shared.set(path, file && javascriptFile.test(path) ? parseScript(path, file.text) : file);
+      shared.set(
+        path,
+        file && (javascriptFile.test(path) || this.stripped.has(resolve(path))) ? parseScript(path, file.text) : file,
+      );
     }
     return shared.get(path);
   }
@@ -305,7 +310,12 @@ export class MethodSources {
   /** Whether a projection can import another file: the import can have no other meaning. */
   canImport(file: string, importer: string) {
     const path = resolve(file);
-    if (path === resolve(importer) || this.refused.has(path) || !javascriptFile.test(path) || mapped(path))
+    if (
+      path === resolve(importer) ||
+      this.refused.has(path) ||
+      (!javascriptFile.test(path) && !this.stripped.has(path)) ||
+      mapped(path)
+    )
       return false;
     const name = './' + basename(path);
     const found = ts.resolveModuleName(name, path, this.options, this.host).resolvedModule?.resolvedFileName;

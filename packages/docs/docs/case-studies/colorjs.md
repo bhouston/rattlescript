@@ -15,14 +15,14 @@ sidebar_label: Color.js
 
 ## Run it yourself
 
+Check out the branch and run the verification:
+
 ```sh
 git clone --branch verifyscript-contracts https://github.com/bhouston/color.js.git
 cd color.js
 npm install
 npm run verify
 ```
-
-The batch review reproduced all 28 contract proofs.
 
 ## Example contract
 

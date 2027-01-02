@@ -15,14 +15,14 @@ sidebar_label: Leaflet
 
 ## Run it yourself
 
+Check out the branch and run the verification:
+
 ```sh
 git clone --branch verifyscript-contracts https://github.com/bhouston/Leaflet.git
 cd Leaflet
 npm ci
 npm run verify
 ```
-
-The batch review reproduced all 67 contract proofs.
 
 ## Example contract
 

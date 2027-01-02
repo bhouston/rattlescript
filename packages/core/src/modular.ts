@@ -1,7 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 import ts from 'typescript';
-import { declarationFile, implementationFile } from './extensions.js';
+import { declarationFile, implementationFile, erasableFile } from './extensions.js';
 import { loadProgram } from './load-program.js';
 import { functionNames } from './module-scope.js';
 import type { Settings } from './settings.js';
@@ -62,6 +62,8 @@ export async function planModules(paths: string[], settings: Settings): Promise<
   const ambient = roots.filter((p) => declarationFile.test(p));
   const files = roots.filter((p) => !declarationFile.test(p));
   if (files.length <= size || files.some((p) => !implementationFile(p))) return;
+  // A relative import may use an explicitly selected erased source. Keep that set intact.
+  if (settings.projected && files.some((file) => erasableFile.test(file))) return;
   if (!settings.projected && !files.every(independent)) return;
   const names = new Map<string, Set<string>>();
   const batches: string[][] = [];

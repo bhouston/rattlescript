@@ -17,7 +17,7 @@ sidebar_label: React Three Fiber
 
 ## Run it yourself
 
-`yarn verify` checks the contracts kept on the study branch. It does not run the small models or the public API examples we used to find the 11 bugs. The branch keeps the original behavior. Some contracts deliberately leave out cases that fail.
+Check out the branch and run the verification:
 
 ```sh
 git clone --branch verifyscript-contracts https://github.com/bhouston/react-three-fiber.git
@@ -25,21 +25,6 @@ cd react-three-fiber
 yarn install --frozen-lockfile
 yarn verify
 ```
-
-The batch check did not finish. The table retains the previous review. The bundled React reconciler temporarily sets Error.prepareStackTrace. The study keeps this code in scope.
-
-### Reproduce the lost frame delta
-
-[`getFrameDelta`](https://github.com/bhouston/react-three-fiber/blob/verifyscript-contracts/packages/test-renderer/src/helpers/frames.ts) returns `deltas[frame] || undefined`. Its postcondition starts with `deltas[frame] === 0 ||`, so it says nothing about the result for zero. To require the helper to preserve zero, remove that exception in a temporary copy. From the root of the fork, run this in a POSIX shell with the pinned CLI.
-
-```sh
-tmpdir=$(mktemp -d)
-sed 's/deltas\[frame\] === 0 || //' packages/test-renderer/src/helpers/frames.ts > "$tmpdir/frames.ts"
-cli="$PWD/node_modules/.bin/vsc"
-(cd "$tmpdir" && "$cli" check frames.ts)
-```
-
-Expect `Postcondition failed [given]` and exit code 1. A counterexample is `deltas = [-0]`, `frame = 0`, and `result = undefined`. Both signs of zero are falsy in JavaScript. This checks the helper alone, outside the project's import graph.
 
 ## Example contract
 

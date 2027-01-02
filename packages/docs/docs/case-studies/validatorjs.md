@@ -15,14 +15,14 @@ sidebar_label: validator.js
 
 ## Run it yourself
 
+Check out the branch and run the verification:
+
 ```sh
 git clone --branch verifyscript-contracts https://github.com/bhouston/validator.js.git
 cd validator.js
 npm install
 npm run verify
 ```
-
-The batch review reproduced 271 of the 280 contract proofs and left 9 unmatched.
 
 ## Example contract
 

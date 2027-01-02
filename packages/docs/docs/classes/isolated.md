@@ -5,7 +5,7 @@ sidebar_label: 'Isolated checks'
 
 # Isolated checks of class methods
 
-`vsc check --isolated` checks only the functions and methods with a contract in a JavaScript file. Start with the [method that changes fields](../classes.md#check-class-methods-in-isolation).
+`vsc check --isolated` checks only the functions and methods with a contract in JavaScript or [erasable TypeScript](../config.md#check-erasable-typescript). Start with the [method that changes fields](../classes.md#check-class-methods-in-isolation).
 
 ## Check a read-only method
 
@@ -58,7 +58,7 @@ A function can also read an array of such objects, under the [limits of such arr
 
 **Limits.**
 
-- The helper must be a synchronous function declaration in a relative JavaScript file. Recursive, generic, async and trusted helpers are unsupported.
+- The helper must be a synchronous function declaration in a relative JavaScript file or an explicitly selected erasable TypeScript file. Recursive, generic, async and trusted helpers are unsupported.
 - State the length before indexing a fixed-width array, as in `@requires m.elements.length === 16`.
 
 ## Call an imported helper

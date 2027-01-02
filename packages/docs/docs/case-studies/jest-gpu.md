@@ -15,14 +15,14 @@ sidebar_label: jest-gpu
 
 ## Run it yourself
 
+Check out the branch and run the verification:
+
 ```sh
 git clone https://github.com/bhouston/jest-gpu.git
 cd jest-gpu
 pnpm install --frozen-lockfile
 pnpm verify
 ```
-
-The repository’s [CI checks](https://github.com/bhouston/jest-gpu/pull/101) run this command on pull requests and verify 6 functions.
 
 ## Example contract
 
@@ -79,7 +79,7 @@ The table lists all 18 functions that are not verified. Some have more than one 
 
 ## How it was integrated
 
-We wrote the contracts in JSDoc and installed `verifyscript` as a development dependency. The `verify` script runs `vsc --safe-integer` against `packages/jest-environment-webgpu-node`.
+We wrote the contracts in JSDoc and installed `verifyscript` as a development dependency. The root `verify.config.js` enables safe-integer arithmetic for `packages/jest-environment-webgpu-node`.
 
 The [helper contracts](https://github.com/bhouston/jest-gpu/pull/83/files) cover three functions.
 

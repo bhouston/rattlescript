@@ -15,14 +15,14 @@ sidebar_label: OpenLayers
 
 ## Run it yourself
 
+Check out the branch and run the verification:
+
 ```sh
 git clone --branch verifyscript-contracts https://github.com/bhouston/openlayers.git
 cd openlayers
 npm ci
 npm run verify
 ```
-
-The batch review reproduced 346 of the 406 contract proofs and left 60 unmatched.
 
 ## Example contract
 

@@ -138,7 +138,7 @@ export interface Options {
   }) => void;
   /** A plain check will expand once to validate an abstract counterexample. */
   onFrameRetry?: () => void;
-  /** Verify only JSDoc annotated JavaScript functions and instance methods. */
+  /** Check JSDoc contracts in JavaScript and erased TypeScript. TypeScript annotations are not assumptions. */
   isolated?: boolean;
   /**
    * Check only the functions with a contract, and every function that these use. The report counts the others in

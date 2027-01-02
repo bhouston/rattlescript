@@ -1,3 +1,5 @@
+import { recovery } from './recovery.js';
+import { discover, writeCoverage, type Coverage } from './coverage.js';
 import { milliseconds } from './quantities.js';
 import { existsSync, globSync, readFileSync, statSync } from 'node:fs';
 import { relative, resolve } from 'node:path';
@@ -115,6 +117,15 @@ export const projectOf = ({ files, project, lib, types }: SourceArguments, only?
   loadProject(expandGlobs(files), { project, lib, types, only });
 
 // ponytail: only an explicit setting counts. Before TypeScript 6, a project without `strict` has it off too.
+export function checkProject(args: SourceArguments & { isolated?: boolean; discover?: boolean }) {
+  const only = args.isolated ? '.js' : undefined;
+  if (!args.discover || !args.files.length) return projectOf(args, only);
+  const files = args.files.map((file) =>
+    statSync(file, { throwIfNoEntry: false })?.isDirectory() ? file + '/**/*' : file,
+  );
+  return discover(projectOf({ ...args, files }, only));
+}
+
 /** Reports `strictNullChecks` if the project turns it off, because its callers can then break the types of a proof. */
 export const nullChecks = ({ strictNullChecks, strict }: Project['compilerOptions']) =>
   (strictNullChecks ?? strict) === false && { strictNullChecks: false as const };
@@ -268,6 +279,7 @@ export function printSummary(summary: ContractSummary) {
 
 export function printReport(
   report: Report & {
+    coverage?: Coverage;
     requireCore?: boolean;
     review?: ReviewCase[];
     strength?: ContractStrength[];
@@ -294,7 +306,8 @@ export function printReport(
   }
   if (json) {
     const { requireCore: _, ...data } = report;
-    console.log(JSON.stringify(data, null, 2));
+    if (recovery.report) recovery.report(data);
+    else console.log(JSON.stringify(data, null, 2));
   } else {
     // Names can repeat in different files, so take each entry once.
     const strength = [...(report.strength ?? [])];
@@ -413,5 +426,6 @@ export function printReport(
       console.log(display ? display.warning(message) : message);
     }
   }
+  if (report.coverage && !recovery.startup?.group) writeCoverage(report.coverage, json);
   if (report.diagnostics.length) process.exitCode = 1;
 }

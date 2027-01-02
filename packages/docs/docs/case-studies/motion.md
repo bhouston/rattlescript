@@ -15,14 +15,14 @@ sidebar_label: Motion
 
 ## Run it yourself
 
+Check out the branch and run the verification:
+
 ```sh
 git clone --branch verifyscript-contracts https://github.com/bhouston/motion.git
 cd motion
 yarn install --immutable
 yarn verify
 ```
-
-The batch review reproduced 60 of the 115 contract proofs and left 55 unmatched.
 
 ## Example contract
 

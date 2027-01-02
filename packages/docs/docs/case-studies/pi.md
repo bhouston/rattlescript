@@ -15,14 +15,14 @@ sidebar_label: pi
 
 ## Run it yourself
 
+Check out the branch and run the verification:
+
 ```sh
 git clone --branch verifyscript-contracts https://github.com/bhouston/pi.git
 cd pi
 npm ci --ignore-scripts
 npm run verify
 ```
-
-The batch review reproduced 156 of the 191 contract proofs and left 35 unmatched.
 
 ## Example contract
 

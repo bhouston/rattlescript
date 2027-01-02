@@ -15,14 +15,14 @@ sidebar_label: Underscore
 
 ## Run it yourself
 
+Check out the branch and run the verification:
+
 ```sh
 git clone --branch verifyscript-contracts https://github.com/bhouston/underscore.git
 cd underscore
 npm ci
 npm run verify
 ```
-
-The batch review reproduced all 7 contract proofs.
 
 ## Example contract
 

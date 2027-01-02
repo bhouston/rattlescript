@@ -6,7 +6,11 @@ import ts from 'typescript';
 export const declarationFile = /\.d\.(?:[cm]?ts|[^\\/]+\.ts)$/;
 export const assetDeclaration = (path: string) => declarationFile.test(path) && !/\.d\.[cm]?ts$/.test(path);
 export const typescriptFile = /(?<!\.d)\.(?:[cm]ts|tsx)$|(?<!\.d|\.d\.[^\\/]+)\.ts$/;
+export const erasableFile = /(?<!\.d|\.d\.[^\\/]+)\.[cm]?ts$/;
 export const javascriptFile = /\.(?:[cm]?js|jsx)$/;
+/** Isolated TypeScript keeps its source name but the runtime projection uses JavaScript semantics. */
+export const javascriptSource = (source: ts.SourceFile) =>
+  javascriptFile.test(source.fileName) || !!(source.flags & ts.NodeFlags.JavaScriptFile);
 export const implementationFile = (path: string) => typescriptFile.test(path) || javascriptFile.test(path);
 
 // Read on first use, because the playground sets up TypeScript's file system after it loads this module.
@@ -148,12 +152,28 @@ export function sourceCandidates(path: string): string[] {
  * for every tool. A file named with its extension need not exist. If only the TypeScript source of that file exists, the
  * result is the path of its JavaScript form. Node reads the characters of a URL in a path.
  */
-export function importedScript(from: string, name: string): string | undefined {
+export function importedScript(from: string, name: string, stripped?: ReadonlyMap<string, string>): string | undefined {
   if (!relativePath(name) || /[%?#\\]/.test(name)) return;
   const path = resolve(dirname(from), name);
+  // Use only explicit runtime inputs. Never trust a declaration or choose between rival implementations.
+  if (stripped?.size && stripped.has(path)) return mapped(path) ? undefined : path;
   if (javascriptFile.test(name)) {
     const source = ts.sys.fileExists(path) ? undefined : typescriptSource(path);
-    return source ? source + '.js' : path;
+    if (!source) return path;
+    // A compiler can choose .ts or .tsx for the same .js specifier.
+    if (source.endsWith('.ts') && ts.sys.fileExists(source + 'x')) return;
+    if (stripped?.has(source)) return mapped(source) ? undefined : source;
+    // Ordinary class projections use the synthetic path a.ts.js. A real file there
+    // must never stand in for the source of an import of a.js.
+    const generated = source + '.js';
+    return ts.sys.fileExists(generated) ? undefined : generated;
+  }
+  if (stripped?.size) {
+    const paths = pathCandidates(path);
+    for (const source of stripped.keys()) {
+      if (paths.means(source))
+        return !paths.rival(source, (file) => ts.sys.fileExists(file)) && !mapped(source) ? source : undefined;
+    }
   }
   const target = [path, resolve(path, 'index')]
     .flatMap((stem) => ['.js', '.jsx', '.mjs', '.cjs'].map((extension) => stem + extension))

@@ -107,8 +107,8 @@ export function platformPacks(project: ts.CompilerOptions = {}): string[] {
 
 /** Where to find a project and which of its files to return. All settings are optional. */
 export interface ProjectSettings {
-  /** A tsconfig.json, or a folder that contains one, as in `tsc --project`. Cannot be combined with files. */
-  project?: string;
+  /** A tsconfig.json, or a folder that contains one, as in `tsc --project`. Set false with explicit isolated files to omit tsconfig discovery. */
+  project?: string | false;
   /** Overrides `lib`, in the form of `tsc --lib`, such as `es2022,dom`. */
   lib?: string;
   /** Overrides `types`, in the form of `tsc --types`, such as `node`. */
@@ -274,7 +274,9 @@ export function loadProject(files: string[] = [], settings: ProjectSettings = {}
   );
   const { options: overrides, errors } = ts.parseCommandLine(flags);
   if (errors.length) throw new Error(describe(errors));
-  const config = locate(files, settings.project);
+  if (settings.project === false && (!files.length || settings.only !== '.js'))
+    throw new Error('project: false requires explicit isolated files');
+  const config = settings.project === false ? undefined : locate(files, settings.project);
   if (!config) return { files, compilerOptions: overrides, skipped: [], tests: [], configFiles: [] };
   const parsed = read(config, overrides, files.length > 0);
   const others = references(parsed);
